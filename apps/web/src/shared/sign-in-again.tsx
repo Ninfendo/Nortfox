@@ -8,17 +8,17 @@
 // signed-in routes have no login page, and the failed logout shows above
 // it (app/logout.tsx), with "Försök igen" as an outline button: "Logga in"
 // stays the one primary. When that look goes and takes focus with it, focus
-// goes to "Logga in", never to the body. That logout needs a connection:
-// offline, the button and "Försök igen" are aria-disabled with "Kräver
-// anslutning", and a logout that failed offline shows the page's bar, which
-// the page puts at its top, never the server-failed look
-// (outside-logout.tsx). With no session, it needs no call.
+// goes to "Logga in". That logout needs a connection: offline, the button
+// and "Försök igen" are aria-disabled with "Kräver anslutning", and a logout
+// that failed offline shows the page's bar, which the page puts at its top,
+// never the server-failed look (outside-logout.tsx). With no session, it
+// needs no call.
 
 import { Button } from "@nortfox/ui";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { LogoutFailure } from "../app/logout.tsx";
 import { useTexts } from "../app/texts.tsx";
-import { useOutsideLogout } from "./outside-logout.tsx";
+import { useFocusAfterFailure, useOutsideLogout } from "./outside-logout.tsx";
 
 export interface SignInAgainProps {
   /** Whether a session is live, which the button logs out first. */
@@ -35,14 +35,7 @@ export function SignInAgain({ logsOut, online, onOffline, onClick }: SignInAgain
   const { t } = useTexts();
   const { logout, disabledReason } = useOutsideLogout(online, onOffline);
   const own = useRef<HTMLButtonElement>(null);
-  const failed = logout.failure !== undefined;
-  const hadFailed = useRef(failed);
-  useEffect(() => {
-    if (hadFailed.current && !failed && document.activeElement === document.body) {
-      own.current?.focus();
-    }
-    hadFailed.current = failed;
-  }, [failed]);
+  useFocusAfterFailure(logout.failure !== undefined, own);
   return (
     <>
       <LogoutFailure logout={logout} disabledReason={disabledReason} inForm />

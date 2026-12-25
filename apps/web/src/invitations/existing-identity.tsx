@@ -32,7 +32,24 @@
 //
 // The session that the page's sign-in made lives on when the acceptance
 // fails, though the app has not read it: signedInHere says so, for the page
-// of a new NortFox ID's secret, whose "Logga in" logs it out.
+// of a new NortFox ID's secret, whose "Logga in" logs it out. The tab hears
+// of that sign-in too, and whose it was (app/person-actions.tsx): an older
+// logout was of the session that it replaced.
+//
+// The page keeps its own language, Swedish when it was signed out, until
+// the app reads that session, but the server writes its refusals in the
+// language of the person who has signed in, in both ways to join. A refusal
+// shows at once, as the server wrote it, and that person's texts load beside
+// it: once they have come, it shows in the page's language too (texts.tsx,
+// said.ts). It could wait for them instead, for a second at most, but then
+// each person would wait on a slow read, also those whose refusal is in the
+// page's language already. Now nobody waits, and the one who sees another
+// language for a moment is a person who has chosen it. The texts load once
+// the acceptance has failed, since a file that fails may reload the page,
+// which must not cut off an acceptance that runs. When the page could not
+// read whose session it is, a refusal brings the English texts, the only
+// others; a call that got no answer brings none, since that file would fail
+// with it.
 //
 // The invitation page holds all this (useJoining), and keeps the form
 // hidden while the other way shows, so no second sign-in or acceptance
@@ -40,12 +57,13 @@
 // shows: focus stays on the radio, whose arrows move between the two ways.
 
 import type { Invitation, Session, User } from "@nortfox/client";
-import { message } from "@nortfox/i18n";
+import { message, type Language } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { useEffect, useRef, useState } from "react";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import type { Land } from "../app/landing.ts";
+import { usePersonActions } from "../app/person-actions.tsx";
 import { useSession } from "../app/session.tsx";
 import { textsOf, useTexts } from "../app/texts.tsx";
 import { LoginForm, type FormMessage } from "../login/login-form.tsx";
@@ -73,6 +91,8 @@ export interface Joining {
   readonly replaced: Session | undefined;
   /** Whether a sign-in on the page has made a session, which the app reads only after an acceptance that succeeds, or on the tab's return. */
   readonly signedInHere: boolean;
+  /** The server refused a new NortFox ID, in the language of the person whom a sign-in on the page has signed in: loads those texts. */
+  readonly refused: () => void;
   /** A sign-in on the page starts, which takes the last failure away, or has ended. */
   readonly signs: (busy: boolean) => void;
   /** The page's sign-in succeeded: accepts with the session it made. */
@@ -106,14 +126,15 @@ export function useJoining({
 }): Joining {
   const client = useClient();
   const { signedIn } = useSession();
+  const actions = usePersonActions();
   const [signing, setSigning] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [failed, setFailed] = useState<NotAccepted | undefined>(undefined);
   const [failures, setFailures] = useState(0);
   const [replaced, setReplaced] = useState<Session | undefined>(undefined);
   const [signedInHere, setSignedInHere] = useState(false);
-  // The person that the page's sign-in signed in, once read; none when that read failed.
-  const own = useRef<Promise<User | undefined>>(Promise.resolve(undefined));
+  // The person that the page's sign-in signed in, once read; none when that read failed. Undefined before such a sign-in.
+  const own = useRef<Promise<User | undefined> | undefined>(undefined);
   // The session as last rendered, which a sign-in that runs meanwhile replaces.
   const live = useRef(session);
   useEffect(() => {
@@ -130,7 +151,11 @@ export function useJoining({
   const signInFirst = () => {
     show({ look: "refusal", text: message("invitation.not-accepted") }, false);
   };
-  const fail = async (failure: Failure) => {
+  /** Loads the texts of the person whom the page's sign-in signed in, beside what shows; `unknown` is the language when the page could not read whose session it is. */
+  const loadTexts = (unknown: Language) => {
+    void own.current?.then((user) => textsOf(user?.language ?? unknown));
+  };
+  const fail = (failure: Failure) => {
     if (failure.kind === "signed-out" || (failure.kind === "refused" && failure.problem.code === "sign-in-required")) {
       signInFirst();
       return;
@@ -138,14 +163,7 @@ export function useJoining({
     if (failure.kind === "offline") {
       onOffline();
     }
-    if (failure.kind === "refused" || failure.kind === "not-allowed") {
-      // The server wrote the refusal in the language of the person who has just signed in here, whom the page shows only
-      // after the next read of the session: with that language's texts loaded, the refusal shows in the page's own (said.ts).
-      const person = await own.current;
-      if (person !== undefined) {
-        await textsOf(person.language);
-      }
-    }
+    loadTexts(failure.kind === "refused" || failure.kind === "not-allowed" ? "en" : "sv");
     show(actionMessage(failure, message("invitation.not-accepted")), isMendable(failure));
   };
 
@@ -161,7 +179,7 @@ export function useJoining({
       if (isGone(failure)) {
         onGone(true);
       } else {
-        await fail(failure);
+        fail(failure);
       }
       return;
     }
@@ -177,6 +195,9 @@ export function useJoining({
     failures,
     replaced,
     signedInHere,
+    refused: () => {
+      loadTexts("en");
+    },
     signs: (busy) => {
       setSigning(busy);
       if (busy) {
@@ -188,6 +209,8 @@ export function useJoining({
       setReplaced(live.current);
       setSignedInHere(true);
       own.current = whose().catch(() => undefined);
+      // The tab's logout so far was of the session that this one replaced.
+      actions.signedInHere(own.current.then((user) => user?.id));
       await run();
     },
     acceptAgain: async () => {
@@ -196,7 +219,7 @@ export function useJoining({
       try {
         now = (await whose()).id;
       } catch (error) {
-        await fail(failureOf(error));
+        fail(failureOf(error));
         return;
       }
       if (now === (await own.current)?.id) {

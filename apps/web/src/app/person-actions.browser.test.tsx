@@ -245,9 +245,13 @@ async function appWith(first: Session) {
   let session: () => Promise<Session> = () => Promise.resolve(first);
   const language = held<Profile>();
   const out = held<undefined>();
+  let reads = 0;
   const app = await renderApp(
     fakeClient({
-      getSession: () => session(),
+      getSession: () => {
+        reads += 1;
+        return session();
+      },
       getMe: () => session().then((now) => meIn(now, [])),
       getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
@@ -262,6 +266,8 @@ async function appWith(first: Session) {
     app,
     language,
     out,
+    /** How many times the tab has read the session. */
+    reads: () => reads,
     /** Another tab changed the session: this one hears of it, and reads it. */
     news: (next: () => Promise<Session>) => {
       session = next;
@@ -303,10 +309,11 @@ const failedLanguage = () => page.getByRole("alert").filter({ hasText: t("user-m
 const retryIn = (look: ReturnType<typeof failedLogout>) => look.getByRole("button", { name: t("outside.retry") });
 
 describe("the person's actions outside the frame", () => {
-  it("show a failed Språk and a failed logout on the company picker's page, where the tab went while they ran, with Försök igen on Språk's key, and on a new one for the logout, since the tab has read the session again", async () => {
-    const { language, out } = await appWith(SESSION_IN_COMPANY);
+  it("show a failed Språk and a failed logout on the company picker's page, where the tab went while they ran, with Försök igen of each on its first key: the move reads no session", async () => {
+    const { language, out, reads } = await appWith(SESSION_IN_COMPANY);
     await chooseEnglish();
     await chooseLogout();
+    const before = reads();
     await goToPicker();
     // The picker's logout is the one that runs, so it is busy, and sends no second key.
     await expect.element(page.getByRole("button", { name: t("session.logout") })).toHaveAttribute("aria-busy", "true");
@@ -314,14 +321,41 @@ describe("the person's actions outside the frame", () => {
     out.answer().reject(FAILED());
     await expect.element(failedLanguage()).toBeVisible();
     await expect.element(failedLogout()).toBeVisible();
+    await retryIn(failedLogout()).click();
+    await expect.poll(() => out.keys.length).toBe(2);
+    expect(out.keys[1]).toBe(out.keys[0]);
     await retryIn(failedLanguage()).click();
     await expect.poll(() => language.keys.length).toBe(2);
     expect(language.keys[1]).toBe(language.keys[0]);
+    expect(reads()).toBe(before);
     language.answer().resolve(profileIn("sv"));
     await expect.element(failedLanguage()).not.toBeInTheDocument();
+    out.answer().resolve(undefined);
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  });
+
+  it.each(["the tab has read the session again", "the session has taken a change of the language"] as const)("send a failed logout of the company picker's page again on a new key once %s", async (how) => {
+    const { language, out, reads } = await appWith(SESSION_IN_COMPANY);
+    if (how === "the session has taken a change of the language") {
+      await chooseEnglish();
+    }
+    await chooseLogout();
+    await goToPicker();
+    out.answer().reject(FAILED());
+    await expect.element(failedLogout()).toBeVisible();
+    const before = reads();
+    if (how === "the tab has read the session again") {
+      window.dispatchEvent(new Event("focus"));
+      await expect.poll(reads).toBe(before + 1);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } else {
+      language.answer().resolve(profileIn("sv"));
+      await expect.element(page.getByRole("status").filter({ hasText: t("user-menu.language-is-sv") })).toBeVisible();
+      expect(reads()).toBe(before);
+    }
     await retryIn(failedLogout()).click();
     await expect.poll(() => out.keys.length).toBe(2);
-    // The picker's page has read the session, which may be a new one of the same person: the old key would leave it as it is (login.md, section 1).
+    // The session may be a new one of the same person: the old key would leave it as it is (login.md, section 1).
     expect(out.keys[1]).toMatch(UUID);
     expect(out.keys[1]).not.toBe(out.keys[0]);
     out.answer().resolve(undefined);

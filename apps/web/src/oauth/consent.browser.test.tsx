@@ -23,9 +23,11 @@ import { page, userEvent } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
+import { held } from "../../test/held.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { leaving } from "../api/navigate.ts";
+import { SKELETON_AFTER_MS } from "../app/loading.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { gateClock } from "./gate.ts";
 
@@ -162,6 +164,22 @@ async function signInOnThePage(): Promise<void> {
   await identifier().fill("elin@example.com");
   await password().fill("made-up password of the test");
   await signInButton().click();
+}
+
+/** The tab gains focus, or hears another tab, and its read of the session has answered and reached the screen. */
+async function tabReads(calls: readonly string[], tell: () => void = () => window.dispatchEvent(new Event("focus"))): Promise<void> {
+  const reads = () => calls.filter((call) => call === "getSession").length;
+  const before = reads();
+  tell();
+  await expect.poll(reads).toBeGreaterThan(before);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
+/** Another tab says that its person has chosen a company. */
+function newsOfACompany(): void {
+  const other = new BroadcastChannel(TAB_CHANNEL);
+  other.postMessage({ news: "company" });
+  other.close();
 }
 
 /** The signed-in page, with the request read. */
@@ -1047,6 +1065,40 @@ describe("the refusals", () => {
   });
 
   it.each([
+    ["Logga in med lösenord", t("consent.sign-in-with-password")],
+    ["Logga ut från NortFox", t("session.logout")],
+  ])("shows a failed logout of %s once, above the refusal that approve's 422 bankid-session-not-allowed brought, with its Försök igen as the view's one primary", async (_button, name) => {
+    const logout = vi.fn<Operations["logout"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    const approveAuthorizationRequest = () => Promise.reject(refusal(422, "bankid-session-not-allowed", "Made-up detail of bankid-session-not-allowed."));
+    await renderApp(consentClient({ session: SESSION, logout, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove();
+    await expect.element(page.getByText(t("consent.bankid-session"))).toBeVisible();
+    await page.getByRole("button", { name }).click();
+    await expect.element(retryButton().first()).toBeVisible();
+    expect(page.getByText(t("session.logout-failed")).elements()).toHaveLength(1);
+    expect(retryButton().elements()).toHaveLength(1);
+    expect(primaries()).toEqual([t("outside.retry")]);
+    expect(page.getByText(t("session.logout-failed")).element().compareDocumentPosition(page.getByText(t("consent.bankid-session")).element()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it.each([
+    ["Logga ut från NortFox", SESSION, t("session.logout"), t("session.logout")],
+    ["Logga in med lösenord of a BankID session", { ...SESSION, method: "bankid" as const }, t("consent.sign-in-with-password"), t("consent.sign-in-with-password")],
+  ] as const)("moves focus from Försök igen of a failed logout to %s when the same person chooses a company in another tab, which takes the failure away", async (_case, session, button, next) => {
+    const logout = vi.fn<Operations["logout"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    const { client, browser, calls } = consentClient({ session, logout });
+    await renderApp(client, address());
+    await page.getByRole("button", { name: button }).click();
+    await expect.element(retryButton()).toBeVisible();
+    (retryButton().element() as HTMLElement).focus();
+    browser.session = { ...session, company: COMPANY };
+    await tabReads(calls, newsOfACompany);
+    expect(page.getByText(t("session.logout-failed")).elements()).toEqual([]);
+    await expect.element(page.getByRole("button", { name: next })).toHaveFocus();
+  });
+
+  it.each([
     ["Logga ut från NortFox", SESSION, t("session.logout")],
     ["Logga in med lösenord", { ...SESSION, method: "bankid" as const }, t("consent.sign-in-with-password")],
   ] as const)("keeps %s busy while its logout runs, so a second click and Enter send nothing", async (_case, session, button) => {
@@ -1436,6 +1488,30 @@ describe("the refusals", () => {
     expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps focus where the person put it when the tab comes back to a request that could not be read: the message takes focus once", async () => {
+    const { client, calls } = consentClient({ session: SESSION, getAuthorizationRequest: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")) });
+    // Each read of the session gives a new one, as the client's does.
+    await renderApp(fakeClient({ ...client, getSession: async (options) => structuredClone(await client.getSession(options)) }), address());
+    const message = page.getByRole("alert");
+    await expect.element(message.getByText(serverFailed(t("consent.not-read")))).toBeVisible();
+    await expect.element(message).toHaveFocus();
+    (retryButton().element() as HTMLElement).focus();
+    await tabReads(calls);
+    await expect.element(retryButton()).toHaveFocus();
+  });
+
+  it("shows a skeleton once the request has been read for 300 ms, and then the request (login.md, section 1)", async () => {
+    const answer = deferred<AuthorizationRequest>();
+    const getAuthorizationRequest = vi.fn<Operations["getAuthorizationRequest"]>(() => answer.promise);
+    await renderApp(consentClient({ session: SESSION, getAuthorizationRequest }).client, address());
+    await expect.poll(() => getAuthorizationRequest.mock.calls.length, { timeout: 10_000 }).toBe(1);
+    const area = () => document.querySelector("[data-slot=page-loading][aria-busy=true]");
+    await expect.poll(() => area()?.querySelector("[data-slot=loading]") ?? null, { timeout: SKELETON_AFTER_MS + 2000 }).not.toBeNull();
+    answer.resolve(REQUEST);
+    await expectRequestShown();
+    expect(area()).toBeNull();
+  });
+
   it("waits while the request is read, and keeps Godkänn busy while approve runs", async () => {
     const answer = deferred<{ redirectTo: string }>();
     const approveAuthorizationRequest = vi.fn<Operations["approveAuthorizationRequest"]>(() => answer.promise);
@@ -1482,20 +1558,8 @@ describe("a change of the session's company on the page", () => {
     await expectRequestShown();
     await scopeBox(t("scope.bookkeeping")).click();
     await companyRadio(COMPANY_B.name).click();
-    /** The page has read the session again, and what it gives has reached the screen. */
-    const readAgain = async (tell: () => void) => {
-      const reads = () => calls.filter((call) => call === "getSession").length;
-      const before = reads();
-      tell();
-      await expect.poll(reads).toBeGreaterThan(before);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    };
-    const other = new BroadcastChannel(TAB_CHANNEL);
     browser.session = SESSION_IN_COMPANY;
-    await readAgain(() => {
-      other.postMessage({ news: "company" });
-    });
-    other.close();
+    await tabReads(calls, newsOfACompany);
     await expect.element(scopeBox(t("scope.bookkeeping"))).toHaveAttribute("aria-checked", "false");
     await expect.element(companyRadio(COMPANY_B.name)).toHaveAttribute("aria-checked", "true");
     aSecondPasses();
@@ -1503,15 +1567,122 @@ describe("a change of the session's company on the page", () => {
     await expect.element(approveButton()).toHaveAttribute("aria-busy", "true");
     // The next change comes with the tab's return.
     browser.session = SESSION_IN_B;
-    await readAgain(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
+    await tabReads(calls);
     await expect.element(approveButton()).toHaveAttribute("aria-busy", "true");
     answer.resolve({ redirectTo: REDIRECT_TO });
     await expect.element(leavingLine()).toBeVisible();
     expect(to.mock.calls).toEqual([[REDIRECT_TO]]);
     expect(approveAuthorizationRequest.mock.calls.map(([input]) => input)).toEqual([{ requestId: REQUEST_ID, companyId: COMPANY_B.id, scopes: ["profile", "companies"] }]);
     expect(calls.filter((call) => call === "getAuthorizationRequest")).toHaveLength(1);
+  });
+
+  /** The page of a person with no company, whose request is read again once the session has one: `answers` gives each read. */
+  async function withNoCompany(more: Partial<Operations> = {}) {
+    const getAuthorizationRequest = vi.fn<Operations["getAuthorizationRequest"]>().mockResolvedValueOnce({ ...REQUEST, companies: [] });
+    const made = consentClient({ session: SESSION, getAuthorizationRequest, ...more });
+    await renderApp(made.client, address());
+    await expect.element(page.getByText(t("consent.no-company"))).toBeVisible();
+    return { ...made, getAuthorizationRequest };
+  }
+
+  it.each([
+    ["another tab says", newsOfACompany],
+    ["the tab finds on its return", undefined],
+  ] as const)("reads the request again, in place, for a person who had no company, once the session has one, as %s: the companies show, and Godkänn", async (_how, tell) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const approveAuthorizationRequest = vi.fn<Operations["approveAuthorizationRequest"]>(() => Promise.resolve({ redirectTo: REDIRECT_TO }));
+    const { browser, calls, getAuthorizationRequest } = await withNoCompany({ approveAuthorizationRequest });
+    const answer = deferred<AuthorizationRequest>();
+    getAuthorizationRequest.mockImplementationOnce(() => answer.promise);
+    (denyButton().element() as HTMLElement).focus();
+    const deny = denyButton().element();
+    browser.session = SESSION_IN_COMPANY;
+    await tabReads(calls, tell);
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
+    // The page stands as it is while the request is read, with its focus.
+    await expect.element(page.getByText(t("consent.no-company"))).toBeVisible();
+    answer.resolve({ ...REQUEST, companies: [summaryOf(COMPANY)] });
+    await expect.element(companyRadio(COMPANY.name)).toHaveAttribute("aria-checked", "false");
+    expect(page.getByText(t("consent.no-company")).elements()).toEqual([]);
+    expect(denyButton().element()).toBe(deny);
+    await expect.element(denyButton()).toHaveFocus();
+    await expect.element(scopeBox(t("scope.bookkeeping"))).toHaveAttribute("aria-checked", "true");
+    await chooseAndApprove();
+    await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
+    expect(approveAuthorizationRequest.mock.calls.map(([input]) => input)).toEqual([{ requestId: REQUEST_ID, companyId: COMPANY.id, scopes: [...REQUEST.scopes] }]);
+    // The request has companies now: another change of the session's company reads it no more.
+    browser.session = SESSION_IN_B;
+    await tabReads(calls, newsOfACompany);
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the request once more when the session's company changed while a read that found no company ran", async () => {
+    const first = deferred<AuthorizationRequest>();
+    const getAuthorizationRequest = vi
+      .fn<Operations["getAuthorizationRequest"]>()
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce({ ...REQUEST, companies: [summaryOf(COMPANY)] });
+    const { client, browser, calls } = consentClient({ session: SESSION, getAuthorizationRequest });
+    await renderApp(client, address());
+    await expect.poll(() => getAuthorizationRequest.mock.calls.length, { timeout: 10_000 }).toBe(1);
+    browser.session = SESSION_IN_COMPANY;
+    await tabReads(calls);
+    first.resolve({ ...REQUEST, companies: [] });
+    await expect.element(companyRadio(COMPANY.name)).toBeVisible();
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the request once for each company that the session gets, also when the person has none on it still", async () => {
+    const { browser, calls, getAuthorizationRequest } = await withNoCompany();
+    getAuthorizationRequest.mockResolvedValue({ ...REQUEST, companies: [] });
+    browser.session = SESSION_IN_COMPANY;
+    await tabReads(calls);
+    await tabReads(calls);
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
+    await expect.element(page.getByText(t("consent.no-company"))).toBeVisible();
+  });
+
+  it("shows that the request could not be read when the read for the session's new company fails, and Försök igen reads it", async () => {
+    const { browser, calls, getAuthorizationRequest } = await withNoCompany();
+    getAuthorizationRequest.mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.")).mockResolvedValueOnce({ ...REQUEST, companies: [summaryOf(COMPANY)] });
+    browser.session = SESSION_IN_COMPANY;
+    await tabReads(calls);
+    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-read")))).toBeVisible();
+    await retryButton().click();
+    await expect.element(companyRadio(COMPANY.name)).toBeVisible();
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(3);
+  });
+
+  it("leaves a deny that runs, or that has been answered, alone when the session gets a company meanwhile, and reads the request again once a deny has failed", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const deny = held<{ redirectTo: string }>();
+    const { browser, calls, getAuthorizationRequest } = await withNoCompany({ denyAuthorizationRequest: (_input, options) => deny.call(options) });
+    const again = deferred<AuthorizationRequest>();
+    let signal: AbortSignal | undefined;
+    getAuthorizationRequest.mockImplementation((_input, options) => {
+      signal = options?.signal;
+      return again.promise;
+    });
+    aSecondPasses();
+    await denyButton().click();
+    await expect.element(denyButton()).toHaveAttribute("aria-busy", "true");
+    browser.session = SESSION_IN_COMPANY;
+    await tabReads(calls);
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(1);
+    deny.answer().reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.poll(() => getAuthorizationRequest.mock.calls.length).toBe(2);
+    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
+    // A deny sent while the read runs ends the read: the answer uses the request up, and the read could then only say that it is gone.
+    aSecondPasses();
+    await retryButton().click();
+    await expect.poll(() => signal?.aborted).toBe(true);
+    deny.answer().resolve({ redirectTo: DENIED_TO });
+    await expect.element(leavingLine()).toBeVisible();
+    expect(to.mock.calls).toEqual([[DENIED_TO]]);
+    browser.session = SESSION_IN_B;
+    await tabReads(calls);
+    await expect.element(leavingLine()).toBeVisible();
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -46,8 +46,9 @@
 // token, its choice and its step: a tab that comes back reads the session,
 // and finds the one that the page's own sign-in made. The page then names
 // that person. Until such a read it names no one, once its sign-in has
-// replaced the session it had read, whoever's that was. When "Logga ut från
-// NortFox" goes with the session it ended, focus moves to the heading.
+// replaced the session it had read, whoever's that was, and it keeps its
+// language. When "Logga ut från NortFox" goes with the session it ended,
+// focus moves to the heading.
 //
 // "Skapa NortFox ID" and "Försök igen" after it check the fields before they
 // send: an empty one shows its text, takes focus, and nothing is sent.
@@ -270,6 +271,7 @@ function Invited({
               onSecret({ uri, signedInHere: joining.signedInHere });
             }}
             onGone={setGone}
+            onRefused={joining.refused}
           />
         </div>
       )}
@@ -298,6 +300,7 @@ function NewIdentity({
   onOffline,
   onCreated,
   onGone,
+  onRefused,
 }: {
   readonly token: string;
   readonly invitation: Invitation;
@@ -310,6 +313,8 @@ function NewIdentity({
   readonly onOffline: () => void;
   readonly onCreated: (uri: string) => void;
   readonly onGone: (gone: true) => void;
+  /** The server refused, in a text of its own, which may be in another language than the page's (existing-identity.tsx). */
+  readonly onRefused: () => void;
 }) {
   const { t } = useTexts();
   const client = useClient();
@@ -347,6 +352,9 @@ function NewIdentity({
       }
       if (failure.kind === "offline") {
         onOffline();
+      }
+      if (failure.kind === "refused") {
+        onRefused();
       }
       const problems = failure.kind === "refused" ? (failure.problem.errors ?? []) : [];
       const onFields: Partial<Record<NewField, Said>> = {};

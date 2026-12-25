@@ -9,7 +9,10 @@
 // session ends, and the consent page stays when the person changes the
 // language in another tab. No page shows two languages (app/texts.tsx), so
 // a page keeps a Said in its state and writes it as it shows it. The
-// server's own text follows the page's language with app/server-text.ts.
+// server's own text follows the page's language with app/server-text.ts,
+// once the texts of the language that it was written in have loaded: until
+// then it shows as the server wrote it, as after a sign-in on the invitation
+// page (invitations/existing-identity.tsx).
 
 import type { FieldProblem, Problem } from "@nortfox/client";
 import type { Message, Translator } from "@nortfox/i18n";

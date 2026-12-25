@@ -7,19 +7,21 @@
 // lines when they are wider than their place. The logout takes a key, and
 // "Försök igen" of its failure follows its key rule (app/logout.tsx). That
 // button is an outline one, since the page has a primary of its own, and
-// the failure goes once another person is signed in. When the logout
-// succeeds the page shows its signed-out state, as the routes give it. It
-// needs a connection: the page gives its own, so offline the button and
-// "Försök igen" say "Kräver anslutning", and a logout that failed offline
-// shows the page's bar, not the server-failed look (outside-logout.tsx).
-// The consent page and the invitation page show it, and so does slice 2g's
-// link page (its G18).
+// the failure goes once another person is signed in, or the same person has
+// chosen another company; focus on it then goes to the logout, unless the
+// page has moved it to its heading. When the logout succeeds the page shows
+// its signed-out state, as the routes give it. It needs a connection: the
+// page gives its own, so offline the button and "Försök igen" say "Kräver
+// anslutning", and a logout that failed offline shows the page's bar, not
+// the server-failed look (outside-logout.tsx). The consent page and the
+// invitation page show it, and so does slice 2g's link page (its G18).
 
 import type { User } from "@nortfox/client";
 import { Button, Initials } from "@nortfox/ui";
+import { useRef } from "react";
 import { LogoutFailure } from "../app/logout.tsx";
 import { useTexts } from "../app/texts.tsx";
-import { useOutsideLogout } from "./outside-logout.tsx";
+import { useFocusAfterFailure, useOutsideLogout } from "./outside-logout.tsx";
 
 export interface SignedInAsProps {
   /** The person the session signed in. */
@@ -35,6 +37,8 @@ export interface SignedInAsProps {
 export function SignedInAs({ user, online, onOffline, failureElsewhere = false }: SignedInAsProps) {
   const { t } = useTexts();
   const { logout, disabledReason } = useOutsideLogout(online, onOffline);
+  const own = useRef<HTMLButtonElement>(null);
+  useFocusAfterFailure(!failureElsewhere && logout.failure !== undefined, own);
   return (
     <section aria-label={t("signed-in.label")} className="flex flex-col gap-3">
       {!failureElsewhere && <LogoutFailure logout={logout} disabledReason={disabledReason} inForm />}
@@ -44,7 +48,7 @@ export function SignedInAs({ user, online, onOffline, failureElsewhere = false }
           <span>{t("signed-in.as", { name: user.name })}</span>
           <span className="text-muted-foreground">{user.email}</span>
         </div>
-        <Button type="button" variant="link" className="ms-auto h-auto p-0" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
+        <Button ref={own} type="button" variant="link" className="ms-auto h-auto p-0" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
           {t("session.logout")}
         </Button>
       </div>

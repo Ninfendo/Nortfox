@@ -3,8 +3,8 @@
 // "Logga ut från NortFox" (issue #13, open point 8): logout with a key, then
 // the page drops the cache, the browser's other tabs hear of it (D41), and
 // the login page shows (plan 2.8). The old cookie is refused on the next
-// call (slice 2c). "Försök igen" sends the same key until the tab has read
-// the session again. A 401 means the session had ended already, so the page
+// call (slice 2c). "Försök igen" sends the same key until the tab has taken
+// the session anew. A 401 means the session had ended already, so the page
 // shows the login page and tells the other tabs too. The tab has one logout,
 // kept above the routes (person-actions.tsx): the company picker's page shows
 // this button in every state, with its failure above it (login.md, section

@@ -13,8 +13,11 @@
 // a primary of its own, "Försök igen" is an outline button (inForm): one
 // primary per view (login.md, section 1). The BankID refusal's view has no
 // other, so there it is the primary.
+// The failure's look can go while the page stays, as when the same person
+// chooses another company in another tab. When it takes focus with it, focus
+// goes to the button that logs out, never to the body.
 
-import { useEffect } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { useLogout } from "../app/logout.tsx";
 import type { Logout } from "../app/person-actions.tsx";
 import { useTexts } from "../app/texts.tsx";
@@ -39,4 +42,15 @@ export function useOutsideLogout(online: boolean, onOffline: () => void): Outsid
     }
   }, [offline, onOffline]);
   return { logout, disabledReason: online ? undefined : t("outside.needs-connection") };
+}
+
+/** Moves focus to the button that logs out once the failure's look that stood here has gone and taken focus with it. */
+export function useFocusAfterFailure(failed: boolean, button: RefObject<HTMLButtonElement | null>): void {
+  const hadFailed = useRef(failed);
+  useEffect(() => {
+    if (hadFailed.current && !failed && document.activeElement === document.body) {
+      button.current?.focus();
+    }
+    hadFailed.current = failed;
+  }, [failed, button]);
 }

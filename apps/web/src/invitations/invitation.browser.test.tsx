@@ -14,14 +14,15 @@
 
 import type { Invitation, InvitationAcceptance, LoginMethods, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
-import { en } from "@nortfox/i18n/en";
 import { encode } from "uqr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { ANOTHER_IN_COMPANY, COMPANY, MY_APPEARANCE, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { held as heldWrite } from "../../test/held.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { CallFailed } from "../api/call.ts";
+import { SKELETON_AFTER_MS } from "../app/loading.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { qrPath } from "../shared/qr-code.tsx";
 
@@ -312,6 +313,29 @@ describe("the invitation (W3)", () => {
     await retryButton().click();
     await expect.element(heading()).toBeVisible();
     expect(getInvitation).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps focus where the person put it when the tab comes back to an invitation that could not be read: the message takes focus once", async () => {
+    const { client, calls } = invitationClient({ session: SESSION, getInvitation: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")) });
+    await renderApp(eachReadAnew(client), address);
+    const message = page.getByRole("alert");
+    await expect.element(message.getByText(t("outside.server-failed-then", { what: t("invitation.not-read") }))).toBeVisible();
+    await expect.element(message).toHaveFocus();
+    (retryButton().element() as HTMLElement).focus();
+    await tabComesBack(calls);
+    await expect.element(retryButton()).toHaveFocus();
+  });
+
+  it("shows a skeleton once the invitation has been read for 300 ms, and then the invitation (login.md, section 1)", async () => {
+    const answer = deferred<Invitation>();
+    const getInvitation = vi.fn<Operations["getInvitation"]>(() => answer.promise);
+    await renderApp(invitationClient({ getInvitation }).client, address);
+    await expect.poll(() => getInvitation.mock.calls.length, { timeout: 10_000 }).toBe(1);
+    const area = () => document.querySelector("[data-slot=page-loading][aria-busy=true]");
+    await expect.poll(() => area()?.querySelector("[data-slot=loading]") ?? null, { timeout: SKELETON_AFTER_MS + 2000 }).not.toBeNull();
+    answer.resolve(INVITATION);
+    await expect.element(heading()).toBeVisible();
+    expect(area()).toBeNull();
   });
 
   it("shows the server-failed look when the invitation cannot be read, and Försök igen reads it again", async () => {
@@ -617,21 +641,29 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     expect(logout.mock.calls[1]?.[0].idempotencyKey).not.toBe(logout.mock.calls[0]?.[0].idempotencyKey);
   });
 
-  /** The page's own sign-in makes Nora's session, the acceptance with it fails, and she then makes a new NortFox ID. */
-  async function newIdentityAfterSignIn(refused: Error, methods: Partial<Operations> = {}) {
-    const { client, browser, calls } = invitationClient({
-      acceptInvitation: (input) => (input.newIdentity === undefined ? Promise.reject(refused) : Promise.resolve(accepted(URI))),
-      ...methods,
-    });
-    const app = await renderApp(client, address);
-    await existingWay().click();
-    await signInHere();
+  /** The acceptance after the page's own sign-in has failed, and the person makes a new NortFox ID, whose secret then shows. */
+  async function makeNewIdentity(): Promise<void> {
     await expect.element(page.getByRole("alert")).toBeVisible();
-    expect(browser.session).toBe(NORA);
     await newWay().click();
     await passwordOf("new").fill("noras nya lösenord i testet");
     await createButton().click();
     await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
+  }
+
+  /** The page's own sign-in makes Nora's session, the acceptance with it fails, and she then makes a new NortFox ID. With a session live before, the person starts to log that one out first. */
+  async function newIdentityAfterSignIn(refused: Error, methods: Partial<Operations> = {}, before?: Session) {
+    const { client, browser, calls } = invitationClient({
+      session: before,
+      acceptInvitation: (input) => (input.newIdentity === undefined ? Promise.reject(refused) : Promise.resolve(accepted(URI))),
+      ...methods,
+    });
+    const app = await renderApp(client, address);
+    if (before !== undefined) {
+      await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
+    }
+    await existingWay().click();
+    await signInHere();
+    await makeNewIdentity();
     return { app, browser, calls };
   }
 
@@ -640,6 +672,7 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     ["a refusal", refusal(422, "already-member", "Made-up detail of already-member.")],
   ])("Logga in logs out the session that the page's own sign-in made too, after %s of its acceptance: the login page then stays when the tab comes back", async (_case, refused) => {
     const { app, browser, calls } = await newIdentityAfterSignIn(refused);
+    expect(browser.session).toBe(NORA);
     await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
     expect(app.location()).toBe("/login");
@@ -662,6 +695,170 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     expect(app.location()).toBe("/login");
     expect(logout.mock.calls[0]?.[0].idempotencyKey).toMatch(UUID);
     expect(logout.mock.calls[1]?.[0].idempotencyKey).toBe(logout.mock.calls[0]?.[0].idempotencyKey);
+  });
+
+  it.each([
+    ["a refusal", refusal(422, "already-member", "Made-up detail of already-member.")],
+    ["the server's failure", refusal(500, "internal-error", "Made-up detail.")],
+  ])("says nothing more of a failed logout once the page's own sign-in has replaced its session, and logs the new one of the same person out with a key of its own, after %s of the acceptance: a repeat of the first key would end nothing", async (_case, refused) => {
+    const browser: { session: Session | undefined } = { session: NORA };
+    const logout = logoutWhoseFirstAnswerIsLost(() => browser);
+    const { client, calls } = invitationClient({
+      logout,
+      getSession: () => {
+        calls.push("getSession");
+        return browser.session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(browser.session);
+      },
+      loginWithPassword: () => {
+        browser.session = NORA;
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+      acceptInvitation: (input) => (input.newIdentity === undefined ? Promise.reject(refused) : Promise.resolve(accepted(URI))),
+    });
+    const app = await renderApp(client, address);
+    await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    await existingWay().click();
+    await signInHere();
+    await expect.poll(() => logoutFailed().elements()).toEqual([]);
+    await makeNewIdentity();
+    // The person has tried nothing on this page yet.
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
+    expect(browser.session).toBeUndefined();
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).toMatch(UUID);
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).not.toBe(logout.mock.calls[0]?.[0].idempotencyKey);
+    await tabComesBack(calls);
+    expect(app.location()).toBe("/login");
+  });
+
+  it("keeps Logga in busy while the logout of the session that the page's own sign-in made runs, also when the tab reads that session meanwhile, and then shows its failure", async () => {
+    const logout = heldWrite<undefined>();
+    const { calls } = await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), { logout: logout.call });
+    const signInAgain = page.getByRole("button", { name: t("outside.sign-in-again") });
+    // The person has been in the authenticator app: the click also brings the tab back, whose read answers before the logout.
+    await signInAgain.click();
+    await expect.element(signInAgain).toHaveAttribute("aria-busy", "true");
+    await tabComesBack(calls);
+    await expect.element(signInAgain).toHaveAttribute("aria-busy", "true");
+    await signInAgain.click({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(logout.keys).toHaveLength(1);
+    logout.answer().reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.element(logoutFailed()).toBeVisible();
+    await expect.element(signInAgain).not.toHaveAttribute("aria-busy");
+    // The tab has read the session since, which may be a new one that the first key would not end (login.md, section 1).
+    await retryButton().click();
+    await expect.poll(() => logout.keys.length).toBe(2);
+    expect(logout.keys[1]).not.toBe(logout.keys[0]);
+    logout.answer().resolve(undefined);
+    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
+  });
+
+  it("keeps the failed logout of the session that the page's own sign-in made, and focus on its Försök igen, when the tab reads that session, and shows it no longer once that person has chosen a company in another tab", async () => {
+    const { browser, calls } = await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), {
+      logout: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")),
+    });
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    const look = logoutFailed().element();
+    (retryButton().element() as HTMLElement).focus();
+    await tabComesBack(calls);
+    expect(logoutFailed().elements()).toEqual([look]);
+    await expect.element(retryButton()).toHaveFocus();
+    browser.session = { ...NORA, company: COMPANY };
+    await tabComesBack(calls);
+    expect(logoutFailed().elements()).toEqual([]);
+    await expect.element(page.getByRole("button", { name: t("outside.sign-in-again") })).toHaveFocus();
+  });
+
+  it.each([
+    ["another person's session, which another tab made", () => Promise.resolve(NORA), ANOTHER_IN_COMPANY],
+    ["a session, when the page could not read whose its sign-in made: it may be another person's", () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")), NORA],
+  ] as const)("drops the logout of the session that the page's own sign-in made once the tab has read %s: its failure shows no longer, and one that comes later shows nothing", async (_case, whose, next) => {
+    const logout = heldWrite<undefined>();
+    const calls: string[] = [];
+    let session: () => Promise<Session> = () => Promise.reject(SIGNED_OUT());
+    await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), {
+      logout: logout.call,
+      getSession: () => {
+        calls.push("getSession");
+        return session();
+      },
+      loginWithPassword: () => {
+        session = whose;
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+    });
+    const signInAgain = page.getByRole("button", { name: t("outside.sign-in-again") });
+    await signInAgain.click();
+    await expect.poll(() => logout.keys.length).toBe(1);
+    logout.answer().reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.element(logoutFailed()).toBeVisible();
+    await retryButton().click();
+    await expect.poll(() => logout.keys.length).toBe(2);
+    expect(logout.keys[1]).toBe(logout.keys[0]);
+    session = () => Promise.resolve(next);
+    await tabComesBack(calls);
+    expect(logoutFailed().elements()).toEqual([]);
+    await expect.element(signInAgain).not.toHaveAttribute("aria-busy");
+    logout.answer().reject(refusal(500, "internal-error", "Made-up detail."));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("shows the failed logout of the session that the page's own sign-in made no more once that session has ended, nor to the person who then signs in on the login page", async () => {
+    const { app, browser, calls } = await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), {
+      logout: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")),
+    });
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    browser.session = undefined;
+    // The tab reads that nobody is signed in: the login page that Logga in asked for shows.
+    await tabComesBack(calls);
+    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
+    expect(app.location()).toBe("/login");
+    await signInHere();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
+    expect(logoutFailed().elements()).toEqual([]);
+  });
+
+  it.each([
+    ["the same person, and then shows its failure, which is still true", NORA, 1],
+    ["another person, and then shows nothing: that failure is not of the person who has signed in", ANOTHER_IN_COMPANY, 0],
+  ] as const)("keeps Logga in busy while the logout that ran as the page's own sign-in was made still runs, of %s", async (_case, before, shown) => {
+    const logout = heldWrite<undefined>();
+    await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), { logout: logout.call }, before);
+    const signInAgain = page.getByRole("button", { name: t("outside.sign-in-again") });
+    await expect.element(signInAgain).toHaveAttribute("aria-busy", "true");
+    await signInAgain.click({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(logout.keys).toHaveLength(1);
+    logout.answer().reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.element(signInAgain).not.toHaveAttribute("aria-busy");
+    expect(logoutFailed().elements()).toHaveLength(shown);
+    // The next logout is the new session's, with a key of its own.
+    await signInAgain.click();
+    await expect.poll(() => logout.keys.length).toBe(2);
+    expect(logout.keys[1]).not.toBe(logout.keys[0]);
+    logout.answer().resolve(undefined);
+    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
+  });
+
+  it("logs out the session that the page's own sign-in made also when a logout that ran meanwhile then finds its own session ended: that 401 is not of the new one", async () => {
+    const logout = heldWrite<undefined>();
+    await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), { logout: logout.call }, NORA);
+    const signInAgain = page.getByRole("button", { name: t("outside.sign-in-again") });
+    await expect.element(signInAgain).toHaveAttribute("aria-busy", "true");
+    logout.answer().reject(SIGNED_OUT());
+    await expect.element(signInAgain).not.toHaveAttribute("aria-busy");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await signInAgain.click();
+    await expect.poll(() => logout.keys.length).toBe(2);
+    expect(logout.keys[1]).not.toBe(logout.keys[0]);
+    logout.answer().resolve(undefined);
+    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
   });
 
   it("leads to the login page when the session that the page's own sign-in made has ended before Logga in", async () => {
@@ -969,23 +1166,6 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     await signInHere();
     await expect.element(page.getByRole("alert").getByText("Made-up detail of already-member.")).toBeVisible();
     await expect.element(signInButton()).toBeVisible();
-  });
-
-  // No other test of this file has loaded the English file, so the page loads it for the refusal.
-  it("shows in Swedish, the page's language, the refusal that the server wrote in English for the person who signed in on it", async () => {
-    const { client, browser } = invitationClient({
-      acceptInvitation: () => Promise.reject(refusal(422, "already-member", en["problem.already-member"])),
-      loginWithPassword: () => {
-        browser.session = { ...NORA, user: { ...NORA.user, language: "en" } };
-        return Promise.resolve({ outcome: "signed-in" });
-      },
-    });
-    await renderApp(client, address);
-    await existingWay().click();
-    await signInHere();
-    await expect.element(page.getByRole("alert").getByText(sv["problem.already-member"])).toBeVisible();
-    expect(page.getByText(en["problem.already-member"]).elements()).toEqual([]);
-    expect(document.documentElement.lang).toBe("sv");
   });
 
   it("shows the refusal too when the page cannot read whose session its sign-in made", async () => {
@@ -2042,6 +2222,18 @@ describe("the picker's notice, and offline", () => {
     await expect.poll(() => whoIsSignedIn().elements()).toEqual([]);
     expect(logout.mock.calls[1]?.[0].idempotencyKey).toMatch(UUID);
     expect(logout.mock.calls[1]?.[0].idempotencyKey).not.toBe(logout.mock.calls[0]?.[0].idempotencyKey);
+  });
+
+  it("moves focus from Försök igen of a failed logout to Logga ut från NortFox when the same person chooses another company in another tab, which takes the failure away", async () => {
+    const { client, browser, calls } = invitationClient({ session: ANOTHER_IN_COMPANY, logout: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")) });
+    await renderApp(client, address);
+    await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    (retryButton().element() as HTMLElement).focus();
+    browser.session = { ...ANOTHER_IN_COMPANY, company: COMPANY_B };
+    await tabComesBack(calls);
+    expect(logoutFailed().elements()).toEqual([]);
+    await expect.element(whoIsSignedIn().getByRole("button", { name: t("session.logout") })).toHaveFocus();
   });
 
   it("keeps a failed logout while the same person is signed in, since it is still true", async () => {

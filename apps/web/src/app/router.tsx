@@ -29,6 +29,7 @@
 // The consent page asks for one person's answer, so it mounts anew with the
 // person. It stays as it is when the session's company changes, such as by a
 // choice in another tab: the person picks the answer's company on the page.
+// It reads a request that came with no company again by itself then.
 // A page outside the app may send the person on, with a notice for the next page (landing.ts): the router keeps it in
 // memory, takes the person there as soon as the session's routes hold that
 // page, and drops it once the person leaves the page that gave it or the

@@ -9,7 +9,9 @@
 // get the start-again text at once and go to no call. The page starts anew
 // with another person's session, and stays as it is, with the choice made
 // and the action that runs, when the session's company alone changes, such
-// as by a choice in another tab (router.tsx).
+// as by a choice in another tab (router.tsx). Only a request that came with
+// no company, whose page then says that the person has none, is read again
+// in place for the session's new company, and not while an answer runs.
 //
 // Signed out, the page signs the person in on its own form, the login
 // page's, with every sign-in button but BankID's: a session from a BankID
@@ -73,7 +75,7 @@
 import type { AuthorizationRequest, CompanySummary, LoginMethods, Scope, Session } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";
 import { Button, Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
-import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useSearchParams } from "react-router";
 import { call, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
@@ -88,7 +90,7 @@ import { useTexts } from "../app/texts.tsx";
 import { LoginForm, type FormMessage } from "../login/login-form.tsx";
 import { oidcRefusalText } from "../login/login-page.tsx";
 import { SignInButtons, hasSignInButtons } from "../login/sign-in-buttons.tsx";
-import { useOutsideLogout } from "../shared/outside-logout.tsx";
+import { useFocusAfterFailure, useOutsideLogout } from "../shared/outside-logout.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
 import { wordsOf, type Said } from "../shared/said.ts";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
@@ -235,8 +237,12 @@ function SignInForRequest({ requestId, refusal }: { readonly requestId: string; 
   );
 }
 
-/** The request as the page reads it. */
-type Read = { readonly status: "loading" } | { readonly status: "shown"; readonly request: AuthorizationRequest } | { readonly status: "failed"; readonly failure: Failure } | { readonly status: "gone" };
+/** The request as the page reads it; once it shows, also the session's company as its read started. */
+type Read =
+  | { readonly status: "loading" }
+  | { readonly status: "shown"; readonly request: AuthorizationRequest; readonly company: string | undefined }
+  | { readonly status: "failed"; readonly failure: Failure }
+  | { readonly status: "gone" };
 
 /** Whether a failure says that the request no longer works: start again from the program. */
 function isGone(failure: Failure): boolean {
@@ -253,16 +259,20 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
   // Whether the read runs again by the person's "Försök igen": a request gone then takes focus to its text.
   const [retried, setRetried] = useState(false);
   const bankId = session.method === "bankid";
+  const company = session.company?.id;
+  const companyNow = useRef(company);
+  useLayoutEffect(() => {
+    companyNow.current = company;
+  }, [company]);
   // One message for each failure, which takes focus once.
   const notRead = useMemo(() => (read.status === "failed" ? actionMessage(read.failure, message("consent.not-read")) : undefined), [read]);
-  useEffect(() => {
-    if (bankId) {
-      return undefined;
-    }
+  /** Reads the request; the page that shows stays until the answer comes. Gives the way to give the read up. */
+  const start = useCallback(() => {
     const controller = new AbortController();
+    const readFor = companyNow.current;
     call((options) => client.getAuthorizationRequest({ requestId }, options), { signal: controller.signal }).then(
       (request) => {
-        setRead({ status: "shown", request });
+        setRead({ status: "shown", request, company: readFor });
       },
       (error: unknown) => {
         if (!controller.signal.aborted) {
@@ -277,7 +287,8 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
     return () => {
       controller.abort();
     };
-  }, [client, requestId, tries, bankId, recheck]);
+  }, [client, requestId, recheck]);
+  useEffect(() => (bankId ? undefined : start()), [start, tries, bankId]);
   // A read that failed offline runs again once the browser is back: the bar goes by itself (rules.md, section 5).
   if (online && read.status === "failed" && read.failure.kind === "offline") {
     setRead({ status: "loading" });
@@ -320,7 +331,7 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
         </OutsidePage>
       );
     case "shown":
-      return <Consent session={session} requestId={requestId} request={read.request} />;
+      return <Consent session={session} requestId={requestId} request={read.request} onReadAgain={read.company === company ? undefined : start} />;
   }
 }
 
@@ -338,12 +349,15 @@ export interface BankIdOfferProps {
  * request, and a logout shows the page's form for the same request. A
  * failed logout shows above the refusal, and its "Försök igen" sends the
  * same key; offline, the logout needs a connection, and one that failed
- * offline shows the page's bar (shared/outside-logout.tsx).
+ * offline shows the page's bar. When the failure goes and takes focus with
+ * it, focus goes to the button (shared/outside-logout.tsx).
  */
 export function BankIdOffer({ takesFocus = false, online, onOffline }: BankIdOfferProps) {
   const { t } = useTexts();
   const { logout, disabledReason } = useOutsideLogout(online, onOffline);
   const own = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useFocusAfterFailure(logout.failure !== undefined, button);
   useEffect(() => {
     if (takesFocus) {
       own.current?.focus();
@@ -354,7 +368,7 @@ export function BankIdOffer({ takesFocus = false, online, onOffline }: BankIdOff
       <LogoutFailure logout={logout} disabledReason={disabledReason} />
       <NotAllowed ref={own} alert>
         <p>{t("consent.bankid-session")}</p>
-        <Button type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
+        <Button ref={button} type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
           {t("consent.sign-in-with-password")}
         </Button>
       </NotAllowed>
@@ -568,7 +582,18 @@ interface ActionFailure extends Action {
 }
 
 /** The request read: who is signed in, the client, the scopes, the companies and the buttons. */
-function Consent({ session, requestId, request }: { readonly session: Session; readonly requestId: string; readonly request: AuthorizationRequest }) {
+function Consent({
+  session,
+  requestId,
+  request,
+  onReadAgain,
+}: {
+  readonly session: Session;
+  readonly requestId: string;
+  readonly request: AuthorizationRequest;
+  /** Reads the request again, and gives the way to give that read up; none while the session has the company that it was read for. */
+  readonly onReadAgain: (() => () => void) | undefined;
+}) {
   const { t } = useTexts();
   const client = useClient();
   const { online, recheck } = useOnline();
@@ -585,6 +610,10 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
   const [running, setRunning] = useState<"approve" | "deny" | undefined>(undefined);
   const [failure, setFailure] = useState<ActionFailure | undefined>(undefined);
   const [outcome, setOutcome] = useState<"gone" | "bankid" | "sent-back" | undefined>(undefined);
+  const noCompany = request.companies.length === 0;
+  // That the person has no company may be untrue once the session has another one. An answer uses the request up, so none is read beside or after one.
+  const readAgain = noCompany && running === undefined && outcome === undefined ? onReadAgain : undefined;
+  useEffect(() => readAgain?.(), [readAgain]);
 
   /** Takes a changed choice: what was wrong with the part that changed goes, and so does a failed approve's message, whose "Försök igen" would send the old choice. */
   const choose = (changed: Partial<Choice>, part: keyof ChoiceErrors) => {
@@ -670,7 +699,6 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
   if (outcome === "sent-back") {
     return <SentBack host={request.redirectHost} />;
   }
-  const noCompany = request.companies.length === 0;
   return (
     <OutsidePage consent>
       <OfflineBar online={online} />

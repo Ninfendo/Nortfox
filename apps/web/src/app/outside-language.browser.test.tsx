@@ -9,8 +9,10 @@
 // out in another tab, so what a page says already, on a field or as its
 // message, changes its language with the page, the server's own text too;
 // and while the English file loads, the page stays, in Swedish, with what
-// the person has filled in. The first test holds that file, before any test
-// loads it. The people, the company and the client are made up.
+// the person has filled in. A page that opens for a person whose language is
+// English shows no text before that file has come. The first tests hold the
+// file, before any test loads it. The people, the company and the client are
+// made up.
 
 import type { AuthorizationRequest, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -20,6 +22,7 @@ import { page } from "vitest/browser";
 import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
+import { SKELETON_AFTER_MS } from "./loading.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 import { englishFile } from "./texts.tsx";
 
@@ -74,6 +77,31 @@ afterEach(() => {
   document.documentElement.lang = "sv";
 });
 
+describe("a page that stays, opened by a person whose language is English", () => {
+  // Before any test loads the English file, which the page keeps once it has come: here it never comes. The page's own file has come, and what it reads, so the English file is all that it waits for.
+  it.each([
+    ["/login/recovery", () => import("../login/recovery-page.tsx")],
+    ["/login/forgot", () => import("../login/forgot-page.tsx")],
+    ["/password-reset/nfp_MadeUpTokenOfTheLanguageTest_00000000000001", () => import("../password-reset/reset-page.tsx")],
+    ["/invitations/nfi_MadeUpTokenOfTheLanguageTest_00000000000001", () => import("../invitations/invitation-page.tsx")],
+  ] as const)("shows no text before the English file has come, but the page that loads: %s", async (address, pageFile) => {
+    await pageFile();
+    const loads = vi.fn((): ReturnType<typeof load> => new Promise(() => undefined));
+    englishFile.load = loads;
+    await renderApp(
+      fakeClient({
+        getSession: () => Promise.resolve(ENGLISH),
+        getInvitation: () => Promise.resolve({ name: "Nora Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),
+      }),
+      address,
+    );
+    await expect.poll(() => loads.mock.calls.length).toBe(1);
+    await expect.poll(() => document.querySelector("[data-slot=page-loading][aria-busy=true] [data-slot=loading]"), { timeout: SKELETON_AFTER_MS + 2000 }).not.toBeNull();
+    expect(page.getByRole("heading").elements()).toEqual([]);
+    expect(swedishTexts()).toEqual([]);
+  });
+});
+
 describe("a page that stays when a person signs in in another tab", () => {
   // Before any test loads the English file, which the page keeps once it has come.
   it("keeps its form, in Swedish, while the English file loads, and then changes the language of the page and of what it says on a field", async () => {
@@ -105,7 +133,7 @@ describe("a page that stays when a person signs in in another tab", () => {
     ["the server failed", refusal(500, "internal-error", sv["problem.internal-error"]), sv["outside.server-failed-then"].replace("{what}", sv["recovery.not-changed"]), en["outside.server-failed-then"].replace("{what}", en["recovery.not-changed"])],
     ["the server refused, in its own text", refusal(429, "too-many-attempts", sv["problem.too-many-attempts"]), sv["problem.too-many-attempts"], en["problem.too-many-attempts"]],
     ["the server refused a field, in its own text", refusal(400, "invalid-request", sv["problem.invalid-request"], { errors: [{ code: "not-valid", detail: t("field.not-valid", { field: t("field.subject", { pointer: "/mobile" }) }), pointer: "/mobile" }] }), t("field.not-valid", { field: t("field.subject", { pointer: "/mobile" }) }), english("field.not-valid", { field: english("field.subject", { pointer: "/mobile" }) })],
-  ] as const)("changes the language of its message with its own, when %s, and back once that person has logged out", async (_why, failure, inSwedish, inEnglish) => {
+  ] as const)("changes the language of its message with its own, when %s, and back once that person has logged out, and leaves focus where the person has put it", async (_why, failure, inSwedish, inEnglish) => {
     const { client, elsewhere } = signedOutBrowser({ useRecoveryCode: () => Promise.reject(failure) });
     await renderApp(client, "/login/recovery");
     await page.getByLabelText(t("recovery.email")).fill("elin@example.com");
@@ -113,12 +141,16 @@ describe("a page that stays when a person signs in in another tab", () => {
     await page.getByLabelText(t("recovery.new-mobile")).fill("070-174 06 07");
     await page.getByRole("button", { name: t("recovery.continue") }).click();
     await expect.element(page.getByText(inSwedish)).toBeVisible();
+    const email = page.getByLabelText(t("recovery.email")).element() as HTMLElement;
+    email.focus();
     elsewhere(ENGLISH);
     await expect.element(page.getByText(inEnglish)).toBeVisible();
     expect(swedishTexts()).toEqual([]);
+    expect(document.activeElement).toBe(email);
     elsewhere(undefined);
     await expect.element(page.getByText(inSwedish)).toBeVisible();
     await expect.element(heading(t("recovery.title"))).toBeVisible();
+    expect(document.activeElement).toBe(email);
     await expect.poll(() => document.documentElement.lang).toBe("sv");
   });
 });

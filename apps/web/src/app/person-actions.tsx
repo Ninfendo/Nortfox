@@ -26,11 +26,22 @@
 // the other tabs hear of it as of one that succeeds (D41). A session that
 // could not be read is no change of the person: what runs then goes on, and
 // what ends then shows once the session is read again.
-// "Försök igen" of the logout sends the same key until the tab has read the
-// session again since that try started, and a new key after it (login.md,
-// section 1). The person may have signed in anew meanwhile, in another tab:
+// "Försök igen" of the logout sends the same key until the tab has taken the
+// session anew since that try started, by a read, a choice of a company, a
+// sign-in that a page made itself or a change of the language, and a new key
+// after it (login.md, section 1). A move to the picker alone keeps the key.
+// The person may have signed in anew meanwhile, in another tab:
 // the server keeps each person's keys, so it would answer the old key with
 // its first answer, and the new session would live on behind the login page.
+// The invitation page signs a person in itself, and the tab reads that
+// session only later (signedInHere). What the tab keeps of a failed logout
+// goes at that sign-in, which replaced its session. One that still runs
+// keeps the button busy until it ends, and its failure shows only when the
+// same person has signed in. The logout of the new session is its person's:
+// when the tab reads that person's session, the logout goes on, and its
+// failure shows. A read that finds another person, or nobody, drops it. So
+// does every read when the page could not tell whose session its sign-in
+// made: no one sees a failure that may be another person's.
 // The language: a choice saves it with updateMe and a key, which "Försök
 // igen" sends again. The new language's texts load before the session takes
 // the answer, so the screen changes in one update. While a change runs, the
@@ -41,7 +52,7 @@
 // a confirmation that names another language than the session's goes then,
 // and so does a failed change to the session's language.
 
-import type { Profile, Session } from "@nortfox/client";
+import type { Profile } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { failureAfter, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
@@ -81,6 +92,8 @@ export interface LanguageChange {
 export interface PersonActions {
   readonly logout: Logout;
   readonly language: LanguageChange;
+  /** A page has signed a person in itself, and the tab reads that session later: `whose` gives the person's id, or none when the page could not read it. */
+  readonly signedInHere: (whose: Promise<string | undefined>) => void;
 }
 
 /** Something that ended, at the person and the company where it ended, which no other company shows; undefined while the session could not be read, until it is. */
@@ -88,16 +101,23 @@ interface Ended {
   readonly at: string | undefined;
 }
 
-/** A logout's write, and the session, as the tab had read it, that it was to end; none when the tab had read none. */
+/** The browser's session as the tab knows it: a new one each time the tab takes the session anew, and one that a page's own sign-in made, which the tab has not read. */
+interface Live {
+  readonly read: boolean;
+  /** Its person's id, "" with nobody signed in; undefined until the page has told whose session its sign-in made, and when it could not. */
+  person: string | undefined;
+}
+
+/** A logout's write, and the session that it was to end. */
 interface LogoutRun {
   readonly keyed: KeyedWrite<void>;
-  readonly of: Session | undefined;
+  readonly of: Live;
 }
 
 interface LogoutState {
   readonly running: LogoutRun | undefined;
-  /** The try that failed last, which stays while it is tried again. */
-  readonly failed: (Ended & LogoutRun & { readonly failure: Failure }) | undefined;
+  /** The try that failed last, which stays while it is tried again; `unread` when the tab had not read the browser's session as it failed. */
+  readonly failed: (Ended & LogoutRun & { readonly failure: Failure; readonly unread: boolean }) | undefined;
 }
 
 interface LanguageRun {
@@ -117,6 +137,16 @@ interface LanguageState {
 
 const NO_LOGOUT: LogoutState = { running: undefined, failed: undefined };
 const NO_CHANGE: LanguageState = { running: undefined, queued: undefined, failed: undefined, confirmed: undefined };
+
+/**
+ * The failed logout that shows to `person` at `here`: one that failed there,
+ * and one of that person's that goes along there, since it is tried again,
+ * or since the tab had not read the session as it failed. One that failed
+ * in another company stays behind.
+ */
+function failedLogoutAt({ running, failed }: LogoutState, person: string | undefined, here: string | undefined): LogoutState["failed"] {
+  return failed?.at === here || (failed?.of.person === person && (running !== undefined || failed?.unread === true)) ? failed : undefined;
+}
 
 /**
  * What ended, as the tab comes to `here`: what ended there, or while the
@@ -147,15 +177,21 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
   const [languageState, setLanguageState] = useState<LanguageState>(NO_CHANGE);
   // What the calls read when they end, set with the state: the page as the tab shows it, and each action's state.
   const shownAt = useRef(here);
-  // The session as the tab read it last: each read gives a new one.
-  const sessionNow = useRef(session);
-  useLayoutEffect(() => {
-    sessionNow.current = session;
-  }, [session]);
+  const live = useRef<Live>({ read: true, person });
   const logoutNow = useRef(logoutState);
   const languageNow = useRef(languageState);
   // The person whom the state is about.
   const personNow = useRef(person);
+  // The tab has taken the session anew, by a read for one: it is this person's, or nobody's, and the logout of another person's is over here.
+  useLayoutEffect(() => {
+    if (person === undefined) {
+      return;
+    }
+    live.current = { read: true, person };
+    const theirs = <T extends LogoutRun>(run: T | undefined) => (run?.of.person === person ? run : undefined);
+    logoutNow.current = { running: theirs(logoutNow.current.running), failed: theirs(logoutNow.current.failed) };
+    setLogoutState(logoutNow.current);
+  }, [state, person]);
   // On a move, what ended before it goes, so it does not show again when the tab comes back.
   useLayoutEffect(() => {
     shownAt.current = here;
@@ -163,12 +199,13 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
       return;
     }
     const out = logoutNow.current;
+    const failed = failedLogoutAt(out, person, here);
     const change = languageNow.current;
-    logoutNow.current = { ...out, failed: arrived(out.failed, here, out.running !== undefined) };
+    logoutNow.current = { ...out, failed: failed && { ...failed, at: here, unread: false } };
     languageNow.current = { ...change, failed: arrived(change.failed, here, change.running !== undefined), confirmed: arrived(change.confirmed, here) };
     setLogoutState(logoutNow.current);
     setLanguageState(languageNow.current);
-  }, [here]);
+  }, [here, person]);
   // The session's language changed, by this tab's own change or another tab's: what it makes untrue goes.
   useLayoutEffect(() => {
     if (current === undefined) {
@@ -182,15 +219,13 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
     };
     setLanguageState(languageNow.current);
   }, [current]);
-  // A new person, or none: the calls that run end in nothing, and nothing of the last person's shows.
+  // A new person, or none: a change of the language that runs ends in nothing, and nothing of the last person's shows.
   useLayoutEffect(() => {
     if (person === undefined || person === personNow.current) {
       return;
     }
     personNow.current = person;
-    logoutNow.current = NO_LOGOUT;
     languageNow.current = NO_CHANGE;
-    setLogoutState(NO_LOGOUT);
     setLanguageState(NO_CHANGE);
   }, [person]);
   const actions = useMemo(() => {
@@ -202,11 +237,19 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
       languageNow.current = next;
       setLanguageState(next);
     };
-    /** Logs out, with the key of the try that failed here when the tab has not read the session since; its failure stays while the logout runs. */
+    const signedInHere = (whose: Promise<string | undefined>) => {
+      const made: Live = { read: false, person: undefined };
+      live.current = made;
+      setLogout({ ...logoutNow.current, failed: undefined });
+      void whose.then((id) => {
+        made.person = id;
+      });
+    };
+    /** Logs out, with the key of the try that failed here when the tab has not taken the session anew since; its failure stays while the logout runs. */
     const logout = async (): Promise<void> => {
       const { failed } = logoutNow.current;
-      const of = sessionNow.current;
-      const run: LogoutRun = failed !== undefined && failed.of === of ? { keyed: failed.keyed, of } : { keyed: keyedWrite((options) => client.logout(options)), of };
+      const of = live.current;
+      const run: LogoutRun = { keyed: failed?.of === of ? failed.keyed : keyedWrite((options) => client.logout(options)), of };
       setLogout({ running: run, failed });
       /** The session has ended. The page of a session that the tab had not read had nobody signed in, so no change of the person ends its logout. */
       const out = () => {
@@ -223,8 +266,11 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
         if (failure.kind === "signed-out") {
           out();
         } else if (logoutNow.current.running === run) {
-          // Else a new person came meanwhile: the logout was another's.
-          setLogout({ running: undefined, failed: { ...run, at: shownAt.current, failure: failureAfter(logoutNow.current.failed?.failure, failure) } });
+          // Else a new person came meanwhile: the logout was another's. So it was when another person, or one not known, has signed in on a page.
+          const now = live.current;
+          const theirs = run.of === now || (now.person !== undefined && run.of.person === now.person);
+          const unread = !now.read || shownAt.current === undefined;
+          setLogout({ running: undefined, failed: theirs ? { ...run, at: shownAt.current, unread, failure: failureAfter(logoutNow.current.failed?.failure, failure) } : undefined });
         }
       }
     };
@@ -282,7 +328,7 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
         setLanguage({ ...languageNow.current, confirmed: confirmed.place === undefined ? { ...confirmed, place } : undefined });
       }
     };
-    return { logout, choose, placed };
+    return { logout, signedInHere, choose, placed };
   }, [client, loggedOut, userChanged]);
   const value = useMemo<PersonActions>(() => {
     const change = languageState;
@@ -290,7 +336,8 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
     const shownFailure = failed?.language === current ? undefined : failed;
     const confirmed = shownIn(change.confirmed, here);
     return {
-      logout: { run: actions.logout, busy: logoutState.running !== undefined, failure: shownIn(logoutState.failed, here)?.failure },
+      logout: { run: actions.logout, busy: logoutState.running !== undefined, failure: failedLogoutAt(logoutState, person, here)?.failure },
+      signedInHere: actions.signedInHere,
       language: {
         choose: actions.choose,
         chosen: change.running === undefined ? undefined : (change.queued ?? change.running.language),
@@ -308,7 +355,7 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
         shownAt: actions.placed,
       },
     };
-  }, [actions, logoutState, languageState, here, current]);
+  }, [actions, logoutState, languageState, person, here, current]);
   return <PersonActionsContext value={value}>{children}</PersonActionsContext>;
 }
 
