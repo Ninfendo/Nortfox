@@ -34,7 +34,8 @@
 // menu's buttons (app-shell.md). The user menu stands at the bottom
 // of the sidebar (user-menu.tsx), and Kortkommandon around the frame
 // (shortcuts.tsx), with the keys of the current entry. The frame reads the
-// person's appearance values once, and hands them to its parts. The side
+// person's appearance values once, and hands them to its parts, with the
+// number form that they give to every amount (app/number-format.tsx). The side
 // panel "Utseende" (appearance/panel.tsx), which the user menu opens, stands
 // last, and the router keeps whether it is open. At the top of the
 // content area: the confirmation of Språk, in one polite status, then a
@@ -80,6 +81,7 @@ import { Loading } from "../app/loading.tsx";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
 import { LogoutFailure } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
+import { NumberFormOf } from "../app/number-format.tsx";
 import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
 import { usePersonLook } from "../app/person-look.tsx";
@@ -193,6 +195,7 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
   const title = current === undefined ? "" : textOf(texts, current.label);
   return (
     <AppearanceContext value={appearance}>
+    <NumberFormOf setting={appearance.values?.numberFormat ?? "browser"}>
     <SidebarProvider narrowQuery={NARROW_SCREEN} open={sidebar.open} onOpenChange={sidebar.onOpenChange} className="h-svh overflow-hidden">
       <Shortcuts page={title} keys={keysOf(current)} appearance={appearance} toggle={toggle} panel={panel}>
       <a
@@ -262,6 +265,7 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
       <AppearancePanel open={panel.open} onOpenChange={panel.onOpenChange} onItsPage={onAppearancePage} opener={userButton} toggle={toggle} />
       </Shortcuts>
     </SidebarProvider>
+    </NumberFormOf>
     </AppearanceContext>
   );
 }

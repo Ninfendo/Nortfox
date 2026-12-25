@@ -51,7 +51,7 @@ beforeEach(async () => {
 });
 
 describe("the body font (I9)", () => {
-  it("gives an amount cell Inter, and says so with the font's name under Brödtext, when it has no tabular digits", async () => {
+  it("Inter for amounts, and the note with the font's name under Brödtext, when it has no tabular digits", async () => {
     await renderApp(appearanceServer().client, "/", { menu: MENU, pages: PAGES });
     await openPanel();
     expect(page.getByText(NOTE).elements()).toEqual([]);

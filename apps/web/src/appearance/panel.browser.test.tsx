@@ -52,6 +52,7 @@ const SETTINGS = [
   ["Meny Accent", "menuAccent"],
   ["Typsnitt Brödtext", "body"],
   ["Typsnitt Rubriker", "heading"],
+  ["Talformat", "numberFormat"],
 ] as const;
 
 /** The start of the key of a setting's option names in the catalogue. */
@@ -72,6 +73,10 @@ const NAMES: Readonly<Record<string, string>> = {
 
 /** The names of a setting's options, in the catalogue's order, with a colour's own grey first. */
 function optionsOf(id: (typeof SETTINGS)[number][1]): string[] {
+  // Talformat's choices show an amount each; number-format.browser.test.tsx has the forms, and this browser is English.
+  if (id === "numberFormat") {
+    return [`${t("appearance.number-format.browser")} -1,234.50`, "-1234,50", "-1,234.50"];
+  }
   if (id === "accent" || id === "chart") {
     return [DEFAULT_APPEARANCE.base, ...HUES].map((colour) => word(`appearance.colour.${colour}`));
   }

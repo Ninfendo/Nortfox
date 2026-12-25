@@ -17,16 +17,20 @@
 // picked, and the reason says what dark does while it is.
 // Each base colour offers its own grey as the theme colour and for the
 // charts, so a change of the base takes a grey along. The swatches are the
-// theme data's own colours in the mode that the page shows.
+// theme data's own colours in the mode that the page shows. Talformat stands
+// last. Its examples are one made-up amount, drawn as every amount is, each
+// in its own choice's form: the default's in the form that the browser gives
+// now.
 // What the server refuses of a value shows on that value's control.
 
 import { APPEARANCE_SETTINGS, HUES, SHADCN_THEMES, resolveAppearance, type AppearanceSetting, type AppearanceValues, type BaseColour, type LockId, type ModeName, type ThemeColour } from "@nortfox/engine";
 import type { TextKey } from "@nortfox/i18n";
-import { cn, FieldDescription, FieldError, RadioGroup, RadioOption, RadioSwatch, RadioTile, useMediaQuery } from "@nortfox/ui";
+import { Amount, cn, FieldDescription, FieldError, RadioGroup, RadioOption, RadioSwatch, RadioTile, useMediaQuery } from "@nortfox/ui";
 import { Lock } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import type { Appearance } from "../app/appearance.ts";
 import { DARK_SCHEME } from "../app/look.ts";
+import { NumberFormOf } from "../app/number-format.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { fieldSaid, wordsOf } from "../shared/said.ts";
 import { StyleShape } from "./style-shape.tsx";
@@ -191,6 +195,15 @@ function swatchOf(colour: ThemeColour, mode: ModeName): readonly string[] {
 function chartOf(colour: ThemeColour, mode: ModeName): readonly string[] {
   const shades = SHADCN_THEMES[colour][mode];
   return [shades["chart-1"], shades["chart-2"], shades["chart-3"], shades["chart-4"], shades["chart-5"]];
+}
+
+/** Talformat's example, in the form of the choice that it stands at. It can be marked and copied, as every amount can. */
+function Example({ of }: { readonly of: AppearanceValues["numberFormat"] }) {
+  return (
+    <NumberFormOf setting={of}>
+      <Amount minor={-123450n} currency="SEK" allSek className="select-text" />
+    </NumberFormOf>
+  );
 }
 
 export interface AppearanceControlsProps {
@@ -367,6 +380,18 @@ export function AppearanceControls({ appearance, values, level }: AppearanceCont
           </>
         )}
       </Settings>
+      <Setting heading={t("appearance.setting.number-format")} level={level} note={t("appearance.number-format.note")} error={errorOf("numberFormat")}>
+        {(named) => (
+          <Choices named={named} value={values.numberFormat} onChoose={(numberFormat) => { change({ numberFormat }); }} className="grid gap-y-1">
+            {APPEARANCE_SETTINGS.numberFormat.map((id) => (
+              <RadioOption key={id} value={id}>
+                {id === "browser" && <>{t("appearance.number-format.browser")} </>}
+                <Example of={id} />
+              </RadioOption>
+            ))}
+          </Choices>
+        )}
+      </Setting>
     </div>
   );
 }
