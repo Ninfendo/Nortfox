@@ -28,6 +28,8 @@ await applyLook({
   tokens: [
     { name: "--background", value: "oklch(1 0 0)" },
     { name: "--foreground", value: "oklch(0.2 0 0)" },
+    { name: "--popover", value: "oklch(1 0 0)" },
+    { name: "--popover-foreground", value: "oklch(0.2 0 0)" },
     { name: "--primary", value: "oklch(0.3 0 0)" },
     { name: "--primary-foreground", value: "oklch(0.98 0 0)" },
     { name: "--border", value: "oklch(0.9 0 0)" },
