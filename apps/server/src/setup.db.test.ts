@@ -112,7 +112,7 @@ describe("the setup command's link while the first identity never confirmed its 
     expect(first.replaces).toBe(false);
     const token = first.url.split("/").at(-1) ?? "";
     await pool.database.write({ channel: "rest" }, async (tx) => {
-      await tx.query("SELECT access.complete_setup($1, $2, $3, 'Alva Berg', 'alva.berg@example.com', $4, $5, $6)", [
+      await tx.query("SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', 'alva.berg@example.com', $4, $5, $6)", [
         tokenHash(token),
         TEST_NOW,
         randomUUID(),
