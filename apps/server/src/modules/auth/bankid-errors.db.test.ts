@@ -229,7 +229,7 @@ describe("BankID's errors", () => {
       throw new Error("A verification needs a BankID session.");
     }
     const from = clock.now().getTime();
-    const answer = await jsonOf<BankIdOrderAnswer>(await startVerification(standServer, session, "updateMe", { name: "Alva Takt" }, undefined, ipAddress, { kind }), 201);
+    const answer = await jsonOf<BankIdOrderAnswer>(await startVerification(standServer, session, "updateMe", { firstName: "Alva", lastName: "Takt" }, undefined, ipAddress, { kind }), 201);
     return {
       from,
       answer,
@@ -248,7 +248,7 @@ describe("BankID's errors", () => {
     }
     const session = (who ?? (await bankIdSession())).session ?? "";
     arrange();
-    return startVerification(target, session, "updateMe", { name: "Alva Takt" }, undefined, "203.0.113.81");
+    return startVerification(target, session, "updateMe", { firstName: "Alva", lastName: "Takt" }, undefined, "203.0.113.81");
   }
 
   /** BankID's error answer, with a details text of its own, which no report and no answer may hold. */
@@ -485,7 +485,7 @@ describe("BankID's errors", () => {
           expect(setCookiesOf(done)).toHaveProperty("__Host-nortfox-session");
         } else {
           const { session = "", personalIdentityNumber } = who;
-          const order = await jsonOf<BankIdOrderAnswer>(await startVerification(target, session, "updateMe", { name: "Alva Takt" }, undefined, "203.0.113.83"), 201);
+          const order = await jsonOf<BankIdOrderAnswer>(await startVerification(target, session, "updateMe", { firstName: "Alva", lastName: "Takt" }, undefined, "203.0.113.83"), 201);
           moveTo(from, 2);
           expect(await jsonOf(await collectVerification(target, session, order.orderId))).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
           other.complete(lastStart(target).orderRef, personalIdentityNumber, "198.51.100.83");

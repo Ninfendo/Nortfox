@@ -7,14 +7,15 @@
 // browser's sign-in.
 //
 // - getInvitation reads the live link by its token's hash, in a transaction
-//   with only the channel set: the name and the address it was sent to, the
-//   company's and the sender's names, and its end.
+//   with only the channel set: the name and the address it was sent to, with
+//   the first and the last name when it has them, the company's and the
+//   sender's names, and its end.
 // - acceptInvitation: the link is the credential. One transaction, as the
 //   person who accepts: the signed-in person, "Koppla ihop med befintligt
 //   NortFox ID", which needs a session; or a new identity, "Skapa ett nytt
-//   NortFox ID", whose id the server picks, with the name, the invitation's
-//   address, the password and a pending TOTP secret, sealed with the install
-//   key and bound to the identity and the secret's row. The transaction
+//   NortFox ID", whose id the server picks, with the first and the last name,
+//   the invitation's address, the password and a pending TOTP secret, sealed
+//   with the install key and bound to the identity and the secret's row. The transaction
 //   reads the live link (resolve.ts), enters the link's company with it,
 //   and locks the member's row first, as every change of a member does, so
 //   a new invitation or a removal of the member either came first or waits.
@@ -53,7 +54,7 @@ import { newTotpSecret, otpauthUri } from "../../auth/totp.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type PersonQueryable } from "../../db/database.ts";
 import { asPerson } from "../auth/account-events.ts";
-import { readMe } from "../users/identity.ts";
+import { bothNames, readMe } from "../users/identity.ts";
 import { readMembership, setWorkContacts } from "./membership.ts";
 import { invitationEntry } from "./resolve.ts";
 import type { Membership } from "@nortfox/contract";
@@ -73,6 +74,9 @@ const ALREADY_MEMBER: RuleRefusal = { code: "already-member", detail: message("p
 
 interface LinkRow {
   readonly name: string;
+  /** With last_name, or both null: the invitation has a whole name alone. */
+  readonly first_name: string | null;
+  readonly last_name: string | null;
   readonly email: string;
   readonly company_name: string;
   readonly inviter_name: string;
@@ -81,13 +85,23 @@ interface LinkRow {
 
 export const getInvitationHandler = handleNone(getInvitation, async ({ database, channel, now }, { params }) => {
   const link = await database.read({ channel }, async (tx) => {
-    const found = await tx.query<LinkRow>("SELECT name, email, company_name, inviter_name, expires_at FROM access.invitation_by_token($1, $2)", [tokenHash(params.token), now()]);
+    const found = await tx.query<LinkRow>("SELECT name, first_name, last_name, email, company_name, inviter_name, expires_at FROM access.invitation_by_token($1, $2)", [
+      tokenHash(params.token),
+      now(),
+    ]);
     return commit(found.rows[0]);
   });
   if (link === undefined) {
     return refused(LINK_INVALID);
   }
-  return ok({ name: link.name, email: link.email, expiresAt: link.expires_at.toISOString(), companyName: link.company_name, inviterName: link.inviter_name });
+  return ok({
+    name: link.name,
+    ...bothNames(link.first_name, link.last_name),
+    email: link.email,
+    expiresAt: link.expires_at.toISOString(),
+    companyName: link.company_name,
+    inviterName: link.inviter_name,
+  });
 });
 
 /** The person and the membership of an accepted invitation. */
@@ -157,10 +171,11 @@ export const acceptInvitationHandler = handleNone(acceptInvitation, async ({ pri
   const secret = newTotpSecret();
   const sealed = seal(services.installKey, "totp-secret v1", secret, [personId, secretId]);
   const useLink: UseLink = async (tx) => {
-    const made = await tx.query<{ made: boolean }>("SELECT access.accept_invitation_as_new($1, $2, $3, $4, $5, $6) AS made", [
+    const made = await tx.query<{ made: boolean }>("SELECT access.accept_invitation_as_new($1, $2, $3, $4, $5, $6, $7) AS made", [
       linkHash,
       at,
-      identity.name,
+      identity.firstName,
+      identity.lastName,
       password.hash,
       secretId,
       sealed,

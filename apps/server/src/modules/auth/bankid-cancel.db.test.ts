@@ -212,7 +212,7 @@ describe("cancelling a BankID order", () => {
       };
     }
     const session = person.session ?? "";
-    const answer = await jsonOf<BankIdOrderAnswer>(await startVerification(standServer, session, "updateMe", { name: "Alva Avbryt" }, undefined, ipAddress, { kind }), 201);
+    const answer = await jsonOf<BankIdOrderAnswer>(await startVerification(standServer, session, "updateMe", { firstName: "Alva", lastName: "Avbryt" }, undefined, ipAddress, { kind }), 201);
     return {
       from,
       answer,
@@ -317,7 +317,7 @@ describe("cancelling a BankID order", () => {
         // A complete order that is not used yet: 204, and nothing changes.
         expect((await cancel()).status).toBe(204);
         expect(await orderRow(answer.orderId)).toMatchObject({ status: "complete" });
-        expect((await profile.updateMe(standServer, who.session ?? "", { name: "Alva Avbryt", verification: { bankIdOrderId: answer.orderId } })).status).toBe(200);
+        expect((await profile.updateMe(standServer, who.session ?? "", { firstName: "Alva", lastName: "Avbryt", verification: { bankIdOrderId: answer.orderId } })).status).toBe(200);
       }
       expect(await problemIn(await cancel())).toEqual(refusalOf(way));
       expect(requestsOf("cancel", started.orderRef)).toBe(0);

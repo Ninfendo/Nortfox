@@ -12,8 +12,8 @@
 // change stays: its link reaches no one, and a new resendInvitation sends
 // another.
 //
-// - inviteUser, "Lägg till användare": an invited member with the name, and
-//   an invitation to the address. An address that a member of the company
+// - inviteUser, "Lägg till användare": an invited member, and an invitation
+//   to the address with the first and the last name. An address that a member of the company
 //   has, or that an open invitation of it goes to, is refused (already-member).
 //   It takes the company's turn of its invitations first, so two invitations
 //   of one company take turns, and the second of two to one address at once
@@ -22,13 +22,13 @@
 //   waits for it in this process before it asks the pool for a connection,
 //   so no other company's request waits for it either.
 // - resendInvitation, "Skicka en ny inbjudan": a new invitation of an
-//   invited member, to their latest one's name, and to the work e-mail that
+//   invited member, to their latest one's names, and to the work e-mail that
 //   updateUser gave them, or else to their latest one's address, as the
 //   established system sends it to the user's one e-mail field. So a
 //   corrected address reaches the mail, and the acceptance keeps it. The
 //   database stops the old one and its link.
 // - disconnectUserIdentity: the member's identity no longer reaches the
-//   company, and a new invitation goes to the person's name and the member's
+//   company, and a new invitation goes to the person's names and the member's
 //   work e-mail, which a new or an existing identity may accept. The member
 //   keeps the admin level and the programs, and the company its last active
 //   system administrator: the check takes the administrators' turn alone, so
@@ -54,6 +54,7 @@ import { MAIL_NOT_CONFIGURED, type InstallMail, type MailMessage } from "../../m
 import { invitationLink, invitationMail } from "../../mail/texts.ts";
 import { INVITATIONS_TURN, addInvitation, addInvitedMember, addressInCompany, resentTo, takeInvitationsTurn, type InvitationTo } from "../memberships/invitations.ts";
 import { ADMINISTRATORS_TURN, disconnectMember, hasOtherAdministrator, heldMemberNow, holdMember, invitedAgain, lastAdministrator, takesAdministrator } from "../memberships/members.ts";
+import { wholeName } from "./identity.ts";
 import { userNotFound } from "./users.ts";
 import { message } from "@nortfox/i18n";
 
@@ -114,7 +115,8 @@ export const inviteUserHandler = handleData(inviteUser, async ({ context, tx, no
   const { companyId } = context.company;
   const id = await addInvitedMember(tx, companyId);
   const at = now();
-  await mail.mailer.send(await addInvitationMail(tx, mail, companyId, id, { name: body.name, email }, at));
+  const { firstName, lastName } = body;
+  await mail.mailer.send(await addInvitationMail(tx, mail, companyId, id, { name: wholeName(firstName, lastName), firstName, lastName, email }, at));
   return ok(await heldMemberNow(tx, { id }, at));
 }, { turn: () => INVITATIONS_TURN });
 

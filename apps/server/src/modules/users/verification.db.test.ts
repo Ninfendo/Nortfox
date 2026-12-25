@@ -27,7 +27,7 @@
 // companies are made up, and each personnummer is one of the fixture
 // guard's list.
 
-import { REGISTRY, type Operation } from "@nortfox/contract";
+import { REGISTRY, bodySchema, updateMe, type Operation } from "@nortfox/contract";
 import { createHash, randomUUID, type Argon2Parameters } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -218,7 +218,7 @@ describe("a change of login data", () => {
   }[] = [
     {
       id: "updateMe",
-      call: (target, session, fields) => profile.updateMe(target, session, { name: "Alva Ny", mobile: "070-174 06 07", ...fields }),
+      call: (target, session, fields) => profile.updateMe(target, session, { firstName: "Alva", lastName: "Ny", mobile: "070-174 06 07", ...fields }),
       given: (password) => verification(password),
       pointer: "/verification",
       missing: { status: 422, code: "verification-required", pointer: "/verification" },
@@ -326,8 +326,27 @@ describe("a change of login data", () => {
     expect(await loginRows(person.id)).not.toBe(before);
   });
 
-  it.each([["name", { name: "Alva Ny" }] as const, ["email", { email: "alva.utan.kontroll@example.com" }] as const, ["mobile", { mobile: "070-174 06 22" }] as const])(
-    "updateMe with the %s alone and no verification gets verification-required, and changes, mails and counts nothing",
+  /**
+   * What updateMe takes that a verification must come with: the first and
+   * the last name, which it takes together, and every other field alone.
+   */
+  const NEEDS_VERIFICATION: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+    "firstName, lastName": { firstName: "Alva", lastName: "Ny" },
+    email: { email: "alva.utan.kontroll@example.com" },
+    mobile: { mobile: "070-174 06 22" },
+  };
+
+  it("has a case for every field that updateMe takes, but the language, which needs no verification", () => {
+    // The fields as the contract has them, so a field that is added later fails here until it has a case.
+    const fields = Object.keys(bodySchema(updateMe)?.shape ?? {}).filter((field) => field !== "language" && field !== "verification");
+    expect(Object.values(NEEDS_VERIFICATION).flatMap((change) => Object.keys(change)).sort()).toEqual(fields.sort());
+    for (const [id, change] of Object.entries(NEEDS_VERIFICATION)) {
+      expect(id).toBe(Object.keys(change).join(", "));
+    }
+  });
+
+  it.each(Object.entries(NEEDS_VERIFICATION))(
+    "updateMe with %s alone and no verification gets verification-required, and changes, mails and counts nothing",
     async (_field, fields) => {
       const { person, session } = await signedIn();
       const before = await loginRows(person.id);
@@ -346,10 +365,30 @@ describe("a change of login data", () => {
     },
   );
 
+  it("updateMe with one of the two names gets missing-field at the other, with the right password too, and changes and counts nothing", async () => {
+    const { person, session } = await signedIn();
+    const before = await loginRows(person.id);
+    for (const given of [{}, verification(person.password)]) {
+      for (const [one, other] of [
+        ["firstName", "lastName"],
+        ["lastName", "firstName"],
+      ] as const) {
+        expect(await jsonOf(await profile.updateMe(server, session, { [one]: "Alva", mobile: "070-174 06 28", ...given }), 400), one).toMatchObject({
+          code: "invalid-request",
+          errors: [{ code: "missing-field", pointer: `/${other}`, detail: `Fältet /${other} saknas: ange firstName och lastName tillsammans.` }],
+        });
+      }
+      // The whole name is no field of a change.
+      expect(await jsonOf(await profile.updateMe(server, session, { name: "Alva Ny", ...given }), 400)).toMatchObject({ errors: [{ code: "unknown-field", pointer: "/name" }] });
+    }
+    expect(await loginRows(person.id)).toBe(before);
+    expect((await superuser.query("SELECT 1 FROM access.attempt_counters WHERE subject = $1", [person.id])).rowCount).toBe(0);
+  });
+
   it("a change of language needs none, and a change of language with another field needs one for both", async () => {
     const { person, session } = await signedIn();
     const before = await loginRows(person.id);
-    const both = await profile.updateMe(server, session, { language: "en", name: "Alva Ny" });
+    const both = await profile.updateMe(server, session, { language: "en", firstName: "Alva", lastName: "Ny" });
     expect(await jsonOf(both, 422)).toMatchObject({ code: "verification-required", pointer: "/verification" });
     expect(await loginRows(person.id)).toBe(before);
     const changed = await jsonOf<{ user: { language: string; name: string } }>(await profile.updateMe(server, session, { language: "en" }));
@@ -362,10 +401,16 @@ describe("a change of login data", () => {
 
   it("updateMe changes the name and the mobile number, keeps what it is not given, and null takes the mobile number away; its own address opens no change", async () => {
     const { person, session } = await signedIn();
-    const set = await jsonOf(await profile.updateMe(server, session, { name: "Alva Lind", mobile: "070-174 06 40", ...verification(person.password) }));
-    expect(set).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Lind", email: person.email, language: "sv" }, mobile: "070-174 06 40", twoStep: "new_device_90_days" });
-    // A change of the language alone keeps the name and the mobile number.
-    expect(await jsonOf(await profile.updateMe(server, session, { language: "en" }))).toMatchObject({ user: { name: "Alva Lind", language: "en" }, mobile: "070-174 06 40" });
+    const set = await jsonOf(await profile.updateMe(server, session, { firstName: "Alva", lastName: "Lind", mobile: "070-174 06 40", ...verification(person.password) }));
+    expect(set).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Lind", firstName: "Alva", lastName: "Lind", email: person.email, language: "sv" }, mobile: "070-174 06 40", twoStep: "new_device_90_days" });
+    // The row has the two names and the whole name that they make.
+    const row = await superuser.query("SELECT name, first_name, last_name FROM access.identities WHERE id = $1", [person.id]);
+    expect(row.rows).toEqual([{ name: "Alva Lind", first_name: "Alva", last_name: "Lind" }]);
+    // A change of the language alone keeps the names and the mobile number.
+    expect(await jsonOf(await profile.updateMe(server, session, { language: "en" }))).toMatchObject({
+      user: { name: "Alva Lind", firstName: "Alva", lastName: "Lind", language: "en" },
+      mobile: "070-174 06 40",
+    });
     // The person's own address, given again, opens no change and sends no mail.
     const mails = server.mail.messages.length;
     const same = await jsonOf(await profile.updateMe(server, session, { email: person.email, ...verification(person.password) }));
@@ -442,14 +487,14 @@ describe("a change of login data", () => {
       // Each path sends a wrong password whenever its own delays let it, for 59 minutes: the sign-in by e-mail, and a verification.
       for (let round = 0; round < 1000 && own.clock.now().getTime() - start < 59 * MINUTE; round += 1) {
         const bySignIn = await passwordStep(own, person.email, "fel-lösenord-vid-inloggning");
-        const byVerification = await profile.updateMe(own, session, { name: "Alva Gissad", ...verification("fel-lösenord-vid-ändring") });
+        const byVerification = await profile.updateMe(own, session, { firstName: "Alva", lastName: "Gissad", ...verification("fel-lösenord-vid-ändring") });
         verifications = [...verifications.slice(-1), await seen(byVerification.clone())];
         const waits = [bySignIn, byVerification].flatMap((answer) => (answer.status === 429 ? [Number(answer.headers.get("retry-after"))] : []));
         own.clock.advance(waits.length === 2 ? Math.min(...waits) * SECOND : 0);
       }
       expect(real.checked - checkedBefore).toBe(100);
       // The cap holds for a verification by a right password too, with no check, until the hour from the first failure has passed.
-      const right = await profile.updateMe(own, session, { name: "Alva Rätt", ...verification(person.password) });
+      const right = await profile.updateMe(own, session, { firstName: "Alva", lastName: "Rätt", ...verification(person.password) });
       expect(right.status).toBe(429);
       expect(Number(right.headers.get("retry-after"))).toBeLessThanOrEqual(60);
       expect(real.checked - checkedBefore).toBe(100);
@@ -468,13 +513,13 @@ describe("a change of login data", () => {
         new Date(at.getTime() - 2 * MINUTE),
       ]);
       // A right password gives its count back: the identity stays at 99.
-      expect((await profile.updateMe(own, session, { name: "Alva Rätt", ...verification(person.password) })).status).toBe(200);
+      expect((await profile.updateMe(own, session, { firstName: "Alva", lastName: "Rätt", ...verification(person.password) })).status).toBe(200);
       const checked = real.checked;
       // The hundredth failure is a wrong verification: it is checked, and locks the identity's password until the hour has passed.
-      expect(await seen(await profile.updateMe(own, session, { name: "Alva Fel", ...verification("det-hundrade-felet") }))).toEqual(FAILED);
+      expect(await seen(await profile.updateMe(own, session, { firstName: "Alva", lastName: "Fel", ...verification("det-hundrade-felet") }))).toEqual(FAILED);
       expect(real.checked).toBe(checked + 1);
       own.clock.advance(MINUTE);
-      expect(await seen(await profile.updateMe(own, session, { name: "Alva Rätt", ...verification(person.password) }))).toEqual(wait(39 * 60));
+      expect(await seen(await profile.updateMe(own, session, { firstName: "Alva", lastName: "Rätt", ...verification(person.password) }))).toEqual(wait(39 * 60));
       expect(await jsonOf(await passwordStep(own, person.email, person.password), 422)).toMatchObject({ code: "sign-in-failed" });
       expect(real.checked).toBe(checked + 1);
       const events = await superuser.query<{ kind: string; details: Record<string, unknown> }>(
@@ -483,7 +528,7 @@ describe("a change of login data", () => {
       );
       expect(events.rows).toEqual([{ kind: "sign-in-locked", details: { step: "password", until: new Date(at.getTime() + 40 * MINUTE).toISOString() } }]);
       own.clock.advance(39 * MINUTE);
-      expect((await profile.updateMe(own, session, { name: "Alva Rätt", ...verification(person.password) })).status).toBe(200);
+      expect((await profile.updateMe(own, session, { firstName: "Alva", lastName: "Rätt", ...verification(person.password) })).status).toBe(200);
     });
 
     it("stops every verification at 100 failures until the hour has passed, and records the lock in Kontoaktivitet once", async () => {
@@ -522,13 +567,13 @@ describe("a change of login data", () => {
       const { person, session } = await signedIn(own.server);
       own.server.clock.advance(MINUTE);
       const other = (await signIn(own.server, person)).session;
-      const body = (password: string): Readonly<Record<string, unknown>> => ({ name: "Alva Nyberg", ...verification(password) });
+      const body = (password: string): Readonly<Record<string, unknown>> => ({ firstName: "Alva", lastName: "Nyberg", ...verification(password) });
       const first = await profile.updateMe(own.server, session, body(person.password), "byt-mitt-namn");
-      const answer = await first.clone().text();
-      expect(first.status).toBe(200);
-      const repeat = async (from: string, password: string): Promise<string> => {
+      // The database keeps the first answer as jsonb, so a repeat has the same fields and values, and not always in the same order.
+      const answer = { status: 200, body: await jsonOf(first.clone()) };
+      const repeat = async (from: string, password: string): Promise<{ readonly status: number; readonly body: unknown }> => {
         const again = await profile.updateMe(own.server, from, body(password), "byt-mitt-namn");
-        return `${String(again.status)} ${await again.text()}`;
+        return { status: again.status, body: await again.json() };
       };
       const checked = own.checked.length;
       const counters = async (): Promise<{ kind: string; failures: number }[]> =>
@@ -538,7 +583,7 @@ describe("a change of login data", () => {
       const guesses = ["fel-lösenord-ett", "fel-lösenord-två", "fel-lösenord-tre", person.password];
       for (const from of [session, other]) {
         for (const password of guesses) {
-          expect(await repeat(from, password), password).toBe(`200 ${answer}`);
+          expect(await repeat(from, password), password).toEqual(answer);
         }
       }
       expect(await counters()).toEqual([]);
@@ -550,14 +595,14 @@ describe("a change of login data", () => {
         new Date(at.getTime() + 30 * MINUTE),
       ]);
       for (const password of guesses) {
-        expect(await repeat(other, password), password).toBe(`200 ${answer}`);
+        expect(await repeat(other, password), password).toEqual(answer);
       }
       expect(own.checked.length).toBe(checked);
       expect(await counters()).toEqual([{ kind: "verification", failures: 100 }]);
       await owner.query("DELETE FROM access.attempt_counters WHERE subject = $1", [person.id]);
       // Another change with the key is another request, whatever its password: 422, and no password is checked.
       for (const password of guesses) {
-        const another = await profile.updateMe(own.server, other, { name: "Alva Annan", ...verification(password) }, "byt-mitt-namn");
+        const another = await profile.updateMe(own.server, other, { firstName: "Alva", lastName: "Annan", ...verification(password) }, "byt-mitt-namn");
         expect(await jsonOf(another, 422), password).toMatchObject({ code: "idempotency-key-reused" });
       }
       expect(own.checked.length).toBe(checked);
@@ -586,14 +631,14 @@ describe("a change of login data", () => {
       }
       expect(own.checked.length).toBe(checked);
       // The first change is the one that holds.
-      expect((await profile.updateMe(own.server, session, { name: "Alva Ändrad", ...verification(changed) })).status).toBe(200);
+      expect((await profile.updateMe(own.server, session, { firstName: "Alva", lastName: "Ändrad", ...verification(changed) })).status).toBe(200);
     });
   });
 
   it("a system administrator cannot change another person's login data: no operation takes it, and the database lets no one but the person change it, and the rekey functions are the owner's alone (migration 0014)", async () => {
     const before = await loginRows(member.person.id);
     // updateUser, the system administrator's change of a member, takes no field of the member's login data.
-    for (const field of ["name", "email", "personalIdentityNumber", "mobile", "language", "twoStep", "password", "verification"]) {
+    for (const field of ["name", "firstName", "lastName", "email", "personalIdentityNumber", "mobile", "language", "twoStep", "password", "verification"]) {
       const values: Readonly<Record<string, unknown>> = { verification: { password: company.creator.password }, password: "ett-lösenord-som-ingen-har" };
       const answer = await calls.updateUser(server, company.session, member.id, { [field]: values[field] ?? "070-174 06 07" });
       expect(await jsonOf(answer, 400), field).toMatchObject({ code: "invalid-request", errors: [{ code: "unknown-field", pointer: `/${field}` }] });
@@ -694,8 +739,8 @@ describe("a change of login data", () => {
       readonly other: Readonly<Record<string, unknown>> | undefined;
       readonly status: number;
     }[] = [
-      { id: "updateMe with the name alone", operation: "updateMe", change: { name: "Alva Bankid" }, other: { mobile: "070-174 06 23" }, status: 200 },
-      { id: "updateMe with the mobile number alone", operation: "updateMe", change: { mobile: "070-174 06 24" }, other: { name: "Alva Annan" }, status: 200 },
+      { id: "updateMe with the name alone", operation: "updateMe", change: { firstName: "Alva", lastName: "Bankid" }, other: { mobile: "070-174 06 23" }, status: 200 },
+      { id: "updateMe with the mobile number alone", operation: "updateMe", change: { mobile: "070-174 06 24" }, other: { firstName: "Alva", lastName: "Annan" }, status: 200 },
       { id: "deleteMe", operation: "deleteMe", change: { confirmation: true }, other: undefined, status: 204 },
       { id: "unlinkOidc", operation: "unlinkOidc", change: { provider: "test-idp" }, other: { provider: "plain-idp" }, status: 204 },
     ];
@@ -724,7 +769,7 @@ describe("a change of login data", () => {
         server.bankId.fail(failing, "userCancel");
         server.clock.advance(BANKID_PACE_MS);
         expect(await jsonOf(await collectVerification(server, session, failing.orderId))).toEqual({ status: "failed", hintCode: "userCancel" });
-        const otherOperation = each.operation === "deleteMe" ? { operation: "updateMe", change: { name: "Alva Bankid" } } : { operation: "deleteMe", change: { confirmation: true } };
+        const otherOperation = each.operation === "deleteMe" ? { operation: "updateMe", change: { firstName: "Alva", lastName: "Bankid" } } : { operation: "deleteMe", change: { confirmation: true } };
         const forOtherOperation = await verifiedOrder(server, server.bankId, session, number, otherOperation.operation, otherOperation.change);
         const forOtherChange = each.other === undefined ? undefined : await verifiedOrder(server, server.bankId, session, number, each.operation, each.other);
         const someones = await verifiedOrder(server, server.bankId, someone.session, someone.number, each.operation, each.change);
@@ -772,7 +817,7 @@ describe("a change of login data", () => {
 
     it("starts the order for the identity's personnummer, from the request's address, and collects pending, failed and complete", async () => {
       const { person, number, session } = await bankIdSigned();
-      const order = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { name: "Alva Väntar" }, undefined, "198.51.100.23"), 201);
+      const order = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { firstName: "Alva", lastName: "Väntar" }, undefined, "198.51.100.23"), 201);
       expect(order.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
       // With the change's text for the BankID app (slice 2f, part 4).
       expect(server.bankId.orderOf(order).start).toEqual({
@@ -795,13 +840,13 @@ describe("a change of login data", () => {
       expect((await superuser.query<{ status: string; personal_identity_number: string }>("SELECT status, personal_identity_number FROM access.bankid_orders WHERE token_hash = $1", [tokenHash(order.orderId)])).rows).toEqual([
         { status: "complete", personal_identity_number: number },
       ]);
-      expect((await profile.updateMe(server, session, { name: "Alva Väntar", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
+      expect((await profile.updateMe(server, session, { firstName: "Alva", lastName: "Väntar", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
       expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Väntar" }]);
     });
 
     it("collects a failed order as failed again, and asks the provider nothing more", async () => {
       const { session } = await bankIdSigned();
-      const order = await started(session, "updateMe", { name: "Alva Avbruten" });
+      const order = await started(session, "updateMe", { firstName: "Alva", lastName: "Avbruten" });
       server.bankId.fail(order, "expiredTransaction");
       server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed", hintCode: "expiredTransaction" });
@@ -816,7 +861,7 @@ describe("a change of login data", () => {
     // the other may not ask, and answers pending. The race of two moves of one order is the table's (bankid-oidc-tables.db.test.ts).
     it("answers pending to a collect at the same time as the one that completes the order, which may not ask, and completes the order once", async () => {
       const { number, session } = await bankIdSigned();
-      const order = await started(session, "updateMe", { name: "Alva Samtidig" });
+      const order = await started(session, "updateMe", { firstName: "Alva", lastName: "Samtidig" });
       server.bankId.complete(order, number);
       // The first collect asks the provider, and then waits before it completes the order.
       const collecting = appPoolHolding(db, 2, /complete_bankid_verification/);
@@ -836,7 +881,7 @@ describe("a change of login data", () => {
 
     it("refuses a collect whose identity a deletion deleted meanwhile, and a start, with nothing kept", async () => {
       const first = await bankIdSigned();
-      const order = await started(first.session, "updateMe", { name: "Alva Borta" });
+      const order = await started(first.session, "updateMe", { firstName: "Alva", lastName: "Borta" });
       server.bankId.complete(order, first.number);
       const collecting = appPoolHolding(db, 2, /complete_bankid_verification/);
       const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: server.bankId } });
@@ -850,7 +895,7 @@ describe("a change of login data", () => {
       const second = await bankIdSigned();
       const starting = appPoolHolding(db, 2, /open_bankid_verification/);
       const starter = signInApp(starting.database, { clock: server.clock, options: { bankId: server.bankId } });
-      const start = startVerification(starter, second.session, "updateMe", { name: "Alva Borta" });
+      const start = startVerification(starter, second.session, "updateMe", { firstName: "Alva", lastName: "Borta" });
       await starting.gate.reached;
       await deleteIdentity(app, second.person.id);
       starting.gate.open();
@@ -859,11 +904,36 @@ describe("a change of login data", () => {
       await starting.pool.end();
     });
 
+    it("changes the first and the last name at once, with an order for exactly the two, and not with an order for others", async () => {
+      const { person, number, session } = await bankIdSigned();
+      const names = async (): Promise<unknown> => (await superuser.query("SELECT name, first_name, last_name FROM access.identities WHERE id = $1", [person.id])).rows[0];
+      const others = await verifiedOrder(server, server.bankId, session, number, "updateMe", { firstName: "Alva", lastName: "Sten" });
+      const refused = await profile.updateMe(server, session, { firstName: "Alva Sten", lastName: "Kilvant", verification: { bankIdOrderId: others.orderId } });
+      expect(await jsonOf(refused, 422)).toEqual(FAILED);
+      expect(await names()).toEqual({ name: "Alva Berg", first_name: null, last_name: null });
+      // The same whole name split another way is another change too.
+      const split = await verifiedOrder(server, server.bankId, session, number, "updateMe", { firstName: "Alva Sten", lastName: "Kilvant" });
+      const moved = await profile.updateMe(server, session, { firstName: "Alva", lastName: "Sten Kilvant", verification: { bankIdOrderId: split.orderId } });
+      expect(await jsonOf(moved, 422)).toEqual(FAILED);
+      const right = await verifiedOrder(server, server.bankId, session, number, "updateMe", { firstName: "Alva", lastName: "Sten Kilvant" });
+      const changed = await profile.updateMe(server, session, { firstName: "Alva", lastName: "Sten Kilvant", verification: { bankIdOrderId: right.orderId } });
+      expect(await jsonOf(changed)).toMatchObject({ user: { name: "Alva Sten Kilvant", firstName: "Alva", lastName: "Sten Kilvant" } });
+      expect(await names()).toEqual({ name: "Alva Sten Kilvant", first_name: "Alva", last_name: "Sten Kilvant" });
+    });
+
     it("refuses a change that does not fit its operation's body with 400 at /change, and calls no provider", async () => {
       const { session } = await bankIdSigned();
       const orders = await ordersNow();
-      const unknown = await jsonOf<ProblemBody>(await startVerification(server, session, "deleteMe", { confirmation: true, name: "Alva Fel" }), 400);
-      expect(unknown).toMatchObject({ code: "invalid-request", errors: [{ code: "unknown-field", pointer: "/change/name", detail: "Fältet /change/name hör inte till den här åtgärden." }] });
+      const unknown = await jsonOf<ProblemBody>(await startVerification(server, session, "deleteMe", { confirmation: true, firstName: "Alva" }), 400);
+      expect(unknown).toMatchObject({
+        code: "invalid-request",
+        errors: [{ code: "unknown-field", pointer: "/change/firstName", detail: "Fältet /change/firstName hör inte till den här åtgärden." }],
+      });
+      // One name without the other is no change of updateMe's, and the whole name is no field of any change.
+      const half = await jsonOf<ProblemBody>(await startVerification(server, session, "updateMe", { firstName: "Alva" }), 400);
+      expect(half).toMatchObject({ code: "invalid-request", errors: [{ code: "missing-field", pointer: "/change/lastName" }] });
+      const whole = await jsonOf<ProblemBody>(await startVerification(server, session, "updateMe", { name: "Alva Fel" }), 400);
+      expect(whole).toMatchObject({ code: "invalid-request", errors: [{ code: "unknown-field", pointer: "/change/name" }] });
       const missing = await jsonOf<ProblemBody>(await startVerification(server, session, "deleteMe", {}), 400);
       expect(missing).toMatchObject({ code: "invalid-request", errors: [{ code: "invalid-value", pointer: "/change/confirmation" }] });
       expect(await ordersNow()).toEqual(orders);
@@ -871,18 +941,18 @@ describe("a change of login data", () => {
 
     it("collects complete only when the provider's personnummer is the person's own: another one fails the order", async () => {
       const { person, session } = await bankIdSigned();
-      const order = await started(session, "updateMe", { name: "Alva Fel" });
+      const order = await started(session, "updateMe", { firstName: "Alva", lastName: "Fel" });
       server.bankId.complete(order, await freeNumber(owner));
       server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed" });
-      expect(await jsonOf(await profile.updateMe(server, session, { name: "Alva Fel", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual(FAILED);
+      expect(await jsonOf(await profile.updateMe(server, session, { firstName: "Alva", lastName: "Fel", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual(FAILED);
       expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Berg" }]);
     });
 
     it("refuses to collect an order that is unknown or another person's", async () => {
       const { session } = await bankIdSigned();
       const someone = await bankIdSigned();
-      const theirs = await started(someone.session, "updateMe", { name: "Någon Annan" });
+      const theirs = await started(someone.session, "updateMe", { firstName: "Någon", lastName: "Annan" });
       const unknown: ProblemBody = {
         type: "about:blank",
         title: "Unprocessable Content",
@@ -899,13 +969,13 @@ describe("a change of login data", () => {
       const { session } = await bankIdSigned();
       const deletion = await started(session, "deleteMe", { confirmation: true });
       expect(server.bankId.orderOf(deletion).start.userVisibleData).toBe(DELETION_TEXT);
-      const name = await started(session, "updateMe", { name: "Alva Text" });
+      const name = await started(session, "updateMe", { firstName: "Alva", lastName: "Text" });
       expect(server.bankId.orderOf(name).start.userVisibleData).toBe("Godkänn ändring av namn på ditt NortFox ID");
       const mobile = await started(session, "updateMe", { mobile: "070-174 06 26" });
       expect(server.bankId.orderOf(mobile).start.userVisibleData).toBe("Godkänn ändring av mobilnummer på ditt NortFox ID");
       const removed = await started(session, "updateMe", { mobile: null });
       expect(server.bankId.orderOf(removed).start.userVisibleData).toBe("Godkänn borttagning av mobilnummer på ditt NortFox ID");
-      const both = await started(session, "updateMe", { name: "Alva Text", mobile: null });
+      const both = await started(session, "updateMe", { firstName: "Alva", lastName: "Text", mobile: null });
       expect(server.bankId.orderOf(both).start.userVisibleData).toBe("Godkänn ändring av ditt NortFox ID");
       const unlink = await started(session, "unlinkOidc", { provider: "google" });
       expect(server.bankId.orderOf(unlink).start.userVisibleData).toBe("Godkänn bortkoppling av ett kopplat konto från ditt NortFox ID");
@@ -913,7 +983,7 @@ describe("a change of login data", () => {
 
     it.each([
       ["updateMe with the e-mail address", "updateMe", { email: "alva.bankid@example.com" }, "/change/email"],
-      ["updateMe with the e-mail address and the name", "updateMe", { email: "alva.bankid@example.com", name: "Alva Ny" }, "/change/email"],
+      ["updateMe with the e-mail address and the name", "updateMe", { email: "alva.bankid@example.com", firstName: "Alva", lastName: "Ny" }, "/change/email"],
       ["updateMe with the e-mail address and the mobile number", "updateMe", { email: "alva.bankid@example.com", mobile: "070-174 06 25" }, "/change/email"],
       ["updateMe with the e-mail address and the language", "updateMe", { email: "alva.bankid@example.com", language: "en" }, "/change/email"],
       ["enrolTotp", "enrolTotp", {}, "/operation"],
@@ -936,9 +1006,9 @@ describe("a change of login data", () => {
 
     it("an updateMe with the e-mail address refuses a BankID order, also one complete for its name, and counts nothing", async () => {
       const { person, number, session } = await bankIdSigned();
-      const right = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Ny" });
+      const right = await verifiedOrder(server, server.bankId, session, number, "updateMe", { firstName: "Alva", lastName: "Ny" });
       const before = await loginRows(person.id);
-      const answer = await profile.updateMe(server, session, { name: "Alva Ny", email: "alva.ny.bankid@example.com", verification: { bankIdOrderId: right.orderId } });
+      const answer = await profile.updateMe(server, session, { firstName: "Alva", lastName: "Ny", email: "alva.ny.bankid@example.com", verification: { bankIdOrderId: right.orderId } });
       expect(await jsonOf(answer, 422)).toMatchObject({ code: "password-verification-required", pointer: "/verification" });
       expect(await loginRows(person.id)).toBe(before);
       expect(await countersOf(person.id)).toEqual([]);
@@ -954,7 +1024,7 @@ describe("a change of login data", () => {
       ["linkOidc", (session: string, body: object) => linkOidcWith(server, session, "test-idp", { code: "a-code-of-the-provider", state: `nff_${"S".repeat(43)}`, ...body })],
     ] as const)("%s takes the password alone: a BankID order, also a complete one, gets 400 invalid-request at /verification, and nothing is used, counted or changed", async (_id, call) => {
       const { person, number, session } = await bankIdSigned();
-      const right = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Ny" });
+      const right = await verifiedOrder(server, server.bankId, session, number, "updateMe", { firstName: "Alva", lastName: "Ny" });
       const before = await loginRows(person.id);
       const problem = await jsonOf<{ code: string; errors: readonly { code: string; pointer: string }[] }>(await call(session, { verification: { bankIdOrderId: right.orderId } }), 400);
       expect(problem.code).toBe("invalid-request");
@@ -962,7 +1032,7 @@ describe("a change of login data", () => {
       expect(await loginRows(person.id)).toBe(before);
       expect(await countersOf(person.id)).toEqual([]);
       // The order still works for its own change.
-      expect((await profile.updateMe(server, session, { name: "Alva Ny", verification: { bankIdOrderId: right.orderId } })).status).toBe(200);
+      expect((await profile.updateMe(server, session, { firstName: "Alva", lastName: "Ny", verification: { bankIdOrderId: right.orderId } })).status).toBe(200);
     });
 
     it("startBankIdVerification refuses a session from a password sign-in with bankid-login-required and calls no provider, the change refuses a BankID order there too, and every session may give the password", async () => {
@@ -970,20 +1040,20 @@ describe("a change of login data", () => {
       server.clock.advance(MINUTE);
       const byEmail = (await signIn(server, person)).session;
       const orders = await ordersNow();
-      expect(await jsonOf(await startVerification(server, byEmail, "updateMe", { name: "Alva Lösen" }), 422)).toEqual(LOGIN_REQUIRED);
+      expect(await jsonOf(await startVerification(server, byEmail, "updateMe", { firstName: "Alva", lastName: "Lösen" }), 422)).toEqual(LOGIN_REQUIRED);
       expect(await ordersNow()).toEqual(orders);
       // An order complete for the change, from the person's BankID session, does not count in a session from another sign-in.
-      const order = await verifiedOrder(server, server.bankId, bankIdSession, number, "updateMe", { name: "Alva Lösen" });
+      const order = await verifiedOrder(server, server.bankId, bankIdSession, number, "updateMe", { firstName: "Alva", lastName: "Lösen" });
       const before = await loginRows(person.id);
-      expect(await jsonOf(await profile.updateMe(server, byEmail, { name: "Alva Lösen", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual({
+      expect(await jsonOf(await profile.updateMe(server, byEmail, { firstName: "Alva", lastName: "Lösen", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual({
         ...LOGIN_REQUIRED,
         pointer: "/verification",
       });
       expect(await loginRows(person.id)).toBe(before);
       expect(await countersOf(person.id)).toEqual([]);
       // The password works in either session.
-      expect((await profile.updateMe(server, byEmail, { name: "Alva Lösen", ...verification(person.password) })).status).toBe(200);
-      expect((await profile.updateMe(server, bankIdSession, { name: "Alva Bankid", ...verification(person.password) })).status).toBe(200);
+      expect((await profile.updateMe(server, byEmail, { firstName: "Alva", lastName: "Lösen", ...verification(person.password) })).status).toBe(200);
+      expect((await profile.updateMe(server, bankIdSession, { firstName: "Alva", lastName: "Bankid", ...verification(person.password) })).status).toBe(200);
     });
 
     it("startBankIdVerification refuses a session from an OIDC sign-in with bankid-login-required and calls no provider, and the change refuses a BankID order there too", async () => {
@@ -995,19 +1065,19 @@ describe("a change of login data", () => {
       const byOidc = await oidcSession(server, idp, "test-idp", account);
       expect(await jsonOf(await getAs(server, byOidc, "/v1/session"))).toMatchObject({ method: "oidc" });
       const orders = await ordersNow();
-      expect(await jsonOf(await startVerification(server, byOidc, "updateMe", { name: "Alva Oidc" }), 422)).toEqual(LOGIN_REQUIRED);
+      expect(await jsonOf(await startVerification(server, byOidc, "updateMe", { firstName: "Alva", lastName: "Oidc" }), 422)).toEqual(LOGIN_REQUIRED);
       expect(await ordersNow()).toEqual(orders);
       // An order complete for the change, from the person's BankID session, does not count in a session from an OIDC sign-in.
-      const order = await verifiedOrder(server, server.bankId, bankIdSession, number, "updateMe", { name: "Alva Oidc" });
+      const order = await verifiedOrder(server, server.bankId, bankIdSession, number, "updateMe", { firstName: "Alva", lastName: "Oidc" });
       const before = await loginRows(person.id);
-      expect(await jsonOf(await profile.updateMe(server, byOidc, { name: "Alva Oidc", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual({
+      expect(await jsonOf(await profile.updateMe(server, byOidc, { firstName: "Alva", lastName: "Oidc", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual({
         ...LOGIN_REQUIRED,
         pointer: "/verification",
       });
       expect(await loginRows(person.id)).toBe(before);
       expect(await countersOf(person.id)).toEqual([]);
       // The password works there.
-      expect((await profile.updateMe(server, byOidc, { name: "Alva Oidc", ...verification(person.password) })).status).toBe(200);
+      expect((await profile.updateMe(server, byOidc, { firstName: "Alva", lastName: "Oidc", ...verification(person.password) })).status).toBe(200);
     });
 
     it("startBankIdVerification refuses a session from a sign-in by the personnummer and its password too", async () => {
@@ -1027,16 +1097,16 @@ describe("a change of login data", () => {
       await superuser.query("UPDATE access.identities SET personal_identity_number = NULL, bankid_enabled_at = NULL WHERE id = $1", [person.id]);
       await superuser.query("COMMIT");
       const orders = await ordersNow();
-      expect(await jsonOf(await startVerification(server, session, "updateMe", { name: "Alva Utan" }), 422)).toEqual(LOGIN_REQUIRED);
+      expect(await jsonOf(await startVerification(server, session, "updateMe", { firstName: "Alva", lastName: "Utan" }), 422)).toEqual(LOGIN_REQUIRED);
       expect(await ordersNow()).toEqual(orders);
     });
 
     it("a check after the deletion of the identity committed gets 401, and counts nothing", async () => {
       const { person, number, session } = await bankIdSigned();
-      const order = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Sen" });
+      const order = await verifiedOrder(server, server.bankId, session, number, "updateMe", { firstName: "Alva", lastName: "Sen" });
       const holding = appPoolHolding(db, 2, /FOR KEY SHARE/);
       const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
-      const late = profile.updateMe(racing, session, { name: "Alva Sen", verification: { bankIdOrderId: order.orderId } });
+      const late = profile.updateMe(racing, session, { firstName: "Alva", lastName: "Sen", verification: { bankIdOrderId: order.orderId } });
       await holding.gate.reached;
       await deleteIdentity(app, person.id);
       holding.gate.open();
@@ -1049,10 +1119,10 @@ describe("a change of login data", () => {
       const { person, number, session } = await bankIdSigned();
       server.clock.advance(MINUTE);
       const byPassword = (await signIn(server, person)).session;
-      const order = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Utloggad" });
+      const order = await verifiedOrder(server, server.bankId, session, number, "updateMe", { firstName: "Alva", lastName: "Utloggad" });
       const holding = appPoolHolding(db, 2, /FOR NO KEY UPDATE/);
       const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
-      const late = profile.updateMe(racing, session, { name: "Alva Utloggad", verification: { bankIdOrderId: order.orderId } });
+      const late = profile.updateMe(racing, session, { firstName: "Alva", lastName: "Utloggad", verification: { bankIdOrderId: order.orderId } });
       await holding.gate.reached;
       expect((await profile.changePassword(server, byPassword, { oldPassword: person.password, newPassword: "lösenordet-under-ändringen" })).status).toBe(204);
       holding.gate.open();
@@ -1088,12 +1158,12 @@ describe("a change of login data", () => {
 
     it("updateMe by BankID: an order used by a parallel call between the check and the run refuses the run, and changes nothing", async () => {
       const { person, number, session } = await bankIdSigned();
-      const order = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Hann Inte" });
+      const order = await verifiedOrder(server, server.bankId, session, number, "updateMe", { firstName: "Alva", lastName: "Hann Inte" });
       const holding = appPoolHolding(db, 2, /FOR NO KEY UPDATE/);
       const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
-      const late = profile.updateMe(racing, session, { name: "Alva Hann Inte", verification: { bankIdOrderId: order.orderId } });
+      const late = profile.updateMe(racing, session, { firstName: "Alva", lastName: "Hann Inte", verification: { bankIdOrderId: order.orderId } });
       await holding.gate.reached;
-      await useOrder(person.id, session, order.orderId, "updateMe", { name: "Alva Hann Inte" });
+      await useOrder(person.id, session, order.orderId, "updateMe", { firstName: "Alva", lastName: "Hann Inte" });
       holding.gate.open();
       expect(await jsonOf(await late, 422)).toEqual(FAILED);
       expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Berg" }]);

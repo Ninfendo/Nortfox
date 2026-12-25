@@ -29,12 +29,12 @@ describe("BANKID_VERIFIABLE", () => {
   });
 
   it.each<[string, object, string | undefined]>([
-    ["the name alone", { name: "Alva Ny" }, undefined],
+    ["the name alone", { firstName: "Alva", lastName: "Ny" }, undefined],
     ["the mobile number alone", { mobile: "070-174 06 07" }, undefined],
     ["the mobile number taken away", { mobile: null }, undefined],
-    ["the language with the name", { name: "Alva Ny", language: "en" }, undefined],
+    ["the language with the name", { firstName: "Alva", lastName: "Ny", language: "en" }, undefined],
     ["the e-mail address", { email: "alva.ny@example.com" }, "/change/email"],
-    ["the e-mail address with the name", { email: "alva.ny@example.com", name: "Alva Ny" }, "/change/email"],
+    ["the e-mail address with the name", { email: "alva.ny@example.com", firstName: "Alva", lastName: "Ny" }, "/change/email"],
     ["the e-mail address with the mobile number", { email: "alva.ny@example.com", mobile: "070-174 06 07" }, "/change/email"],
     ["the e-mail address with the language", { email: "alva.ny@example.com", language: "sv" }, "/change/email"],
   ])("approves updateMe with %s only when it holds no e-mail address", (_what, change, refused) => {
@@ -48,10 +48,10 @@ describe("BANKID_VERIFIABLE", () => {
 
 describe("changeHashOf", () => {
   it("is the SHA-256 of the change's canonical JSON, without its verification, as the key's fingerprint keeps the body", () => {
-    const expected = createHash("sha256").update('{"mobile":null,"name":"Alva Ny"}').digest();
-    expect(changeHashOf({ name: "Alva Ny", mobile: null })).toEqual(expected);
-    expect(changeHashOf({ mobile: null, name: "Alva Ny", verification: { bankIdOrderId: "nfb_made-up" } })).toEqual(expected);
-    expect(changeHashOf({ mobile: null, name: "Alva Ny", verification: { password: "ett-lösenord" } })).toEqual(expected);
-    expect(changeHashOf({ name: "Alva Annan", mobile: null })).not.toEqual(expected);
+    const expected = createHash("sha256").update('{"firstName":"Alva","lastName":"Ny","mobile":null}').digest();
+    expect(changeHashOf({ firstName: "Alva", lastName: "Ny", mobile: null })).toEqual(expected);
+    expect(changeHashOf({ mobile: null, firstName: "Alva", lastName: "Ny", verification: { bankIdOrderId: "nfb_made-up" } })).toEqual(expected);
+    expect(changeHashOf({ mobile: null, firstName: "Alva", lastName: "Ny", verification: { password: "ett-lösenord" } })).toEqual(expected);
+    expect(changeHashOf({ firstName: "Alva", lastName: "Annan", mobile: null })).not.toEqual(expected);
   });
 });

@@ -263,7 +263,7 @@ describe("the two kinds of BankID order", () => {
         {
           method: "POST",
           headers: { origin: ORIGIN, "content-type": "application/json", "idempotency-key": randomUUID(), ...cookieHeader({ session }) },
-          body: JSON.stringify({ operation: "updateMe", change: { name: "Alva Utan Sort" } }),
+          body: JSON.stringify({ operation: "updateMe", change: { firstName: "Alva", lastName: "Utan Sort" } }),
         },
         { incoming: { socket: { remoteAddress: "192.0.2.81" } } },
       );
@@ -306,7 +306,7 @@ describe("the two kinds of BankID order", () => {
       const { session } = await bankIdSession();
       const starts = fake.orders.size;
       expect(await fieldProblems(await startLogin(server, { kind: "other-device", returnPath: "/login" }))).toEqual(["invalid-value /returnPath"]);
-      expect(await fieldProblems(await startVerification(server, session, "updateMe", { name: "Alva Fel" }, undefined, "192.0.2.82", { returnPath: "/me" }))).toEqual([
+      expect(await fieldProblems(await startVerification(server, session, "updateMe", { firstName: "Alva", lastName: "Fel" }, undefined, "192.0.2.82", { returnPath: "/me" }))).toEqual([
         "invalid-value /returnPath",
       ]);
       expect(fake.orders.size).toBe(starts);
@@ -317,7 +317,7 @@ describe("the two kinds of BankID order", () => {
       const login = await jsonOf<BankIdOrderAnswer>(await startLogin(server, { kind: "this-device" }));
       expect(fake.orderOf(login).start.returnUrl).toMatch(returnUrlForm("/login"));
       const verification = await jsonOf<BankIdOrderAnswer>(
-        await startVerification(server, session, "updateMe", { name: "Alva Hem" }, undefined, "192.0.2.83", { kind: "this-device" }),
+        await startVerification(server, session, "updateMe", { firstName: "Alva", lastName: "Hem" }, undefined, "192.0.2.83", { kind: "this-device" }),
         201,
       );
       expect(fake.orderOf(verification).start.returnUrl).toMatch(returnUrlForm("/me"));
@@ -336,7 +336,7 @@ describe("the two kinds of BankID order", () => {
       // A verification's start refuses the same path, one character over, the same way.
       const { session } = await bankIdSession();
       const starts = fake.orders.size;
-      const tooLong = await startVerification(server, session, "updateMe", { name: "Alva Lång" }, undefined, "192.0.2.84", { kind: "this-device", returnPath: `${longest}a` });
+      const tooLong = await startVerification(server, session, "updateMe", { firstName: "Alva", lastName: "Lång" }, undefined, "192.0.2.84", { kind: "this-device", returnPath: `${longest}a` });
       expect(await fieldProblems(tooLong)).toEqual(["too-long /returnPath"]);
       const refused = await startLogin(server, { kind: "this-device", returnPath: `${longest}a` });
       const problem = await jsonOf<{ errors: readonly Readonly<Record<string, unknown>>[] }>(refused, 400);
@@ -377,7 +377,7 @@ describe("the two kinds of BankID order", () => {
         ["this-device", ["autoStartToken", "kind", "orderId"], ["hintCode", "status"]],
       ] as const) {
         const started = await jsonOf<Readonly<Record<string, unknown>>>(
-          await startVerification(standServer, session, "updateMe", { name: "Alva Fält" }, undefined, "203.0.113.12", { kind }),
+          await startVerification(standServer, session, "updateMe", { firstName: "Alva", lastName: "Fält" }, undefined, "203.0.113.12", { kind }),
           201,
         );
         expect(Object.keys(started).sort()).toEqual(fields);
@@ -499,7 +499,7 @@ describe("the two kinds of BankID order", () => {
       const order = await startedLogin(server, { kind: "this-device" }, { ipAddress: "203.0.113.53" });
       const login = await server.send(`/v1/auth/bankid/${order.orderId}/collect`, { method: "POST", headers: { origin: ORIGIN, ...cookieHeader({ login: order.login }) } });
       expect(login.status).toBe(415);
-      const verification = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { name: "Alva Utan Kropp" }, undefined, "203.0.113.53"), 201);
+      const verification = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { firstName: "Alva", lastName: "Utan Kropp" }, undefined, "203.0.113.53"), 201);
       const collected = await server.send(`/v1/me/verifications/bankid/${verification.orderId}/collect`, {
         method: "POST",
         headers: { origin: ORIGIN, "idempotency-key": randomUUID(), ...cookieHeader({ session }) },

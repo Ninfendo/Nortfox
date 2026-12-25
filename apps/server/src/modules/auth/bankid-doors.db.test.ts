@@ -116,7 +116,7 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
     const person = await bankIdPerson();
     bankId.server.clock.advance(MINUTE);
     const session = await standInSignIn(bankId, person);
-    const order = await standInVerifiedOrder(bankId, session, person.personalIdentityNumber, "updateMe", { name: "Alva Dörr" });
+    const order = await standInVerifiedOrder(bankId, session, person.personalIdentityNumber, "updateMe", { firstName: "Alva", lastName: "Dörr" });
     expect(order.collected).toEqual({ status: "complete" });
     return { person, session, orderId: order.orderId };
   }
@@ -177,7 +177,7 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
       ]);
       expect(await accessRows(person.id)).toBe(before);
       // The order still verifies its own change, in the session that started it.
-      expect((await profile.updateMe(bankId.server, session, { name: "Alva Dörr", verification: { bankIdOrderId: orderId } })).status).toBe(200);
+      expect((await profile.updateMe(bankId.server, session, { firstName: "Alva", lastName: "Dörr", verification: { bankIdOrderId: orderId } })).status).toBe(200);
     });
   });
 
@@ -190,14 +190,15 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
       const open = async (): Promise<unknown> =>
         (await superuser.query<{ status: string }>("SELECT status FROM access.memberships WHERE id = $1", [invited.id])).rows[0]?.status;
       expect(await open()).toBe("invited");
-      for (const body of [
-        { bankIdOrderId: orderId },
-        { verification: { bankIdOrderId: orderId } },
-        { newIdentity: { name: "Ny Person", password: "ett-lösenord-för-ny-person" }, bankIdOrderId: orderId },
-        { newIdentity: { name: "Ny Person", bankIdOrderId: orderId } },
-      ]) {
+      // Each body names the field that is refused, so a body that is wrong in another way does not pass for one with an order.
+      for (const [body, pointer] of [
+        [{ bankIdOrderId: orderId }, "/bankIdOrderId"],
+        [{ verification: { bankIdOrderId: orderId } }, "/verification"],
+        [{ newIdentity: { firstName: "Ny", lastName: "Person", password: "ett-lösenord-för-ny-person" }, bankIdOrderId: orderId }, "/bankIdOrderId"],
+        [{ newIdentity: { firstName: "Ny", lastName: "Person", bankIdOrderId: orderId } }, "/newIdentity/bankIdOrderId"],
+      ] as const) {
         const problems = await fieldProblems(await calls.acceptInvitation(bankId.server, invited.token, body, session));
-        expect(problems.some((problem) => problem.startsWith("unknown-field ")), JSON.stringify(body)).toBe(true);
+        expect(problems.filter((problem) => problem.startsWith("unknown-field ")), JSON.stringify(body)).toEqual([`unknown-field ${pointer}`]);
       }
       expect(await open()).toBe("invited");
       expect((await superuser.query("SELECT 1 FROM access.memberships WHERE live_user_id = $1 AND company_id = $2", [person.id, alfa.id])).rowCount).toBe(0);
@@ -213,10 +214,11 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
         const install = signInApp(emptyPool.database, { clock });
         const link = await createSetupLink(emptyPool.database, TEST_ORIGIN, clock.now());
         const token = new URL(link.url).pathname.split("/").at(-1) ?? "";
-        const fields = { name: "Alva Berg", email: "alva.berg@example.com", password: "första-lösenordet-20" };
+        const named = { firstName: "Alva", lastName: "Berg", email: "alva.berg@example.com" };
+        const fields = { ...named, password: "första-lösenordet-20" };
         const setup = (body: Readonly<Record<string, unknown>>): Promise<Response> => postAsBrowser(install, `/v1/setup/${token}`, body);
         expect(await fieldProblems(await setup({ ...fields, bankIdOrderId: orderId }))).toEqual(["unknown-field /bankIdOrderId"]);
-        expect(await fieldProblems(await setup({ name: fields.name, email: fields.email, bankIdOrderId: orderId }))).toEqual(["missing-field /password", "unknown-field /bankIdOrderId"]);
+        expect(await fieldProblems(await setup({ ...named, bankIdOrderId: orderId }))).toEqual(["missing-field /password", "unknown-field /bankIdOrderId"]);
         expect(await fieldProblems(await setup({ ...fields, verification: { bankIdOrderId: orderId } }))).toEqual(["unknown-field /verification"]);
         const emptyOwner = await empty.connect("owner");
         expect((await emptyOwner.query("SELECT 1 FROM access.identities")).rowCount).toBe(0);

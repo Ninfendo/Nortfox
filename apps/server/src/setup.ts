@@ -5,7 +5,7 @@
 // The link holds a setup token, which the database keeps only as its hash.
 // It works once, for 28 days, as the established system's welcome link does
 // (choice 5), and a newer link stops it. completeSetup takes it, with the
-// person's name, e-mail address and password. completeSetup's answer holds
+// person's first name, last name, e-mail address and password. completeSetup's answer holds
 // the only copy of the new identity's TOTP secret, so when that answer is
 // lost, the command makes a new link while the install's only identity is
 // the one a setup link made and it never confirmed its secret: using the new
@@ -67,7 +67,7 @@ export function setupLinkMessage(link: SetupLink): string {
           "This install's only identity never confirmed its TOTP secret. Using this link replaces it: that identity is deleted, with its password and its TOTP secret, and the link makes a new one.",
         ]
       : []),
-    'Send it a POST with the JSON body {"name": "...", "email": "...", "password": "..."}, with a password of 12 to 1024 characters.',
+    'Send it a POST with the JSON body {"firstName": "...", "lastName": "...", "email": "...", "password": "..."}, with a password of 12 to 1024 characters.',
     "The answer holds the TOTP secret for an authenticator app. Then sign in with the e-mail address, the password and a code.",
   ].join("\n");
 }

@@ -89,7 +89,7 @@ describe("unique violations a request can meet", () => {
       const first = await invite(server, alfa.session, "greta.dubbel@example.com", "Greta Dubbel");
       const second = await invite(server, beta.session, "Greta.Dubbel@example.com", "Greta Dubbel");
       const answers = await Promise.all(
-        [first, second].map((invited) => calls.acceptInvitation(server, invited.token, { newIdentity: { name: "Greta Dubbel", password: "gretas-lösenord" } })),
+        [first, second].map((invited) => calls.acceptInvitation(server, invited.token, { newIdentity: { firstName: "Greta", lastName: "Dubbel", password: "gretas-lösenord" } })),
       );
       expect(answers.map((answer) => answer.status).sort()).toEqual([200, 422]);
       const refused = answers.find((answer) => answer.status === 422);
@@ -102,7 +102,7 @@ describe("unique violations a request can meet", () => {
       const membership = await superuser.query<{ status: string }>("SELECT status FROM access.memberships WHERE id = $1", [loser.id]);
       expect(membership.rows).toEqual([{ status: "invited" }]);
       // Now no race is needed: the address is taken.
-      expect(await jsonOf<ProblemBody>(await calls.acceptInvitation(server, loser.token, { newIdentity: { name: "Greta Dubbel", password: "gretas-lösenord" } }), 422)).toEqual(EMAIL_TAKEN);
+      expect(await jsonOf<ProblemBody>(await calls.acceptInvitation(server, loser.token, { newIdentity: { firstName: "Greta", lastName: "Dubbel", password: "gretas-lösenord" } }), 422)).toEqual(EMAIL_TAKEN);
       expect(server.reports).toEqual([]);
     });
 
@@ -137,7 +137,7 @@ describe("unique violations a request can meet", () => {
     // Another transaction makes an identity with the address, and has not committed when completeSetup checks that the install is empty.
     await owner.query("BEGIN");
     await addIdentity(owner, { name: "Ines Först", email: "ines.forst@example.com" });
-    const running = postAsBrowser(server, `/v1/setup/${token}`, { name: "Ines Först", email: "INES.forst@example.com", password: "ines-lösenord!" });
+    const running = postAsBrowser(server, `/v1/setup/${token}`, { firstName: "Ines", lastName: "Först", email: "INES.forst@example.com", password: "ines-lösenord!" });
     await untilSomeoneWaitsForLock(superuser);
     await owner.query("COMMIT");
     const answer = await running;

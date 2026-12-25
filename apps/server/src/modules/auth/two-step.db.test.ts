@@ -72,7 +72,7 @@ describe("the TOTP step of a password sign-in", () => {
 
   it("is the first identity's default: new_device_90_days", async () => {
     const link = await createSetupLink(pool.database, TEST_ORIGIN, server.clock.now());
-    const made = await postAsBrowser(server, new URL(link.url).pathname, { name: "Ines Ek", email: "ines.ek@example.com", password: "ines-eget-lösenord" });
+    const made = await postAsBrowser(server, new URL(link.url).pathname, { firstName: "Ines", lastName: "Ek", email: "ines.ek@example.com", password: "ines-eget-lösenord" });
     expect(made.status).toBe(201);
     const { user, totpEnrolment } = (await made.json()) as { user: { id: string }; totpEnrolment: { otpauthUri: string } };
     const stored = await owner.query<{ two_step: string }>("SELECT two_step FROM access.identities WHERE id = $1", [user.id]);

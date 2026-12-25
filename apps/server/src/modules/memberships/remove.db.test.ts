@@ -124,7 +124,7 @@ describe("removing a member", () => {
     expect((await calls.removeUser(server, company.session, invited.id)).status).toBe(204);
     expect((await statusOf(invited.id))?.status).toBe("removed");
     expect(await jsonOf<ProblemBody>(await calls.getInvitation(server, invited.token), 422)).toMatchObject({ code: "invitation-link-invalid" });
-    const accept = await calls.acceptInvitation(server, invited.token, { newIdentity: { name: "Ingrid Ny", password: "ingrids-lösenord" } });
+    const accept = await calls.acceptInvitation(server, invited.token, { newIdentity: { firstName: "Ingrid", lastName: "Ny", password: "ingrids-lösenord" } });
     expect(await jsonOf<ProblemBody>(accept, 422)).toMatchObject({ code: "invitation-link-invalid" });
     const stopped = await superuser.query<{ stopped: boolean }>("SELECT i.superseded_at IS NOT NULL AS stopped FROM access.invitations AS i WHERE i.membership_id = $1", [invited.id]);
     expect(stopped.rows).toEqual([{ stopped: true }]);

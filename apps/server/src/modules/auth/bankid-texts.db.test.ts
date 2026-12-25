@@ -134,11 +134,11 @@ describe("the text in the BankID app, through the real provider (R6, S3)", () =>
       const person = await bankIdPerson(language);
       const session = await standInSignIn(bankId, person);
       const changes: readonly (readonly [string, Readonly<Record<string, unknown>>, keyof (typeof TEXTS)["sv"]])[] = [
-        ["updateMe", { name: "Alva Text" }, "name"],
+        ["updateMe", { firstName: "Alva", lastName: "Text" }, "name"],
         ["updateMe", { mobile: "070-174 06 27" }, "mobile"],
         ["updateMe", { mobile: null }, "removed"],
-        ["updateMe", { name: "Alva Text", mobile: "070-174 06 27" }, "mixed"],
-        ["updateMe", { name: "Alva Text", mobile: null, language: language === "sv" ? "en" : "sv" }, "mixed"],
+        ["updateMe", { firstName: "Alva", lastName: "Text", mobile: "070-174 06 27" }, "mixed"],
+        ["updateMe", { firstName: "Alva", lastName: "Text", mobile: null, language: language === "sv" ? "en" : "sv" }, "mixed"],
         ["unlinkOidc", { provider: "google" }, "unlink"],
         ["deleteMe", { confirmation: true }, "deletion"],
       ];
