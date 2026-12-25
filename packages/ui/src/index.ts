@@ -54,6 +54,7 @@ export {
   TooltipTrigger,
 } from "./components/popover.tsx";
 export { UiProvider } from "./components/provider.tsx";
+export { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/select.tsx";
 export {
   NARROW_SCREEN,
   Sidebar,
@@ -74,5 +75,16 @@ export {
   type SidebarProviderProps,
 } from "./components/sidebar.tsx";
 export { Spinner, type SpinnerProps } from "./components/spinner.tsx";
+export {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  type TableCellProps,
+  type TableHeadProps,
+  type TableProps,
+} from "./components/table.tsx";
 export { FONTS, fontStack, type Font, type FontId } from "./fonts/fonts.ts";
 export { applyLook, STYLE_FILES, type Look, type LookFonts, type StyleName, type Token } from "./theme/apply.ts";

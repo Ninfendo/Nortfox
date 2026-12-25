@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Adapted from shadcn/ui's Base UI select (MIT), apps/v4/registry/bases/base/ui/select.tsx (packages/ui/vendor/shadcn/SOURCE.md).
+
+import { Select as SelectPrimitive } from "@base-ui/react/select";
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { cn, type WithClassName } from "../cn.ts";
+
+/**
+ * One choice of a few, such as the profile page's "Avsnitt": a closed
+ * control that opens a list. Only a choice in the open list, with Enter,
+ * the space bar or a press, changes the value: no key on the closed control
+ * does, since a choice may save or move at once.
+ */
+export const Select = SelectPrimitive.Root;
+
+/**
+ * Whether a key types a character, so it is no name of a key and no
+ * shortcut of the browser. The space bar is not among them: Base UI opens
+ * the list with it, as with Enter.
+ */
+const types = (event: { readonly key: string; readonly ctrlKey: boolean; readonly metaKey: boolean; readonly altKey: boolean }): boolean =>
+  event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey;
+
+/** The closed control. Its label names it by its id, or an aria-label does. */
+export function SelectTrigger({ className, children, ...props }: Omit<WithClassName<SelectPrimitive.Trigger.Props>, "onKeyDown">) {
+  return (
+    <SelectPrimitive.Trigger
+      data-slot="select-trigger"
+      data-size="default"
+      {...props}
+      // Base UI would choose the option that starts with the letter, with the list closed. The letter opens the list, as Enter does.
+      onKeyDown={(event) => {
+        if (types(event)) {
+          event.preventBaseUIHandler();
+          event.currentTarget.click();
+        }
+      }}
+      className={cn(
+        "cn-select-trigger flex w-fit items-center justify-between whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        className,
+      )}
+    >
+      {children}
+      <ChevronDownIcon aria-hidden className="cn-select-trigger-icon pointer-events-none" />
+    </SelectPrimitive.Trigger>
+  );
+}
+
+/** The chosen option's text, which the Select's items give. */
+export function SelectValue({ className, ...props }: WithClassName<SelectPrimitive.Value.Props>) {
+  return <SelectPrimitive.Value data-slot="select-value" {...props} className={cn("cn-select-value", className)} />;
+}
+
+/** The open list, over its control, with an arrow at an end that has more. Its options stand in the group class, which holds each style's gutter. */
+export function SelectContent({ className, children, ...props }: WithClassName<SelectPrimitive.Popup.Props>) {
+  return (
+    <SelectPrimitive.Portal>
+      <SelectPrimitive.Positioner sideOffset={4} className="isolate z-50">
+        <SelectPrimitive.Popup
+          data-slot="select-content"
+          data-align-trigger
+          {...props}
+          className={cn(
+            "cn-select-content cn-select-content-logical cn-menu-target cn-menu-translucent relative isolate z-50 max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto data-[align-trigger=true]:animate-none",
+            className,
+          )}
+        >
+          <SelectPrimitive.ScrollUpArrow data-slot="select-scroll-up-button" className="cn-select-scroll-up-button top-0 w-full">
+            <ChevronUpIcon aria-hidden />
+          </SelectPrimitive.ScrollUpArrow>
+          <SelectPrimitive.List className="cn-select-group">{children}</SelectPrimitive.List>
+          <SelectPrimitive.ScrollDownArrow data-slot="select-scroll-down-button" className="cn-select-scroll-down-button bottom-0 w-full">
+            <ChevronDownIcon aria-hidden />
+          </SelectPrimitive.ScrollDownArrow>
+        </SelectPrimitive.Popup>
+      </SelectPrimitive.Positioner>
+    </SelectPrimitive.Portal>
+  );
+}
+
+/** One option, with a check when it is the chosen one. */
+export function SelectItem({ className, children, ...props }: WithClassName<SelectPrimitive.Item.Props>) {
+  return (
+    <SelectPrimitive.Item
+      data-slot="select-item"
+      {...props}
+      className={cn(
+        "cn-select-item relative flex w-full cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        className,
+      )}
+    >
+      <SelectPrimitive.ItemText className="cn-select-item-text shrink-0 whitespace-nowrap">{children}</SelectPrimitive.ItemText>
+      <SelectPrimitive.ItemIndicator render={<span className="cn-select-item-indicator" />}>
+        <CheckIcon aria-hidden className="cn-select-item-indicator-icon pointer-events-none" />
+      </SelectPrimitive.ItemIndicator>
+    </SelectPrimitive.Item>
+  );
+}
