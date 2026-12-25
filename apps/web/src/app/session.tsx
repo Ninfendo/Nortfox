@@ -61,8 +61,8 @@ export interface SessionApi {
   readonly state: SessionState;
   /** Reads the session from the server: after a sign-in, and when the person asks to try again. */
   readonly read: () => Promise<void>;
-  /** The session that the tab has taken last, also when React has not shown it yet; undefined when it has none. */
-  readonly taken: { readonly current: Session | undefined };
+  /** What the tab has taken last of the session, also when React has not shown it yet. */
+  readonly taken: { readonly current: SessionState };
   /** The session has ended: the page drops the cache and shows the login page. */
   readonly ended: () => void;
   /** A sign-in succeeded: what a call from before it says of the session counts no more, the page reads the session, and the other tabs hear of it. */
@@ -198,10 +198,10 @@ type Why = "news" | "back" | "left";
 export function SessionProvider({ children }: { readonly children: ReactNode }) {
   const client = useClient();
   const [state, setState] = useState<SessionState>({ status: "loading" });
-  // The session that the tab has taken last, which React shows a moment later.
-  const taken = useRef<Session | undefined>(undefined);
+  // What the tab has taken last, which React shows a moment later.
+  const taken = useRef(state);
   const take = useCallback((next: SessionState) => {
-    taken.current = next.status === "signed-in" ? next.session : undefined;
+    taken.current = next;
     setState(next);
   }, []);
   // Each session that the tab sets itself: a read of its own, a choice's
@@ -402,9 +402,9 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       if (mine.current?.id === user.id) {
         mine.current = user;
       }
-      const session = taken.current;
-      if (session?.user.id === user.id) {
-        take({ status: "signed-in", session: { ...session, user } });
+      const now = taken.current;
+      if (now.status === "signed-in" && now.session.user.id === user.id) {
+        take({ status: "signed-in", session: { ...now.session, user } });
       }
     },
     [take],

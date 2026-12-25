@@ -296,12 +296,84 @@ describe("a page that a change of the session leaves as it is, when the session 
     await expect.element(email).toHaveValue("");
   });
 
+  it.each([
+    ["/login", t("login.identifier")],
+    ["/login/forgot", t("forgot.email")],
+  ])("keeps the look, and the focus on its Försök igen, when the browser goes back to %s under it", async (back, field) => {
+    const { browser, client } = keptClient();
+    const app = await renderAppInHistory(client, back);
+    await expect.element(page.getByLabelText(field)).toBeVisible();
+    history.pushState(null, "", "/login/recovery");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await expect.element(page.getByLabelText(t("recovery.email"))).toBeVisible();
+    await failsToRead(browser);
+    const button = retry().element() as HTMLElement;
+    button.focus();
+    history.back();
+    await expect.poll(app.location).toBe(back);
+    await expect.element(look()).toBeVisible();
+    expect(retry().element()).toBe(button);
+    await expect.element(retry()).toHaveFocus();
+    browser.readable = true;
+    await retry().click();
+    await expect.element(page.getByLabelText(field)).toBeVisible();
+    expect(look().elements()).toEqual([]);
+  });
+
+  it.each([
+    ["before the browser tells that it is offline again", "failure"],
+    ["after the browser has told that it is offline again", "event"],
+  ] as const)("gives focus back to the place of the offline bar when the connection came back for a moment alone, and the read then fails %s", async (_when, first) => {
+    const { client } = keptClient();
+    const second = deferred<Session>();
+    let reads = 0;
+    await renderApp(
+      fakeClient({
+        ...client,
+        getSession: (options) => {
+          reads += 1;
+          return reads === 1 ? client.getSession(options) : reads === 2 ? Promise.reject(dropped()) : second.promise;
+        },
+      }),
+      "/login/recovery",
+    );
+    await expect.element(page.getByLabelText(t("recovery.code"))).toBeVisible();
+    goOffline();
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "signed-in" });
+    other.close();
+    const bar = page.getByRole("status").getByText(t("app.session-offline"));
+    await expect.element(bar).toBeVisible();
+    await expect.element(page.getByRole("main")).toHaveFocus();
+    goOnline();
+    await expect.poll(() => reads).toBe(3);
+    await expect.poll(() => bar.elements()).toEqual([]);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const tells = () => window.dispatchEvent(new Event("offline"));
+    if (first === "event") {
+      tells();
+      await expect.element(bar).toBeVisible();
+    }
+    second.reject(dropped());
+    await expect.element(bar).toBeVisible();
+    await expect.element(page.getByRole("main")).toHaveFocus();
+    if (first === "failure") {
+      tells();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await expect.element(page.getByRole("main")).toHaveFocus();
+    }
+    // Once the browser is online, the session is read once more.
+    expect(reads).toBe(3);
+  });
+
   it("shows the look alone when the first read of the session fails", async () => {
     const { browser, client } = keptClient();
     browser.readable = false;
     await renderApp(client, "/login/recovery");
     await expect.element(look()).toBeVisible();
     expect(page.getByLabelText(t("recovery.email")).elements()).toEqual([]);
+    // No page was hidden under it, so no focus moves, as at any page's first look.
+    expect(document.activeElement).toBe(document.body);
     browser.readable = true;
     await retry().click();
     await expect.element(page.getByLabelText(t("recovery.email"))).toHaveFocus();

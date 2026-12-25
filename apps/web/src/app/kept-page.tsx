@@ -12,13 +12,14 @@
 //
 // A hidden page takes no focus, so focus goes to what shows over it: the
 // look, or the place of the offline bar. The next Tab then goes on from
-// there. Else it would go on from the hidden field, past the look and out of
-// the page. So it does too when another look takes the place of the first
-// one and focus is nowhere. When the page shows again, focus goes to what a
-// call answered meanwhile, a message or a refused field that was not there
-// when the page was hidden, and that shows; else to where it was in the
-// page; and when that has gone, to where the page starts: its heading, its
-// message or its first field. So it never falls to the body.
+// there. Else it would go on from the hidden field, past the look and out
+// of the page. So it does too when another look takes the place of the
+// first one, or the offline bar comes back, and focus is nowhere. When the
+// page shows again, focus goes to what a call answered meanwhile, a message
+// or a refused field that was not there when the page was hidden, and that
+// shows; else to where it was in the page; and when that has gone, to where
+// the page starts: its heading, its message or its first field. So it never
+// falls to the body.
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
@@ -35,7 +36,7 @@ function focuses(place: Element | null | undefined): boolean {
 }
 
 export interface KeptPageProps {
-  /** What shows in the page's place while the session cannot be read, or undefined. */
+  /** What shows in the page's place while the session cannot be read, right before it on the page (router.tsx), or undefined. */
   readonly over: ReactNode;
   readonly children: ReactNode;
 }
@@ -62,11 +63,8 @@ export function KeptPage({ over, children }: KeptPageProps) {
     }
   }, [hidden, over]);
   return (
-    <>
-      {over}
-      <div ref={own} hidden={hidden} className="contents">
-        {children}
-      </div>
-    </>
+    <div ref={own} hidden={hidden} className="contents">
+      {children}
+    </div>
   );
 }

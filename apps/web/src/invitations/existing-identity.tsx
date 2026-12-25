@@ -202,7 +202,7 @@ export function useJoining({
     accept: async () => {
       setAccepting(true);
       // The session that the tab has taken last, though the page may not show it yet: a read may have answered a moment ago.
-      setReplaced(taken.current);
+      setReplaced(taken.current.status === "signed-in" ? taken.current.session : undefined);
       setSignedInHere(true);
       // What the tab had asked or kept so far was of the session that this one replaced.
       own.current = actions.signedInHere(whose);

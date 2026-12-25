@@ -24,7 +24,7 @@
 
 import { sv, translator } from "@nortfox/i18n";
 import { Suspense, type ComponentType, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MY_APPEARANCE, SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
@@ -302,7 +302,7 @@ describe("a file that the page can do without", () => {
     ["comes", "comes"],
     ["comes", "fails"],
     ["fails", "fails"],
-  ] as const)("reloads the page for another file that fails while two such files load, once both have ended: the first %s, and the second %s", async (first, second) => {
+  ] as const)("reloads the page for a style sheet that fails while two such files load, once both have ended: the first %s, and the second %s", async (first, second) => {
     const reload = await guarded();
     const files = [heldFile(), heldFile()] as const;
     const loaded = files.map((file) => loadQuietly(file.load));
@@ -324,7 +324,7 @@ describe("a file that the page can do without", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("reloads the page for another file that fails at the same moment as two such files", async () => {
+  it("reloads the page for a style sheet that fails at the same moment as two such files", async () => {
     const reload = await guarded();
     const files = [heldFile(), heldFile()];
     const loaded = files.map((file) => loadQuietly(file.load));
@@ -665,6 +665,53 @@ describe("the way to the reload", () => {
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
     await pressWithAStill("mouse", button);
     expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for the reload again when the browser goes back or forward meanwhile, which stops the reload on its way, and at no other time", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await render(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    const goesBack = () => window.dispatchEvent(new PopStateEvent("popstate"));
+    goesBack();
+    expect(reload).not.toHaveBeenCalled();
+    failChunk();
+    const mark = sessionStorage.getItem(CHUNK_FLAG);
+    expect(reload).toHaveBeenCalledTimes(1);
+    goesBack();
+    expect(reload).toHaveBeenCalledTimes(2);
+    goesBack();
+    expect(reload).toHaveBeenCalledTimes(3);
+    // It is the same reload, so its mark stays: the page still takes no input.
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe(mark);
+    expect(document.body.inert).toBe(true);
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    goesBack();
+    expect(reload).toHaveBeenCalledTimes(3);
+    expect(document.body.inert).toBe(false);
+  });
+
+  it("takes input again 30 seconds after the page asked for the reload last, when the page still stands there, as when the person has stopped the reload", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await render(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    failChunk();
+    vi.advanceTimersByTime(20_000);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    vi.advanceTimersByTime(29_999);
+    expect(document.body.inert).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(document.body.inert).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it("leaves the failed look its button", async () => {

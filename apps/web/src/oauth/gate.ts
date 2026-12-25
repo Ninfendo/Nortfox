@@ -9,6 +9,14 @@
 // they always do. A page that is hidden or loses focus counts its second
 // again from its return, and waits for a new sign.
 //
+// The second counts from when the browser first draws the page to when the
+// press was made, by the browser's own times. A page may be busy, and comes
+// to a press late. Another site can see to that: one that opened the page
+// may share its thread, and can keep that busy, so a press meant for its own
+// page would be handled after the second. So the second starts in the
+// page's first frame, and ends as a pointer, the space bar or Enter went
+// down for the press, or at its click when nothing went down.
+//
 // Four acts are a sign (issue #230). A pointer that moves, and a key. A
 // finger or a pen that comes down on the page: a tap that stands still sends
 // no move. And a focus that moves to one of the gated buttons, as a press by
@@ -28,36 +36,48 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-/** The page's clock, in milliseconds. A test replaces `now`. */
-export const gateClock: { now: () => number } = {
-  now: () => performance.now(),
+/** The page's clock, in milliseconds: the time now, or the time when an event was made. A test replaces `now`. */
+export const gateClock: { now: (event?: Event) => number } = {
+  now: (event) => event?.timeStamp ?? performance.now(),
 };
 
-/** How long the page must have been visible and focused, in milliseconds. */
+/** How long the page must have been visible and focused before a press, in milliseconds. */
 export const GATE_MS = 1_000;
 
-/** Since when the page has been visible and focused, and whether it has seen a sign of the person's since. */
+/** Since when the page has been visible and focused, whether it has seen a sign of the person's since, and when the last press was made. */
 interface Seen {
+  /** Whether the browser has drawn the page: until then nobody has seen its buttons. */
+  drawn: boolean;
   visible: number | undefined;
   focused: number | undefined;
   signed: boolean;
+  /** When a pointer, the space bar or Enter went down, until its click, or until the browser takes the pointer to scroll the page. */
+  down: number | undefined;
+  /** When the press that was clicked last was made. */
+  made: number;
   /** A mouse's button is down: its press moves the focus, which is no sign. */
   pressed: boolean;
   /** What had the focus as the page got it back: the browser gives the focus there again, which is no sign. */
   before: Element | null;
 }
 
-/** Whether the gate is open now: a click on a button in an element with data-gated may act. */
+/** Whether the gate was open for the press whose click the page handles now: a click on a button in an element with data-gated may act. */
 export function useGate(): () => boolean {
-  const seen = useRef<Seen>({ visible: undefined, focused: undefined, signed: false, pressed: false, before: null });
+  const seen = useRef<Seen>({ drawn: false, visible: undefined, focused: undefined, signed: false, down: undefined, made: 0, pressed: false, before: null });
   useEffect(() => {
-    const now = gateClock.now();
     const state = seen.current;
-    state.visible = document.visibilityState === "visible" ? now : undefined;
-    state.focused = document.hasFocus() ? now : undefined;
+    state.focused = document.hasFocus() ? gateClock.now() : undefined;
     state.signed = false;
+    const sees = () => {
+      state.visible = state.drawn && document.visibilityState === "visible" ? gateClock.now() : undefined;
+    };
+    // The browser runs this as it draws the page, and draws no page that is hidden.
+    requestAnimationFrame(() => {
+      state.drawn = true;
+      sees();
+    });
     const onVisibility = () => {
-      state.visible = document.visibilityState === "visible" ? gateClock.now() : undefined;
+      sees();
       state.signed = false;
     };
     const onFocus = () => {
@@ -73,8 +93,19 @@ export function useGate(): () => boolean {
     const onSign = () => {
       state.signed = true;
     };
-    const onDown = ({ pointerType }: PointerEvent) => {
-      if (pointerType === "touch" || pointerType === "pen") {
+    const onKey = (event: KeyboardEvent) => {
+      onSign();
+      if (event.key === " " || event.key === "Enter") {
+        state.down = gateClock.now(event);
+      }
+    };
+    const onClick = (event: MouseEvent) => {
+      state.made = state.down ?? gateClock.now(event);
+      state.down = undefined;
+    };
+    const onDown = (event: PointerEvent) => {
+      state.down = gateClock.now(event);
+      if (event.pointerType === "touch" || event.pointerType === "pen") {
         state.signed = true;
       } else {
         state.pressed = true;
@@ -82,6 +113,10 @@ export function useGate(): () => boolean {
     };
     const onUp = () => {
       state.pressed = false;
+    };
+    const onCancel = () => {
+      onUp();
+      state.down = undefined;
     };
     const onFocusIn = ({ target }: FocusEvent) => {
       const again = target === state.before;
@@ -96,18 +131,18 @@ export function useGate(): () => boolean {
     window.addEventListener("focus", onFocus, { signal: gone.signal });
     window.addEventListener("blur", onBlur, { signal: gone.signal });
     document.addEventListener("pointermove", onSign, heard);
-    document.addEventListener("keydown", onSign, heard);
+    document.addEventListener("keydown", onKey, heard);
     document.addEventListener("pointerdown", onDown, heard);
     document.addEventListener("pointerup", onUp, heard);
-    document.addEventListener("pointercancel", onUp, heard);
+    document.addEventListener("pointercancel", onCancel, heard);
     document.addEventListener("focusin", onFocusIn, heard);
+    document.addEventListener("click", onClick, heard);
     return () => {
       gone.abort();
     };
   }, []);
   return useCallback(() => {
-    const { visible, focused, signed } = seen.current;
-    const now = gateClock.now();
-    return visible !== undefined && focused !== undefined && signed && now - visible >= GATE_MS && now - focused >= GATE_MS;
+    const { visible, focused, signed, made } = seen.current;
+    return visible !== undefined && focused !== undefined && signed && made - visible >= GATE_MS && made - focused >= GATE_MS;
   }, []);
 }

@@ -15,7 +15,7 @@ import type { Operations, Profile, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { Component, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
@@ -38,6 +38,7 @@ import { held } from "../../test/held.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { openUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { ClientContext } from "../api/client.ts";
+import { reloading } from "./chunk-reload.tsx";
 import { PersonActionsProvider, usePersonActions } from "./person-actions.tsx";
 import { SessionProvider } from "./session.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
@@ -63,6 +64,35 @@ afterEach(async () => {
 
 describe("Språk while the English file loads", () => {
   // Before any test loads the English file, which the page keeps once it has come.
+  it("reloads nothing when the file fails once the person has logged out: the login page keeps what was typed", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const file = deferred<{ readonly en: typeof en }>();
+    const loads = vi.fn(() => file.promise);
+    const load = englishFile.load;
+    englishFile.load = loads;
+    onTestFinished(() => {
+      englishFile.load = load;
+    });
+    const { language, out } = await appWith(SESSION_IN_COMPANY);
+    await chooseEnglish();
+    language.answer().resolve(profileIn("en"));
+    await expect.poll(() => loads.mock.calls.length).toBe(1);
+    await chooseLogout();
+    out.answer().resolve(undefined);
+    const identifier = page.getByLabelText(t("login.identifier"));
+    await identifier.fill("elin@example.com");
+    // The file fails, as after an upgrade: Vite tells the page, and the import gives nothing.
+    window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+    const nothing: unknown = undefined;
+    file.resolve(nothing as { readonly en: typeof en });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reload).not.toHaveBeenCalled();
+    expect(loads).toHaveBeenCalledTimes(1);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await identifier.click();
+    await expect.element(identifier).toHaveValue("elin@example.com");
+  });
+
   it("keeps the Swedish texts and confirms nothing until the file has come, so the page changes in one update", async () => {
     const file = deferred<{ readonly en: typeof en }>();
     const loads = vi.fn(() => file.promise);

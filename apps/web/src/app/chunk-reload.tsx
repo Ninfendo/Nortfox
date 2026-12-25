@@ -48,10 +48,14 @@
 // is then a file that the page can do without, and is not loaded again.
 // The page stays on the screen from the moment it asks for its reload until
 // the new page's HTML has come. It takes no input meanwhile, since the
-// answer to what a person would send is lost with the page.
+// answer to what a person would send is lost with the page. When the browser
+// goes back or forward in the page meanwhile, it stops the reload, and the
+// page asks for it again. When the person stops it, nothing tells the page:
+// it takes input again after a while (askForReload).
 // It is the one module that reloads the page (eslint.config.js).
 
 import { lazy, useEffect, useLayoutEffect, useState, type ComponentType, type ReactNode } from "react";
+import { CALL_TIMEOUT_MS } from "../api/call.ts";
 import { ServerFailed } from "./failure.tsx";
 import { useTexts } from "./texts.tsx";
 
@@ -84,6 +88,24 @@ export type MarkStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export const reloading: { reload: () => void } = {
   reload: location.reload.bind(location),
 };
+
+/** Lets the page take input again, once the reload that it asked for last should have come. */
+let inputAgain: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Asks for the reload. The page stays until the new one comes: it takes no
+ * input meanwhile, whose answer, such as a new NortFox ID's key, would be
+ * lost. A person may stop the reload, and nothing tells the page: it takes
+ * input again after the time that a call may take (D18).
+ */
+function askForReload(): void {
+  document.body.inert = true;
+  clearTimeout(inputAgain);
+  inputAgain = setTimeout(() => {
+    document.body.inert = false;
+  }, CALL_TIMEOUT_MS);
+  reloading.reload();
+}
 
 /**
  * This page load: when the browser started it, and whether a chunk failed in
@@ -155,9 +177,7 @@ export function chunkFailed(storage: MarkStorage | null = sessionMarks()): "relo
   } catch {
     return "failed";
   }
-  // The page stays until the new one comes: it takes no input meanwhile, whose answer, such as a new NortFox ID's key, would be lost.
-  document.body.inert = true;
-  reloading.reload();
+  askForReload();
   return "reloaded";
 }
 
@@ -393,11 +413,19 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
         document.body.inert = false;
       }
     };
-    window.addEventListener("vite:preloadError", heard);
-    window.addEventListener("pageshow", shown);
+    // The browser went back or forward in the page while the reload was on its way, which stops the reload.
+    const moved = () => {
+      if (document.body.inert) {
+        askForReload();
+      }
+    };
+    const gone = new AbortController();
+    const { signal } = gone;
+    window.addEventListener("vite:preloadError", heard, { signal });
+    window.addEventListener("pageshow", shown, { signal });
+    window.addEventListener("popstate", moved, { signal });
     return () => {
-      window.removeEventListener("vite:preloadError", heard);
-      window.removeEventListener("pageshow", shown);
+      gone.abort();
     };
   }, []);
   if (!failed) {

@@ -54,9 +54,11 @@
 // the page's own read after its change, a reset with a session live or an
 // acceptance. A page of the four that stay does so then too: hidden under
 // the look, with the session that was read last, until the session has been
-// read (kept-page.tsx; issue #231). The texts of a person who has just
-// signed in may have to come: such a page stays meanwhile, in the language
-// that it had, and then follows the session's.
+// read (kept-page.tsx; issue #231). The look stands at one place, whatever
+// address the person goes to under it, so its button keeps the focus. The
+// texts of a person who has just signed in may have to come: such a page
+// stays meanwhile, in the language that it had, and then follows the
+// session's.
 // React Router writes a pathname whose escapes do not decode to the
 // console, whole, in production too, and an address may hold a token. So
 // the routes read such a pathname with its percent signs escaped
@@ -124,11 +126,10 @@ function FileLoading() {
   return <PageLoading waitsFor={online ? undefined : t("outside.needs-connection")} />;
 }
 
-/** The session could not be read, since the browser went offline: the offline bar, until the browser is online and the session is read again. */
-function SessionWaits({ failure }: { readonly failure: Failure }) {
+/** The session could not be read, since the browser went offline: the offline bar, until the browser is online and the session is read again. The routes tell whether it is, so they render with each change, and the hidden page moves the focus to the bar that comes back (kept-page.tsx). */
+function SessionWaits({ failure, online, recheck }: { readonly failure: Failure } & ReturnType<typeof useOnline>) {
   const { read } = useSession();
   const { t } = useTexts();
-  const { online, recheck } = useOnline();
   // Each such failure is read again once: at once when the browser came back meanwhile, or else when it does.
   useEffect(() => {
     if (navigator.onLine) {
@@ -201,15 +202,12 @@ function decodes(pathname: string): boolean {
  * What React Router's Routes do, with no token in the console: they would
  * write a pathname that does not decode there, whole. Such a pathname goes
  * to them with each % escaped, so it decodes to the pathname as the address
- * holds it. Any other address they read themselves. A page of STAYS, at
- * `stays`, stays also under `over`, what shows while the session cannot be
- * read (kept-page.tsx).
+ * holds it. Any other address they read themselves.
  */
-function ReadableRoutes({ stays, over, children }: { readonly stays: string | undefined; readonly over: ReactNode; readonly children: ReactNode }) {
+function ReadableRoutes({ children }: { readonly children: ReactNode }) {
   const address = useLocation();
   const { pathname } = address;
-  const routes = useRoutes(createRoutesFromElements(children), decodes(pathname) ? undefined : { ...address, pathname: pathname.replace(/%/gu, "%25") });
-  return stays === undefined ? routes : <KeptPage over={over}>{routes}</KeptPage>;
+  return useRoutes(createRoutesFromElements(children), decodes(pathname) ? undefined : { ...address, pathname: pathname.replace(/%/gu, "%25") });
 }
 
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
@@ -217,6 +215,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
   const { t } = useTexts();
   const textsReady = useTextsReady();
+  const { online, recheck } = useOnline();
   const { pathname, search } = useLocation();
   const [moved, setMoved] = useState<Moved>({ key: undefined, at: undefined });
   // The frame goes with its company, but the person's choice of the sidebar stays: a switch reloads data, not the app.
@@ -285,11 +284,14 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const noticeOn = (path: Landing["path"]) => (given?.path === path && pathname === path ? given.notice : undefined);
   // The same key signed out and signed in, so React keeps the page.
   const stays = STAYS.some((path) => matchPath(path, pathname) !== null) ? pathname : undefined;
-  const known = state.status === "signed-out" || state.status === "signed-in" ? state : undefined;
   // Such a page that shows stays also while the texts of a person who has just signed in come: it keeps the language that it
   // has until then. So it does, hidden, while the session cannot be read, with the session that was read last.
   const [shownThere, setShownThere] = useState<string | undefined>(undefined);
   const [last, setLast] = useState<Known | undefined>(undefined);
+  if (state.status === "loading") {
+    return <PageLoading />;
+  }
+  const known = state.status === "failed" ? undefined : state;
   const showsThere = stays !== undefined && (shownThere === stays || (known !== undefined && textsReady)) ? stays : undefined;
   // React renders again at once with the new state, before the routes render.
   if (shownThere !== showsThere) {
@@ -306,31 +308,66 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       setRetrying(false);
     });
   };
-  if (state.status === "loading") {
-    return <PageLoading />;
-  }
   // While the catalogue of a person who has just signed in loads, no text of a page shows (texts.tsx), but of one that stays and shows already.
   if (!textsReady && showsThere === undefined) {
     return <FileLoading />;
   }
   const over =
     state.status !== "failed" ? undefined : state.failure.kind === "offline" ? (
-      <SessionWaits failure={state.failure} />
+      <SessionWaits failure={state.failure} online={online} recheck={recheck} />
     ) : (
       <OutsidePage>
         <ServerFailed text={t("app.session-failed")} errorId={errorIdOf(state.failure)} busy={retrying} onRetry={retry} />
       </OutsidePage>
     );
-  if (shown === undefined) {
-    return over;
-  }
-  switch (shown.status) {
+  // The pages of STAYS, the same signed out and signed in.
+  const signedIn = shown?.status === "signed-in" ? shown.session : undefined;
+  const staying = (
+    <>
+      <Route
+        path="/invitations/:token"
+        element={
+          <InFile name="invitation">
+            <InvitationPage session={signedIn} onLand={land} secret={secretHere} onSecret={keepSecret} />
+          </InFile>
+        }
+      />
+      <Route
+        path="/password-reset/:token"
+        element={
+          <InFile name="reset">
+            <ResetPage session={signedIn} onLand={land} />
+          </InFile>
+        }
+      />
+      <Route
+        path="/login/forgot"
+        element={
+          <InFile name="forgot">
+            <ForgotPage />
+          </InFile>
+        }
+      />
+      <Route
+        path="/login/recovery"
+        element={
+          <InFile name="recovery">
+            <RecoveryPage onLand={land} />
+          </InFile>
+        }
+      />
+    </>
+  );
+  let routes: ReactNode;
+  switch (shown?.status) {
+    case undefined:
+      break;
     case "signed-out":
       if (pending !== undefined) {
         return <GoTo to={pending} replace />;
       }
-      return (
-        <ReadableRoutes key={stays} stays={stays} over={over}>
+      routes = (
+        <ReadableRoutes key={stays}>
           <Route path="/login" element={<LoginPage notice={noticeOn("/login")} />} />
           <Route
             path="/oauth/authorize"
@@ -340,41 +377,11 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
               </InFile>
             }
           />
-          <Route
-            path="/invitations/:token"
-            element={
-              <InFile name="invitation">
-                <InvitationPage onLand={land} secret={secretHere} onSecret={keepSecret} />
-              </InFile>
-            }
-          />
-          <Route
-            path="/password-reset/:token"
-            element={
-              <InFile name="reset">
-                <ResetPage onLand={land} />
-              </InFile>
-            }
-          />
-          <Route
-            path="/login/forgot"
-            element={
-              <InFile name="forgot">
-                <ForgotPage />
-              </InFile>
-            }
-          />
-          <Route
-            path="/login/recovery"
-            element={
-              <InFile name="recovery">
-                <RecoveryPage onLand={land} />
-              </InFile>
-            }
-          />
+          {staying}
           <Route path="*" element={<GoTo to="/login" replace />} />
         </ReadableRoutes>
       );
+      break;
     case "signed-in": {
       const { session } = shown;
       const { company } = session;
@@ -390,8 +397,8 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       if (pending !== undefined) {
         return <GoTo to={pending} replace />;
       }
-      return (
-        <ReadableRoutes key={stays ?? (matchPath(OF_THE_PERSON, pathname) === null ? key : user)} stays={stays} over={over}>
+      routes = (
+        <ReadableRoutes key={stays ?? (matchPath(OF_THE_PERSON, pathname) === null ? key : user)}>
           <Route
             path="/companies"
             element={
@@ -408,38 +415,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
               </InFile>
             }
           />
-          <Route
-            path="/invitations/:token"
-            element={
-              <InFile name="invitation">
-                <InvitationPage session={session} onLand={land} secret={secretHere} onSecret={keepSecret} />
-              </InFile>
-            }
-          />
-          <Route
-            path="/password-reset/:token"
-            element={
-              <InFile name="reset">
-                <ResetPage session={session} onLand={land} />
-              </InFile>
-            }
-          />
-          <Route
-            path="/login/forgot"
-            element={
-              <InFile name="forgot">
-                <ForgotPage />
-              </InFile>
-            }
-          />
-          <Route
-            path="/login/recovery"
-            element={
-              <InFile name="recovery">
-                <RecoveryPage onLand={land} />
-              </InFile>
-            }
-          />
+          {staying}
           <Route
             path="/me/*"
             element={
@@ -476,4 +452,14 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       );
     }
   }
+  return (
+    <>
+      {over}
+      {stays === undefined || routes === undefined ? (
+        routes
+      ) : (
+        <KeptPage over={over}>{routes}</KeptPage>
+      )}
+    </>
+  );
 }

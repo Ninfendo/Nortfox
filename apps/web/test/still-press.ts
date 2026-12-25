@@ -24,17 +24,30 @@ function middleOf(element: Element): { readonly x: number; readonly y: number } 
   return { x: frame.x + (own.x + own.width / 2) * scale, y: frame.y + (own.y + own.height / 2) * scale };
 }
 
+/**
+ * Sends the parts of a press one after the other, with no wait for the
+ * answer to each: the browser answers once the page has handled the part,
+ * so while the page's thread is busy the next one would come too late.
+ */
+async function send(method: Parameters<ReturnType<typeof cdp>["send"]>[0], parts: readonly object[]): Promise<void> {
+  await Promise.all(parts.map((part) => cdp().send(method, part)));
+}
+
 /** A finger taps the element, and does not move: a pointerdown and a click, with no pointermove. */
 export async function tapWithAStillFinger(element: Element): Promise<void> {
-  await cdp().send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [middleOf(element)] });
-  await cdp().send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await send("Input.dispatchTouchEvent", [
+    { type: "touchStart", touchPoints: [middleOf(element)] },
+    { type: "touchEnd", touchPoints: [] },
+  ]);
 }
 
 /** A mouse or a pen that has not moved clicks the element: the focus moves there after its mousedown. */
 export async function pressWithAStill(pointerType: "mouse" | "pen", element: Element): Promise<void> {
   const press = { button: "left", clickCount: 1, pointerType, ...middleOf(element) } as const;
-  await cdp().send("Input.dispatchMouseEvent", { type: "mousePressed", ...press });
-  await cdp().send("Input.dispatchMouseEvent", { type: "mouseReleased", ...press });
+  await send("Input.dispatchMouseEvent", [
+    { type: "mousePressed", ...press },
+    { type: "mouseReleased", ...press },
+  ]);
 }
 
 /**

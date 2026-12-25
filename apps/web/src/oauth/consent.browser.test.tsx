@@ -76,8 +76,12 @@ afterEach(async () => {
   await page.viewport(414, 896);
 });
 
+/** The browser has drawn the page as it stands: the gate counts its second from the page's first frame. */
+const drawn = () => new Promise<unknown>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
 /** A second passes, so the page has been visible and focused for a second (D42). */
-const aSecondPasses = () => {
+const aSecondPasses = async () => {
+  await drawn();
   now += 1_000;
 };
 
@@ -187,12 +191,13 @@ function newsOfACompany(): void {
 async function expectRequestShown(): Promise<void> {
   await expect.element(page.getByRole("heading", { level: 1, name: t("consent.title") })).toBeVisible();
   await expect.element(page.getByText(REQUEST.clientName)).toBeVisible();
+  await drawn();
 }
 
 /** Chooses the company, lets the gate open, and approves. */
 async function chooseAndApprove(company = COMPANY.name): Promise<void> {
   await companyRadio(company).click();
-  aSecondPasses();
+  await aSecondPasses();
   await approveButton().click();
 }
 
@@ -486,7 +491,7 @@ describe("signed in: the request (W1)", () => {
     await renderApp(consentClient({ session: SESSION, denyAuthorizationRequest }).client, address());
     await expectRequestShown();
     await page.getByRole("heading", { level: 1 }).hover();
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
     const [input, options] = denyAuthorizationRequest.mock.calls[0] ?? [];
@@ -504,7 +509,7 @@ describe("signed in: the request (W1)", () => {
     if (action === "approve") {
       await chooseAndApprove();
     } else {
-      aSecondPasses();
+      await aSecondPasses();
       await denyButton().click();
     }
     const line = page.getByText(t("consent.leaving", { host: REQUEST.redirectHost }));
@@ -526,7 +531,7 @@ describe("signed in: the request (W1)", () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     await renderApp(consentClient({ session: SESSION, denyAuthorizationRequest: () => Promise.resolve({ redirectTo: "http://another.example.com/callback" }) }).client, address());
     await expectRequestShown();
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.element(page.getByRole("alert")).toBeVisible();
     expect(to).not.toHaveBeenCalled();
@@ -539,7 +544,7 @@ describe("signed in: the request (W1)", () => {
     for (const label of [t("scope.profile"), t("scope.companies"), t("scope.bookkeeping")]) {
       await scopeBox(label).click();
     }
-    aSecondPasses();
+    await aSecondPasses();
     await approveButton().click();
     await expect.element(page.getByText(t("consent.choose-company"))).toBeVisible();
     await expect.element(page.getByText(t("consent.keep-one-scope"))).toBeVisible();
@@ -675,7 +680,7 @@ describe("the gate (D42)", () => {
     await renderApp(client, address());
     await expectRequestShown();
     await companyRadio(COMPANY.name).click();
-    aSecondPasses();
+    await aSecondPasses();
     // Hidden and shown again: a second must pass from the return.
     visibility.mockReturnValue("hidden");
     document.dispatchEvent(new Event("visibilitychange"));
@@ -684,7 +689,7 @@ describe("the gate (D42)", () => {
     now += 500;
     await approveButton().click();
     // Focus lost and back: a second must pass from the focus.
-    aSecondPasses();
+    await aSecondPasses();
     window.dispatchEvent(new Event("blur"));
     window.dispatchEvent(new Event("focus"));
     now += 500;
@@ -712,7 +717,7 @@ describe("the gate (D42)", () => {
     if (action === "approve") {
       await chooseAndApprove();
     } else {
-      aSecondPasses();
+      await aSecondPasses();
       await denyButton().click();
     }
     const retry = page.getByRole("button", { name: t("outside.retry") });
@@ -745,7 +750,7 @@ describe("the gate (D42)", () => {
     await renderApp(client, address());
     await expectRequestShown();
     // A program's click, and a person's with a pointer that stands still, as a page under another site's click gets it: its own pointerdown is no pointer move.
-    aSecondPasses();
+    await aSecondPasses();
     (denyButton().element() as HTMLElement).click();
     clickWithAStillPointer(denyButton().element());
     clickWithAStillPointer(approveButton().element());
@@ -782,7 +787,7 @@ describe("the gate (D42)", () => {
     await page.getByRole("heading", { level: 1 }).hover();
     await userEvent.keyboard("{Shift}");
     goAndReturn();
-    aSecondPasses();
+    await aSecondPasses();
     // Neither a program's click nor one with a pointer that stands still moves a pointer or presses a key.
     (denyButton().element() as HTMLElement).click();
     clickWithAStillPointer(denyButton().element());
@@ -801,17 +806,17 @@ describe("the gate (D42)", () => {
     const denials = () => calls.filter((call) => call === "denyAuthorizationRequest");
     await renderApp(client, address());
     await expectRequestShown();
-    aSecondPasses();
+    await aSecondPasses();
     window.dispatchEvent(new Event("blur"));
     // The pointer moves over the page while another window has the focus.
     await page.getByRole("heading", { level: 1 }).hover();
     await scopeGroup().hover();
-    aSecondPasses();
+    await aSecondPasses();
     clickWithAStillPointer(denyButton().element());
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(denials(), "with no focus").toEqual([]);
     window.dispatchEvent(new Event("focus"));
-    aSecondPasses();
+    await aSecondPasses();
     clickWithAStillPointer(denyButton().element());
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(denials(), "with no pointer move since the focus came back").toEqual([]);
@@ -873,7 +878,7 @@ describe("the gate (D42)", () => {
       .mockResolvedValueOnce({ redirectTo: REDIRECT_TO });
     await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
     await expectRequestShown();
-    aSecondPasses();
+    await aSecondPasses();
     await press(companyRadio(COMPANY.name).element());
     await expect.element(companyRadio(COMPANY.name)).toHaveAttribute("aria-checked", "true");
     await press(approveButton().element());
@@ -881,10 +886,22 @@ describe("the gate (D42)", () => {
     // Another window has had the focus meanwhile: the sign from before does not count.
     window.dispatchEvent(new Event("blur"));
     window.dispatchEvent(new Event("focus"));
-    aSecondPasses();
+    await aSecondPasses();
     await press(retryButton().element());
     await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
     expect(approveAuthorizationRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes a tool's move of focus as the sign also after a mouse's press that the browser took over, as for a drag: no button is down then", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    await renderApp(consentClient({ session: SESSION }).client, address());
+    await expectRequestShown();
+    for (const type of ["pointerdown", "pointercancel"]) {
+      document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    }
+    await aSecondPasses();
+    pressByATool(denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
 
   it.each([
@@ -909,7 +926,7 @@ describe("the gate (D42)", () => {
     await renderApp(consentClient({ session: SESSION }).client, address());
     await expectRequestShown();
     arranges();
-    aSecondPasses();
+    await aSecondPasses();
     const button = denyButton().element();
     const focused: (EventTarget | null)[] = [];
     const hears = ({ target }: Event) => {
@@ -932,7 +949,7 @@ describe("the gate (D42)", () => {
     (denyButton().element() as HTMLElement).focus();
     window.dispatchEvent(new Event("blur"));
     window.dispatchEvent(new Event("focus"));
-    aSecondPasses();
+    await aSecondPasses();
     pressByATool(denyButton().element());
     pressByATool(denyButton().element());
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -947,7 +964,7 @@ describe("the gate (D42)", () => {
     const { client, calls } = consentClient({ session: SESSION });
     await renderApp(client, address());
     await expectRequestShown();
-    aSecondPasses();
+    await aSecondPasses();
     await pressWithAStill("mouse", denyButton().element());
     await expect.element(denyButton()).toHaveFocus();
     await pressWithAStill("mouse", denyButton().element());
@@ -993,13 +1010,179 @@ describe("the gate (D42)", () => {
     await renderApp(client, address());
     await expectRequestShown();
     focuses();
-    aSecondPasses();
+    await aSecondPasses();
     await pressWithAStill("mouse", denyButton().element());
     await pressWithAStill("mouse", approveButton().element());
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(calls.filter((call) => call === "denyAuthorizationRequest" || call === "approveAuthorizationRequest")).toEqual([]);
     await userEvent.keyboard("{Shift}");
     await pressWithAStill("mouse", denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+  });
+
+  it("takes no sign from a focus that the page moves to the message of what failed, though that stands with the buttons: a click with a still mouse on Försök igen sends nothing", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const approval = deferred<{ redirectTo: string }>();
+    const approveAuthorizationRequest = vi.fn<Operations["approveAuthorizationRequest"]>().mockReturnValueOnce(approval.promise).mockResolvedValueOnce({ redirectTo: REDIRECT_TO });
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove();
+    await expect.poll(() => approveAuthorizationRequest.mock.calls.length).toBe(1);
+    // Another window has the focus meanwhile, and gives it back: the page needs a new sign.
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    approval.reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await aSecondPasses();
+    await pressWithAStill("mouse", retryButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(approveAuthorizationRequest).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Shift}");
+    await pressWithAStill("mouse", retryButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
+  });
+
+  it.each([
+    ["a still finger on Avböj", () => Promise.resolve(), () => tapWithAStillFinger(denyButton().element()), () => denyButton().click(), DENIED_TO],
+    [
+      "a mouse that has moved, on Godkänn",
+      () => companyRadio(COMPANY.name).click(),
+      () => pressWithAStill("mouse", approveButton().element()),
+      () => approveButton().click(),
+      REDIRECT_TO,
+    ],
+  ] as const)("counts the second to when the press was made, not to when a busy page comes to it, as when a site that opened the page keeps their one thread busy: %s", async (_which, before, presses, later, redirectTo) => {
+    // The page's own clock, by which the browser tells when each press was made.
+    vi.mocked(gateClock.now).mockRestore();
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    const answers = () => calls.filter((call) => call === "denyAuthorizationRequest" || call === "approveAuthorizationRequest");
+    await renderApp(client, address());
+    await expectRequestShown();
+    await before();
+    const button = (redirectTo === DENIED_TO ? denyButton() : approveButton()).element();
+    /** Presses while the thread is busy, and says whether the press was made before the second and handled after it. A press made after the second may answer, so the page does not hear of it. */
+    const pressesWhileBusy = async (): Promise<boolean> => {
+      const clicks: { readonly made: number; readonly handled: number }[] = [];
+      // The second counts from here again. The person has moved the mouse since.
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+      const from = performance.now();
+      window.addEventListener(
+        "click",
+        (event) => {
+          const made = event.timeStamp - from;
+          clicks.push({ made, handled: performance.now() - from });
+          if (made >= 1_000) {
+            event.stopImmediatePropagation();
+          }
+        },
+        { capture: true, once: true },
+      );
+      button.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+      const pressed = presses();
+      // The press goes to the browser, and then nothing runs here until the second has passed.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      while (performance.now() < from + 1_300) {
+        // The thread is busy.
+      }
+      await pressed;
+      await expect.poll(() => clicks).toHaveLength(1);
+      return clicks.every(({ made, handled }) => made < 1_000 && handled > 1_000);
+    };
+    // On a slow computer a press may come before the thread is busy, or after the second: then it says nothing, and another one is made.
+    expect((await pressesWhileBusy()) || (await pressesWhileBusy()) || (await pressesWhileBusy())).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(answers()).toEqual([]);
+    await later();
+    await expect.poll(() => to.mock.calls).toEqual([[redirectTo]]);
+    expect(answers()).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "a finger that comes down",
+      () => denyButton().element().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })),
+      () => denyButton().element().dispatchEvent(new PointerEvent("click", { bubbles: true, pointerType: "touch", detail: 1 })),
+    ],
+    [
+      "a space bar that goes down",
+      () => {
+        (denyButton().element() as HTMLElement).focus();
+        return userEvent.keyboard("[Space>]");
+      },
+      () => userEvent.keyboard("[/Space]"),
+    ],
+    [
+      "Enter, which a busy page comes to late,",
+      () => denyButton().element().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })),
+      () => denyButton().element().dispatchEvent(new PointerEvent("click", { bubbles: true, detail: 0 })),
+    ],
+  ] as const)("does nothing for %s before the second and up after it: the press was made before", async (_which, down, up) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    const clicked = vi.fn();
+    await renderApp(client, address());
+    await expectRequestShown();
+    denyButton().element().addEventListener("click", clicked);
+    now += 999;
+    await down();
+    now += 1;
+    await up();
+    await expect.poll(() => clicked.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.filter((call) => call === "denyAuthorizationRequest")).toEqual([]);
+    await down();
+    await up();
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+  });
+
+  it("takes a click with nothing down by its own time, whatever went down before it: a press that has had its click, a key that presses no button, or a finger that then scrolled the page", async () => {
+    const { client, calls } = consentClient({ session: SESSION });
+    const denials = () => calls.filter((call) => call === "denyAuthorizationRequest").length;
+    await renderApp(client, address());
+    await expectRequestShown();
+    const button = denyButton().element() as HTMLElement;
+    now += 999;
+    await tapWithAStillFinger(button);
+    await userEvent.keyboard("{Tab}");
+    for (const type of ["pointerdown", "pointercancel"]) {
+      button.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch" }));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(denials()).toBe(0);
+    now += 1;
+    button.click();
+    await expect.poll(denials).toBe(1);
+  });
+
+  it("counts the second from when the browser first draws the page: until then nobody has seen its buttons", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const draws: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (draw: FrameRequestCallback) => draws.push(draw));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const { client, calls } = consentClient({ session: SESSION });
+    const denials = () => calls.filter((call) => call === "denyAuthorizationRequest");
+    await renderApp(client, address());
+    await expect.element(denyButton()).toBeVisible();
+    // The browser tells that the page is visible, and is busy before it has drawn it.
+    document.dispatchEvent(new Event("visibilitychange"));
+    now += 1_000;
+    await tapWithAStillFinger(denyButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(denials()).toEqual([]);
+    vi.unstubAllGlobals();
+    for (const draw of draws) {
+      draw(now);
+    }
+    now += 999;
+    await tapWithAStillFinger(denyButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(denials()).toEqual([]);
+    now += 1;
+    await tapWithAStillFinger(denyButton().element());
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
 
@@ -1015,12 +1198,12 @@ describe("the gate (D42)", () => {
     await renderApp(client, address());
     await expectRequestShown();
     await companyRadio(COMPANY.name).click();
-    aSecondPasses();
+    await aSecondPasses();
     await approveButton().click();
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(calls.filter((call) => call === "approveAuthorizationRequest")).toEqual([]);
     window.dispatchEvent(new Event("focus"));
-    aSecondPasses();
+    await aSecondPasses();
     await approveButton().click();
     await expect.poll(() => calls.filter((call) => call === "approveAuthorizationRequest")).toHaveLength(1);
   });
@@ -1042,7 +1225,7 @@ describe("the refusals", () => {
     if (action === "approve") {
       await chooseAndApprove();
     } else {
-      aSecondPasses();
+      await aSecondPasses();
       await denyButton().click();
     }
     await expect.element(startAgain()).toBeVisible();
@@ -1322,7 +1505,7 @@ describe("the refusals", () => {
     const signedIn = page.getByRole("region", { name: t("signed-in.label") });
     await expect.element(signedIn.getByText(t("signed-in.as", { name: SESSION.user.name }))).toBeVisible();
     await expect.element(signedIn.getByRole("button", { name: t("session.logout") })).toBeVisible();
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
@@ -1391,7 +1574,7 @@ describe("the refusals", () => {
     await expect.element(page.getByText(t("consent.no-filter-match"))).toBeVisible();
     expect(page.getByRole("radio").elements()).toHaveLength(1);
     await expect.element(companyRadio("Testbolaget Nummer 1 AB")).toHaveAttribute("aria-checked", "true");
-    aSecondPasses();
+    await aSecondPasses();
     await approveButton().click();
     await expect.poll(() => approveAuthorizationRequest.mock.calls.length).toBe(1);
     expect(approveAuthorizationRequest.mock.calls[0]?.[0].companyId).toBe(first?.id);
@@ -1403,7 +1586,7 @@ describe("the refusals", () => {
     await expectRequestShown();
     const filter = page.getByLabelText(t("consent.filter"));
     await filter.fill("no such company");
-    aSecondPasses();
+    await aSecondPasses();
     await approveButton().click();
     await expect.element(page.getByText(t("consent.choose-company"))).toBeVisible();
     await expect.element(filter).toHaveFocus();
@@ -1423,7 +1606,7 @@ describe("the refusals", () => {
     const denyAuthorizationRequest = vi.fn<Operations["denyAuthorizationRequest"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
     await renderApp(consentClient({ session: SESSION, denyAuthorizationRequest }).client, address());
     await expectRequestShown();
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
     await approveButton().click();
@@ -1472,7 +1655,7 @@ describe("the refusals", () => {
     await renderApp(consentClient({ session: SESSION, denyAuthorizationRequest, approveAuthorizationRequest: () => approved.promise }).client, address());
     await expectRequestShown();
     await companyRadio(COMPANY.name).click();
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
     await approveButton().click();
@@ -1516,7 +1699,7 @@ describe("the refusals", () => {
     if (action === "approve") {
       await chooseAndApprove();
     } else {
-      aSecondPasses();
+      await aSecondPasses();
       await denyButton().click();
     }
     await expect.element(page.getByRole("alert")).toHaveFocus();
@@ -1635,7 +1818,7 @@ describe("the refusals", () => {
       .mockResolvedValueOnce({ redirectTo: DENIED_TO });
     await renderApp(consentClient({ session: SESSION, denyAuthorizationRequest }).client, address());
     await expectRequestShown();
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
     await companyRadio(COMPANY.name).click();
@@ -1652,7 +1835,7 @@ describe("the refusals", () => {
       .mockRejectedValueOnce(refusal(429, "too-many-requests", "Made-up detail of too-many-requests."));
     await renderApp(consentClient({ session: SESSION, denyAuthorizationRequest }).client, address());
     await expectRequestShown();
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
     await expect.element(page.getByRole("alert")).toHaveFocus();
@@ -1726,7 +1909,7 @@ describe("the refusals", () => {
     await renderApp(client, address());
     await expectRequestShown();
     await companyRadio(COMPANY.name).click();
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.element(denyButton()).toHaveAttribute("aria-busy", "true");
     await denyButton().click({ force: true });
@@ -1752,7 +1935,7 @@ describe("a change of the session's company on the page", () => {
     await tabReads(calls, newsOfACompany);
     await expect.element(scopeBox(t("scope.bookkeeping"))).toHaveAttribute("aria-checked", "false");
     await expect.element(companyRadio(COMPANY_B.name)).toHaveAttribute("aria-checked", "true");
-    aSecondPasses();
+    await aSecondPasses();
     await approveButton().click();
     await expect.element(approveButton()).toHaveAttribute("aria-busy", "true");
     // The next change comes with the tab's return.
@@ -1851,7 +2034,7 @@ describe("a change of the session's company on the page", () => {
     const deny = held<{ redirectTo: string }>();
     const { browser, calls, getAuthorizationRequest } = await withNoCompany({ denyAuthorizationRequest: (_input, options) => deny.call(options) });
     getAuthorizationRequest.mockRejectedValue(refusal(500, "internal-error", "Made-up detail."));
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.element(denyButton()).toHaveAttribute("aria-busy", "true");
     browser.session = whileItRuns;
@@ -1864,7 +2047,7 @@ describe("a change of the session's company on the page", () => {
     await expect.element(failure).toBeVisible();
     await expect.element(page.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
     await expect.element(denyButton()).toBeVisible();
-    aSecondPasses();
+    await aSecondPasses();
     await retryButton().click();
     await expect.poll(() => deny.keys.length).toBe(2);
     expect(deny.keys[1]).toBe(deny.keys[0]);
@@ -1880,7 +2063,7 @@ describe("a change of the session's company on the page", () => {
   it("reads nothing when the session gets a company once the first deny has been answered: the answer used the request up, and the line of a page that leaves stays (#239)", async () => {
     const { browser, calls, getAuthorizationRequest } = await withNoCompany();
     getAuthorizationRequest.mockRejectedValue(refusal(422, "authorization-request-invalid", "Made-up detail."));
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.element(leavingLine()).toBeVisible();
     browser.session = SESSION_IN_COMPANY;
@@ -1903,7 +2086,7 @@ describe("a change of the session's company on the page", () => {
     await tabReads(calls);
     expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
     expect(signal?.aborted).toBe(false);
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.poll(() => signal?.aborted).toBe(true);
     deny.answer().resolve({ redirectTo: DENIED_TO });
@@ -2120,7 +2303,7 @@ describe("nothing kept (W1)", () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     await renderAppInHistory(consentClient({ session: SESSION }).client, address());
     await expectRequestShown();
-    aSecondPasses();
+    await aSecondPasses();
     await denyButton().click();
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
     await expectNowhere(REQUEST_ID);
@@ -2355,13 +2538,13 @@ describe("offline and a hidden page", () => {
     await renderApp(client, address());
     await expectRequestShown();
     await companyRadio(COMPANY.name).click();
-    aSecondPasses();
+    await aSecondPasses();
     await approveButton().click();
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(calls.filter((call) => call === "approveAuthorizationRequest")).toEqual([]);
     visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
-    aSecondPasses();
+    await aSecondPasses();
     await page.getByRole("heading", { level: 1 }).hover();
     await approveButton().click();
     await expect.poll(() => calls.filter((call) => call === "approveAuthorizationRequest")).toHaveLength(1);

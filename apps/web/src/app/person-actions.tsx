@@ -63,10 +63,10 @@
 
 import type { Profile, Session } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { failureAfter, failureOf, keyedWrite, sessionOfNow, signedInOnPage, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
-import { keyOf, personOf, useSession } from "./session.tsx";
+import { keyOf, personOf, useSession, type SessionState } from "./session.tsx";
 import { textsOf } from "./texts.tsx";
 
 /** The logout: its call, whether it runs, and why it failed, for the button and the place that shows its failure. While it runs with a failure, "Försök igen" is what runs. */
@@ -117,6 +117,8 @@ interface Live {
   person: string | undefined;
   /** The person and the company of a session that a page's own sign-in made, once the page has told. */
   at?: string;
+  /** What the tab had taken last of the session as such a sign-in replaced it: when that shows only after the sign-in, it says nothing of this one. */
+  readonly replaced?: SessionState;
 }
 
 /** A logout's write, and the session that it was to end. */
@@ -134,6 +136,8 @@ interface LogoutState {
 interface LanguageRun {
   readonly language: Language;
   readonly change: KeyedWrite<Profile>;
+  /** Aborts once a new person has come: nobody waits for the texts of the language any more. */
+  readonly wanted: AbortController;
 }
 
 interface LanguageState {
@@ -180,7 +184,7 @@ const PersonActionsContext = createContext<PersonActions | undefined>(undefined)
 /** The person's logout and change of the language, kept above the routes. */
 export function PersonActionsProvider({ children }: { readonly children: ReactNode }) {
   const client = useClient();
-  const { state, loggedOut, userChanged } = useSession();
+  const { state, taken, loggedOut, userChanged } = useSession();
   // The person, and the person and the company: "" with nobody signed in, and undefined while the session is not known.
   const person = personOf(state);
   const here = state.status === "signed-in" ? keyOf(state.session) : person;
@@ -195,9 +199,14 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
   const languageNow = useRef(languageState);
   // The person whom the state is about.
   const personNow = useRef(person);
+  const dropLanguage = useCallback(() => {
+    languageNow.current.running?.wanted.abort();
+    languageNow.current = NO_CHANGE;
+    setLanguageState(NO_CHANGE);
+  }, []);
   // The tab has taken the session anew, by a read for one: it is this person's, or nobody's, and the logout of another person's is over here.
   useLayoutEffect(() => {
-    if (person === undefined) {
+    if (person === undefined || state === live.current.replaced) {
       return;
     }
     live.current = { read: true, person };
@@ -242,9 +251,8 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
       return;
     }
     personNow.current = person;
-    languageNow.current = NO_CHANGE;
-    setLanguageState(NO_CHANGE);
-  }, [person]);
+    dropLanguage();
+  }, [person, dropLanguage]);
   const actions = useMemo(() => {
     const setLogout = (next: LogoutState) => {
       logoutNow.current = next;
@@ -256,10 +264,10 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
     };
     const signedInHere = async (whose: () => Promise<Session>): Promise<Session | undefined> => {
       signedInOnPage();
-      const made: Live = { read: false, person: undefined };
+      const made: Live = { read: false, person: undefined, replaced: taken.current };
       live.current = made;
       setLogout({ ...logoutNow.current, failed: undefined });
-      setLanguage(NO_CHANGE);
+      dropLanguage();
       try {
         const own = await whose();
         made.person = own.user.id;
@@ -303,12 +311,12 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
     };
     /** Sends a change of the language, with the key of the failed one that it tries again, if any, whose failure stays while it runs. */
     const start = (language: Language, again?: LanguageState["failed"]) => {
-      const run: LanguageRun = { language, change: again?.change ?? keyedWrite((options) => client.updateMe({ language }, options)) };
+      const run: LanguageRun = { language, change: again?.change ?? keyedWrite((options) => client.updateMe({ language }, options)), wanted: new AbortController() };
       setLanguage({ running: run, queued: undefined, failed: again, confirmed: languageNow.current.confirmed });
       void run.change
         .run()
         .then(async (profile) => {
-          await textsOf(profile.user.language);
+          await textsOf(profile.user.language, run.wanted.signal);
           return profile;
         })
         .then(
@@ -356,7 +364,7 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
       }
     };
     return { logout, signedInHere, choose, placed };
-  }, [client, loggedOut, userChanged]);
+  }, [client, taken, dropLanguage, loggedOut, userChanged]);
   const value = useMemo<PersonActions>(() => {
     const change = languageState;
     const failed = shownIn(change.failed, here);

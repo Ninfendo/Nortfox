@@ -822,6 +822,84 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     expect(app.location()).toBe("/login");
   });
 
+  /**
+   * The page's own sign-in succeeds a moment after an older read of the
+   * session has answered as `older` lets it, `next` after it: before React
+   * has shown that answer. Its acceptance is refused, and the person then makes
+   * a new NortFox ID.
+   */
+  async function newIdentityAfterAnOlderRead(older: (old: ReturnType<typeof deferred<Session>>) => void, next: () => Promise<unknown> | undefined, logout: Operations["logout"]) {
+    const calls: string[] = [];
+    const old = deferred<Session>();
+    let hold: "next" | "held" | undefined;
+    let session: () => Promise<Session> = () => Promise.resolve(ANOTHER_IN_COMPANY);
+    await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), {
+      logout,
+      getSession: () => {
+        calls.push("getSession");
+        if (hold === "next") {
+          hold = "held";
+          return old.promise;
+        }
+        return session();
+      },
+      loginWithPassword: async () => {
+        hold = "next";
+        window.dispatchEvent(new Event("focus"));
+        await expect.poll(() => hold).toBe("held");
+        // Out of the click's own event, in which React shows each answer at once.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        older(old);
+        await next();
+        session = () => Promise.resolve(NORA);
+        return { outcome: "signed-in" };
+      },
+    });
+    expect(hold).toBe("held");
+    return calls;
+  }
+
+  const findsThePersonBefore = (old: ReturnType<typeof deferred<Session>>) => {
+    old.resolve(ANOTHER_IN_COMPANY);
+  };
+  const findsNobody = (old: ReturnType<typeof deferred<Session>>) => {
+    old.reject(SIGNED_OUT());
+  };
+  const inTheSameMoment = () => undefined;
+  const aMomentLater = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it.each([
+    ["the person before, in the same moment as", findsThePersonBefore, inTheSameMoment],
+    ["the person before, a moment before", findsThePersonBefore, aMomentLater],
+    ["nobody, in the same moment as", findsNobody, inTheSameMoment],
+    ["nobody, a moment before", findsNobody, aMomentLater],
+  ] as const)("keeps the failed logout of the session that the page's own sign-in made when the tab reads that session, also when an older read of the session found %s that sign-in (#238)", async (_what, older, next) => {
+    const calls = await newIdentityAfterAnOlderRead(older, next, () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    const look = logoutFailed().element();
+    await tabComesBack(calls);
+    expect(logoutFailed().elements()).toEqual([look]);
+  });
+
+  it.each([
+    ["the person before", findsThePersonBefore],
+    ["nobody", findsNobody],
+  ] as const)("keeps Logga in busy while the logout of the session that the page's own sign-in made runs, and shows its failure, also when an older read of the session found %s in the same moment as that sign-in (#238)", async (_what, older) => {
+    const logout = heldWrite<undefined>();
+    const calls = await newIdentityAfterAnOlderRead(older, inTheSameMoment, logout.call);
+    const signInAgain = page.getByRole("button", { name: t("outside.sign-in-again") });
+    await signInAgain.click();
+    await expect.poll(() => logout.keys.length).toBe(1);
+    await tabComesBack(calls);
+    await expect.element(signInAgain).toHaveAttribute("aria-busy", "true");
+    await signInAgain.click({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(logout.keys).toHaveLength(1);
+    logout.answer().reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.element(logoutFailed()).toBeVisible();
+  });
+
   it.each([
     ["another person's session, which another tab made", () => Promise.resolve(NORA), ANOTHER_IN_COMPANY],
     ["a session, when the page could not read whose its sign-in made: it may be another person's", () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")), NORA],
