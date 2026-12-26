@@ -480,6 +480,20 @@ describe("the person's step of the MCP login", () => {
       expect((await signInsOf(person)).map(applicationOf)).toEqual([client, { application: "web" }, { application: "web" }, { application: "web" }, { application: "web" }, { application: "web" }, { application: "web" }]);
     });
 
+    it("the TOTP step names the client only in the browser of the request, though the login challenge keeps it", async () => {
+      const person = await addSignInIdentity(owner, { twoStep: "every_login" });
+      const clientId = await register(server, app, "Kodassistenten");
+      const request = await open(server, clientId);
+      const other = await open(server, clientId);
+      const steps = [request.binding, other.binding, undefined];
+      for (const login of steps) {
+        server.clock.advance(MINUTE);
+        const challenge = await challengeOf(await passwordStep(server, person.email, person.password, { cookies: { login: request.binding } }, request.request));
+        expect((await totpStep(server, challenge, codeOf(person, server.clock.now()), login === undefined ? {} : { cookies: { login } })).status).toBe(204);
+      }
+      expect((await signInsOf(person)).map(applicationOf)).toEqual([{ application, clientId, clientName: "Kodassistenten" }, { application: "web" }, { application: "web" }]);
+    });
+
     it("the login challenge and the BankID order keep the request's row id, each in its kind's column alone, and only for the browser of the request", async () => {
       const person = await addSignInIdentity(owner, { twoStep: "every_login" });
       const clientId = await register(server, app);
