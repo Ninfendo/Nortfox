@@ -391,8 +391,8 @@ const names = PROFILE_SECTIONS.map(({ name }) => name);
 /** The Tab stops of the profile page's top bar. */
 const bar = [`a ${t("outside.skip")}`, `a ${meTexts.t("me.page.back-to-picker")}`, `button ${meTexts.t("me.page.logout")}`];
 
-/** The Tab stops of a section: the link that it ends with, whose whole name also says that it opens in a new tab, or none. */
-const stopsOf = ({ link }: ProfileSection): unknown[] => (link === undefined ? [] : [expect.stringMatching(startOf(`a ${link}`))]);
+/** The Tab stops of a section: its buttons, and the link that it ends with, whose whole name also says that it opens in a new tab. */
+const stopsOf = ({ buttons = [], link }: ProfileSection): unknown[] => [...buttons.map((name) => `button ${name}`), ...(link === undefined ? [] : [expect.stringMatching(startOf(`a ${link}`))])];
 
 test("each profile page with the keyboard alone, in the issue's order, with a ring that the top bar never covers (X6)", async ({ page }) => {
   // A window so low that the page scrolls under the keys.
@@ -402,7 +402,7 @@ test("each profile page with the keyboard alone, in the issue's order, with a ri
     await page.goto(section.path);
     await showsSection(page, section);
     await wholeSideMenu(page);
-    // The top bar, the side menu, and the link of a section that has one: no other control stands in a section yet.
+    // The top bar, the side menu, and the section's own buttons and link.
     const down = await tabStops(page, "Tab");
     expect(down.stops, section.path).toEqual([...bar, ...names.map((name) => `a ${name}`), ...stopsOf(section)]);
     expect(down.wrong, section.path).toEqual([]);
@@ -445,8 +445,13 @@ test("a section that the keys choose on the profile page gives its heading focus
   await page.goto("/me");
   const select = sectionSelect(page);
   await expect(select).toBeVisible();
+  const [personal] = PROFILE_SECTIONS;
+  if (personal === undefined) {
+    throw new Error("Hantera NortFox ID has no section.");
+  }
+  await showsSection(page, personal);
   const narrow = await tabStops(page, "Tab");
-  expect(narrow.stops).toEqual([...bar, `button ${names[0] ?? ""}`]);
+  expect(narrow.stops).toEqual([...bar, `button ${personal.name}`, ...stopsOf(personal)]);
   expect(narrow.wrong).toEqual([]);
   await select.focus();
   await page.keyboard.press("Enter");

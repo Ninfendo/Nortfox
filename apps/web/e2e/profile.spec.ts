@@ -20,6 +20,7 @@ import { invite, joinWithNewIdentity, newAddress, ownerClient, withoutCompany } 
 import { namesOf } from "./support/names.ts";
 import { signInHere } from "./support/pages.ts";
 import { sessionOf, signIn, world, type Someone } from "./support/people.ts";
+import { valueOf } from "./support/personal.ts";
 import { meTexts, sideMenu } from "./support/profile.ts";
 import { SESSION_COOKIE } from "./support/stack.ts";
 
@@ -67,8 +68,8 @@ test("the user menu's first entry opens Personuppgifter (E1)", async ({ page }) 
   await expect(page).toHaveURL(/\/me$/u);
   await expect(page.getByRole("heading", { level: 2, name: t("me.personal.title"), exact: true })).toBeVisible();
   await expect(page.getByRole("main").locator("dt")).toHaveText([t("me.personal.pin"), t("me.personal.name"), t("me.personal.email"), t("me.personal.mobile"), t("user-menu.language")]);
-  await expect(page.getByRole("main").locator("dd").nth(1)).toHaveText(owner.name);
-  await expect(page.getByRole("main").locator("dd").nth(2)).toHaveText(owner.email);
+  await expect(valueOf(page, t("me.personal.name"))).toHaveText(owner.name);
+  await expect(valueOf(page, t("me.personal.email"))).toHaveText(owner.email);
 });
 
 test("the picker offers the entry with no company (E1)", async ({ page }) => {
