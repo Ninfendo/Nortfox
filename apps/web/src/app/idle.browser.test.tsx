@@ -5,7 +5,8 @@
 // counts and answered with success, in any tab, plus the session's
 // idleTimeout, less one minute. Two minutes before it, on every page with a
 // session, a modal alertdialog says so, with the time left and "Fortsätt",
-// which has focus. "Fortsätt" and Esc call getSession, and nothing else. With
+// which has focus. "Fortsätt" and Esc call getSession, and nothing else, and
+// the dialog stays half a second after them, over the page behind it. With
 // no answer the page logs out at its end, drops the cache, tells the other
 // tabs, and shows the login page, also when the logout fails. The clock is a
 // fake one, which the test moves; the client, the people and the companies
@@ -15,6 +16,7 @@
 import type { LoginMethods, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
+import { withMeTexts } from "@nortfox/i18n/me";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
@@ -29,6 +31,7 @@ import {
   companiesPage,
   deferred,
   fakeClient,
+  madeUpCompanies,
   meIn,
   refusal,
 } from "../../test/fake-client.ts";
@@ -37,13 +40,16 @@ import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
+import { openPanel, option, panel } from "../../test/switcher.ts";
 import { isNews } from "../../test/tab-news.ts";
 import { chooseInUserMenu, openUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { CALL_TIMEOUT_MS, call, type CountedCall, type CountedStep } from "../api/call.ts";
+import { STAYS_MS } from "./idle-dialog.tsx";
 import { HOLDS_MS, IdleWarning, idleDialogFile } from "./idle.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 
 const { t } = translator("sv", sv);
+const me = withMeTexts(translator("sv", sv));
 const english = translator("en", en);
 
 /** When each test starts, on the page's clock. */
@@ -76,9 +82,9 @@ afterEach(async () => {
   await page.viewport(414, 896);
 });
 
-/** Moves the page's clock on to `minutes`:`seconds` after the test's start, with what its waits do on the way. */
-function to(minutes: number, seconds = 0): void {
-  clock.to(START + minutes * MINUTE + seconds * SECOND);
+/** Moves the page's clock on to `minutes`:`seconds`.`ms` after the test's start, with what its waits do on the way. */
+function to(minutes: number, seconds = 0, ms = 0): void {
+  clock.to(START + minutes * MINUTE + seconds * SECOND + ms);
 }
 
 /** Lets a call's 30 seconds without an answer pass; the clock stands. */
@@ -140,6 +146,9 @@ function browserWith(session: Session | undefined, operations: Partial<Operation
 /** Whether a message on the channel is of a call that counts. */
 const isCall = (data: unknown): data is CountedCall => typeof data === "object" && data !== null && "at" in data;
 
+/** Whether a message on the channel is the idle time of a session that a tab has read or chosen. */
+const isIdleTime = (data: unknown): boolean => typeof data === "object" && data !== null && "idleTimeout" in data;
+
 /** Another tab of the same browser: its own end of the channel, with each of its calls and what it hears. */
 function anotherTab() {
   const channel = new BroadcastChannel(TAB_CHANNEL);
@@ -160,6 +169,8 @@ function anotherTab() {
     news: () => heard.filter(isNews),
     /** The calls that came. */
     calls: () => heard.filter(isCall),
+    /** The idle times that came. */
+    idleTimes: () => heard.filter(isIdleTime),
     /** What a call of the other tab that left at `minutes`:`seconds` did. */
     call: (step: CountedStep, minutes: number, seconds = 0) => post({ at: START + minutes * MINUTE + seconds * SECOND, step, signsIn: false }),
     post,
@@ -180,9 +191,15 @@ async function expectNoDialog(): Promise<void> {
   expect(anyDialog()).toBeNull();
 }
 
-/** The dialog closes. */
+/** The dialog closes. Its animation runs on real frames, which a busy machine draws late. */
 async function expectClosed(): Promise<void> {
-  await expect.poll(anyDialog).toBeNull();
+  await expect.poll(anyDialog, { timeout: 10_000 }).toBeNull();
+}
+
+/** The dialog closes after a press on "Fortsätt" or Esc that kept the session, once the time that it stays after a press has passed. */
+async function expectKept(): Promise<void> {
+  clock.to(Date.now() + STAYS_MS);
+  await expectClosed();
 }
 
 /** The app in the frame, at Startsida, once its first calls have been answered; the calls start empty. */
@@ -203,6 +220,21 @@ async function warned(session: Session = QUARTER, operations: Partial<Operations
   await expect.element(dialog()).toBeVisible();
   await expect.element(continueButton()).toHaveFocus();
   return app;
+}
+
+/**
+ * The session's tree with the warning, once the tab is signed in and has
+ * heard the idle time of its own first read. If a test moved the clock past
+ * the end sooner, that message would come after the end: the page would take
+ * it for another session's, and give its logout up.
+ */
+async function signedInTab(client: Operations) {
+  const tab = anotherTab();
+  const shown = await renderSession(client, <IdleWarning />);
+  await expect.poll(shownStatus).toBe("signed-in");
+  await expect.poll(tab.idleTimes).toHaveLength(1);
+  await settle();
+  return shown;
 }
 
 /**
@@ -292,7 +324,7 @@ describe("the dialog 2 minutes before the end", () => {
     await expect.element(continueButton()).toHaveFocus();
     expect(location()).toBe(address);
     await userEvent.keyboard("{Enter}");
-    await expectClosed();
+    await expectKept();
     expect(app.names()).toEqual(["getSession"]);
     expect(location()).toBe(address);
   });
@@ -398,14 +430,14 @@ describe("the dialog 2 minutes before the end", () => {
     await page.viewport(1280, 800);
     const { names } = await inFrame();
     await chooseInUserMenu(t("user-menu.shortcuts"));
-    const shortcuts = () => document.querySelector("[role=dialog]");
+    const shortcuts = () => document.querySelector("[role=dialog][data-open]");
     const close = page.getByRole("dialog").getByRole("button", { name: t("dialog.close") });
     await expect.element(close).toHaveFocus();
     const behind = close.element();
     to(12);
     await expect.element(continueButton()).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    await expectClosed();
+    await expectKept();
     expect(names()).toEqual(["getSession"]);
     expect(shortcuts()).not.toBeNull();
     await expect.poll(() => document.activeElement).toBe(behind);
@@ -413,7 +445,7 @@ describe("the dialog 2 minutes before the end", () => {
     to(24);
     await expect.element(continueButton()).toHaveFocus();
     await continueButton().click();
-    await expectClosed();
+    await expectKept();
     expect(shortcuts()).not.toBeNull();
     await expect.poll(() => document.activeElement).toBe(behind);
     // And once more, with Esc after a click beside the warning, which took focus out of it.
@@ -422,7 +454,7 @@ describe("the dialog 2 minutes before the end", () => {
     await userEvent.click(document.documentElement, { position: { x: 5, y: 5 }, force: true });
     expect(dialog().element().contains(document.activeElement)).toBe(false);
     await userEvent.keyboard("{Escape}");
-    await expectClosed();
+    await expectKept();
     expect(names()).toEqual(["getSession", "getSession", "getSession"]);
     expect(shortcuts()).not.toBeNull();
   });
@@ -443,7 +475,7 @@ describe("the dialog 2 minutes before the end", () => {
     expect(names()).toEqual([]);
     await expect.element(continueButton()).toHaveFocus();
     await userEvent.keyboard("{Escape}");
-    await expectClosed();
+    await expectKept();
     expect(names()).toEqual(["getSession"]);
   });
 
@@ -454,8 +486,43 @@ describe("the dialog 2 minutes before the end", () => {
     to(12);
     await expect.element(continueButton()).toHaveFocus();
     await continueButton().click();
-    await expectClosed();
+    await expectKept();
     await expect.element(userMenuButton()).toHaveFocus();
+  });
+
+  it.each([
+    ["a click, which closes the list", () => continueButton().click(), false],
+    ["Enter, which leaves the list open", () => userEvent.keyboard("{Enter}"), true],
+  ])("takes focus from the open list of a select, and gives it back after %s: to the select, or to its option", async (_way, keep, stays) => {
+    await page.viewport(360, 740);
+    await renderApp(browserWith(QUARTER).client, "/me");
+    const select = page.getByRole("combobox", { name: me.t("me.page.section") });
+    await select.click();
+    const chosen = page.getByRole("option", { name: me.t("me.sections.personal") });
+    await expect.element(chosen).toHaveFocus();
+    to(12);
+    await expect.element(continueButton()).toHaveFocus();
+    await keep();
+    await expectKept();
+    await expect.element(stays ? chosen : select).toHaveFocus();
+    expect(page.getByRole("option").elements().length > 0).toBe(stays);
+  });
+
+  it.each([
+    ["at the page's side", 1280],
+    ["as a sheet", 360],
+  ])("comes over the panel Utseende %s, and leaves it open, with focus where it was", async (_how, width) => {
+    await page.viewport(width, 800);
+    await inFrame();
+    await openPanel();
+    const light = option(t("appearance.setting.mode"), t("appearance.mode.light"));
+    (light.element() as HTMLElement).focus();
+    to(12);
+    await expect.element(continueButton()).toHaveFocus();
+    await continueButton().click();
+    await expectKept();
+    await expect.element(light).toHaveFocus();
+    await expect.element(panel()).toBeVisible();
   });
 
   it("does without its file while that fails, asks again when the warning is due, and the end still comes", async () => {
@@ -520,7 +587,7 @@ describe("Fortsätt calls getSession only", () => {
     to(12, 30);
     await expect.element(continueButton()).toHaveFocus();
     await keep();
-    await expectClosed();
+    await expectKept();
     expect(calls).toEqual([{ name: "getSession", key: undefined }]);
     await expect.poll(() => document.activeElement).toBe(before);
     to(24, 29);
@@ -538,7 +605,7 @@ describe("Fortsätt calls getSession only", () => {
     to(12);
     await expect.element(continueButton()).toHaveFocus();
     await userEvent.keyboard("{Enter}");
-    await expectClosed();
+    await expectKept();
     await expect.element(email).toHaveFocus();
     await expect.element(email).toHaveValue("elin@example.com");
   });
@@ -558,6 +625,86 @@ describe("Fortsätt calls getSession only", () => {
     expect(names()).toEqual(["getSession"]);
     await expect.element(dialog()).toBeVisible();
     answer.resolve(QUARTER);
+    await expectKept();
+  });
+
+  it("stays half a second after a click, busy, so the second half of a double-click on the company picker does not choose the company behind Fortsätt", async () => {
+    await page.viewport(1280, 800);
+    const app = browserWith(QUARTER, { listCompanies: () => Promise.resolve(companiesPage(madeUpCompanies(32))) });
+    const { location } = await renderApp(app.client, "/companies");
+    await expect.element(page.getByRole("button", { name: /^Testbolaget Nummer 32 AB/u })).toBeVisible();
+    await settle();
+    app.calls.length = 0;
+    to(12);
+    await expect.element(continueButton()).toHaveFocus();
+    const { left, top, width, height } = continueButton().element().getBoundingClientRect();
+    const [x, y] = [left + width / 2, top + height / 2];
+    const press = () => userEvent.click(document.documentElement, { position: { x, y }, force: true });
+    await press();
+    await expect.poll(app.names).toEqual(["getSession"]);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await press();
+    await settle();
+    expect(app.names()).toEqual(["getSession"]);
+    to(12, 0, STAYS_MS - 1);
+    await settle();
+    await expect.element(continueButton()).toHaveAttribute("aria-busy", "true");
+    to(12, 0, STAYS_MS);
+    await expectClosed();
+    expect(app.names()).toEqual(["getSession"]);
+    expect(location()).toBe("/companies");
+    // The place of the press is a company's now.
+    expect(document.elementFromPoint(x, y)?.closest("button")?.textContent).toMatch(/Testbolaget Nummer/u);
+  });
+
+  it("stays half a second after Esc too, so a second Esc does not close what is behind it, and counts it from the last press", async () => {
+    await page.viewport(1280, 800);
+    let fails = false;
+    const { names } = await inFrame(QUARTER, { getSession: () => (fails ? Promise.reject(dropped()) : Promise.resolve(QUARTER)) });
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await expect.element(page.getByRole("dialog").getByRole("button", { name: t("dialog.close") })).toHaveFocus();
+    fails = true;
+    to(12);
+    await expect.element(continueButton()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog().getByText(t("idle.failed"))).toBeVisible();
+    fails = false;
+    to(12, 0, STAYS_MS - 1);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(names).toEqual(["getSession", "getSession"]);
+    to(12, 0, STAYS_MS);
+    await settle();
+    await userEvent.keyboard("{Escape}");
+    await settle();
+    expect(document.querySelector("[role=alertdialog][data-open]")).not.toBeNull();
+    expect(names()).toEqual(["getSession", "getSession"]);
+    await expectKept();
+    expect(document.querySelector("[role=dialog][data-open]")).not.toBeNull();
+  });
+
+  it("takes no press while it closes: the session is kept, and the dialog does not come back", async () => {
+    const { names } = await warned();
+    const popup = dialog().element();
+    const button = continueButton().element() as HTMLElement;
+    await continueButton().click();
+    await expect.poll(names).toEqual(["getSession"]);
+    await settle();
+    to(12, 30, STAYS_MS);
+    await expect.poll(() => popup.hasAttribute("data-closed"), { interval: 5 }).toBe(true);
+    button.click();
+    await expectClosed();
+    expect(names()).toEqual(["getSession"]);
+  });
+
+  it("closes at once when another tab keeps the session, however long this tab's own Fortsätt still runs", async () => {
+    let held = false;
+    await inFrame(QUARTER, { getSession: (options) => (held ? noAnswer(options) : Promise.resolve(QUARTER)) });
+    held = true;
+    const other = anotherTab();
+    to(12);
+    await continueButton().click();
+    to(12, 1);
+    await other.call("answered", 12);
     await expectClosed();
   });
 
@@ -565,7 +712,7 @@ describe("Fortsätt calls getSession only", () => {
     const { browser } = await warned();
     browser.session = { ...QUARTER, idleTimeout: 30 };
     await continueButton().click();
-    await expectClosed();
+    await expectKept();
     to(12 + 27, 29);
     await expectNoDialog();
     to(12 + 27, 30);
@@ -605,7 +752,7 @@ describe("Fortsätt calls getSession only", () => {
     await expect.element(again).toBeVisible();
     fails = false;
     await again.click();
-    await expectClosed();
+    await expectKept();
     to(24, 30);
     await expect.element(dialog()).toBeVisible();
     expect(dialog().getByRole("alert").elements()).toEqual([]);
@@ -701,7 +848,7 @@ describe("Fortsätt calls getSession only", () => {
     expect(app.names()).toEqual([]);
     await expect.element(dialog()).toBeVisible();
     await userEvent.keyboard("{Escape}");
-    await expectClosed();
+    await expectKept();
     expect(app.names()).toEqual(["getSession"]);
   });
 
@@ -780,9 +927,7 @@ describe("the page's clock", () => {
   /** The session's tree with the warning, whose end each test finds by the logout. */
   async function clockOf(operations: Partial<Operations> = {}, session: Session = QUARTER) {
     const app = browserWith(session, operations);
-    await renderSession(app.client, <IdleWarning />);
-    await expect.poll(shownStatus).toBe("signed-in");
-    await settle();
+    await signedInTab(app.client);
     app.calls.length = 0;
     return app;
   }
@@ -806,6 +951,29 @@ describe("the page's clock", () => {
     await slow;
     // The call left at 5:00.
     await expectEndAt(names, 19);
+  });
+
+  it("counts the parts of a second: a call that left 0.4 seconds past the minute moves the end as much, and the dialog says a second that has begun", async () => {
+    const { names } = await inFrame();
+    const other = anotherTab();
+    to(5, 0, 400);
+    await call(() => Promise.resolve(42));
+    to(17, 0, 399);
+    await expectNoDialog();
+    to(17, 0, 400);
+    await expect.element(timeLeft("2:00")).toBeVisible();
+    // The page looks at the clock at another part of a second, as it does when a call ends: 90.4 seconds are left.
+    to(17, 30);
+    await other.call("left", 17, 29);
+    await other.call("failed", 17, 29);
+    await expect.element(timeLeft("1:31")).toBeVisible();
+    to(17, 30, 400);
+    await expect.element(timeLeft("1:30")).toBeVisible();
+    to(19, 0, 399);
+    await expect.element(timeLeft("0:01")).toBeVisible();
+    expect(names()).toEqual([]);
+    to(19, 0, 400);
+    expect(names()).toEqual(["logout"]);
   });
 
   it.each<[string, () => Promise<unknown>, readonly string[]]>([
@@ -959,11 +1127,10 @@ describe("the page's clock", () => {
   it("tells the other tabs the idle time of each read of the session that it takes: its first and Fortsätt's", async () => {
     const other = anotherTab();
     const { browser } = await warned();
-    const told = () => other.heard.filter((data) => typeof data === "object" && data !== null && "idleTimeout" in data);
-    expect(told()).toEqual([{ idleTimeout: 15 }]);
+    expect(other.idleTimes()).toEqual([{ idleTimeout: 15 }]);
     browser.session = { ...QUARTER, idleTimeout: 30 };
     await continueButton().click();
-    await expect.poll(told).toEqual([{ idleTimeout: 15 }, { idleTimeout: 30 }]);
+    await expect.poll(other.idleTimes).toEqual([{ idleTimeout: 15 }, { idleTimeout: 30 }]);
   });
 
   it.each([
@@ -1098,8 +1265,7 @@ describe("no answer logs out", () => {
   it("drops the cache at once, before the logout is answered, and tells the other tabs only after", async () => {
     const answer = deferred<undefined>();
     const app = browserWith(QUARTER, { logout: () => answer.promise });
-    await renderSession(app.client, <IdleWarning />);
-    await expect.poll(shownStatus).toBe("signed-in");
+    await signedInTab(app.client);
     const cache = seenCaches.at(-1);
     await expect.poll(() => cache?.getQueryCache().getAll().length).toBe(1);
     const other = anotherTab();
@@ -1136,9 +1302,7 @@ describe("no answer logs out", () => {
     ["with a 500", () => refusal(500, "internal-error", t("problem.internal-error"))],
   ])("shows the login page and drops the cache when the logout fails %s, and the tab's return does not bring the session back", async (_how, failure) => {
     const app = browserWith(QUARTER, { logout: () => Promise.reject(failure()) });
-    await renderSession(app.client, <IdleWarning />);
-    await expect.poll(shownStatus).toBe("signed-in");
-    await settle();
+    await signedInTab(app.client);
     app.calls.length = 0;
     const cache = seenCaches.at(-1);
     const other = anotherTab();
@@ -1170,9 +1334,7 @@ describe("no answer logs out", () => {
   /** The tab after its end at `minutes`, whose logout failed; the calls start empty. */
   async function afterAFailedLogout(minutes: number, failure: () => Error) {
     const app = browserWith(QUARTER, { logout: () => Promise.reject(failure()) });
-    await renderSession(app.client, <IdleWarning />);
-    await expect.poll(shownStatus).toBe("signed-in");
-    await settle();
+    await signedInTab(app.client);
     clock.sleepTo(START + minutes * MINUTE);
     setVisibility("visible");
     await expect.poll(shownStatus).toBe("signed-out");
@@ -1338,8 +1500,7 @@ describe("no answer logs out", () => {
   it("gives up a logout that still runs as a sign-in leaves another tab, and not for any other call there", async () => {
     const other = anotherTab();
     const app = slowLogout();
-    await renderSession(app.client, <IdleWarning />);
-    await expect.poll(shownStatus).toBe("signed-in");
+    await signedInTab(app.client);
     to(14);
     await expect.poll(shownStatus).toBe("signed-out");
     await other.call("left", 14, 1);
@@ -1351,8 +1512,7 @@ describe("no answer logs out", () => {
   it("gives up a logout that still runs once another tab has read a session, as the page that an OIDC sign-in brings does, so its late answer signs no one out there", async () => {
     const other = anotherTab();
     const app = slowLogout();
-    await renderSession(app.client, <IdleWarning />);
-    await expect.poll(shownStatus).toBe("signed-in");
+    await signedInTab(app.client);
     to(14);
     await expect.poll(shownStatus).toBe("signed-out");
     // The browser's cookie holds the session of the sign-in now.
@@ -1374,8 +1534,7 @@ describe("no answer logs out", () => {
   it("does not sign out a person who has signed in anew on the login page when the old logout gets its 401", async () => {
     const answer = deferred<undefined>();
     const app = browserWith(QUARTER, { logout: () => answer.promise });
-    await renderSession(app.client, <IdleWarning />);
-    await expect.poll(shownStatus).toBe("signed-in");
+    await signedInTab(app.client);
     const other = anotherTab();
     to(14);
     await expect.poll(shownStatus).toBe("signed-out");
@@ -1529,9 +1688,7 @@ describe("no answer logs out", () => {
 
   it("stops with the page: nothing is asked and nothing is told once it is gone", async () => {
     const app = browserWith(QUARTER);
-    const shown = await renderSession(app.client, <IdleWarning />);
-    await expect.poll(shownStatus).toBe("signed-in");
-    await settle();
+    const shown = await signedInTab(app.client);
     const other = anotherTab();
     await shown.unmount();
     app.calls.length = 0;

@@ -13,11 +13,19 @@
 // it, as when "Försök igen" gets a 503, whose look has none, focus goes to
 // "Fortsätt". While the browser is offline the bar says what needs the
 // connection, and "Fortsätt" is aria-disabled with the reason.
+//
+// "Fortsätt" can lie over a control of the page, such as a company of the
+// picker. So the dialog stays half a second after a press, busy, also when
+// the answer comes sooner: it takes the second half of a double-click, or a
+// second Esc. As it closes, focus goes back to where it was. A click closes
+// the open list of a select behind the dialog, and an option that had focus
+// goes with it, so focus goes to the select then.
 
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@nortfox/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { failureAfter, type Failure } from "../api/call.ts";
 import { RowFailure } from "../companies/row-failure.tsx";
+import { idleWait } from "./idle.tsx";
 import { OfflineBar } from "./offline-bar.tsx";
 import { useOnline } from "./online.ts";
 import { useTexts } from "./texts.tsx";
@@ -29,34 +37,49 @@ export interface IdleDialogProps {
   readonly onKeep: () => Promise<Failure | undefined>;
 }
 
+/** How long the dialog stays after a press at the least, in milliseconds: the second half of a double-click comes within that time. */
+export const STAYS_MS = 500;
+
 /** The time left, as minutes and seconds: 1:05. */
 function clockOf(seconds: number): string {
   return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+/** The control of the open list that `element` is in, such as a select's; null outside one. */
+function controlOf(element: Element | null): HTMLElement | null {
+  const list = element?.closest("[role=listbox]");
+  return list ? document.querySelector<HTMLElement>(`[aria-controls="${list.id}"]`) : null;
+}
+
 interface WarningProps extends IdleDialogProps {
   readonly left: number;
   readonly open: boolean;
+  /** Whether the session is kept, and the dialog only stays after the press. */
+  readonly kept: boolean;
+  /** Has the dialog stay from now on. */
+  readonly onPress: () => void;
   readonly popup: RefObject<HTMLDivElement | null>;
   readonly button: RefObject<HTMLButtonElement | null>;
 }
 
 /** What the dialog holds: new each time that it opens, so a failure of the last time is gone. */
-function Warning({ left, open, onKeep, popup, button }: WarningProps) {
+function Warning({ left, open, kept, onPress, onKeep, popup, button }: WarningProps) {
   const { t } = useTexts();
   const { online, recheck } = useOnline();
-  const [busy, setBusy] = useState(false);
+  const [running, setRunning] = useState(false);
+  const busy = running || kept;
   const [failure, setFailure] = useState<Failure | undefined>(undefined);
   const press = useCallback(async () => {
-    if (busy || !online) {
+    if (busy || !online || !open) {
       return;
     }
-    setBusy(true);
+    onPress();
+    setRunning(true);
     const failed = await onKeep();
-    setBusy(false);
+    setRunning(false);
     setFailure((shown) => failed && failureAfter(shown, failed));
     recheck();
-  }, [busy, online, onKeep, recheck]);
+  }, [busy, online, open, onPress, onKeep, recheck]);
   useLayoutEffect(() => {
     if (failure !== undefined && document.activeElement === document.body) {
       button.current?.focus();
@@ -101,10 +124,23 @@ function Warning({ left, open, onKeep, popup, button }: WarningProps) {
 export function IdleDialog({ left, onKeep }: IdleDialogProps) {
   const popup = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const open = left !== undefined;
+  // Whether the dialog stays, since the last press was a moment ago, and the wait for that.
+  const [stays, setStays] = useState(false);
+  const wait = useRef(0);
+  const pressed = useCallback(() => {
+    idleWait.stop(wait.current);
+    setStays(true);
+    wait.current = idleWait.start(() => {
+      setStays(false);
+    }, STAYS_MS);
+  }, []);
+  const due = left !== undefined;
+  const open = due || stays;
+  // The control of the list that focus was in as the dialog opened.
+  const [control, setControl] = useState<HTMLElement | null>(null);
   // The time that the dialog keeps while it closes.
   const [shown, setShown] = useState(left ?? 0);
-  if (open && left !== shown) {
+  if (due && left !== shown) {
     setShown(left);
   }
   return (
@@ -113,14 +149,18 @@ export function IdleDialog({ left, onKeep }: IdleDialogProps) {
         ref={popup}
         role="alertdialog"
         showCloseButton={false}
-        initialFocus={button}
+        initialFocus={() => {
+          setControl(controlOf(document.activeElement));
+          return button.current;
+        }}
+        finalFocus={control === null ? undefined : () => control.getAttribute("aria-expanded") === "true" || control}
         className="w-[420px] max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
         onKeyDown={(event) => {
           // Base UI stops Esc alone: any other key would go on to the page's own listeners, such as ?'s of Kortkommandon.
           event.stopPropagation();
         }}
       >
-        <Warning left={shown} open={open} onKeep={onKeep} popup={popup} button={button} />
+        <Warning left={shown} open={open} kept={open && !due} onPress={pressed} onKeep={onKeep} popup={popup} button={button} />
       </DialogContent>
     </Dialog>
   );

@@ -91,7 +91,7 @@ function readClock(calls: Calls): number {
   return now;
 }
 
-/** The page's waits for its next look at the clock, and for the dialog's file. A test replaces them, and moves its own clock. */
+/** The page's waits for its next look at the clock, for the dialog's file, and for the dialog to go after a press. A test replaces them, and moves its own clock. */
 export const idleWait: { start: (end: () => void, ms: number) => number; stop: (wait: number) => void } = {
   start: (end, ms) => window.setTimeout(end, ms),
   stop: (wait) => {

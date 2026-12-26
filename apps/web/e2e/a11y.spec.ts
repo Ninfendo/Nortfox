@@ -152,9 +152,14 @@ for (const scheme of ["light", "dark"] as const) {
         { type: "about:blank", title: "Service Unavailable", status: 503, detail: "Made up.", code: "server-busy" },
       ];
       const isSession = (url: URL) => url.pathname === "/v1/session";
+      let passed = 0;
       await page.route(isSession, (route) => {
         const problem = problems.shift();
-        return problem === undefined ? route.continue() : route.fulfill({ status: problem.status, contentType: "application/problem+json", body: JSON.stringify(problem) });
+        if (problem === undefined) {
+          passed += 1;
+          return route.continue();
+        }
+        return route.fulfill({ status: problem.status, contentType: "application/problem+json", body: JSON.stringify(problem) });
       });
       await page.keyboard.press("Enter");
       await expect(warning.getByRole("alert").getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
@@ -169,9 +174,11 @@ for (const scheme of ["light", "dark"] as const) {
       await context.setOffline(false);
       await expect(warning.getByText(t("idle.offline"))).toBeHidden();
       expect(problems).toEqual([]);
+      expect(passed).toBe(0);
       await page.keyboard.press("Enter");
       await expect(warning).toBeHidden();
       await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+      expect(passed).toBe(1);
       await resetAppearance(page);
     });
   });
