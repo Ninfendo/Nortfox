@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Each state of the login page's BankID view by the QR way, as a test brings
+// the page there (docs/design/screens/login.md, section 4), for the tests
+// that look at every one: that it fits (bankid/layout.browser.test.tsx), what
+// axe finds (bankid/axe.browser.test.tsx) and that it loads nothing from
+// another site (bankid/requests.browser.test.tsx). The test holds the clock
+// (order-clock.ts). Each state shows the longest text that it can have.
+
+import { sv, translator } from "@nortfox/i18n";
+import { withBankIdTexts } from "@nortfox/i18n/bankid";
+import { expect, vi } from "vitest";
+import { page } from "vitest/browser";
+import { SKELETON_AFTER_MS } from "../src/app/loading.tsx";
+import { bankIdFile } from "../src/bankid/bankid-login.tsx";
+import { bankId, loginClient, openBankId } from "./bankid-view.ts";
+import type { BankIdServer } from "./bankid.ts";
+import { BOTH_LINKS, refusal } from "./fake-client.ts";
+import type { HeldClock } from "./held-clock.ts";
+import { goOffline } from "./online.ts";
+import { renderApp } from "./render-app.tsx";
+
+const { t } = withBankIdTexts(translator("sv", sv));
+
+const SECOND = 1_000;
+const ERROR_ID = "5e8d2c4b-1a7f-4b3c-9d6e-0f2a4c6e8b1d";
+
+/** The operator's links too, so that the page has its last line. */
+const METHODS = { getOperatorLinks: () => Promise.resolve(BOTH_LINKS) };
+
+export interface ViewState {
+  readonly name: string;
+  /** Whether the QR code shows in it. */
+  readonly code: boolean;
+  /** Opens the login page and brings the view to the state. */
+  readonly show: (server: BankIdServer, clock: HeldClock) => Promise<void>;
+}
+
+/** The view, whose code a person scans, and then signs for the first time. */
+async function atPassword(server: BankIdServer, clock: HeldClock): Promise<void> {
+  await openBankId(server, { methods: METHODS });
+  server.collect = () => Promise.resolve({ status: "password-step" });
+  await clock.pass(SECOND);
+  await expect.element(bankId.password()).toBeVisible();
+}
+
+/** The view, once a collect has failed with `error`. */
+async function afterCollect(server: BankIdServer, clock: HeldClock, error: Error): Promise<void> {
+  await openBankId(server, { methods: METHODS });
+  server.collect = () => Promise.reject(error);
+  await clock.pass(SECOND);
+  await expect.element(bankId.alert()).toBeVisible();
+}
+
+const SERVER_FAILED = () => refusal(500, "internal-error", "Made-up detail of internal-error.", { errorId: ERROR_ID });
+
+export const VIEW_STATES: readonly ViewState[] = [
+  {
+    name: "the wait for the first code",
+    code: false,
+    show: async (server) => {
+      server.start = () => new Promise(() => undefined);
+      await openBankId(server, { methods: METHODS });
+      await expect.poll(() => document.querySelector("main [data-slot=loading]"), { timeout: SKELETON_AFTER_MS + 5_000 }).not.toBeNull();
+    },
+  },
+  {
+    name: "the view's file that does not load",
+    code: false,
+    show: async (server) => {
+      vi.spyOn(bankIdFile, "load").mockImplementation(() => {
+        window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+        return Promise.resolve(undefined as never);
+      });
+      await renderApp(loginClient(server, METHODS), "/login");
+      await bankId.opens().click();
+      await expect.element(bankId.alert()).toBeVisible();
+    },
+  },
+  {
+    name: "the QR code",
+    code: true,
+    show: async (server) => {
+      await openBankId(server, { methods: METHODS });
+      await expect.element(bankId.code()).toBeVisible();
+    },
+  },
+  {
+    name: "the QR code's last 30 seconds, with Förläng tiden",
+    code: true,
+    show: async (server, clock) => {
+      await openBankId(server, { methods: METHODS });
+      await clock.pass(271 * SECOND);
+      await expect.element(bankId.extend()).toBeVisible();
+    },
+  },
+  {
+    name: "the QR code under a refusal that asks to wait",
+    code: true,
+    show: async (server, clock) => {
+      await afterCollect(server, clock, refusal(429, "too-many-requests", t("problem.too-many-requests.login-cookie"), {}, 60));
+    },
+  },
+  {
+    name: "the QR code while the browser is offline",
+    code: true,
+    show: async (server, clock) => {
+      await openBankId(server, { methods: METHODS });
+      await clock.pass(271 * SECOND);
+      goOffline();
+      await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+      await expect.element(bankId.extend()).toHaveAttribute("aria-disabled", "true");
+    },
+  },
+  {
+    name: "the scan",
+    code: false,
+    show: async (server, clock) => {
+      await openBankId(server, { methods: METHODS });
+      server.collect = (pending) => Promise.resolve({ ...pending, hintCode: "userSign" });
+      await clock.pass(SECOND);
+      expect(bankId.status().textContent).toBe(t("bankid-view.rfa9"));
+    },
+  },
+  {
+    name: "an order that failed",
+    code: false,
+    show: async (server, clock) => {
+      await openBankId(server, { methods: METHODS });
+      server.collect = () => Promise.resolve({ status: "failed", hintCode: "expiredTransaction" });
+      await clock.pass(SECOND);
+      await expect.element(page.getByText(t("bankid-view.rfa8"))).toBeVisible();
+    },
+  },
+  {
+    name: "a refusal",
+    code: false,
+    show: async (server, clock) => {
+      await afterCollect(server, clock, refusal(422, "bankid-unknown-person", "Made-up detail of bankid-unknown-person."));
+    },
+  },
+  {
+    name: "the time-out",
+    code: false,
+    show: async (server, clock) => {
+      await openBankId(server, { methods: METHODS });
+      await clock.pass(300 * SECOND);
+      await expect.element(page.getByText(t("bankid-view.time-out"))).toBeVisible();
+    },
+  },
+  {
+    name: "the server-failed look",
+    code: false,
+    show: async (server) => {
+      server.start = () => Promise.reject(SERVER_FAILED());
+      await openBankId(server, { methods: METHODS });
+      await expect.element(page.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+    },
+  },
+  { name: "the password step", code: false, show: atPassword },
+  {
+    name: "the password step without a password",
+    code: false,
+    show: async (server, clock) => {
+      await atPassword(server, clock);
+      await bankId.verify().click();
+      await expect.element(page.getByText(t("login.password-missing"))).toBeVisible();
+    },
+  },
+  {
+    name: "the password step with a wrong password",
+    code: false,
+    show: async (server, clock) => {
+      await atPassword(server, clock);
+      server.confirm = () => Promise.reject(refusal(422, "sign-in-failed", t("problem.sign-in-failed.bankid-password")));
+      await bankId.password().fill("fel lösenord i testet");
+      await bankId.verify().click();
+      await expect.element(bankId.alert()).toBeVisible();
+    },
+  },
+  {
+    name: "the password step that the server gave no answer to",
+    code: false,
+    show: async (server, clock) => {
+      await atPassword(server, clock);
+      server.confirm = () => Promise.reject(SERVER_FAILED());
+      await bankId.password().fill("elins lösenord i testet");
+      await bankId.verify().click();
+      await expect.element(page.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+    },
+  },
+];
+
+/** The states that show the QR code. */
+export const CODE_STATES = VIEW_STATES.filter(({ code }) => code);
