@@ -23,7 +23,7 @@ const RANDOM = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v";
 const MADE_UP_JWT = "eyJhbGciOiJSUzI1NiJ9.eyJ0ZW5hbnRJZCI6MTAwMDAxfQ.c2lnbmF0dXJl";
 
 /** What the lookup of a value in a JWT's form asks the database. */
-const LOOKED_UP = ["lookup on compatible", expect.stringContaining("access.compatible_access_token_by_token(")];
+const LOOKED_UP: readonly unknown[] = ["lookup on compatible", expect.stringContaining("access.compatible_access_token_by_token(")];
 
 const UNAUTHORIZED = {
   status: 401,

@@ -258,7 +258,7 @@ describe("the migration of the compatible tokens on an install in use", () => {
     expect(history.slice(0, before.history.length)).toEqual(before.history);
     const written = history.slice(before.history.length);
     expect(written).toHaveLength(10);
-    const consentOf = (row: Record<string, unknown>): string => String((row["new_values"] as { details: { consentId: string } }).details.consentId);
+    const consentOf = (row: Record<string, unknown>): string => (row["new_values"] as { details: { consentId: string } }).details.consentId;
     expect(new Set(written.map(consentOf))).toEqual(new Set(ended.keys()));
     for (const row of written) {
       const consent = ended.get(consentOf(row));

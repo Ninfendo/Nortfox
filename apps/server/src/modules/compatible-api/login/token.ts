@@ -145,15 +145,12 @@ async function codeGrant(deps: TokenStepDeps, tx: LookupQueryable, client: Prove
     challengeSent(form),
     ...pair.values,
   ]);
-  switch (redeemed.rows[0]?.outcome) {
-    case "issued":
-      return commit(pair.answer());
-    case "reused":
-      // Another request used the code since it was read, and the stop of its tokens must commit.
-      return commit(usedCode());
-    default:
-      return commit(invalidCode());
+  const outcome = redeemed.rows[0]?.outcome;
+  if (outcome === "issued") {
+    return commit(pair.answer());
   }
+  // Another request may have used the code since it was read, and the stop of its tokens must commit.
+  return commit(outcome === "reused" ? usedCode() : invalidCode());
 }
 
 async function refreshGrant(deps: TokenStepDeps, tx: LookupQueryable, client: ProvenClient, form: FormParameters): Promise<Ending<Response>> {

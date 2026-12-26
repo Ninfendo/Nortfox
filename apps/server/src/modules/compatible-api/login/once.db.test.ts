@@ -73,12 +73,11 @@ describe("two uses of one grant at once", () => {
   it("of two exchanges of one code sent together, one gives tokens, the other is refused, and the tokens stop", async () => {
     for (let round = 0; round < 5; round += 1) {
       const code = await approveProgram(server, program, alfa);
-      const answers = await Promise.all([exchangeProgramCode(server, program, code), exchangeProgramCode(server, program, code)]);
-      const given = answers.filter((answer) => answer.status === 200);
-      const refused = answers.filter((answer) => answer.status !== 200);
-      expect([given.length, refused.length]).toEqual([1, 1]);
-      await expectUsed(refused[0] as Response);
-      await expectStopped(await programTokensOf(given[0] as Response));
+      const [one, other] = await Promise.all([exchangeProgramCode(server, program, code), exchangeProgramCode(server, program, code)]);
+      const [given, refused] = one.status === 200 ? [one, other] : [other, one];
+      const tokens = await programTokensOf(given);
+      await expectUsed(refused);
+      await expectStopped(tokens);
     }
   });
 
