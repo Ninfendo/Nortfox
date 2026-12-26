@@ -40,7 +40,8 @@ function addressOf(env: Environment, { name, example }: { readonly name: string;
     return undefined;
   }
   const url = WHOLE.test(text) && !REPAIRED.test(text) && URL.canParse(text) ? new URL(text) : undefined;
-  if (url === undefined || url.username !== "" || url.password !== "" || url.href.length > OPERATOR_LINK_MAX) {
+  // The first of these also refuses a text that gave no URL: its user name is undefined, not empty.
+  if (url?.username !== "" || url.password !== "" || url.href.length > OPERATOR_LINK_MAX) {
     throw new Error(
       `${name} must be a whole address that starts with https://, such as ${example}, of at most ${String(OPERATOR_LINK_MAX)} characters, ` +
         "with no space, invisible character, backslash, user name or password in it. Leave it unset to show no link.",
