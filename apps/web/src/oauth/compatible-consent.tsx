@@ -16,8 +16,8 @@
 // stands on the list.
 //
 // Aktivering shows the client's name, in italics and in a box of its own,
-// so nothing in it reaches the page's words, and the scopes in the order
-// asked. The person takes them as they are, so none has a tick box. The
+// so nothing in it reaches the page's words, with room at its right for the
+// slant of its last letter, and the scopes in the order asked. The person takes them as they are, so none has a tick box. The
 // page names no host, no company and no service account, as the established
 // one. The buttons act only once the gate has opened (gate.ts), whose
 // second counts from the step, so the second half of a double click on a
@@ -153,7 +153,7 @@ export function CompatibleConsent({ session, requestId, request }: CompatibleCon
       <Heading text={WORDS.compatible.title} />
       <p>
         <Isolated text={texts.t("consent.activation-intro", { client: VALUE })}>
-          <i>{request.clientName}</i>
+          <i className="pr-1">{request.clientName}</i>
         </Isolated>
       </p>
       <ul className="flex flex-col gap-1">

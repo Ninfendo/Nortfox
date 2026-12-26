@@ -753,6 +753,19 @@ describe("the layout", () => {
     expect(page.getByText(sentence(clientName)).elements()).toHaveLength(1);
   });
 
+  it("shows the last letter of the name whole: it leans to the right, past its own width, and the name's box clips what goes past it", async () => {
+    await renderApp(pageClient({ session: SESSION, request: { clientName: "Orderhall" } }).client, address());
+    await expectList();
+    await pick();
+    await document.fonts.ready;
+    const name = page.getByText("Orderhall", { exact: true }).element();
+    const letters = document.createRange();
+    letters.selectNodeContents(name);
+    const box = name.closest("bdi")?.getBoundingClientRect().right ?? 0;
+    // The slant takes a tall letter about a quarter of the font's size past its place, at the most.
+    expect(box - letters.getBoundingClientRect().right).toBeGreaterThanOrEqual(Number.parseFloat(getComputedStyle(name).fontSize) / 4);
+  });
+
   it("keeps a name with marks stacked on its letters, or of a right-to-left script, off the page's own words", async () => {
     const stacked = `W${"\u031C".repeat(24)}`.repeat(4);
     for (const clientName of [stacked, "תוכנת הבדיקה של הקופה"]) {
