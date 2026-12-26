@@ -6,7 +6,8 @@
 // (bankid-view.tsx). That view, with its words and the drawing of QR codes,
 // is a file of its own, since the web app's first file has a budget; it loads
 // here, and not before. The heading has the focus from the press on, and
-// stays the same when the view comes. Until then a skeleton shows.
+// stays the same when the view comes; the view gives it other words while
+// its password step shows. Until the view comes a skeleton shows.
 //
 // When the file does not load, the page stays: the failure shows in the card,
 // with "Försök igen" and "Avbryt", so the person can sign in another way.
@@ -36,6 +37,8 @@ export interface BankIdLoginProps {
 export interface BankIdViewProps extends BankIdLoginProps {
   /** A new order has taken the place of a message that had the focus: the heading takes it. */
   readonly onAnew: () => void;
+  /** The card's heading, while the view shows a step that has one of its own; none gives the view's. */
+  readonly onTitle: (title: string | undefined) => void;
 }
 
 /** What the view's file gives. */
@@ -56,6 +59,7 @@ export function BankIdLogin(props: BankIdLoginProps) {
   const [failed, setFailed] = useState<number | undefined>(undefined);
   // Another number each time that the heading takes the focus anew.
   const [entry, setEntry] = useState(0);
+  const [title, setTitle] = useState<string | undefined>(undefined);
   const look = useRef<HTMLDivElement>(null);
   const anew = useCallback(() => {
     setEntry((times) => times + 1);
@@ -88,9 +92,9 @@ export function BankIdLogin(props: BankIdLoginProps) {
   }, [failed]);
   return (
     <>
-      <FocusedHeading key={entry} level={1} text={t("login.with-bankid")} />
+      <FocusedHeading key={entry} level={1} text={title ?? t("login.with-bankid")} />
       {file !== undefined ? (
-        <file.BankIdView {...props} onAnew={anew} />
+        <file.BankIdView {...props} onAnew={anew} onTitle={setTitle} />
       ) : failed === undefined ? (
         <div aria-busy>
           <Loading />

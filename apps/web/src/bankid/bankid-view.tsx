@@ -9,17 +9,20 @@
 //   status line; once the code is scanned, a phone in its place;
 // - over them, a refusal that asked the page to wait, in the warning look,
 //   until the next answer;
+// - at a person's first sign-in with BankID, the password step
+//   (password-step.tsx), with a heading of its own;
 // - when the order has ended, its message and "Försök igen" (order-ended.tsx);
 // - "Avbryt" under all of these, one button in the page for as long as the
-//   view shows, which cancels the order and gives the login page back.
+//   view shows, a link at the password step, which cancels the order and
+//   gives the login page back.
 //
 // The focus goes to the main message of each state: the heading as the view
 // opens and when a new order follows one that has ended, the status line at
-// the scan, and the message of an ended order. Nothing else moves it, but
-// "Förläng tiden". Esc does nothing, since the view is no dialog.
+// the scan, and the message of an ended order; at the password step it goes
+// to "Lösenord". Nothing else moves it, but "Förläng tiden". Esc does
+// nothing, since the view is no dialog.
 //
-// Slice 2f builds on: the first login's password step is next in part 5, and
-// the app on this device comes with part 6.
+// Slice 2f builds on: the app on this device comes with part 6.
 
 import { Button } from "@nortfox/ui";
 import { Smartphone } from "lucide-react";
@@ -31,6 +34,7 @@ import { refusalSaid } from "../shared/said.ts";
 import type { BankIdViewProps } from "./bankid-login.tsx";
 import { loginOrder } from "./login-order.ts";
 import { OrderEnded } from "./order-ended.tsx";
+import { PasswordStep } from "./password-step.tsx";
 import { QrWay } from "./qr-way.tsx";
 import { StatusLine } from "./status-line.tsx";
 import { TimeSpoken } from "./time-left.tsx";
@@ -45,13 +49,14 @@ function waitingOf(state: OrderState) {
   return state.phase === "pending" ? state : undefined;
 }
 
-export function BankIdView({ online, onOffline, onSignedIn, onLeave, onAnew }: BankIdViewProps) {
+export function BankIdView({ online, onOffline, onSignedIn, onLeave, onAnew, onTitle }: BankIdViewProps) {
   const { t } = useBankIdTexts();
   const client = useClient();
   const use = useMemo(() => loginOrder(client, onSignedIn), [client, onSignedIn]);
   const { state, extend, retry, cancel } = useOrder({ use, kind: "other-device", online, onOffline });
   const status = useRef<HTMLParagraphElement>(null);
   const ended = state.phase === "ended" ? state : undefined;
+  const step = state.phase === "password-step" ? state : undefined;
   const waiting = waitingOf(state);
   const code = state.phase === "pending" && state.qrData !== undefined && state.secondsLeft !== undefined ? { qrData: state.qrData, secondsLeft: state.secondsLeft } : undefined;
   const scanned = waiting?.scanned === true;
@@ -70,11 +75,17 @@ export function BankIdView({ online, onOffline, onSignedIn, onLeave, onAnew }: B
     }
     hadEnded.current = hasEnded;
   }, [scanned, hasEnded, onAnew]);
+  const leave = () => {
+    cancel();
+    onLeave();
+  };
 
   return (
     <>
       {warning !== undefined && <Look look="warning" text={refusalSaid(warning.problem)} />}
-      {ended === undefined ? (
+      {step !== undefined ? (
+        <PasswordStep confirm={step.confirm} online={online} onOffline={onOffline} onTitle={onTitle} />
+      ) : ended === undefined ? (
         <div aria-busy={loads || undefined} className="flex flex-col items-center gap-3">
           {code !== undefined && <QrWay {...code} online={online} onExtend={extend} />}
           {scanned && <Smartphone aria-hidden className="size-8" />}
@@ -85,17 +96,15 @@ export function BankIdView({ online, onOffline, onSignedIn, onLeave, onAnew }: B
       )}
       <StatusLine ref={status} way="other-device" waits={waiting !== undefined} hintCode={waiting?.hintCode} />
       <TimeSpoken secondsLeft={code?.secondsLeft} />
-      <Button
-        type="button"
-        variant="outline"
-        className="h-10 w-full"
-        onClick={() => {
-          cancel();
-          onLeave();
-        }}
-      >
-        {t("outside.cancel")}
-      </Button>
+      {step === undefined ? (
+        <Button type="button" variant="outline" className="h-10 w-full" onClick={leave}>
+          {t("outside.cancel")}
+        </Button>
+      ) : (
+        <Button type="button" variant="link" onClick={leave}>
+          {t("outside.cancel")}
+        </Button>
+      )}
     </>
   );
 }

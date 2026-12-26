@@ -35,8 +35,8 @@ export const bankidSv = {
   "bankid-view.rfa22": "Något gick fel. Försök igen.",
 
   // NortFox's own words, provisional: what BankID gives no message for, the
-  // QR code's button, the time that it shows, and what a screen reader hears
-  // of that time.
+  // QR code's button, the time that it shows, what a screen reader hears of
+  // that time, and the password step of a person's first sign-in with BankID.
   "bankid-view.update-app": "Uppdatera BankID-appen till den senaste versionen och försök sedan igen.",
   "bankid-view.unknown-person": "Inget NortFox ID har det här personnumret. Logga in på annat sätt och lägg till personnumret under Hantera NortFox ID.",
   "bankid-view.qr-code": "QR-kod för BankID. Tryck för att visa den i helskärm.",
@@ -46,4 +46,7 @@ export const bankidSv = {
   "bankid-view.seconds-left": "{count} sekunder kvar.",
   "bankid-view.last-seconds": "30 sekunder kvar. Välj Förläng tiden för att få mer tid.",
   "bankid-view.time-out": "Tiden för QR-koden har gått ut.",
+  "bankid-view.password-step": "Verifiera med lösenord",
+  "bankid-view.password-intro": "Verifiera aktiveringen av e-legitimation genom att ange ditt lösenord.",
+  "bankid-view.verify": "Verifiera",
 } as const;

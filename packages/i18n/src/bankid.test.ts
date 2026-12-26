@@ -63,7 +63,7 @@ describe("the texts of the BankID view", () => {
     expect(Object.fromEntries(held.map((key) => [key, [bankidSv[key], bankidEn[key]]]))).toEqual(BANKIDS_OWN);
   });
 
-  it("hold NortFox's own words that issue #153 gives", () => {
+  it("hold NortFox's own words that issue #153 and login.md, section 4, give", () => {
     expect(bankidSv["bankid-view.update-app"]).toBe("Uppdatera BankID-appen till den senaste versionen och försök sedan igen.");
     expect(bankidEn["bankid-view.update-app"]).toBe("Update the BankID app to the latest version, then try again.");
     expect(bankidSv["bankid-view.unknown-person"]).toBe("Inget NortFox ID har det här personnumret. Logga in på annat sätt och lägg till personnumret under Hantera NortFox ID.");
@@ -71,6 +71,9 @@ describe("the texts of the BankID view", () => {
     expect(bankidSv["bankid-view.extend"]).toBe("Förläng tiden");
     expect(bankidSv["bankid-view.last-seconds"]).toBe("30 sekunder kvar. Välj Förläng tiden för att få mer tid.");
     expect(bankidSv["bankid-view.time-out"]).toBe("Tiden för QR-koden har gått ut.");
+    expect(bankidSv["bankid-view.password-step"]).toBe("Verifiera med lösenord");
+    expect(bankidSv["bankid-view.password-intro"]).toBe("Verifiera aktiveringen av e-legitimation genom att ange ditt lösenord.");
+    expect(bankidSv["bankid-view.verify"]).toBe("Verifiera");
   });
 
   it("name the button by its own words in the text that tells of it", () => {

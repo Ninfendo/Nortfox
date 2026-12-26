@@ -35,4 +35,7 @@ export const bankidEn = {
   "bankid-view.seconds-left": "{count} seconds left.",
   "bankid-view.last-seconds": "30 seconds left. Choose Extend the time to get more time.",
   "bankid-view.time-out": "The time for the QR code has run out.",
+  "bankid-view.password-step": "Verify with your password",
+  "bankid-view.password-intro": "Enter your password to verify the activation of e-identification.",
+  "bankid-view.verify": "Verify",
 } as const satisfies BankIdCatalogue;

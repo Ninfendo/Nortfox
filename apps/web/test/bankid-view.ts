@@ -38,8 +38,12 @@ export const bankId = {
   status: (): HTMLElement => one("[role=status]:not([data-look])"),
   /** What a screen reader hears of the time left. */
   spoken: (): HTMLElement => one("[aria-live]"),
-  /** The message in place of the code, or none. */
+  /** The message in place of the code or over the password, or none. */
   alert: () => page.getByRole("alert"),
+  /** The password step of a person's first sign-in with BankID: its heading, its field and its button. */
+  passwordStep: () => page.getByRole("heading", { name: t("bankid-view.password-step") }),
+  password: () => page.getByLabelText(t("login.password"), { exact: true }),
+  verify: () => page.getByRole("button", { name: t("bankid-view.verify") }),
 };
 
 /** The one element of the page that `selector` names: fails when it has none, or more. */
