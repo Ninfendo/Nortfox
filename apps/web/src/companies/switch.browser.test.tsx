@@ -44,6 +44,7 @@ import {
   COMPANY,
   COMPANY_B,
   MY_APPEARANCE,
+  NO_LINKS,
   NO_METHODS,
   SESSION,
   SESSION_IN_B,
@@ -143,6 +144,7 @@ async function renderSwitch(path: string, companies = [COMPANY, COMPANY_B]) {
     selectCompany,
     logout: () => Promise.resolve(),
     getLoginMethods: () => Promise.resolve(NO_METHODS),
+    getOperatorLinks: () => Promise.resolve(NO_LINKS),
   });
   await renderSession(
     client,

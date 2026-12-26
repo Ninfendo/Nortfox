@@ -764,6 +764,7 @@ describe("the company picker's page", () => {
     const client = fakeClient({
       getSession: () => (signedIn ? Promise.resolve(SESSION) : Promise.reject(SIGNED_OUT())),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
       selectCompany: () => {

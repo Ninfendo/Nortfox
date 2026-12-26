@@ -11,7 +11,7 @@
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { page } from "vitest/browser";
-import { NO_METHODS, SIGNED_OUT, fakeClient } from "../test/fake-client.ts";
+import { NO_LINKS, NO_METHODS, SIGNED_OUT, fakeClient } from "../test/fake-client.ts";
 import { expectNowhere, placesHolding } from "../test/nowhere.ts";
 import { renderAppInHistory } from "../test/render-app.tsx";
 
@@ -183,7 +183,7 @@ describe("expectNowhere (plan 2.17)", () => {
 });
 
 describe("renderAppInHistory", () => {
-  const signedOut = () => fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS) });
+  const signedOut = () => fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
 
   it("renders the app on the real window.history, at the address given, and puts the test page's own address and state back when the test ends", async () => {
     const own = { kept: "the test page's own state" };

@@ -38,7 +38,7 @@ import { initialsOf } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_LINKS, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded } from "../../test/contrast.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
@@ -427,6 +427,7 @@ describe("the frame", () => {
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
       getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
       getLoginMethods: () => Promise.resolve({ bankId: false, oidcProviders: [], logos: [] }),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       logout: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"), { errorId: "0c0ffee0-0000-4000-8000-0000000000e1" })) : Promise.resolve()),
     });
     await renderApp(client, "/", { menu: TEST_MENU });

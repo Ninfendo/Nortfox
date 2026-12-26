@@ -16,7 +16,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { setColourScheme } from "../test/colour-scheme.ts";
-import { NO_METHODS, SIGNED_OUT, fakeClient } from "../test/fake-client.ts";
+import { NO_LINKS, NO_METHODS, SIGNED_OUT, fakeClient } from "../test/fake-client.ts";
 import { renderApp } from "../test/render-app.tsx";
 
 const { t } = translator("sv", sv);
@@ -26,7 +26,7 @@ function tokensOf(mode: "light" | "dark"): (readonly [string, string])[] {
   return Object.entries(resolveAppearance(DEFAULT_APPEARANCE)[mode].tokens).map(([name, value]) => [`--${name}`, value] as const);
 }
 
-const signedOut = () => fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS) });
+const signedOut = () => fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
 
 /** The look on :root: its style and dark classes, and whether every token of the mode is the default look's. */
 async function expectLook(mode: "light" | "dark") {
