@@ -17,10 +17,11 @@ import type { Me, Operations, Session } from "@nortfox/client";
 import { sv } from "@nortfox/i18n";
 import { meEn, meSv } from "@nortfox/i18n/me";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { ANOTHER_IN_COMPANY, BOTH_LINKS, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
+import { PASSWORD, field, open, password, profileOf, row } from "../../test/personal-rows.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells, profileClient } from "../../test/profile.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
@@ -128,7 +129,6 @@ describe("the routes of /me", () => {
 describe("the session that changes under /me", () => {
   const heading = (name: string) => page.getByRole("heading", { level: 2, name, exact: true });
   const backLink = (company: string) => page.getByRole("link", { name: `Tillbaka till ${company}`, exact: true });
-  const row = (label: string) => [...document.querySelectorAll("#content dl > div")].find((one) => one.querySelector("dt")?.textContent === label);
   const mobile = () => row("Mobilnummer")?.querySelector("dd")?.textContent;
   const line = () => document.querySelector("#content [data-slot=refreshing]");
   const meWith = (session: Session, number: string): Me => ({ ...meIn(session, []), mobile: number });
@@ -138,12 +138,14 @@ describe("the session that changes under /me", () => {
     let session: Session = SESSION_IN_COMPANY;
     const getMe = vi.fn<Operations["getMe"]>(() => Promise.resolve(meWith(session, number)));
     const getOperatorLinks = vi.fn<Operations["getOperatorLinks"]>(() => Promise.resolve(BOTH_LINKS));
-    await renderApp(profileClient(SESSION, { ...CALLS, getSession: () => Promise.resolve(session), getMe, getOperatorLinks }), "/me");
+    const updateMe = vi.fn<Operations["updateMe"]>();
+    await renderApp(profileClient(SESSION, { ...CALLS, getSession: () => Promise.resolve(session), getMe, getOperatorLinks, updateMe }), "/me");
     await expect.element(backLink("Testbolaget Lambda AB")).toBeVisible();
     await expect.poll(mobile).toBe(number);
     return {
       getMe,
       getOperatorLinks,
+      updateMe,
       becomes: (next: Session, news: "company" | "signed-in") => {
         session = next;
         anotherTabTells(news);
@@ -167,6 +169,32 @@ describe("the session that changes under /me", () => {
     expect(page.getByRole("link", { name: meSv["me.sections.privacy"], exact: true }).elements()).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(getOperatorLinks).toHaveBeenCalledTimes(1);
+  });
+
+  it("a company chosen in another tab leaves a row half filled in, and an open dialog with its password, whose change is then saved into the new company's cache", async () => {
+    const { becomes, getMe, updateMe } = await shown("070-000 00 01");
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), "070-000 00 05");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    await userEvent.fill(password(), PASSWORD);
+    getMe.mockImplementation(() => Promise.resolve(meWith(SESSION_IN_B, "070-000 00 01")));
+    becomes(SESSION_IN_B, "company");
+    // The page behind the dialog, which a screen reader does not reach now.
+    await expect.poll(() => document.querySelector("header a[href='/']")?.textContent).toBe("Tillbaka till Testbolaget My AB");
+    await expect.poll(() => getMe.mock.calls.length).toBe(2);
+    await expect.poll(line).toBeNull();
+    await expect.element(password()).toHaveFocus();
+    expect((password().element() as HTMLInputElement).value).toBe(PASSWORD);
+    updateMe.mockImplementation(() => Promise.resolve(profileOf(meWith(SESSION_IN_B, "070-000 00 05"))));
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(mobile).toBe("070-000 00 05");
+    await expect.element(field("Förnamn")).toHaveValue("Elina");
+    // The new cache has the answer, with nothing read again.
+    expect(updateMe).toHaveBeenCalledTimes(1);
+    expect(getMe).toHaveBeenCalledTimes(2);
   });
 
   it("the rows then show the new cache's answer", async () => {
@@ -226,7 +254,7 @@ describe("the session that changes under /me", () => {
     await expect.element(page.getByText(t("me.page.offline"), { exact: true })).toBeVisible();
     await expect.poll(line).toBeNull();
     expect(mobile()).toBe("070-000 00 01");
-    expect(document.querySelector("#content")?.textContent).not.toContain(t("outside.needs-connection"));
+    expect(document.querySelector("#content [role=status]")).toBeNull();
     getMe.mockImplementation(() => Promise.resolve(meWith(SESSION_IN_B, "070-000 00 02")));
     goOnline();
     await expect.poll(mobile).toBe("070-000 00 02");
@@ -243,6 +271,6 @@ describe("the session that changes under /me", () => {
     expect(document.body.textContent).not.toContain("070-000 00 01");
     theirs.resolve(meWith(ANOTHER_IN_COMPANY, "070-000 00 04"));
     await expect.poll(mobile).toBe("070-000 00 04");
-    expect(row("Namn")?.textContent).toBe("NamnMåns Ek Fjällsta");
+    expect(row("Namn")?.querySelector("dd")?.textContent).toBe("Måns Ek Fjällsta");
   });
 });

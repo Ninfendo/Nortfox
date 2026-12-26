@@ -38,6 +38,10 @@ export const meEn = {
   "me.personal.missing": "Not added",
   "me.personal.settings": "Account settings",
   "me.personal.failed": "The server did not answer as expected. Your details could not be shown.",
+  "me.personal.change": "Change",
+  "me.personal.change-row": "Change {row}",
+  "me.personal.save": "Save",
+  "me.personal.remove-mobile": "Remove mobile number",
 
   // The verification dialog, and what a refused change says.
   "me.verify.title": "Verify your identity",
@@ -63,6 +67,11 @@ export const meEn = {
   "me.refusal.email": "Enter a valid email address. Before the @ it may not have å, ä or ö.",
   "me.refusal.mobile": "Enter a mobile number of at most 50 characters, on one line.",
   "me.refusal.personal-identity-number": "The personal identity number is not valid. Check the digits.",
+
+  // What a change did, said once it is saved.
+  "me.notice.name": "The name is saved.",
+  "me.notice.mobile-saved": "The mobile number is saved.",
+  "me.notice.mobile-removed": "The mobile number is removed.",
 
   // The two-step choices, which the account activity names too.
   "me.security.two-step.new_device_90_days": "On new devices, and every 90 days on a known device",

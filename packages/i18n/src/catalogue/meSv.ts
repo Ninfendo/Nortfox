@@ -50,12 +50,22 @@ export const meSv = {
   "me.personal.missing": "Inte tillagt",
   "me.personal.settings": "Kontoinställningar",
   "me.personal.failed": "Servern svarade inte som väntat. Dina uppgifter kunde inte visas.",
+  // A row that is changed: "Ändra" and "Spara" are established, and "Avbryt"
+  // is the dialog's, below. The button's whole name says which row it
+  // changes, in lower case: "Ändra namn". The names' fields and their texts
+  // are the invitation page's.
+  "me.personal.change": "Ändra",
+  "me.personal.change-row": "Ändra {row}",
+  "me.personal.save": "Spara",
+  // Provisional: "Ta bort mobilnummer".
+  "me.personal.remove-mobile": "Ta bort mobilnummer",
 
   // The verification dialog, which asks for proof of one change: the title
-  // is established. Provisional: the text, the password field's help text
-  // and its two errors, "Avbryt", and what did not happen when the server
-  // failed. "Lösenord", "Visa lösenord" and "Verifiera" are the login
-  // page's and the recovery screen's.
+  // is established, and so is "Avbryt", which the rows have too.
+  // Provisional: the text, the password field's help text and its two
+  // errors, and what did not happen when the server failed. "Lösenord",
+  // "Visa lösenord" and "Verifiera" are the login page's and the recovery
+  // screen's.
   "me.verify.title": "Verifiera din identitet",
   "me.verify.intro": "Ange ditt lösenord för att spara ändringen.",
   "me.verify.password-only": "Den här ändringen kräver ditt lösenord.",
@@ -83,6 +93,12 @@ export const meSv = {
   "me.refusal.email": "Ange en giltig e-postadress. Före @ får den inte ha å, ä eller ö.",
   "me.refusal.mobile": "Ange ett mobilnummer på högst 50 tecken, på en rad.",
   "me.refusal.personal-identity-number": "Personnumret är inte giltigt. Kontrollera siffrorna.",
+
+  // What a change did, said once it is saved. Provisional. The language's own
+  // confirmation is the user menu's.
+  "me.notice.name": "Namnet är sparat.",
+  "me.notice.mobile-saved": "Mobilnumret är sparat.",
+  "me.notice.mobile-removed": "Mobilnumret är borttaget.",
 
   // Säkerhet's two-step choices, which Kontoaktivitet names too. Provisional.
   "me.security.two-step.new_device_90_days": "På nya enheter och var 90:e dag på en känd enhet",

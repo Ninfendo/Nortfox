@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What the tests of Personuppgifter's rows share (issue #148, U1 to U9): a
+// made-up server of one person, whose updateMe changes what getMe then
+// answers, as the real one does, and the page's rows, buttons and dialog by
+// the words that the person reads. The people are made up, with the test
+// values of scripts/fixtures/test-values.txt.
+
+import type { Me, Operations, Profile, Session } from "@nortfox/client";
+import { expect, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { SESSION, meIn } from "./fake-client.ts";
+import { ME_TEXTS, profileClient } from "./profile.ts";
+
+const { t } = ME_TEXTS.sv;
+
+export const PASSWORD = "made-up-password-of-elin";
+
+/** The person's profile, as updateMe and confirmPersonalEmail answer it: getMe's fields that are the person's own login data. */
+export function profileOf({ user, twoStep, personalIdentityNumber, mobile, emailChange }: Me): Profile {
+  return {
+    user,
+    twoStep,
+    ...(personalIdentityNumber === undefined ? {} : { personalIdentityNumber }),
+    ...(mobile === undefined ? {} : { mobile }),
+    ...(emailChange === undefined ? {} : { emailChange }),
+  };
+}
+
+/** A body of updateMe. */
+type Update = Parameters<Operations["updateMe"]>[0];
+
+/** What the person's data are after a change of the name, the mobile number or the language. */
+export function changed(me: Me, { firstName, lastName, mobile, language }: Update): Me {
+  const { mobile: before, ...others } = me;
+  const now = mobile === undefined ? before : (mobile ?? undefined);
+  const names = firstName === undefined || lastName === undefined ? {} : { name: `${firstName} ${lastName}`, firstName, lastName };
+  return { ...others, user: { ...me.user, ...names, ...(language === undefined ? {} : { language }) }, ...(now === undefined ? {} : { mobile: now }) };
+}
+
+/** A made-up server of the person of `session`, with `more` in getMe's answer: its client, its calls, and what it holds now. */
+export function personServer(session: Session = SESSION, more: Partial<Me> = {}) {
+  let me: Me = { ...meIn(session, []), ...more };
+  const getMe = vi.fn<Operations["getMe"]>(() => Promise.resolve(me));
+  const getSession = vi.fn<Operations["getSession"]>(() => Promise.resolve({ ...session, user: me.user }));
+  const updateMe = vi.fn<Operations["updateMe"]>((body) => {
+    me = changed(me, body);
+    return Promise.resolve(profileOf(me));
+  });
+  return {
+    getMe,
+    getSession,
+    updateMe,
+    me: () => me,
+    /** The person's data change with no call of this page, as by another tab. */
+    becomes: (next: Me) => {
+      me = next;
+    },
+    client: (others: Partial<Operations> = {}) => profileClient(session, { getMe, getSession, updateMe, ...others }),
+  };
+}
+
+/** The row of Personuppgifter whose label is `label`, open or closed. */
+export function row(label: string): Element | undefined {
+  return [...document.querySelectorAll("#content dl > div")].find((one) => one.querySelector("dt")?.textContent === label);
+}
+
+/** The value that the row shows, or undefined while it is open. */
+export const valueOf = (label: string): string | undefined => (row(label)?.querySelector("form") === null ? row(label)?.querySelector("dd")?.textContent : undefined);
+
+export const button = (name: string) => page.getByRole("button", { name, exact: true });
+export const field = (label: string) => page.getByLabelText(label, { exact: true });
+export const save = () => button("Spara");
+export const cancel = () => button("Avbryt");
+export const dialog = () => page.getByRole("dialog", { name: "Verifiera din identitet", exact: true });
+export const password = () => field(t("login.password"));
+/** The page's status that says `text`. */
+export const notice = (text: string) => page.getByRole("status").filter({ hasText: text });
+
+/** Opens a row with its "Ändra", by the button's whole name, which its form has too. */
+export async function open(name: string): Promise<void> {
+  await userEvent.click(button(name));
+  await expect.element(page.getByRole("form", { name, exact: true })).toBeVisible();
+}
+
+/** Types the password in the dialog that is open, and sends the change with Enter. */
+export async function verify(typed: string = PASSWORD): Promise<void> {
+  await expect.element(password()).toHaveFocus();
+  await userEvent.fill(password(), typed);
+  await userEvent.keyboard("{Enter}");
+}

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Personuppgifter (issue #148; docs/design/screens/profile.md, section 1),
-// as part 1 of the slice builds it: the rows in order under their headings,
-// with getMe's values, read-only. A personnummer that is set shows as its
+// the page and its reads: the rows in order under their headings, with
+// getMe's values. A personnummer that is set shows as its
 // date and four dots, with the field-level lock of rules.md, section 4, and
 // the page never holds its last four digits, which a hidden text says. While
 // getMe loads, a skeleton shows after 300 ms; a
@@ -11,8 +11,9 @@
 // they may be old. Språk is the session's language, as in the user menu.
 // Values of any length break in their place on a phone, and with a large
 // font in the browser a value stands under its label, where it has room.
-// The changes, and so "Ändra", come with part 2. The people are made up,
-// with the test values of scripts/fixtures/test-values.txt.
+// The rows' own changes have their own files here (rows, language-row and
+// email-row). The people are made up, with the test values of
+// scripts/fixtures/test-values.txt.
 
 import type { Me, Profile, Session } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,7 +59,7 @@ afterEach(async () => {
 });
 
 describe("Personuppgifter", () => {
-  it("Personuppgifter shows its rows under its heading, in order with their values from getMe, read-only, with no Ändra (E3)", async () => {
+  it("Personuppgifter shows its rows under its heading, in order with their values from getMe, and Ändra on those that change (E3, U1)", async () => {
     // getMe's person has another name than the session's, so the rows are seen to read getMe.
     const me: Me = { ...meIn(SESSION, []), user: { ...SESSION.user, name: "Elin Sten Kilvant Ek", firstName: "Elin", lastName: "Sten Kilvant Ek", email: "elin.ek@example.com" }, personalIdentityNumber: PERSONNUMMER, mobile: MOBILE };
     await renderApp(profileClient(SESSION, { getMe: () => Promise.resolve(me) }), "/me");
@@ -73,7 +74,13 @@ describe("Personuppgifter", () => {
     // Each heading stands over its own card: the four rows, and Språk.
     const content = document.querySelector("#content");
     expect([...(content?.querySelectorAll("h3, dl") ?? [])].map((one) => (one.tagName === "H3" ? one.textContent : one.children.length))).toEqual(["Personuppgifter", 4, "Kontoinställningar", 1]);
-    expect(content?.querySelectorAll("button, input, select, a, [role=button], [role=combobox]")).toHaveLength(0);
+    // The rows that change, and no control on the personnummer.
+    const controls = [...(content?.querySelectorAll("button, input:not([aria-hidden=true]), select, a, [role=button], [role=combobox]") ?? [])];
+    expect(controls.map((one) => [one.closest("dl > div")?.querySelector("dt")?.textContent, one.textContent])).toEqual([
+      ["Namn", "Ändra"],
+      ["Mobilnummer", "Ändra"],
+      ["Språk", "Svenska"],
+    ]);
   });
 
   it("a personnummer that is set has the field-level lock: its value as text on --muted with the lock icon, and the reason under it (rules.md, section 4)", async () => {

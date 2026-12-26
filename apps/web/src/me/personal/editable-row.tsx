@@ -1,0 +1,302 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The rows of Personuppgifter (docs/design/screens/profile.md, section 1;
+// plan 2.9; issue #148): Row, which shows a value beside its label, or under
+// it, and EditableRow, whose "Ändra" turns the value into its fields with
+// "Avbryt" and "Spara".
+//
+// - Enter and "Spara" save, and Esc and "Avbryt" close the row and drop what
+//   was typed. A value that is as the row opened with it, but for spaces
+//   first and last, just closes the row. An empty field shows its text and
+//   takes the focus, the first of them on the page.
+// - Then the verification dialog (verification/verify-dialog.tsx) asks for
+//   the proof and sends the change with updateMe. A 400 at one of the row's
+//   fields closes the dialog and shows there. The dialog stands beside the
+//   row, not in it: React brings its key presses to the elements that it
+//   stands in, and its Esc must not close the row.
+// - A saved change closes the row, and the page takes the profile that the
+//   server answered (me-changes.ts). It is saved also when the person closed
+//   the dialog while it ran. What they have typed since then stays, and is
+//   compared with what was saved.
+// - The focus goes to the first field when the row opens, and to "Ändra" when
+//   it closes. A control of the row that goes with the focus on it, as when
+//   an answer comes late, gives it to the first control in its place: else
+//   the focus falls to the page's body (docs/design/rules.md, section 9).
+
+import type { Operations, Profile, Session } from "@nortfox/client";
+import type { AnyTextKey, Message } from "@nortfox/i18n";
+import { Button, cn } from "@nortfox/ui";
+import { useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { useClient } from "../../api/client.ts";
+import { useOnline } from "../../app/online.ts";
+import { TextField, type TextFieldProps } from "../../shared/fields.tsx";
+import { useMeTexts } from "../texts.ts";
+import { fieldText } from "../verification/refusal-texts.ts";
+import { VerifyDialog, type BankIdOperation } from "../verification/verify-dialog.tsx";
+import { useTakeProfile } from "./me-changes.ts";
+
+/** A row's place in its card, which measures itself in the browser's own font size (personal-page.tsx). */
+const PLACE = "p-4 wrap-anywhere";
+/** The label over its value, or beside it where the card has room, with a third column for the row's button. */
+const COLUMNS = "grid grid-cols-1 items-baseline gap-x-4 gap-y-1";
+const WITH_VALUE = "min-[768px]:@md:grid-cols-[12rem_minmax(0,1fr)]";
+const WITH_BUTTON = "min-[768px]:@md:grid-cols-[12rem_minmax(0,1fr)_auto]";
+
+export interface RowProps {
+  readonly label: string;
+  /** The id of the control that the label names, when the row's value is one. */
+  readonly control?: string | undefined;
+  readonly children: ReactNode;
+}
+
+/**
+ * A row of a card: its label, and its value beside it, or under it below 768
+ * px and in a card narrower than 28rem. The label's column grows with the
+ * browser's font size, and the window does not, so with a large font the
+ * window's width alone would leave the value no room.
+ */
+export function Row({ label, control, children }: RowProps) {
+  return (
+    <div className={cn(PLACE, COLUMNS, WITH_VALUE)}>
+      <dt className="text-muted-foreground">{control === undefined ? label : <label htmlFor={control}>{label}</label>}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+/** A value that the person has not given. */
+export function Missing() {
+  const { t } = useMeTexts();
+  return <span className="text-muted-foreground">{t("me.personal.missing")}</span>;
+}
+
+/** One thing for each field of a row, by the name that updateMe gives the field. */
+type ByField<F extends string, T> = Readonly<Record<F, T>>;
+
+/** What the fields of a row hold. */
+export type Values<F extends string> = ByField<F, string>;
+
+/** A text of the pages of /me, in no language yet. */
+type Text = Message<AnyTextKey>;
+
+/** A change of the person's data, without its verification. */
+export type PersonChange = Omit<Parameters<Operations["updateMe"]>[0], "verification">;
+
+/** The part of a text field that the row holds. */
+export type RowField = Pick<TextFieldProps, "value" | "onChange" | "error">;
+
+export type RowTextFieldProps = Pick<TextFieldProps, "label" | "type" | "autoComplete" | "maxLength"> & { readonly field: RowField };
+
+/** A text field of an open row. */
+export function RowTextField({ field, label, type, autoComplete, maxLength }: RowTextFieldProps) {
+  return <TextField label={label} type={type} autoComplete={autoComplete} maxLength={maxLength} value={field.value} onChange={field.onChange} error={field.error} />;
+}
+
+/** What an open row holds. */
+interface Draft<F extends string> {
+  /** What the fields opened with, or what has been saved since: what a change is a change of. */
+  readonly from: Values<F>;
+  /** What they hold now. */
+  readonly now: Values<F>;
+  /** What is wrong with each. */
+  readonly wrong: ByField<F, Text | undefined>;
+}
+
+export interface EditableRowProps<F extends string> {
+  readonly session: Session;
+  readonly label: string;
+  /** What the row shows while it is closed. */
+  readonly children: ReactNode;
+  /** The values that the fields open with, in the fields' order on the page. */
+  readonly values: Values<F>;
+  /** Draws the fields. */
+  readonly fields: (field: (name: F) => RowField) => ReactNode;
+  /** What an empty field says. */
+  readonly missing: ByField<F, Text>;
+  /** What updateMe takes for the fields' values, which have no space first or last. */
+  readonly changeOf: (values: Values<F>) => PersonChange;
+  /** The words of the button that takes the value away, which saves the fields as empty; none while there is nothing to take away. */
+  readonly removal?: string | undefined;
+  /** The change's operation, when BankID may verify it too (verify-dialog.tsx). */
+  readonly bankId?: BankIdOperation | undefined;
+  /** The change is saved, and the page has the server's answer. */
+  readonly onSaved: (profile: Profile, values: Values<F>) => void;
+}
+
+/** A row whose value the person can change. */
+export function EditableRow<F extends string>({ session, label, children, values, fields, missing, changeOf, removal, bankId, onSaved }: EditableRowProps<F>) {
+  const texts = useMeTexts();
+  const { t } = texts;
+  const client = useClient();
+  const { online } = useOnline();
+  const takeProfile = useTakeProfile();
+  const { row, first, moveFocus, onFocus, onBlur } = useRowFocus();
+  const [draft, setDraft] = useState<Draft<F> | undefined>(undefined);
+  // The values that the dialog asks the proof of, while it is open, and what opened it.
+  const [asks, setAsks] = useState<Values<F> | undefined>(undefined);
+  const opener = useRef<HTMLElement>(null);
+  // The button's whole name, and the open form's: "Ändra namn".
+  const changeName = t("me.personal.change-row", { row: label.toLowerCase() });
+  const reason = online ? undefined : t("outside.needs-connection");
+  const names = Object.keys(values) as F[];
+  /** One thing for each field, as `of` gives it. */
+  const each = <T,>(of: (name: F) => T) => Object.fromEntries(names.map((name) => [name, of(name)])) as ByField<F, T>;
+  const nothing = () => undefined;
+  /** Shows what is wrong with each field, and says whether anything is. */
+  const show = (wrong: Draft<F>["wrong"]): boolean => {
+    setDraft((before) => before && { ...before, wrong });
+    return names.some((name) => wrong[name] !== undefined);
+  };
+  const edit = () => {
+    moveFocus();
+    setDraft({ from: values, now: values, wrong: each(nothing) });
+  };
+  const close = () => {
+    moveFocus();
+    setDraft(undefined);
+  };
+  const ask = (next: Values<F>, button: HTMLElement | null) => {
+    opener.current = button;
+    setAsks(next);
+  };
+  const save = ({ from, now }: Draft<F>, button: HTMLElement | null) => {
+    const next = each((name) => now[name].trim());
+    if (names.every((name) => next[name] === from[name])) {
+      close();
+    } else if (flushSync(() => show(each((name) => (next[name] === "" ? missing[name] : undefined))))) {
+      wrongField(row)?.focus();
+    } else {
+      ask(next, button);
+    }
+  };
+  const asked = asks ?? values;
+  const sent = draft?.now;
+  return (
+    <>
+      <div ref={row} className={cn(PLACE, draft === undefined && [COLUMNS, WITH_BUTTON])} onFocus={onFocus} onBlur={onBlur}>
+        <dt className={draft === undefined ? "text-muted-foreground" : "sr-only"}>
+          {label}
+        </dt>
+        {draft === undefined ? (
+          <>
+            <dd>{children}</dd>
+            <dd>
+              <Button type="button" variant="outline" size="sm" aria-label={changeName} disabledReason={reason} onClick={edit}>
+                {t("me.personal.change")}
+              </Button>
+            </dd>
+          </>
+        ) : (
+          <dd>
+            <form
+              noValidate
+              aria-label={changeName}
+              className="flex flex-col gap-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                save(draft, event.currentTarget.querySelector<HTMLElement>("[type=submit]"));
+              }}
+              onKeyDown={(event) => {
+                // The Esc that ends the writing of a letter, as with a Japanese keyboard, is not the row's.
+                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                  close();
+                }
+              }}
+            >
+              {fields((name) => {
+                const error = draft.wrong[name];
+                return {
+                  value: draft.now[name],
+                  onChange: (value) => {
+                    setDraft({ ...draft, now: { ...draft.now, [name]: value } });
+                  },
+                  error: error === undefined ? undefined : texts.text(error),
+                };
+              })}
+              <div className="flex flex-wrap gap-2">
+                {removal !== undefined && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-fit max-w-full py-1 whitespace-normal"
+                    disabledReason={reason}
+                    onClick={(event) => {
+                      show(each(nothing));
+                      ask(
+                        each(() => ""),
+                        event.currentTarget,
+                      );
+                    }}
+                  >
+                    {removal}
+                  </Button>
+                )}
+                <div className="ms-auto flex flex-wrap justify-end gap-2">
+                  <Button type="button" variant="outline" onClick={close}>
+                    {t("me.verify.cancel")}
+                  </Button>
+                  <Button type="submit" disabledReason={reason}>
+                    {t("me.personal.save")}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </dd>
+        )}
+      </div>
+      <VerifyDialog
+        session={session}
+        open={asks !== undefined}
+        change={changeOf(asked)}
+        send={(change, verification, options) => client.updateMe({ ...change, verification }, options)}
+        bankId={bankId}
+        onDone={(profile) => {
+          takeProfile(profile);
+          setDraft((now) => (now === undefined || now.now === sent ? undefined : { ...now, from: asked }));
+          onSaved(profile, asked);
+        }}
+        onRefused={(problem) => show(each((name) => fieldText(problem, `/${name}`)))}
+        onClose={() => {
+          setAsks(undefined);
+        }}
+        finalFocus={() => wrongField(row) ?? (opener.current?.isConnected === true ? opener.current : first())}
+      />
+    </>
+  );
+}
+
+/** The first field of the row that says that something is wrong with it. */
+function wrongField(row: RefObject<HTMLElement | null>): HTMLElement | null | undefined {
+  return row.current?.querySelector<HTMLElement>("[aria-invalid=true]");
+}
+
+/** The focus of a row, whose value and fields take each other's place. */
+function useRowFocus() {
+  const row = useRef<HTMLDivElement>(null);
+  // Whether the person has opened or closed the row, and whether the focus came last to the row. A control that goes tells no blur, and one keeps its focus while the window has none (app/gives-focus.tsx).
+  const moves = useRef(false);
+  const inside = useRef(false);
+  /** The control that stands first in the row: its first field while it is open, else "Ändra". */
+  const first = () => row.current?.querySelector<HTMLElement>("input, button") ?? null;
+  useLayoutEffect(() => {
+    if (moves.current || (inside.current && document.activeElement === document.body)) {
+      moves.current = false;
+      first()?.focus();
+    }
+  });
+  return {
+    row,
+    first,
+    /** The row opens or closes, and the focus goes to what comes. */
+    moveFocus: () => {
+      moves.current = true;
+    },
+    onFocus: () => {
+      inside.current = true;
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      inside.current = event.target === document.activeElement;
+    },
+  };
+}
