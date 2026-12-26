@@ -13,6 +13,10 @@
 //   the secret.
 // - NORTFOX_OLD_SECRET_KEY_FILES: after a change of install secret, the old
 //   keys' files, each of the same form.
+//
+// It starts without the others, and not with a wrong one. Among them are the
+// addresses of the operator's privacy notice and terms (issue 245), whose
+// message never repeats the value.
 
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -625,5 +629,101 @@ describe("the brand logo folder", () => {
     expect(() => serverConfig({ ...ENV, NORTFOX_BRAND_LOGOS_DIR: FOLDER }, files(`7\n${SECRET}\n`), folder({ [`${FOLDER}/apple.svg`]: bad }))).toThrow(
       "cannot be served: it holds a script.",
     );
+  });
+});
+
+describe("the operator's links (issue 245)", () => {
+  /** The addresses that the server gives with these settings. */
+  function linksOf(settings: Readonly<Record<string, string>>): unknown {
+    return serverConfig({ ...ENV, ...settings }, files(`7\n${SECRET}\n`)).operatorLinks;
+  }
+
+  const NOTICE = "NORTFOX_PRIVACY_NOTICE_URL";
+  const TERMS = "NORTFOX_TERMS_URL";
+
+  it("are none while neither is set, and while both are empty, as the compose file passes an unset one", () => {
+    expect(linksOf({})).toEqual({});
+    expect(linksOf({ [NOTICE]: "", [TERMS]: "" })).toEqual({});
+  });
+
+  it("are the privacy notice alone, the terms alone, or both", () => {
+    expect(linksOf({ [NOTICE]: "https://operator.example/integritet" })).toEqual({ privacyNotice: "https://operator.example/integritet" });
+    expect(linksOf({ [NOTICE]: "", [TERMS]: "https://operator.example/villkor" })).toEqual({ terms: "https://operator.example/villkor" });
+    expect(linksOf({ [NOTICE]: "https://operator.example/integritet", [TERMS]: "https://operator.example/villkor" })).toEqual({
+      privacyNotice: "https://operator.example/integritet",
+      terms: "https://operator.example/villkor",
+    });
+  });
+
+  it.each([
+    ["a query", "https://operator.example/doc?id=7&lang=sv", "https://operator.example/doc?id=7&lang=sv"],
+    ["a fragment", "https://operator.example/om#integritet", "https://operator.example/om#integritet"],
+    ["a port", "https://operator.example:8443/integritet", "https://operator.example:8443/integritet"],
+    ["a host with å", "https://på.example/integritet", "https://xn--p-2fa.example/integritet"],
+    ["a path with å", "https://operator.example/så-behandlar-vi", "https://operator.example/s%C3%A5-behandlar-vi"],
+    ["a host alone", "https://operator.example", "https://operator.example/"],
+    ["the scheme in capitals", "HTTPS://operator.example/integritet", "https://operator.example/integritet"],
+    ["the install's own host", "https://nortfox.example/privacy.html", "https://nortfox.example/privacy.html"],
+  ])("take %s, and hold the address in visible ASCII", (_what, text, address) => {
+    const links = linksOf({ [NOTICE]: text, [TERMS]: text });
+    expect(links).toEqual({ privacyNotice: address, terms: address });
+    expect(address).toMatch(/^[\x21-\x7e]+$/);
+  });
+
+  it("take an address of 2000 characters, measured in the form that is sent out", () => {
+    const start = "https://operator.example/";
+    const longest = start + "a".repeat(2000 - start.length);
+    expect(linksOf({ [NOTICE]: longest })).toEqual({ privacyNotice: longest });
+    // Fewer than 2000 characters as written, and more once each å is percent-encoded.
+    const grows = start + "å".repeat(400);
+    expect(grows.length).toBeLessThan(2000);
+    expect(() => linksOf({ [NOTICE]: grows })).toThrow("NORTFOX_PRIVACY_NOTICE_URL must be a whole address");
+  });
+
+  it.each([
+    ["http", "http://operator.example/integritet"],
+    ["http on this machine", "http://localhost:8080/integritet"],
+    ["another scheme", "javascript:alert(document.domain)"],
+    ["no scheme", "operator.example/integritet"],
+    ["no scheme but two slashes", "//operator.example/integritet"],
+    ["a path alone", "/integritet/notis"],
+    ["one slash", "https:/integritet"],
+    ["three slashes", "https:///integritet"],
+    ["no slash", "https:example.org"],
+    ["no host", "https://"],
+    ["a query for a host", "https://?id=7"],
+    ["a host that is none", "https://operator.example:99999/integritet"],
+    ["a backslash in the host", "https://operator.example\\integritet"],
+    ["a backslash first", "https://\\operator.example/integritet"],
+    ["a backslash in the path", "https://operator.example/en\\sida"],
+    ["a user name", "https://astrid@operator.example/integritet"],
+    ["a password", "https://astrid:made-up-password@operator.example/integritet"],
+    ["a password alone", "https://:made-up-password@operator.example/integritet"],
+    ["a space in it", "https://operator.example/en sida"],
+    ["a space first", " https://operator.example/integritet"],
+    ["a space last", "https://operator.example/integritet "],
+    ["a no-break space", "https://operator.example/en\u00a0sida"],
+    ["a tab in the host", "https://oper\tator.example/integritet"],
+    ["a line break last", "https://operator.example/integritet\n"],
+    ["a control character", "https://operator.example/integ\u0007ritet"],
+    ["a zero-width space in the path", "https://operator.example/integ\u200britet"],
+    ["a zero-width space in the host", "https://oper\u200bator.example/integritet"],
+    ["a byte order mark first", "\ufeffhttps://operator.example/integritet"],
+    ["a soft hyphen", "https://operator.example/integ\u00adritet"],
+    ["a variation selector", "https://operator.example/integ\ufe0fritet"],
+    ["more than 2000 characters", `https://operator.example/${"a".repeat(2001 - "https://operator.example/".length)}`],
+  ])("with %s stop the start, naming the setting and never the value", (_what, value) => {
+    for (const [setting, example] of [
+      [NOTICE, "https://example.org/privacy"],
+      [TERMS, "https://example.org/terms"],
+    ] as const) {
+      const message = failure({ ...ENV, [setting]: value }, `7\n${SECRET}\n`);
+      expect(message).toBe(
+        `${setting} must be a whole address that starts with https://, such as ${example}, of at most 2000 characters, with no space, invisible character, backslash, user name or password in it. Leave it unset to show no link.`,
+      );
+      expect(message).not.toContain("operator.example");
+      expect(message).not.toContain("made-up-password");
+      expect(message).not.toContain("integritet");
+    }
   });
 });

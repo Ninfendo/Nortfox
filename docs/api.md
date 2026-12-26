@@ -137,6 +137,7 @@ The server serves only what the registry holds, and beside it two kinds of route
 | `resetMyAppearance` | `DELETE /v1/me/appearance` | none (204) | `signed-in` | no |
 | `getAppearanceCatalogue` | `GET /v1/appearance/catalogue` | `AppearanceCatalogue`: each setting's values with their names, and `locks` | `signed-in` | no |
 | `getLoginMethods` | `GET /v1/auth/methods` | `LoginMethods`: `bankId`, `oidcProviders`, each with `id`, `name` and `kind`, and `logos` | `public` | no |
+| `getOperatorLinks` | `GET /v1/operator-links` | `OperatorLinks`: `privacyNotice` and `terms`, each when the install has set it | `public` | no |
 
 `User` is a person: `id`, `name`, `firstName` and `lastName` when they are known, `email`, `number`, the user number (The clients of the compatible API, below), and `language` (`sv` or `en`).
 

@@ -210,6 +210,7 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   resetMyAppearance: () => Promise.resolve({ idempotencyKey: "reset-my-appearance" }),
   getAppearanceCatalogue: none,
   getLoginMethods: none,
+  getOperatorLinks: none,
 };
 
 /** A REST request of `operation` from its flat input: the path parameters in the path, the query, the body and the key. */

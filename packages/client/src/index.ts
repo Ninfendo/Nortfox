@@ -35,6 +35,7 @@ export type {
   NewClient,
   OidcLink,
   OidcLinkStart,
+  OperatorLinks,
   PasswordSignIn,
   Permission,
   PermissionCatalogue,
