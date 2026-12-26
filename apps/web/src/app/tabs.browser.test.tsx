@@ -41,7 +41,6 @@ const SESSION_IN_C: Session = { ...SESSION, company: COMPANY_C };
 /** The person after a change of the language to English, as updateMe answers it. */
 const ENGLISH = { ...SESSION.user, language: "en" as const };
 
-
 /** Another tab of the same browser: its own end of the channel. */
 function anotherTab() {
   const channel = new BroadcastChannel(TAB_CHANNEL);
