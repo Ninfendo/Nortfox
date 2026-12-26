@@ -33,13 +33,15 @@ import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { ANOTHER_IN_COMPANY, MY_APPEARANCE, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, COMPANY, COMPANY_B, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, MY_APPEARANCE, SYSTEM_APPEARANCE, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, COMPANY, COMPANY_B, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
+import { useFrameAppearance } from "../app/appearance.ts";
 import { SAVE_AFTER_MS, useAppearanceChanges } from "../app/appearance-changes.tsx";
+import { usePersonLook } from "../app/person-look.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { MENU, type MenuItem } from "./menu.ts";
 import { useOpenShortcuts } from "./shortcuts.tsx";
@@ -418,19 +420,22 @@ describe("Kortkommandon", () => {
     expect(dialog().getByRole("alert").elements()).toEqual([]);
   });
 
-  it("keeps its saved values when a read that began before the save answers after it", async () => {
+  it("keeps its saved values when a read that the server answered before the save comes after it", async () => {
     await page.viewport(1280, 800);
     const held = deferred<MyAppearance>();
+    const save = deferred<MyAppearance>();
     const getMyAppearance = vi.fn(() => (getMyAppearance.mock.calls.length === 1 ? Promise.resolve(MY_APPEARANCE) : held.promise));
-    const { client } = shortcutsClient(getMyAppearance);
+    const { client, updateMyAppearance } = shortcutsClient(getMyAppearance, () => save.promise);
     await frameAt("/", client);
     const wait = holdSaveWait();
     await chooseInUserMenu(t("user-menu.shortcuts"));
     await singleKey().click();
-    // The tab comes back while the change waits: the read again runs, and every read after the first is held.
+    wait.end();
+    await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+    // The tab comes back while the save runs: the read again runs, and every read after the first is held.
     window.dispatchEvent(new Event("focus"));
     await expect.poll(() => getMyAppearance.mock.calls.length).toBeGreaterThan(1);
-    wait.end();
+    save.resolve({ source: "own", values: { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false } });
     await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
     // The server read the values before the save.
     held.resolve(MY_APPEARANCE);
@@ -584,7 +589,7 @@ describe("Kortkommandon", () => {
     await setColourScheme(scheme);
     await setForcedColours("active");
     try {
-      const { client } = shortcutsClient();
+      const { client } = shortcutsClient(() => Promise.resolve(SYSTEM_APPEARANCE));
       await frameAt("/", client);
       await chooseInUserMenu(t("user-menu.shortcuts"));
       await expect.element(singleKey()).toBeVisible();
@@ -869,6 +874,32 @@ describe("Kortkommandon", () => {
       </Caught>,
     );
     expect(shown.container.querySelector("output[data-error]")?.getAttribute("data-error")).toBe("useAppearanceChanges needs an AppearanceChangesProvider.");
+  });
+
+  it("needs the frame around what shows or puts on the page the person's appearance", async () => {
+    function LostControls() {
+      useFrameAppearance();
+      return null;
+    }
+    function LostLook() {
+      usePersonLook("made-up", undefined, true);
+      return null;
+    }
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const shown = await render(
+      <>
+        <Caught>
+          <LostControls />
+        </Caught>
+        <Caught>
+          <LostLook />
+        </Caught>
+      </>,
+    );
+    expect([...shown.container.querySelectorAll("output[data-error]")].map((output) => output.getAttribute("data-error"))).toEqual([
+      "useFrameAppearance needs the frame's AppearanceContext.",
+      "usePersonLook needs a PersonLookProvider.",
+    ]);
   });
 
   it("needs the frame's Shortcuts to open Kortkommandon", async () => {

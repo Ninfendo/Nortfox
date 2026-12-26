@@ -34,6 +34,11 @@ describe("the menu", () => {
     expect(new Set(entriesOf(MENU).map((one) => one.path)).size).toBe(entriesOf(MENU).length);
   });
 
+  it("holds Inställningar last, with Mitt utseende, for every signed-in person, by the operation that the page opens with", () => {
+    expect(MENU.at(-1)).toMatchObject({ label: "menu.settings", entries: [{ path: "/settings/appearance", label: "appearance.page-title", operation: "getMyAppearance" }] });
+    expect(entriesOf(shownItems(MENU, [])).map((one) => one.path)).toEqual(["/", "/settings/appearance"]);
+  });
+
   it("shows an entry whose permission the session holds, or that needs only a sign-in, and a group with one such entry", () => {
     const items: readonly MenuItem[] = [
       entry(null),

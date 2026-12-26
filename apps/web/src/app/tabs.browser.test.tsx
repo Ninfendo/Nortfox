@@ -18,8 +18,11 @@
 // is made again as it was asked; the tab keeps the person as it has them
 // when it takes the choice's answer, and reads the session after it, so
 // neither the change nor another tab's news is lost. A read after news that
-// fails, but for a 401, shows the session-failed look. The news holds no data, and anything else on the
-// channel is no news: the idle time that another tab read changes the tab's own, and nothing more (U1). The browser suite shows two real tabs through Caddy
+// fails, but for a 401, shows the session-failed look. What has to know the
+// newest session, such as a save of the appearance, can wait until the reads
+// that run have ended. The news holds no data, and anything else on the
+// channel is no news: the idle time that another tab read changes the tab's
+// own, and nothing more (U1). The browser suite shows two real tabs through Caddy
 // (e2e/tabs.spec.ts).
 
 import type { Company, Session } from "@nortfox/client";
@@ -238,6 +241,27 @@ describe("the other tabs", () => {
     expect(getSession).toHaveBeenCalledTimes(3);
     window.dispatchEvent(new Event("focus"));
     await expect.poll(() => getSession.mock.calls.length).toBe(4);
+  });
+
+  it("says that the reads have ended once the last one has, a read that came after it among them, and at once when none runs", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const { getSession } = await renderTab(answer);
+    await api?.readsEnded();
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    const companies: (string | undefined)[] = [];
+    const ended = api?.readsEnded().then(() => {
+      companies.push(api?.state.status === "signed-in" ? api.state.session.company?.id : undefined);
+    });
+    held[0]?.resolve(SESSION_IN_COMPANY);
+    await expect.poll(() => getSession.mock.calls.length).toBe(3);
+    await pause();
+    expect(companies).toEqual([]);
+    held[1]?.resolve(SESSION_IN_B);
+    await ended;
+    // The page has the last one's answer by then.
+    expect(companies).toEqual([COMPANY_B.id]);
   });
 
   it("reads once more when another tab's news comes while a read runs, and shows the last session (T1)", async () => {

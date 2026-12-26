@@ -13,7 +13,6 @@ import { allowLookLinks } from "../../test/added-elements.ts";
 import { Button } from "../components/button.tsx";
 import { FONTS, fontStack, type FontId } from "../fonts/fonts.ts";
 import { applyLook, STYLE_FILES, type Look } from "./apply.ts";
-import "./theme.css";
 
 // These tests put looks on the page, so the setup lets theme/apply.ts's own links through.
 allowLookLinks();

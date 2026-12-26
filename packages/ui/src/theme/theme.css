@@ -14,8 +14,12 @@
 @import "tw-animate-css";
 @import "../../vendor/shadcn/tailwind.css";
 
-/* The components' classes, which Tailwind builds its utilities from. */
+/* The components' classes, which Tailwind builds its utilities from. The
+   first CSS file has a budget of bytes (scripts/guards/web-dist-cli.ts), so
+   no class that only a test names is in it: the package's own tests load
+   theirs with test/styles.css. */
 @source "..";
+@source not "../**/*.test.{ts,tsx}";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -69,11 +73,11 @@
   --color-sidebar-ring: var(--sidebar-ring);
   /*
    * The sidebar's secondary text, such as an organisation number: its
-   * foreground at 68 % over the sidebar (docs/design/app-shell.md), which
+   * foreground at 80 % over the sidebar (docs/design/app-shell.md), which
    * the engine's SIDEBAR_SECONDARY_ALPHA checks in every shipped combination.
    * The current menu entry's colours, by the menu accent (plan 2.10).
    */
-  --color-sidebar-secondary: color-mix(in srgb, var(--sidebar-foreground) 68%, transparent);
+  --color-sidebar-secondary: color-mix(in srgb, var(--sidebar-foreground) 80%, transparent);
   --color-nav-active-bg: var(--nav-active-bg);
   --color-nav-active-fg: var(--nav-active-fg);
   /* NortFox's two status pairs (docs/design/theming.md). */
@@ -99,6 +103,17 @@
 
   body {
     @apply bg-background font-sans text-foreground;
+  }
+
+  /* Every heading, a dialog's title among them, takes the person's heading
+     font (docs/design/theming.md, Typsnitt). */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    @apply font-heading;
   }
 
   /*

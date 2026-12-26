@@ -18,6 +18,8 @@ export function userMenuButton(name: string = SESSION.user.name) {
 /** Opens the user menu of the person named `name`, from the sheet when the screen is under 768 px. */
 export async function openUserMenu(name: string = SESSION.user.name): Promise<void> {
   const sheet = page.getByRole("button", { name: t("frame.open-menu"), exact: true });
+  // Until the frame's file has come neither shows, and a narrow screen would be taken for a wide one.
+  await expect.poll(() => sheet.elements().length + userMenuButton(name).elements().length, { timeout: 10_000 }).toBeGreaterThan(0);
   if (sheet.elements().length > 0 && sheet.element().getAttribute("aria-expanded") === "false") {
     await sheet.click();
   }
