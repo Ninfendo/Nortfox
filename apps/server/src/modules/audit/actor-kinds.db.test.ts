@@ -2,19 +2,20 @@
 
 // F8 (issue 12, "Who acts" 1; decision 2): each request runs as the kind of
 // actor that decision 2 sets. A session runs as its user, and a request
-// with an API token or from an MCP client as an integration, which the
-// period lock's row of integrations, "Externt via integration", locks. So a
-// date locked for integrations refuses a booking through the token and
-// through the MCP client, and lets one through the session of the same
-// person. No request runs as the internal system user. The booking is a
-// test-only write that needs Bokför. The people and the company are made
-// up.
+// with an API token, from an MCP client or from a compatible client as an
+// integration, which the period lock's row of integrations, "Externt via
+// integration", locks. So a date locked for integrations refuses a booking
+// through the token and through each client, and lets one through the
+// session of the same person. No request runs as the internal system user.
+// The booking is a test-only write that needs Bokför, served on /3 too. The
+// people and the company are made up.
 
 import { defineOperation } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ALL_PERMISSIONS, TEST_REGISTRY, appPool, callTool, mcpClient, testHandlers, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { logInProgram, makeProgram } from "../../../test/compatible-login.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addBooksYear, setLock } from "../../../test/ledger.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
@@ -22,6 +23,7 @@ import { expectNoSecretsAtRestFromSignInApps, jsonOf, signInApp, testClock, writ
 import { asToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, newMember, sessionIn, type ApiCompany, type TestMember } from "../../../test/users.ts";
 import { handleData, ok } from "../../api/operation.ts";
+import { compatibleRoute } from "../compatible-api/route.ts";
 
 /** What the test-only booking answers: the voucher, and the kind of actor that the database recorded as its creator. */
 const Booked = z.strictObject({
@@ -60,6 +62,17 @@ const testBookAsMemberHandler = handleData(testBookAsMember, async ({ context: {
   return ok({ id: voucher.id, createdByKind: voucher.created_by_kind });
 });
 
+/** The same booking on /3, for a compatible client. The code of a locked period's answer is these tests' own. */
+const testBookAsMemberRoute = compatibleRoute({
+  method: "POST",
+  path: "/3/testmembervouchers",
+  operation: testBookAsMember,
+  refusals: { "period-locked-manual": { code: 1, status: 400, shape: "lower", message: "Perioden \u00e4r l\u00e5st." } },
+  query: { names: [], others: "refuse" },
+  input: () => ({ query: {}, body: undefined }),
+  output: (voucher) => ({ TestVoucher: { CreatedByKind: voucher.createdByKind } }),
+});
+
 describe("the kind of actor of each request", () => {
   let db: TestDatabase;
   let app: Client;
@@ -79,7 +92,12 @@ describe("the kind of actor of each request", () => {
     pool = appPool(db, 4);
     server = signInApp(pool.database, {
       clock: testClock(new Date()),
-      options: { registry: [...TEST_REGISTRY, testBookAsMember], handlers: [...testHandlers(), testBookAsMemberHandler], permissions: [...ALL_PERMISSIONS, "vouchers.book"] },
+      options: {
+        registry: [...TEST_REGISTRY, testBookAsMember],
+        handlers: [...testHandlers(), testBookAsMemberHandler],
+        permissions: [...ALL_PERMISSIONS, "vouchers.book"],
+        compatibleRoutes: [testBookAsMemberRoute],
+      },
     });
     company = await apiCompany(server, { app, owner });
     await addBooksYear(app, company.id, "2090-01-01", "2090-12-31", company.asOwner);
@@ -92,8 +110,12 @@ describe("the kind of actor of each request", () => {
     await db.close();
   });
 
-  it("a session runs as its user, an API token and an MCP client as an integration, and the period lock's integrations row applies only to the last two", async () => {
+  it("a session runs as its user, an API token, an MCP client and a compatible client as an integration, and the period lock's integrations row applies only to the last three", async () => {
     const session = await sessionIn(server, bookkeeper.person, company.id);
+    const program = await makeProgram(server, company.session, { scopes: ["bookkeeping"] });
+    const compatible = await logInProgram(server, program, { session, id: company.id }, { scope: "bookkeeping" });
+    const [programRow] = (await superuser.query<{ id: string }>("SELECT id FROM access.compatible_clients WHERE client_id = $1", [program.clientId])).rows;
+    const bookOn3 = (): Promise<Response> => asToken(server, compatible.access_token, "POST", "/3/testmembervouchers");
     const { token, id } = await makeApiToken(server, session, { scopes: ["bookkeeping"] });
     const login = await mcpLogin(server, session, company.id, ["bookkeeping"]);
     const [client] = (await superuser.query<{ id: string }>("SELECT id FROM access.oauth_clients WHERE client_id = $1", [login.clientId])).rows;
@@ -102,12 +124,19 @@ describe("the kind of actor of each request", () => {
       expect(await jsonOf(await writeAs(server, session, "POST", "/v1/test-member-vouchers", undefined), 201)).toMatchObject({ createdByKind: "user" });
       expect(await jsonOf(await asToken(server, token, "POST", "/v1/test-member-vouchers"), 201)).toMatchObject({ createdByKind: "integration" });
       expect(await callTool(mcp, "testBookAsMember", { idempotencyKey: "book-through-mcp" })).toMatchObject({ isError: false, structured: { createdByKind: "integration" } });
+      const booked = await bookOn3();
+      expect({ status: booked.status, text: await booked.text() }).toEqual({ status: 201, text: '{"TestVoucher":{"CreatedByKind":"integration"}}' });
       // Externt via integration, locked through March.
       await setLock(app, company.id, "integration", "2090-03-31", { who: company.asOwner });
       expect(await jsonOf<ProblemBody>(await asToken(server, token, "POST", "/v1/test-member-vouchers"), 422)).toMatchObject({ code: "period-locked-manual" });
       expect(await callTool(mcp, "testBookAsMember", { idempotencyKey: "book-locked-through-mcp" })).toMatchObject({
         isError: true,
         structured: { status: 422, code: "period-locked-manual" },
+      });
+      const locked = await bookOn3();
+      expect({ status: locked.status, text: await locked.text() }).toEqual({
+        status: 400,
+        text: '{"ErrorInformation":{"error":1,"message":"Perioden \\u00e4r l\\u00e5st.","code":1}}',
       });
       expect(await jsonOf(await writeAs(server, session, "POST", "/v1/test-member-vouchers", undefined), 201)).toMatchObject({ createdByKind: "user" });
     } finally {
@@ -120,6 +149,7 @@ describe("the kind of actor of each request", () => {
     );
     expect(kinds.rows).toEqual([
       { actor_id: bookkeeper.person.id, actor_kind: "integration", via_kind: "api-token", via_id: id, channel: "rest" },
+      { actor_id: bookkeeper.person.id, actor_kind: "integration", via_kind: "compatible-client", via_id: programRow?.id, channel: "compatible" },
       { actor_id: bookkeeper.person.id, actor_kind: "integration", via_kind: "mcp-client", via_id: client?.id, channel: "mcp" },
       { actor_id: bookkeeper.person.id, actor_kind: "user", via_kind: null, via_id: null, channel: "rest" },
     ]);
