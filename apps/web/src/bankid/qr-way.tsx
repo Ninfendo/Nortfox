@@ -31,10 +31,10 @@ export function QrWay({ qrData, secondsLeft, online, onExtend }: QrWayProps) {
   const code = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <button ref={code} type="button" aria-label={t("bankid-view.qr-code")}>
+      <button ref={code} type="button" aria-label={t("bankid-view.qr-code")} className="self-center">
         <QrCode text={qrData} />
       </button>
-      <p aria-hidden className="tabular-nums">
+      <p aria-hidden className="text-center tabular-nums">
         {t("bankid-view.time-left", { time: clockOf(secondsLeft) })}
       </p>
       {secondsLeft <= EXTENDS_FROM_S && (

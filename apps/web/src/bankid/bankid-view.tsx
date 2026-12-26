@@ -86,9 +86,9 @@ export function BankIdView({ online, onOffline, onSignedIn, onLeave, onAnew, onT
       {step !== undefined ? (
         <PasswordStep confirm={step.confirm} online={online} onOffline={onOffline} onTitle={onTitle} />
       ) : ended === undefined ? (
-        <div aria-busy={loads || undefined} className="flex flex-col items-center gap-3">
+        <div aria-busy={loads || undefined} className="flex flex-col gap-3">
           {code !== undefined && <QrWay {...code} online={online} onExtend={extend} />}
-          {scanned && <Smartphone aria-hidden className="size-8" />}
+          {scanned && <Smartphone aria-hidden className="size-8 self-center" />}
           {loads && <Loading />}
         </div>
       ) : (

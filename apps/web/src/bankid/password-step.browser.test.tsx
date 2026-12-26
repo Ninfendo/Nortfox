@@ -193,6 +193,21 @@ describe("a password", () => {
     await expect.element(bankId.alert()).toHaveFocus();
   });
 
+  it("that is sent after a wrong one takes the old message away while the server checks it", async () => {
+    await atStep(sessionAfter());
+    await bankId.password().fill("fel lösenord i testet");
+    await bankId.verify().click();
+    await expect.element(bankId.alert()).toHaveFocus();
+    const answer = deferred<undefined>();
+    server.confirm = () => answer.promise;
+    await bankId.password().fill(PASSWORD);
+    await bankId.verify().click();
+    await expect.element(bankId.verify()).toHaveAttribute("aria-busy", "true");
+    expect(bankId.alert().elements()).toEqual([]);
+    answer.reject(WRONG());
+    await expect.element(bankId.alert()).toHaveFocus();
+  });
+
   it("that is missing gets the login page's own text on the field, with the focus there, and nothing is sent", async () => {
     await atStep(sessionAfter());
     await bankId.password().fill("fel lösenord i testet");

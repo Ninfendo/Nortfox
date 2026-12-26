@@ -92,6 +92,8 @@ describe("the view", () => {
     const skeleton = () => document.querySelector("main [data-slot=loading]");
     await expect.poll(skeleton, { timeout: SKELETON_AFTER_MS + 2_000 }).not.toBeNull();
     expect(skeleton()?.closest("[aria-busy=true]")).not.toBeNull();
+    // As wide as the button under it: a centred column would shrink it to nothing.
+    expect(skeleton()?.getBoundingClientRect().width).toBe(bankId.cancel().element().getBoundingClientRect().width);
     expect(bankId.code().elements()).toEqual([]);
     expect(bankId.status().textContent).toBe("");
     started.resolve(undefined);
