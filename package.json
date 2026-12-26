@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "node scripts/turbo.ts run build",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "node scripts/lint.ts",
     "typecheck": "node scripts/turbo.ts run typecheck && tsc -p tsconfig.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
