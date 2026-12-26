@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// One change of the person's NortFox ID, as a dialog, a row or a card sends
+// it (docs/api.md, Writes and idempotency keys; plan 2.6, G8; issue #148).
+//
+// A change has one idempotency key, made when the person first sends it, and
+// keeps it while it is the same change: a refused write stores no key, and
+// after an answer that never came the same key brings the first answer in
+// place of a second write. So "Försök igen", the right password after a
+// wrong one and BankID after the password all send it again. A new value is
+// a new change, with a new key. The hook compares the input without its
+// passwords, its codes and its verification, which are no part of what the
+// server compares either, and keeps none of them: the input lives only as
+// long as its call. An answer ends the key, and so does a 409
+// answer-shown-once: the same key would bring no new answer, so the next
+// press starts a new change, whatever the input.
+//
+// While the server still works on an earlier call with the key it answers
+// 409 idempotency-key-in-use. The hook then waits a second and sends the
+// change again, at most five times, and after that the server has failed.
+// Nothing goes once the view that holds the hook has closed.
+//
+// The state is the component's own. No change goes through TanStack Query's
+// mutations, whose cache would keep the password.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { call, failureAfter, failureOf, type Failure } from "../../api/call.ts";
+import { useOnline } from "../../app/online.ts";
+
+/** The fields that prove who sends a change, which no key's change is known by. */
+const PROOFS: ReadonlySet<string> = new Set(["password", "oldPassword", "newPassword", "code", "verification"]);
+
+/** How long a change waits before it goes again while the server works on its key, and how many times it does. */
+const WAIT_MS = 1000;
+const MOST_RETRIES = 5;
+
+/** What a change sends beside its input: the signal that gives up on it, and its idempotency key. */
+export interface ChangeOptions {
+  readonly signal: AbortSignal;
+  readonly idempotencyKey: string;
+}
+
+/** How a try of a change ended: its answer, or why there is none. No failure is given when the view closed first, or when the same change ran already. */
+export type Outcome<T> = { readonly done: true; readonly answer: T } | { readonly done: false; readonly failure: Failure | undefined };
+
+export interface Change<I, T> {
+  /** Sends the change; `again` from "Försök igen", whose failure stays shown while it runs. A change that runs takes no other. */
+  readonly run: (input: I, again?: boolean) => Promise<Outcome<T>>;
+  readonly busy: boolean;
+  /** Whether the server still works on an earlier try, so the change waits to go again. */
+  readonly waits: boolean;
+  /** Why the last try gave no answer. */
+  readonly failure: Failure | undefined;
+  /** Whether the browser is online: a change needs it. */
+  readonly online: boolean;
+  /** Takes the failure away. The change keeps its key. */
+  readonly clear: () => void;
+  /** Ends the change, whatever became of it: its failure goes, and the next try takes a new key. */
+  readonly reset: () => void;
+}
+
+/** A change that has not ended: what it changes, as text, and its key. */
+interface Kept {
+  readonly what: string;
+  readonly key: string;
+}
+
+const NOTHING = { done: false, failure: undefined } as const;
+
+/** What an input changes: the whole of it but the proofs. */
+function whatOf(input: object): string {
+  return JSON.stringify(input, (name, value: unknown) => (PROOFS.has(name) ? undefined : value));
+}
+
+/** The code of a 409's problem. */
+function conflictOf(failure: Failure): string | undefined {
+  return failure.kind === "refused" && failure.status === 409 ? failure.problem.code : undefined;
+}
+
+/** Whether the view that calls this has closed since: what it began may end after it. */
+export function useClosed(): () => boolean {
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  return useCallback(() => !open.current, []);
+}
+
+/** A change of the person's NortFox ID, which `send` sends with its key. */
+export function useChange<I extends object, T>(send: (input: I, options: ChangeOptions) => Promise<T>): Change<I, T> {
+  const { online, recheck } = useOnline();
+  const [busy, setBusy] = useState(false);
+  const [waits, setWaits] = useState(false);
+  const [failure, setFailure] = useState<Failure | undefined>(undefined);
+  const kept = useRef<Kept | undefined>(undefined);
+  const running = useRef(false);
+  const closed = useClosed();
+
+  const run = async (input: I, again = false): Promise<Outcome<T>> => {
+    if (running.current) {
+      return NOTHING;
+    }
+    const what = whatOf(input);
+    const change = kept.current?.what === what ? kept.current : { what, key: crypto.randomUUID() };
+    kept.current = change;
+    /** The change has ended: the next try takes a new key, unless a new change has taken its place. */
+    const end = () => {
+      if (kept.current === change) {
+        kept.current = undefined;
+      }
+    };
+    running.current = true;
+    setBusy(true);
+    if (!again) {
+      setFailure(undefined);
+    }
+    try {
+      for (let retries = 0; ; retries += 1) {
+        try {
+          const answer = await call(({ signal }) => send(input, { signal, idempotencyKey: change.key }));
+          end();
+          setFailure(undefined);
+          return { done: true, answer };
+        } catch (error) {
+          const failed = failureOf(error);
+          const conflict = conflictOf(failed);
+          if (closed()) {
+            return NOTHING;
+          }
+          if (conflict !== "idempotency-key-in-use" || retries === MOST_RETRIES) {
+            const shown: Failure = conflict === "idempotency-key-in-use" ? { kind: "server-failed" } : failed;
+            if (shown.kind === "offline") {
+              recheck();
+            }
+            // A reset meanwhile has taken the change away, with what it would show.
+            if (kept.current === change) {
+              setFailure((before) => failureAfter(before, shown));
+            }
+            if (conflict === "answer-shown-once") {
+              end();
+            }
+            return { done: false, failure: shown };
+          }
+        }
+        setWaits(true);
+        await new Promise((resolve) => {
+          setTimeout(resolve, WAIT_MS);
+        });
+        if (closed()) {
+          return NOTHING;
+        }
+      }
+    } finally {
+      running.current = false;
+      setBusy(false);
+      setWaits(false);
+    }
+  };
+
+  const clear = useCallback(() => {
+    setFailure(undefined);
+  }, []);
+  const reset = useCallback(() => {
+    kept.current = undefined;
+    setFailure(undefined);
+  }, []);
+  return { run, busy, waits, failure, online, clear, reset };
+}
