@@ -614,15 +614,13 @@ describe("the refusals", () => {
     await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
   });
 
-  it.each(["approve", "deny"] as const)("keeps the message and the focus of Försök igen of a failed %s when that try fails offline, and sends the same key once the browser is back", async (action) => {
+  it.each(["approve", "deny"] as const)("shows Försök igen of a failed %s busy while it runs, keeps the message and the focus when that try fails offline, and sends the same key once the browser is back", async (action) => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const second = deferred<{ redirectTo: string }>();
     const sent = vi
       .fn<(input: unknown, options: { readonly idempotencyKey: string }) => Promise<{ redirectTo: string }>>()
       .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID }))
-      .mockImplementationOnce(() => {
-        online.mockReturnValue(false);
-        return Promise.reject(new TypeError("Failed to fetch"));
-      })
+      .mockImplementationOnce(() => second.promise)
       .mockResolvedValueOnce({ redirectTo: REDIRECT_TO });
     await renderApp(pageClient({ session: SESSION, approveAuthorizationRequest: sent, denyAuthorizationRequest: sent }).client, address());
     await expectList();
@@ -631,8 +629,14 @@ describe("the refusals", () => {
     await (action === "approve" ? approveButton() : cancelButton()).click();
     const failed = t("outside.server-failed-then", { what: action === "approve" ? t("consent.not-approved") : t("consent.not-denied") });
     await expect.element(page.getByRole("alert").getByText(failed)).toBeVisible();
+    await expect.element(retryButton()).not.toHaveAttribute("aria-busy");
     await retryButton().click();
+    await expect.element(retryButton()).toHaveAttribute("aria-busy", "true");
+    await expect.element(retryButton()).toHaveFocus();
+    online.mockReturnValue(false);
+    second.reject(new TypeError("Failed to fetch"));
     await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(retryButton()).not.toHaveAttribute("aria-busy");
     await expect.element(page.getByRole("alert").getByText(failed)).toBeVisible();
     await expect.element(retryButton()).toHaveFocus();
     for (const button of [retryButton(), cancelButton(), approveButton()]) {
@@ -680,6 +684,53 @@ describe("a person with no company", () => {
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
     const [first, second] = denyAuthorizationRequest.mock.calls;
     expect(second?.[1].idempotencyKey).toBe(first?.[1].idempotencyKey);
+  });
+
+  /** A person with one company picks it, an administrator removes them from it, and the approval is refused for that. The list's next read waits for `reread`. */
+  async function lastCompanyGone(reread: Promise<void> = Promise.resolve()): Promise<void> {
+    let removed = false;
+    const { client } = pageClient({
+      session: SESSION,
+      listCompanies: async () => {
+        if (!removed) {
+          return companiesPage([COMPANY]);
+        }
+        await reread;
+        return companiesPage([]);
+      },
+      approveAuthorizationRequest: () => {
+        removed = true;
+        return Promise.reject(refusal(422, "company-not-available", "Made-up detail of company-not-available."));
+      },
+    });
+    await renderApp(client, address());
+    await expectList();
+    await pickAndApprove();
+    await expect.element(listHeading()).toBeVisible();
+  }
+
+  it("says that alone, with focus on it, when the one company is gone at the approval: there is no other to choose", async () => {
+    await lastCompanyGone();
+    await expect.element(page.getByText(t("consent.no-company"))).toHaveFocus();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(page.getByText(t("consent.company-not-available")).elements()).toEqual([]);
+    expect(search().elements()).toEqual([]);
+    expect(approveButton().elements()).toEqual([]);
+    await aSecondPasses();
+    await cancelButton().click();
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+  });
+
+  it("leaves the focus where the person put it while the list was read again after that", async () => {
+    const reread = deferred<undefined>();
+    await lastCompanyGone(reread.promise);
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(logoutButton()).toHaveFocus();
+    reread.resolve(undefined);
+    await expect.element(page.getByText(t("consent.no-company"))).toBeVisible();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+    await expect.element(logoutButton()).toHaveFocus();
   });
 
   it("shows the list once the session has a company, as after a choice in another tab, and drops what failed before", async () => {

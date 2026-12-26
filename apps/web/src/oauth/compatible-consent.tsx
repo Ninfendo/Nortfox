@@ -28,11 +28,13 @@
 // above the buttons, and its "Försök igen" sends the same key. A company
 // that is gone at the approval brings the list back with that said, since
 // the request is still open. A person with no company gets the reason in
-// the list's place, with "Avbryt" alone.
+// the list's place, with "Avbryt" alone; when the company that is gone was
+// their only one, that reason takes the place and the focus of the text
+// that asks for another company.
 
 import type { AuthorizationRequest, CompanySummary, Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { failureOf, keyedWrite, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { leaveFor } from "../api/navigate.ts";
@@ -140,7 +142,7 @@ export function CompatibleConsent({ session, requestId, request }: CompatibleCon
         }}
         none={
           <>
-            <p>{texts.t("consent.no-company")}</p>
+            <NoCompany takesFocus={companyGone} />
             <Answers {...answers} />
           </>
         }
@@ -199,9 +201,9 @@ function CompanyStep({
         {t("companies.title")}
       </h1>
       <SignedInAs user={session.user} online={online} onOffline={recheck} />
-      {companyGone && <PageRefusal text={message("consent.company-not-available")} />}
       <CompanyPicker
         heading={heading}
+        above={companyGone && <PageRefusal text={message("consent.company-not-available")} />}
         autoFocus={!companyGone}
         onPick={({ choice }) => {
           onPick(choice.company);
@@ -209,6 +211,27 @@ function CompanyStep({
         none={none}
       />
     </OutsidePage>
+  );
+}
+
+/**
+ * Why a person with no company cannot let the program in. The page's heading
+ * has the focus as the page loads. When the company picked was gone, and the
+ * list then has no other, the text takes the focus of the message that asked
+ * for another one, unless the person has put it elsewhere meanwhile.
+ */
+function NoCompany({ takesFocus }: { readonly takesFocus: boolean }) {
+  const { t } = useTexts();
+  const own = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (takesFocus && document.activeElement === document.body) {
+      own.current?.focus();
+    }
+  }, [takesFocus]);
+  return (
+    <p ref={own} tabIndex={-1} className="outline-none">
+      {t("consent.no-company")}
+    </p>
   );
 }
 

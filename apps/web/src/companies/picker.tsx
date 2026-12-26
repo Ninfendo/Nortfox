@@ -6,11 +6,11 @@
 // selectCompany and each row has a menu, and so does the consent page of a
 // client of the compatible API (oauth/compatible-consent.tsx), where a pick
 // only carries the company to the next step. What a pick does, what a row
-// carries beside its company, and what stands there when the person has no
-// company are the page's. Focus starts in the search field; Down moves to
-// the first row. Down during the search's pause moves to no row of the last
-// query: it sends the search at once, and moves once its rows have come. A
-// new query that takes away the row with focus gives focus back to the
+// carries beside its company, what the page says above the search, and what
+// stands there when the person has no company are the page's. Focus starts
+// in the search field; Down moves to the first row. Down during the search's
+// pause moves to no row of the last query: it sends the search at once, and
+// moves once its rows have come. A new query that takes away the row with focus gives focus back to the
 // search field. The rows are one Tab stop: Up and Down move between them,
 // Enter chooses, and each row's menu follows its row in the Tab order. The
 // stop stays on the row the person moved to when rows come before it, as
@@ -74,6 +74,8 @@ export interface CompanyPickerProps {
   readonly onPick: (row: PickerRow) => void;
   /** What stands in the lists' place for a person with no company. */
   readonly none: ReactNode;
+  /** What the page says above the search, such as that the company picked is gone: it asks for another one, so a person with no company does not get it. */
+  readonly above?: ReactNode;
   /** Whether focus starts in the search field: not when the page has a message that takes it. */
   readonly autoFocus?: boolean | undefined;
   /** What the page adds to each row; without it a row holds its company alone. */
@@ -82,7 +84,7 @@ export interface CompanyPickerProps {
   readonly left?: readonly LeftCompany[] | undefined;
 }
 
-export function CompanyPicker({ heading, onPick, none, autoFocus = true, partsOf, left }: CompanyPickerProps) {
+export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, partsOf, left }: CompanyPickerProps) {
   const texts = useTexts();
   const { t } = texts;
   const { online } = useOnline();
@@ -303,6 +305,7 @@ export function CompanyPicker({ heading, onPick, none, autoFocus = true, partsOf
   // text changes, and may not read one that comes with its text in it.
   return (
     <div className="flex flex-col gap-4">
+      {!empty && above}
       {!empty && (
         <div className="flex flex-col gap-1">
           <Input

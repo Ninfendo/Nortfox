@@ -253,7 +253,7 @@ The step names no host, no company and no service account, as the reference name
 **Errors.** The texts of the page above, under this page's headings:
 - A request that no longer works, one that cannot be read, and the refusal of a session from BankID before any click show under `Aktivering`. The refusal of an approval from such a session takes the buttons' place.
 - No company: the text in the lists' place, and only `Avbryt`.
-- `company-not-available` brings the list back with `Du har inte längre tillgång till företaget. Välj ett annat.` above the search, with focus on it. The request still works.
+- `company-not-available` brings the list back with `Du har inte längre tillgång till företaget. Välj ett annat.` above the search, with focus on it. The request still works. When the list has no other company, the text for no company stands alone and takes the focus.
 
 **A change of the browser's session.** A company that the same person chooses in another tab starts the list anew. The step `Aktivering` stays, with the company picked and an approval that runs. Another person's session starts again with the list.
 
