@@ -59,6 +59,7 @@ catalog:
   "@vitejs/plugin-react": 6.3.1
   "@vitest/browser-playwright": 5.1.2
   "@vitest/coverage-v8": 5.1.2
+  axe-core: 4.14.1
   class-variance-authority: 0.7.1
   clsx: 2.1.1
   colorjs.io: 0.7.1
