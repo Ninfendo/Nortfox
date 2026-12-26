@@ -144,7 +144,7 @@ describe("the user menu", () => {
     [360, "a click"],
   ] as const)("Hantera NortFox ID is the first entry, with its icon, and opens /me: at %i px, with %s (slice 2g, E1)", async (width, how) => {
     await page.viewport(width, 740);
-    const app = await renderApp(frameClient(undefined, { getOperatorLinks: () => Promise.resolve(NO_LINKS) }), "/");
+    const app = await renderApp(frameClient(undefined, { getOperatorLinks: () => Promise.resolve(NO_LINKS), getLoginMethods: () => Promise.resolve(NO_METHODS) }), "/");
     await openUserMenu();
     const first = page.getByRole("menu").getByRole("menuitem").first();
     expect(first.element().textContent).toBe("Hantera NortFox ID");
