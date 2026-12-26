@@ -30,6 +30,7 @@ const CONFIG: ServerConfig = {
   bankIdCertificateEnd: undefined,
   oidc: [],
   brandLogos: [],
+  operatorLinks: {},
 };
 
 /** A database whose every lookup finds nothing. It records each lookup's channel and the queries asked in it, and fails the test on anything else. */
@@ -123,6 +124,12 @@ describe("the options the server gives the app", () => {
   it("give the app the brands whose logo file the install serves", () => {
     expect(serverAppOptions(CONFIG, untouchedDatabase()).brandLogos).toEqual([]);
     expect(serverAppOptions({ ...CONFIG, brandLogos: ["google", "apple"] }, untouchedDatabase()).brandLogos).toEqual(["google", "apple"]);
+  });
+
+  it("give the app the addresses of the operator's privacy notice and terms", () => {
+    expect(serverAppOptions(CONFIG, untouchedDatabase()).operatorLinks).toEqual({});
+    const operatorLinks = { privacyNotice: "https://operator.example/integritet", terms: "https://operator.example/villkor" };
+    expect(serverAppOptions({ ...CONFIG, operatorLinks }, untouchedDatabase()).operatorLinks).toEqual(operatorLinks);
   });
 
   it("build the app, with the registry and the server's own handlers", () => {

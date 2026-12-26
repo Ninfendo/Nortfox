@@ -9,15 +9,19 @@
 // packages/i18n, which names no provider (#132). 429 and 503 show the
 // server's text; the server failed shows what did not happen. The page
 // offers the password, a button for each OIDC provider, which goes through
-// goToServer, and BankID only with a provider. The texts come from the
-// catalogue. The server's details are made up, so a test tells the server's
+// goToServer, and BankID only with a provider. The last line is the link to
+// the operator's privacy notice, when one is set (issue #245): it comes
+// late with no move above it, and a call that gives no answer leaves the
+// page as it is, with no error. The texts come from the catalogue. The server's details are made up, so a test tells the server's
 // text from one that the page would pick by the problem's code.
 
-import type { LoginMethods, Operations, Session } from "@nortfox/client";
+import type { LoginMethods, Operations, OperatorLinks, Session } from "@nortfox/client";
 import { message, sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { BOTH_LINKS, COMPANY, NO_LINKS, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { goOnline } from "../../test/online.ts";
+import { NO_ANSWER, drawn, expectLastLine, linksOut, noAnswerFirst, noticeLink, placesAbove } from "../../test/privacy-notice.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { leaving } from "../api/navigate.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
@@ -35,6 +39,7 @@ function loginClient(methods: Partial<Operations> & { readonly loginMethods?: Lo
   const client = fakeClient({
     getSession: () => (signedIn ? Promise.resolve(SESSION) : Promise.reject(SIGNED_OUT())),
     getLoginMethods: () => Promise.resolve(loginMethods),
+    getOperatorLinks: () => Promise.resolve(NO_LINKS),
     ...rest,
   });
   return {
@@ -344,6 +349,7 @@ describe("the refusals", () => {
     const client = fakeClient({
       getSession: () => (signedIn ? session.promise : Promise.reject(SIGNED_OUT())),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       loginWithPassword,
       verifyTotp,
       // The company picker's lists, which the page shows after the sign-in.
@@ -513,5 +519,128 @@ describe("offline", () => {
     await submit().click();
     await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
     expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+});
+
+describe("the privacy notice's link (issue #245)", () => {
+  /** A client whose sign-in asks for the code, and then shows the picker's page, with the test's answer of the operator's links. */
+  function noticeClient(getOperatorLinks: Operations["getOperatorLinks"], more: Parameters<typeof loginClient>[0] = {}) {
+    const { client, signIn } = loginClient({
+      loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }),
+      verifyTotp: () => {
+        signIn();
+        return Promise.resolve();
+      },
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      getOperatorLinks,
+      ...more,
+    });
+    return client;
+  }
+  const code = () => page.getByLabelText(t("login.code"));
+  const answers = (links: OperatorLinks) => () => Promise.resolve(links);
+
+  it("is the last line of the page, in Swedish, in the step with the password and in the one with the code", async () => {
+    await renderApp(noticeClient(answers(BOTH_LINKS)), "/login");
+    await expectLastLine();
+    expect(noticeLink().element().compareDocumentPosition(page.getByRole("link", { name: t("login.use-recovery-code") }).element())).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+    await fillPassword();
+    await submit().click();
+    await expect.element(code()).toBeVisible();
+    await expectLastLine();
+    expect(noticeLink().element().compareDocumentPosition(page.getByRole("button", { name: t("login.back") }).element())).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+    await page.getByRole("button", { name: t("login.back") }).click();
+    await expect.element(password()).toBeVisible();
+    await expectLastLine();
+  });
+
+  it("is the last Tab stop, after Använd återställningskod", async () => {
+    await renderApp(noticeClient(answers(BOTH_LINKS)), "/login");
+    await expect.element(noticeLink()).toBeVisible();
+    (page.getByRole("link", { name: t("login.use-recovery-code") }).element() as HTMLElement).focus();
+    await userEvent.tab();
+    await expect.element(noticeLink()).toHaveFocus();
+  });
+
+  it.each([
+    ["nothing is set", NO_LINKS],
+    ["the terms alone are set", { terms: BOTH_LINKS.terms }],
+  ] as const)("is not there when %s, in either step", async (_case, links) => {
+    const getOperatorLinks = vi.fn(answers(links));
+    await renderApp(noticeClient(getOperatorLinks), "/login");
+    await fillPassword();
+    expect(getOperatorLinks).toHaveBeenCalledTimes(1);
+    expect(linksOut()).toEqual([]);
+    expect(page.getByRole("link").elements().map((link) => link.textContent)).toEqual([t("outside.skip"), t("login.forgot"), t("login.use-recovery-code")]);
+    await submit().click();
+    await expect.element(code()).toBeVisible();
+    expect(linksOut()).toEqual([]);
+  });
+
+  it.each([320, 1280])("a late answer moves nothing above the link, and leaves the focus and what was typed, in both steps: at %i px", async (width) => {
+    await page.viewport(width, 1600);
+    const loginMethods: LoginMethods = { bankId: true, oidcProviders: [{ id: "login-example", name: "Login Example", kind: "oidc" }], logos: [] };
+    for (const step of ["password", "code"] as const) {
+      const held = deferred<OperatorLinks>();
+      const app = await renderApp(noticeClient(() => held.promise, { loginMethods }), "/login");
+      await expect.element(page.getByRole("button", { name: t("login.with-bankid") })).toBeVisible();
+      await drawn();
+      await fillPassword();
+      if (step === "code") {
+        await submit().click();
+        await code().fill("123");
+      }
+      const typed = step === "code" ? code() : password();
+      await expect.element(typed).toHaveFocus();
+      const before = placesAbove();
+      expect(before.length).toBeGreaterThan(5);
+      expect(linksOut()).toEqual([]);
+      held.resolve(BOTH_LINKS);
+      await expectLastLine();
+      expect(placesAbove()).toEqual(before);
+      await expect.element(typed).toHaveFocus();
+      await userEvent.keyboard("4");
+      await expect.element(typed).toHaveValue(step === "code" ? "1234" : "made-up password of the test4");
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+      await app.shown.unmount();
+    }
+    await page.viewport(414, 896);
+  });
+
+  it("the page works before the answer has come: the sign-in goes through", async () => {
+    const app = await renderApp(noticeClient(() => new Promise(() => undefined)), "/login");
+    await fillPassword();
+    await submit().click();
+    await code().fill("123456");
+    await submit().click();
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    expect(app.location()).toBe("/companies");
+  });
+
+  it.each(NO_ANSWER)("with %s there is no link and no error, the sign-in works, and only the next visit asks again", async (way) => {
+    const { getOperatorLinks, settled } = noAnswerFirst(way);
+    const app = await renderApp(noticeClient(getOperatorLinks), "/login");
+    await settled();
+    expect(linksOut()).toEqual([]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    vi.restoreAllMocks();
+    if (way === "a browser that is offline") {
+      goOnline();
+      await expect.element(page.getByText(t("outside.offline"))).not.toBeInTheDocument();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    await fillPassword();
+    await submit().click();
+    await code().fill("123456");
+    expect(linksOut()).toEqual([]);
+    expect(getOperatorLinks).toHaveBeenCalledTimes(1);
+    await submit().click();
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    expect(getOperatorLinks).toHaveBeenCalledTimes(1);
+    await app.shown.unmount();
+    await renderApp(noticeClient(getOperatorLinks), "/login");
+    await expectLastLine();
+    expect(getOperatorLinks).toHaveBeenCalledTimes(2);
   });
 });

@@ -146,6 +146,7 @@ describe("GET /openapi.json", () => {
       "NewClient",
       "OidcLink",
       "OidcLinkStart",
+      "OperatorLinks",
       "PasswordSignIn",
       "Permission",
       "PermissionCatalogue",

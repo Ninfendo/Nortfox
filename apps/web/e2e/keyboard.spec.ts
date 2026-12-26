@@ -15,15 +15,20 @@
 // Hantera NortFox ID, outside the frame, takes the Tab stops in the issue's
 // order, on each of its sections, with that ring, which the page's top bar
 // never covers, and a section that the keys choose gives its heading focus
-// (issue #148, X6).
+// (issue #148, X6). The link to the operator's site is the last stop of the
+// two sections that have one, and of the login page and the invitation page,
+// also at phone width (issue #245).
 
 import { sv, translator } from "@nortfox/i18n";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { startOf, userMenuButton } from "./support/frame.ts";
+import { invite, newAddress, ownerClient } from "./support/invite.ts";
 import { motionEnded } from "./support/motion.ts";
+import { noticeLink } from "./support/operator.ts";
+import { roomFor } from "./support/pace.ts";
 import { signIn, world } from "./support/people.ts";
-import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu, type ProfileSection } from "./support/profile.ts";
+import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu, wholeSideMenu, type ProfileSection } from "./support/profile.ts";
 import { gotoAppearance, panel, setting, signInStylist } from "./support/switcher.ts";
 
 const { t } = translator("sv", sv);
@@ -130,8 +135,8 @@ async function note(page: Page, walked: Walked): Promise<boolean> {
   return true;
 }
 
-/** Walks from the page's field that has focus at its start to its last Tab stop, and back to the first. */
-async function walkBothWays(page: Page, field: Locator): Promise<Walked> {
+/** Walks from the page's field that has focus at its start to its last Tab stop, which is `last`, and back to the first. */
+async function walkBothWays(page: Page, field: Locator): Promise<Walked & { readonly last: string | undefined }> {
   await expect(field).toBeFocused();
   const after = newWalk();
   for (let stop = 0; stop < 30 && (await note(page, after)); stop += 1) {
@@ -143,8 +148,11 @@ async function walkBothWays(page: Page, field: Locator): Promise<Walked> {
   for (let stop = 0; stop < 30 && (await note(page, before)); stop += 1) {
     await page.keyboard.press("Shift+Tab");
   }
-  return { seen: [...new Set([...after.seen, ...before.seen])], weak: [...after.weak, ...before.weak], inSidebar: 0 };
+  return { seen: [...new Set([...after.seen, ...before.seen])], weak: [...after.weak, ...before.weak], inSidebar: 0, last: after.seen.at(-1) };
 }
+
+/** The link "Integritetsmeddelande" as a Tab stop (issue #245). */
+const NOTICE_STOP = startOf(`a ${t("outside.privacy-notice")}`);
 
 test("puts the skip link first, and one ring of at least 2 px in its full colour on every control that Tab reaches (I37)", async ({ page }) => {
   const { alfa } = world();
@@ -207,9 +215,12 @@ test("puts the skip link first, and one ring of at least 2 px in its full colour
 test("shows that ring on every control that Tab reaches on the login page, on the company picker's page and in the switcher's popover (I37)", async ({ page }) => {
   const { alfa } = world();
   await page.goto("/login");
+  // The link to the privacy notice comes with an answer of the server, later than the form.
+  await expect(noticeLink(page)).toBeVisible();
   const login = await walkBothWays(page, page.getByLabel(t("login.identifier")));
-  // The skip link, the two fields, the password's toggle and Logga in at least.
-  expect(login.seen.length).toBeGreaterThanOrEqual(5);
+  // The skip link, the two fields, the password's toggle, Logga in and the link at least.
+  expect(login.seen.length).toBeGreaterThanOrEqual(6);
+  expect(login.last).toMatch(NOTICE_STOP);
   expect(login.weak).toEqual([]);
   await signIn(page, "owner");
   const row = page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) });
@@ -231,6 +242,35 @@ test("shows that ring on every control that Tab reaches on the login page, on th
   await note(page, popover);
   expect(popover.seen).toHaveLength(2);
   expect(popover.weak).toEqual([]);
+});
+
+test("reaches the link to the privacy notice last, with that ring, on the login page and on the invitation page at 320 and 360 px (issue #245)", async ({ page }) => {
+  const link = await invite(await ownerClient(), world().alfa, "Ylva Strand", newAddress("ylva.strand"));
+  await page.goto("/login");
+  await expect(noticeLink(page)).toBeVisible();
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 740 });
+    const field = page.getByLabel(t("login.identifier"));
+    await field.focus();
+    const login = await walkBothWays(page, field);
+    expect(login.seen.length, String(width)).toBeGreaterThanOrEqual(6);
+    expect(login.last, String(width)).toMatch(NOTICE_STOP);
+    expect(login.weak, String(width)).toEqual([]);
+  }
+  await roomFor(1);
+  await page.goto(new URL(link).pathname);
+  await page.getByRole("radio", { name: t("invitation.new-identity") }).click();
+  await expect(noticeLink(page)).toBeVisible();
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 740 });
+    const field = page.getByLabel(t("invitation.first-name"), { exact: true });
+    await field.focus();
+    const invitation = await walkBothWays(page, field);
+    // The skip link, the choice, the three fields, the password's toggle, Skapa NortFox ID and the link.
+    expect(invitation.seen.length, String(width)).toBeGreaterThanOrEqual(8);
+    expect(invitation.last, String(width)).toMatch(NOTICE_STOP);
+    expect(invitation.weak, String(width)).toEqual([]);
+  }
 });
 
 test("shows that ring on every control of the side panel Utseende and of Mitt utseende, each setting one Tab stop (I37)", async ({ page }) => {
@@ -345,22 +385,31 @@ async function tabStops(page: Page, key: "Tab" | "Shift+Tab"): Promise<{ readonl
   return { stops: walked.seen, wrong: [...walked.weak, ...wrong] };
 }
 
-test("each profile page with the keyboard alone, in the issue's order and focus moves, with a ring that the top bar never covers (X6)", async ({ page }) => {
+/** The sections' names, in the side menu's order. */
+const names = PROFILE_SECTIONS.map(({ name }) => name);
+
+/** The Tab stops of the profile page's top bar. */
+const bar = [`a ${t("outside.skip")}`, `a ${meTexts.t("me.page.back-to-picker")}`, `button ${meTexts.t("me.page.logout")}`];
+
+/** The Tab stops of a section: the link that it ends with, whose whole name also says that it opens in a new tab, or none. */
+const stopsOf = ({ link }: ProfileSection): unknown[] => (link === undefined ? [] : [expect.stringMatching(startOf(`a ${link}`))]);
+
+test("each profile page with the keyboard alone, in the issue's order, with a ring that the top bar never covers (X6)", async ({ page }) => {
   // A window so low that the page scrolls under the keys.
   await page.setViewportSize({ width: 1280, height: 240 });
   await signIn(page, "owner");
-  const names = PROFILE_SECTIONS.map(({ name }) => name);
-  const bar = [`a ${t("outside.skip")}`, `a ${meTexts.t("me.page.back-to-picker")}`, `button ${meTexts.t("me.page.logout")}`];
   for (const section of PROFILE_SECTIONS) {
     await page.goto(section.path);
     await showsSection(page, section);
-    // The sections of part 1 hold no control of their own, so the side menu ends the walk.
+    await wholeSideMenu(page);
+    // The top bar, the side menu, and the link of a section that has one: no other control stands in a section yet.
     const down = await tabStops(page, "Tab");
-    expect(down.stops, section.path).toEqual([...bar, ...names.map((name) => `a ${name}`)]);
+    expect(down.stops, section.path).toEqual([...bar, ...names.map((name) => `a ${name}`), ...stopsOf(section)]);
     expect(down.wrong, section.path).toEqual([]);
     // From the page's end back to its top, where a top bar that stuck would cover what the keys scroll to.
     await page.goto(section.path);
     await showsSection(page, section);
+    await wholeSideMenu(page);
     await page.evaluate(() => {
       window.scrollTo(0, document.documentElement.scrollHeight);
     });
@@ -368,7 +417,13 @@ test("each profile page with the keyboard alone, in the issue's order and focus 
     expect(up.stops, section.path).toEqual(down.stops.toReversed());
     expect(up.wrong, section.path).toEqual([]);
   }
+});
 
+test("a section that the keys choose on the profile page gives its heading focus, from the side menu and from Avsnitt (X6)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 240 });
+  await signIn(page, "owner");
+  await page.goto("/me/about");
+  await wholeSideMenu(page);
   // Enter on a section of the side menu shows it, with focus on its heading: the last one shows now, so each is a move.
   const heading = (section: ProfileSection) => page.getByRole("heading", { level: 2, name: section.heading, exact: true });
   for (const section of PROFILE_SECTIONS) {
@@ -395,6 +450,8 @@ test("each profile page with the keyboard alone, in the issue's order and focus 
   expect(narrow.wrong).toEqual([]);
   await select.focus();
   await page.keyboard.press("Enter");
+  // The operator's two come with an answer of the server: the keys step through the whole list.
+  await expect(page.getByRole("option")).toHaveText(names);
   await expect(page.getByRole("option", { name: names[0] ?? "", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("listbox")).toHaveCount(0);
@@ -410,5 +467,21 @@ test("each profile page with the keyboard alone, in the issue's order and focus 
     await showsSection(page, section);
     await expect(page.getByRole("listbox")).toHaveCount(0);
     await expect(heading(section)).toBeFocused();
+  }
+});
+
+test("the keys reach the link of Data och integritet and of Avtal och villkor last, with that ring, at 320 and 360 px (issue #245)", async ({ page }) => {
+  await signIn(page, "owner");
+  const withLinks = PROFILE_SECTIONS.filter(({ link }) => link !== undefined);
+  expect(withLinks).toHaveLength(2);
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (const section of withLinks) {
+      await page.goto(section.path);
+      await showsSection(page, section);
+      const { stops, wrong } = await tabStops(page, "Tab");
+      expect(stops, `${section.path} at ${String(width)} px`).toEqual([...bar, `button ${section.name}`, ...stopsOf(section)]);
+      expect(wrong, `${section.path} at ${String(width)} px`).toEqual([]);
+    }
   }
 });

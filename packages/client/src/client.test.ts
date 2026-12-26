@@ -646,6 +646,17 @@ describe("createClient", () => {
       ["https://nortfox.example/v1/auth/methods", { method: "GET", headers: { accept: "application/json" } }],
     ]);
   });
+
+  it("reads the addresses of the operator's privacy notice and terms, and an empty answer where none is set", async () => {
+    const links = { privacyNotice: "https://operator.example/integritet", terms: "https://operator.example/villkor" };
+    for (const answer of [links, {}]) {
+      const server = answering(200, answer);
+      const client = createClient({ baseUrl: "https://nortfox.example", fetch: server.fetch });
+      await expect(client.getOperatorLinks()).resolves.toEqual(answer);
+      expect(server.calls).toEqual([["https://nortfox.example/v1/operator-links", { method: "GET", headers: { accept: "application/json" } }]]);
+    }
+  });
+
   it("sends an API token as a bearer token with every call, when the options give one", async () => {
     const calls: [string, RequestInit][] = [];
     const client = createClient({

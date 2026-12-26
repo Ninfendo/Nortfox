@@ -9,18 +9,23 @@
 // befintligt NortFox ID" signs the person in on the page, also with another
 // person's session live, accepts with that sign-in, and the picker then
 // says that the person is now in the company. A link that does not work
-// gets one text. The token, the URI and the key are kept nowhere. The
-// people, the company and the token are made up.
+// gets one text. The last line of an invitation that shows is the link to
+// the operator's privacy notice, when one is set (issue #245). The token,
+// the URI and the key are kept nowhere. The people, the company and the
+// token are made up.
 
-import type { Invitation, InvitationAcceptance, LoginMethods, Operations, Session } from "@nortfox/client";
+import type { Invitation, InvitationAcceptance, LoginMethods, Operations, OperatorLinks, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { encode } from "uqr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, BOTH_LINKS, COMPANY, COMPANY_B, MY_APPEARANCE, NO_LINKS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { held as heldWrite } from "../../test/held.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
+import { goOnline } from "../../test/online.ts";
+import { NO_ANSWER, drawn, expectLastLine, linksOut, noAnswerFirst, placesAbove } from "../../test/privacy-notice.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+import { swedishTexts } from "../../test/swedish-texts.ts";
 import { CallFailed } from "../api/call.ts";
 import { SKELETON_AFTER_MS } from "../app/loading.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
@@ -84,6 +89,7 @@ function invitationClient(options: { readonly session?: Session | undefined } & 
   const client = fakeClient({
     getSession: () => seen("getSession", () => (browser.session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(browser.session))),
     getInvitation: () => seen("getInvitation", () => Promise.resolve(INVITATION)),
+    getOperatorLinks: () => seen("getOperatorLinks", () => Promise.resolve(NO_LINKS)),
     acceptInvitation: (input) =>
       seen("acceptInvitation", () => {
         if (input.newIdentity !== undefined) {
@@ -191,7 +197,7 @@ describe("the invitation (W3)", () => {
     await expect.element(newWay()).toHaveAttribute("aria-checked", "false");
     await expect.element(existingWay()).toHaveAttribute("aria-checked", "false");
     expect(page.getByRole("region", { name: t("signed-in.label") }).elements()).toEqual([]);
-    expect(calls.filter((call) => call !== "getSession")).toEqual(["getInvitation"]);
+    expect(calls.filter((call) => call !== "getSession")).toEqual(["getInvitation", "getOperatorLinks"]);
   });
 
   it("reads the invitation with the token of its address", async () => {
@@ -2553,5 +2559,187 @@ describe("leaving the page", () => {
     await expect.poll(() => getInvitation.mock.calls.length, { timeout: 10_000 }).toBe(1);
     await app.shown.unmount();
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe("the privacy notice's link (issue #245)", () => {
+  const answers = (links: OperatorLinks) => () => Promise.resolve(links);
+  const identifierField = () => page.getByLabelText(t("login.identifier"));
+  const codeField = () => page.getByLabelText(t("login.code"));
+
+  it("is the last line of the page: before the choice, in both ways to join, and in the sign-in's step with the code", async () => {
+    await renderApp(
+      invitationClient({ getOperatorLinks: answers(BOTH_LINKS), loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }) }).client,
+      address,
+    );
+    await expect.element(heading()).toBeVisible();
+    await expectLastLine();
+    await newWay().click();
+    await expect.element(createButton()).toBeVisible();
+    await expectLastLine();
+    await existingWay().click();
+    await expect.element(signInButton()).toBeVisible();
+    await expectLastLine();
+    // Both ways are on the page now, each with its own password.
+    await identifierField().fill("nora.vik@example.org");
+    await passwordOf("existing").fill("noras lösenord i testet");
+    await signInButton().click();
+    await expect.element(codeField()).toBeVisible();
+    await expectLastLine();
+    await newWay().click();
+    await expect.element(createButton()).toBeVisible();
+    await expectLastLine();
+  });
+
+  it.each([
+    ["nothing is set", NO_LINKS],
+    ["the terms alone are set", { terms: BOTH_LINKS.terms }],
+  ] as const)("is not there when %s, before the choice or after it", async (_case, links) => {
+    const getOperatorLinks = vi.fn(answers(links));
+    await renderApp(invitationClient({ getOperatorLinks }).client, address);
+    await expect.element(heading()).toBeVisible();
+    await expect.poll(() => getOperatorLinks.mock.calls.length).toBe(1);
+    expect(linksOut()).toEqual([]);
+    for (const [way, button] of [[newWay, createButton], [existingWay, signInButton]] as const) {
+      await way().click();
+      await expect.element(button()).toBeVisible();
+      expect(linksOut()).toEqual([]);
+      expect(page.getByRole("link").elements().map((link) => link.textContent)).toEqual([t("outside.skip")]);
+    }
+  });
+
+  it.each([320, 1280].flatMap((width) => [[width, "before the choice"] as const, [width, "in the way to a new NortFox ID"] as const, [width, "in the way of a sign-in"] as const]))(
+    "a late answer moves nothing above the link, and leaves the focus and what was typed: at %i px, %s",
+    async (width, where) => {
+      await page.viewport(width, 1600);
+      const held = deferred<OperatorLinks>();
+      await renderApp(invitationClient({ session: ANOTHER_IN_COMPANY, getOperatorLinks: () => held.promise }).client, address);
+      await expect.element(heading()).toHaveFocus();
+      await drawn();
+      let typed = heading();
+      if (where === "in the way to a new NortFox ID") {
+        await newWay().click();
+        await firstNameField().fill("Nora Maria");
+        await passwordField().fill("noras nya");
+        typed = passwordField();
+      } else if (where === "in the way of a sign-in") {
+        await existingWay().click();
+        await page.getByLabelText(t("login.password"), { exact: true }).fill("noras lösenord");
+        await identifierField().fill("nora.vik");
+        typed = identifierField();
+      }
+      await expect.element(typed).toHaveFocus();
+      const before = placesAbove();
+      expect(before.length).toBeGreaterThan(5);
+      expect(linksOut()).toEqual([]);
+      held.resolve(BOTH_LINKS);
+      await expectLastLine();
+      expect(placesAbove()).toEqual(before);
+      await expect.element(typed).toHaveFocus();
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    },
+  );
+
+  it.each(["new", "existing"] as const)("the page works before the answer has come: the %s way joins the company", async (way) => {
+    const { client, calls } = invitationClient({ getOperatorLinks: () => new Promise(() => undefined) });
+    await renderApp(client, address);
+    if (way === "new") {
+      await createIdentity();
+      await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
+    } else {
+      await existingWay().click();
+      await signInHere();
+      await expect.element(joined()).toBeVisible();
+    }
+    expect(calls).toContain("acceptInvitation");
+  });
+
+  it.each(NO_ANSWER)("with %s there is no link and no error, Skapa NortFox ID works, and only the next visit asks again", async (way) => {
+    const { getOperatorLinks, settled } = noAnswerFirst(way);
+    const app = await renderApp(invitationClient({ getOperatorLinks }).client, address);
+    await settled();
+    await expect.element(heading()).toBeVisible();
+    expect(linksOut()).toEqual([]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    vi.restoreAllMocks();
+    if (way === "a browser that is offline") {
+      goOnline();
+      await expect.poll(() => document.querySelector("[data-look=offline]")).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    await createIdentity();
+    await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
+    expect(linksOut()).toEqual([]);
+    expect(getOperatorLinks).toHaveBeenCalledTimes(1);
+    await app.shown.unmount();
+    await renderApp(invitationClient({ getOperatorLinks }).client, address);
+    await expectLastLine();
+    expect(getOperatorLinks).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["en", "en"],
+    ["sv", "sv"],
+  ] as const)("is in the language of the person who is signed in: %s", async (language, shown) => {
+    const session: Session = { ...ANOTHER_IN_COMPANY, user: { ...ANOTHER_IN_COMPANY.user, language } };
+    await renderApp(invitationClient({ session, getOperatorLinks: answers(BOTH_LINKS) }).client, address);
+    await expect.element(whoIsSignedIn().or(page.getByRole("region", { name: "Signed-in user" }))).toBeVisible();
+    await expectLastLine(shown);
+    if (language === "en") {
+      expect(swedishTexts()).toEqual([]);
+    }
+  });
+
+  it("stays, and is not read again, when another tab changes who is signed in", async () => {
+    const getOperatorLinks = vi.fn(answers(BOTH_LINKS));
+    const { client, browser, calls } = invitationClient({ getOperatorLinks });
+    await renderApp(client, address);
+    await expectLastLine();
+    browser.session = NORA;
+    await tabComesBack(calls);
+    await expect.element(whoIsSignedIn()).toBeVisible();
+    await expectLastLine();
+    expect(getOperatorLinks).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not with the text of a dead link, and the page does not ask for it", async () => {
+    const getOperatorLinks = vi.fn(answers(BOTH_LINKS));
+    await renderApp(invitationClient({ getOperatorLinks, getInvitation: () => Promise.reject(refusal(422, "invitation-link-invalid", "Made-up detail of invitation-link-invalid.")) }).client, address);
+    await expect.element(linkGone()).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(linksOut()).toEqual([]);
+    expect(getOperatorLinks).not.toHaveBeenCalled();
+  });
+
+  it("goes when an action brings the text of a dead link", async () => {
+    await renderApp(
+      invitationClient({ getOperatorLinks: answers(BOTH_LINKS), acceptInvitation: () => Promise.reject(refusal(422, "invitation-link-invalid", "Made-up detail of invitation-link-invalid.")) }).client,
+      address,
+    );
+    await expectLastLine();
+    await createIdentity();
+    await expect.element(linkGone()).toBeVisible();
+    expect(linksOut()).toEqual([]);
+  });
+
+  it("is not with an invitation that could not be read, and comes with the one that Försök igen reads", async () => {
+    const getOperatorLinks = vi.fn(answers(BOTH_LINKS));
+    const getInvitation = vi.fn<Operations["getInvitation"]>(() => Promise.resolve(INVITATION)).mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."));
+    await renderApp(invitationClient({ getOperatorLinks, getInvitation }).client, address);
+    await expect.element(retryButton()).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(linksOut()).toEqual([]);
+    expect(getOperatorLinks).not.toHaveBeenCalled();
+    await retryButton().click();
+    await expectLastLine();
+    expect(getOperatorLinks).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not with the secret of a new NortFox ID", async () => {
+    await renderApp(invitationClient({ getOperatorLinks: answers(BOTH_LINKS) }).client, address);
+    await expectLastLine();
+    await createIdentity();
+    await expect.element(page.getByText(GROUPED)).toBeVisible();
+    expect(linksOut()).toEqual([]);
   });
 });

@@ -16,7 +16,7 @@ describe("REGISTRY", () => {
     expect(registryProblems(REGISTRY, Object.keys(PERMISSIONS))).toEqual([]);
   });
 
-  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents, the clients of the compatible API, the changes of the person's own login data, the recovery code, the password reset, Kontoaktivitet, the deletion of the identity, the appearance and the login methods", () => {
+  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents, the clients of the compatible API, the changes of the person's own login data, the recovery code, the password reset, Kontoaktivitet, the deletion of the identity, the appearance, the login methods and the operator's links", () => {
     expect(
       REGISTRY.map((entry) => {
         const { permission, assistant, writes, list, session, company, personalOutput } = entry["x-nortfox"];
@@ -264,6 +264,8 @@ describe("REGISTRY", () => {
       ["getAppearanceCatalogue", "GET /v1/appearance/catalogue", "signed-in", { assistant: false, writes: false, list: false, session: null, company: "none", personalOutput: [] }],
       // The login page's methods (plan D15): public, with no scope.
       ["getLoginMethods", "GET /v1/auth/methods", "public", { assistant: false, writes: false, list: false, session: null, company: "none", personalOutput: [] }],
+      // The addresses of the operator's privacy notice and terms (issue 245): public, with no scope.
+      ["getOperatorLinks", "GET /v1/operator-links", "public", { assistant: false, writes: false, list: false, session: null, company: "none", personalOutput: [] }],
     ]);
   });
 
@@ -363,6 +365,7 @@ describe("REGISTRY", () => {
         "Deletes your saved appearance, so you get the company style's again, which is NortFox's default until a company can set a style. The appearance is the person's own, and holds in every company.",
       getAppearanceCatalogue: "Gives every appearance setting's values with their names in your language, which fonts have tabular digits, and the locks with their reasons.",
       getLoginMethods: "Gives the sign-in methods the install offers beside the password: whether it has BankID, and its OIDC providers, each with its id, name and kind.",
+      getOperatorLinks: "Gives the addresses of the operator's privacy notice and terms, each only when the install has set it. The operator is whoever runs the install, and writes both texts.",
     });
   });
 
@@ -479,6 +482,7 @@ describe("REGISTRY", () => {
       resetMyAppearance: { scope: "profile", session: null, secretOutput: [] },
       getAppearanceCatalogue: { scope: "profile", session: null, secretOutput: [] },
       getLoginMethods: { scope: null, session: null, secretOutput: [] },
+      getOperatorLinks: { scope: null, session: null, secretOutput: [] },
     });
   });
 

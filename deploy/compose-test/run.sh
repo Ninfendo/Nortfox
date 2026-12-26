@@ -53,6 +53,9 @@
 #
 # The server sends its mail to a mail sink, Mailpit, in the stack
 # (compose.yaml, plan D40), whose web API this machine reads on 127.0.0.1.
+# The stack has the made-up addresses of an operator's privacy notice and
+# terms (issue 245), which the browser suite's links lead to. Nothing asks
+# for them: the suite answers each of its visits there itself.
 #
 # The containers, the volumes, the images it built and the secrets go when
 # the test ends, also when it fails. Run it with `pnpm compose:test`. It needs
@@ -69,7 +72,8 @@ export MSYS_NO_PATHCONV=1
 # each first: Compose takes a variable of the shell before one of --env-file.
 unset NORTFOX_REPO2_TYPE NORTFOX_REPO2_PATH NORTFOX_TEST_SECRETS NORTFOX_PUBLIC_ORIGIN NORTFOX_SITE_ADDRESS \
   NORTFOX_HTTPS_PORT NORTFOX_HTTP_PORT NORTFOX_SMTP_URL NORTFOX_SMTP_PASSWORD_FILE NORTFOX_MAIL_FROM NORTFOX_TEST_LOGOS \
-  NORTFOX_TEST_MAIL_PORT NORTFOX_BANKID_ENVIRONMENT NORTFOX_BANKID_CERTIFICATE_FILE NORTFOX_BANKID_PASSPHRASE_FILE NORTFOX_TEST_INSTALL
+  NORTFOX_TEST_MAIL_PORT NORTFOX_BANKID_ENVIRONMENT NORTFOX_BANKID_CERTIFICATE_FILE NORTFOX_BANKID_PASSPHRASE_FILE NORTFOX_TEST_INSTALL \
+  NORTFOX_PRIVACY_NOTICE_URL NORTFOX_TERMS_URL
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
@@ -241,6 +245,8 @@ NORTFOX_TEST_LOGOS=$(native "$work/logos")
 NORTFOX_SMTP_URL=smtp://mailpit:1025
 NORTFOX_MAIL_FROM=nortfox@example.org
 NORTFOX_TEST_MAIL_PORT=$mail_port
+NORTFOX_PRIVACY_NOTICE_URL=https://operator.example/integritet
+NORTFOX_TERMS_URL=https://operator.example/villkor
 EOF
 
 step "building and starting the stack as the project $project, with Caddy on $origin."

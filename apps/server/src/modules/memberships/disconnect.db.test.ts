@@ -14,7 +14,9 @@
 // burst of them keeps no other company's request waiting (issue 60).
 // A change of their own membership that the old person sent before the
 // disconnect, and that runs on after the next person has accepted, reaches
-// nothing of the next person's.
+// nothing of the next person's. The mail is an invitation's, so it ends with
+// the address of the operator's privacy notice too, when one is set
+// (issue 245).
 
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "pg";
@@ -316,6 +318,31 @@ describe("disconnecting a member's identity", () => {
       invitationMail({ to: "hugo.arbete@example.com", name: "Alva Berg", companyName: "Testbolaget Alfa AB", inviterName: "Alva Berg", link: invitationLink(MAIL_ORIGIN, token) }),
     );
     expect(await jsonOf<{ name: string; email: string }>(await calls.getInvitation(server, token))).toMatchObject({ name: "Alva Berg", email: "hugo.arbete@example.com" });
+  });
+
+  it.each([
+    ["the notice and the terms", "ida.notis@example.com", { privacyNotice: "https://operator.example/integritet", terms: "https://operator.example/villkor" }, ["", "Integritetsmeddelande:", "https://operator.example/integritet"]],
+    ["the terms alone", "ida.villkor@example.com", { terms: "https://operator.example/villkor" }, []],
+    ["neither", "ida.ingen@example.com", {}, []],
+  ])("sends the invitation's mail with the operator's privacy notice last, on an install with %s set (issue 245)", async (_what, workEmail, operatorLinks, last) => {
+    const { member } = await aMember(workEmail);
+    const install = signInApp(pool.database, { clock: server.clock, options: { operatorLinks } });
+    expect((await calls.disconnectUserIdentity(install, company.session, member.id)).status).toBe(200);
+    await install.app.afterAnswer.idle();
+    expect(install.mail.to(workEmail)).toHaveLength(1);
+    expect(install.mail.lastTo(workEmail).text.split("\n")).toEqual([
+      "Hej Alva Berg!",
+      "",
+      "Alva Berg har bjudit in dig som användare i Testbolaget Alfa AB i NortFox.",
+      "",
+      "Acceptera inbjudan:",
+      `https://nortfox.example/invitations/${install.mail.invitationTokenTo(workEmail)}`,
+      "",
+      "Inbjudan gäller i 14 dagar, och länken fungerar en gång. På sidan som öppnas väljer du Skapa ett nytt NortFox ID eller Koppla ihop med befintligt NortFox ID.",
+      "",
+      "Väntade du dig inte den här inbjudan kan du bortse från den.",
+      ...last,
+    ]);
   });
 
   it("disconnects an inactive member", async () => {

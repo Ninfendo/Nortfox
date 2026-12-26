@@ -280,11 +280,15 @@ function ownCommandProblems(at: At, service: string): string[] {
 /** The server's BankID settings and the test-install mark, each of which the compose file passes on from deploy/.env, and gives no value of its own. */
 const SERVER_BANKID_SETTINGS = ["NORTFOX_BANKID_ENVIRONMENT", "NORTFOX_BANKID_CERTIFICATE_FILE", "NORTFOX_BANKID_PASSPHRASE_FILE", "NORTFOX_TEST_INSTALL"] as const;
 
+/** The addresses of the operator's privacy notice and terms (issue 245), which the compose file passes on in the same way. */
+const SERVER_OPERATOR_LINKS = ["NORTFOX_PRIVACY_NOTICE_URL", "NORTFOX_TERMS_URL"] as const;
+
 /**
  * What is wrong with the server service: the server's image, as the app
  * role, with the install secret and the public origin, reading the
- * client's address from the hop that Caddy adds, with BankID's settings and
- * the test-install mark from deploy/.env alone, with the app role's
+ * client's address from the hop that Caddy adds, with BankID's settings,
+ * the test-install mark and the addresses of the operator's privacy notice
+ * and terms from deploy/.env alone, with the app role's
  * password and the install secret as its only secrets, once the migrations
  * are applied.
  */
@@ -329,6 +333,14 @@ function serverServiceProblems(at: At): string[] {
       environment(name) === `\${${name}:-}`,
       `services.server.environment.${name} must be \${${name}:-}: the install's deploy/.env sets it or leaves it unset, ` +
         "and the compose file gives it no value of its own, so no install gets BankID's test environment or the test-install mark by default.",
+    );
+  }
+  // The operator writes both texts, so only the install's deploy/.env says where they are.
+  for (const name of SERVER_OPERATOR_LINKS) {
+    need(
+      environment(name) === `\${${name}:-}`,
+      `services.server.environment.${name} must be \${${name}:-}: the install's deploy/.env sets it or leaves it unset, ` +
+        "and the compose file gives it no value of its own, so no install links to a text that its operator did not choose.",
     );
   }
   need(

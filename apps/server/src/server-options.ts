@@ -48,5 +48,6 @@ export function serverAppOptions(config: ServerConfig, database: Database): AppO
     ...(config.bankId === undefined ? {} : { bankId: config.bankId }),
     oidc: new OidcProviders(config.oidc),
     brandLogos: config.brandLogos,
+    operatorLinks: config.operatorLinks,
   };
 }

@@ -9,7 +9,7 @@ These files are the design rules every NortFox screen follows. Agents and people
 | [theming.md](theming.md) | Tokens, the appearance settings model, the per-user switcher and the company style builder |
 | [screens/vouchers.md](screens/vouchers.md) | Vouchers: the list, the voucher form (new, copy, Ändringsverifikation, booked, Ändra), Radera, Kopiera, the period lock, Registrera kvitto and Registrera dagskassa |
 | [screens/login.md](screens/login.md) | The pages outside the app: sign-in with password and code, BankID, Google, Microsoft and Apple, the company picker, the consent page for AI clients and for clients of the compatible API, the invitation page, password reset and the recovery code |
-| [screens/profile.md](screens/profile.md) | Hantera ditt NortFox ID: personal details, security, account activity, deleting the NortFox ID, and the page that links a Google, Microsoft or Apple account |
+| [screens/profile.md](screens/profile.md) | Hantera ditt NortFox ID: personal details, security, account activity, the links to the privacy notice and the terms of whoever runs the install, deleting the NortFox ID, and the page that links a Google, Microsoft or Apple account |
 
 The text in these files is the whole reference. The mockups it was drawn from are not in this repository.
 

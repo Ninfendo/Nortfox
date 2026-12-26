@@ -2538,6 +2538,38 @@ const APPEARANCE_TOOLS = [
   },
 ];
 
+/** The tool of the operator's privacy notice and terms (issue 245). */
+const OPERATOR_TOOLS = [
+  {
+    name: "getOperatorLinks",
+    title: "Get the operator's links",
+    description: "Gives the addresses of the operator's privacy notice and terms, each only when the install has set it. The operator is whoever runs the install, and writes both texts.",
+    inputSchema: NO_INPUT,
+    outputSchema: {
+      type: "object",
+      description: "The addresses of the texts that the operator, whoever runs the install, has written for its people.",
+      properties: {
+        privacyNotice: {
+          type: "string",
+          maxLength: 2000,
+          pattern: "^https:\\/\\/[\\x21-\\x7e]+$",
+          description: "Integritetsmeddelande: the address of the operator's privacy notice, which tells people how their personal data is handled. Absent when the install has not set it.",
+          examples: ["https://operator.example/integritet"],
+        },
+        terms: {
+          type: "string",
+          maxLength: 2000,
+          pattern: "^https:\\/\\/[\\x21-\\x7e]+$",
+          description: "Avtal och villkor: the address of the operator's terms for using NortFox. Absent when the install has not set it.",
+          examples: ["https://operator.example/villkor"],
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+];
+
 /** The tools of the test app, as tools/list gives them: the registry's, then the test-only write and list. */
 const TOOLS = [
   {
@@ -2581,6 +2613,7 @@ const TOOLS = [
   ...BANKID_TOOLS,
   ...OIDC_TOOLS,
   ...APPEARANCE_TOOLS,
+  ...OPERATOR_TOOLS,
   {
     name: "testBookVoucher",
     title: "Book a voucher",
@@ -3043,7 +3076,7 @@ describe("/mcp on the real server", () => {
         era === "2025" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`), { requestInit: { headers: bearer("reader") } }));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...CLIENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS, ...BANKID_TOOLS, ...OIDC_TOOLS, ...APPEARANCE_TOOLS].map((tool) => tool.name)]);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...CLIENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS, ...BANKID_TOOLS, ...OIDC_TOOLS, ...APPEARANCE_TOOLS, ...OPERATOR_TOOLS].map((tool) => tool.name)]);
       expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: TEST_VERSION } });
       await client.close();
     } finally {

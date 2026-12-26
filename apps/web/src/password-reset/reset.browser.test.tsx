@@ -16,7 +16,7 @@ import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { ANOTHER_IN_COMPANY, COMPANY_B, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY_B, NO_LINKS, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
@@ -47,6 +47,7 @@ function resetClient(options: { readonly session?: Session | undefined } & Parti
   const client = fakeClient({
     getSession: () => seen("getSession", () => (browser.session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(browser.session))),
     getLoginMethods: () => seen("getLoginMethods", () => Promise.resolve(NO_METHODS)),
+    getOperatorLinks: () => seen("getOperatorLinks", () => Promise.resolve(NO_LINKS)),
     requestPasswordReset: () => seen("requestPasswordReset", () => Promise.resolve()),
     resetPassword: () => seen("resetPassword", () => Promise.resolve()),
     logout: () =>

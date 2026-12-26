@@ -5,7 +5,9 @@
 // and so is every mail sent before sign-in, such as a reset's link and a
 // recovery's e-mail code, also for an identity whose language is English.
 // The code of a new personal e-mail address that a signed-in person asks for
-// is in that person's language. The people and the addresses are made up.
+// is in that person's language. The line of the operator's privacy notice,
+// which only the invitation has, is in Swedish too (issue 245). The people
+// and the addresses are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -31,7 +33,7 @@ describe("the language of the mails", () => {
     app = await db.connect("app");
     owner = await db.connect("owner");
     pool = appPool(db, 4);
-    server = signInApp(pool.database, { clock: testClock() });
+    server = signInApp(pool.database, { clock: testClock(), options: { operatorLinks: { privacyNotice: "https://operator.example/integritet", terms: "https://operator.example/villkor" } } });
   });
 
   afterAll(async () => {
@@ -57,6 +59,7 @@ describe("the language of the mails", () => {
     const mail = server.mail.lastTo(person.email);
     expect(mail.subject).toBe("Inbjudan till Testbolaget Inbjudan AB i NortFox");
     expect(mail.text.split("\n")[0]).toBe("Hej Bo Ek!");
+    expect(mail.text.split("\n").slice(-3)).toEqual(["", "Integritetsmeddelande:", "https://operator.example/integritet"]);
   });
 
   it("sends a reset's link in Swedish to an English identity", async () => {
@@ -65,6 +68,7 @@ describe("the language of the mails", () => {
     const mail = server.mail.lastTo(person.email);
     expect(mail.subject).toBe("Återställ ditt lösenord för NortFox");
     expect(mail.text).toContain("Återställ lösenord:");
+    expect(mail.text).not.toContain("operator.example");
   });
 
   it("sends a recovery's e-mail code in Swedish to an English identity, since it comes before sign-in", async () => {
@@ -84,5 +88,9 @@ describe("the language of the mails", () => {
     const swedish = await personIn("sv");
     await openEmailChange(server, swedish.session, swedish.person.password, "ny.adress.svensk@example.com");
     expect(server.mail.lastTo("ny.adress.svensk@example.com").subject).toBe(SWEDISH_CODE);
+    // Neither code mail holds an address of the operator's: only the invitation has the notice's.
+    for (const to of ["ny.adress.en@example.com", "ny.adress.svensk@example.com"]) {
+      expect(server.mail.lastTo(to).text).not.toContain("operator.example");
+    }
   });
 });

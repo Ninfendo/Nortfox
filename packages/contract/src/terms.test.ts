@@ -86,6 +86,8 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   MyAppearance: ["source", "values"],
   AppearanceCatalogue: ["style", "base", "accent", "chart", "mode", "radius", "menu", "menuAccent", "body", "heading", "density", "rowTint", "numberFormat", "locks"],
   LoginMethods: ["bankId", "oidcProviders", "logos"],
+  // Issue 245: the addresses of the operator's privacy notice and terms.
+  OperatorLinks: ["privacyNotice", "terms"],
   // Slice 2e, part 3: the clients of the compatible API.
   Client: ["clientId", "name", "redirectUri", "scopes", "pkceRequired", "serviceAccountsAllowed", "createdAt"],
   NewClient: ["clientId", "name", "redirectUri", "scopes", "pkceRequired", "serviceAccountsAllowed", "createdAt", "clientSecret"],
@@ -399,6 +401,10 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
   // Slice 2d, part 4b.
   ["Kortkommandon med en tangent / single-key shortcuts", ["AppearanceValues.singleKeyShortcuts"]],
   ["(no screen word) / sign-in methods", ["LoginMethods", "LoginMethods.bankId", "LoginMethods.oidcProviders", "LoginMethods.logos"]],
+  // Issue 245.
+  ["Integritetsmeddelande / privacy notice", ["OperatorLinks.privacyNotice"]],
+  ["Avtal och villkor / terms and conditions", ["OperatorLinks.terms"]],
+  ["(no screen word) / the operator", ["OperatorLinks"]],
   [
     "(no screen word) / consent",
     [

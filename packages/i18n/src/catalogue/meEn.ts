@@ -17,11 +17,14 @@ export const meEn = {
   "me.page.logout": "Log out",
   "me.page.offline": "You are offline. Changing your details needs a connection.",
   "me.page.old": "The server did not answer as expected. What is shown may be out of date.",
+  "me.page.section-failed": "The server did not answer as expected. The section could not be shown.",
   "me.page.title": "Manage your NortFox ID",
   "me.page.section": "Section",
   "me.title.section": "{section} | Manage NortFox ID",
   "me.sections.personal": "Personal information",
   "me.sections.activity": "Account activity",
+  "me.sections.privacy": "Data and privacy",
+  "me.sections.terms": "Terms and conditions",
   "me.sections.about": "About NortFox ID",
 
   // Personal information: "Name", "Personal email", "Mobile number" and "Account settings" are established.
@@ -76,6 +79,15 @@ export const meEn = {
   "me.activity.application.compatible-client": "Integration",
   "me.activity.client-name": "“{name}”",
   "me.activity.account": "{provider}, {label}",
+
+  // Data and privacy.
+  "me.privacy.notice": "Privacy notice",
+  "me.privacy.intro": "Here you can read how your personal data is handled. The privacy notice comes from whoever runs this installation of NortFox.",
+  "me.privacy.read": "Read the full privacy notice",
+
+  // Terms and conditions.
+  "me.terms.intro": "Here you find the terms for using NortFox. They come from whoever runs this installation.",
+  "me.terms.read": "Read the terms",
 
   // About NortFox ID.
   "me.about.what":

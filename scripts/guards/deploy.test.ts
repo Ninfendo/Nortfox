@@ -384,6 +384,11 @@ describe("the compose file's server and Caddy", () => {
     `deploy/compose.yaml: services.server.environment.${name} must be \${${name}:-}: the install's deploy/.env sets it or leaves it unset, ` +
     "and the compose file gives it no value of its own, so no install gets BankID's test environment or the test-install mark by default.";
 
+  /** The problem of an operator's link that the compose file gives a value of its own, or leaves out. */
+  const OPERATOR_LINK = (name: string): string =>
+    `deploy/compose.yaml: services.server.environment.${name} must be \${${name}:-}: the install's deploy/.env sets it or leaves it unset, ` +
+    "and the compose file gives it no value of its own, so no install links to a text that its operator did not choose.";
+
   it.each([
     [
       "the server from another image",
@@ -425,6 +430,13 @@ describe("the compose file's server and Caddy", () => {
     ["no line for the BankID passphrase file", "      NORTFOX_BANKID_PASSPHRASE_FILE: ${NORTFOX_BANKID_PASSPHRASE_FILE:-}\n", "", BANKID_SETTING("NORTFOX_BANKID_PASSPHRASE_FILE")],
     ["a fixed test-install mark", "${NORTFOX_TEST_INSTALL:-}", '"1"', BANKID_SETTING("NORTFOX_TEST_INSTALL")],
     ["a default for the test-install mark", "${NORTFOX_TEST_INSTALL:-}", "${NORTFOX_TEST_INSTALL:-1}", BANKID_SETTING("NORTFOX_TEST_INSTALL")],
+    ["no line for the privacy notice", "      NORTFOX_PRIVACY_NOTICE_URL: ${NORTFOX_PRIVACY_NOTICE_URL:-}\n", "", OPERATOR_LINK("NORTFOX_PRIVACY_NOTICE_URL")],
+    ["a fixed privacy notice", "${NORTFOX_PRIVACY_NOTICE_URL:-}", "https://operator.example/integritet", OPERATOR_LINK("NORTFOX_PRIVACY_NOTICE_URL")],
+    ["a default for the privacy notice", "${NORTFOX_PRIVACY_NOTICE_URL:-}", "${NORTFOX_PRIVACY_NOTICE_URL:-https://operator.example/integritet}", OPERATOR_LINK("NORTFOX_PRIVACY_NOTICE_URL")],
+    ["a privacy notice that every install must set", "${NORTFOX_PRIVACY_NOTICE_URL:-}", "${NORTFOX_PRIVACY_NOTICE_URL:?Set it.}", OPERATOR_LINK("NORTFOX_PRIVACY_NOTICE_URL")],
+    ["no line for the terms", "      NORTFOX_TERMS_URL: ${NORTFOX_TERMS_URL:-}\n", "", OPERATOR_LINK("NORTFOX_TERMS_URL")],
+    ["a fixed address of the terms", "${NORTFOX_TERMS_URL:-}", "https://operator.example/villkor", OPERATOR_LINK("NORTFOX_TERMS_URL")],
+    ["the terms' line with the privacy notice's address", "${NORTFOX_TERMS_URL:-}", "${NORTFOX_PRIVACY_NOTICE_URL:-}", OPERATOR_LINK("NORTFOX_TERMS_URL")],
     [
       "the gone NORTFOX_BANKID_PROVIDER",
       "      NORTFOX_TEST_INSTALL: ${NORTFOX_TEST_INSTALL:-}\n",

@@ -29,6 +29,8 @@ const { t } = meTexts;
 const SECTIONS = [
   { path: "/me", name: t("me.sections.personal"), heading: t("me.personal.title") },
   { path: "/me/activity", name: t("me.sections.activity"), heading: t("me.sections.activity") },
+  { path: "/me/privacy", name: t("me.sections.privacy"), heading: t("me.sections.privacy") },
+  { path: "/me/terms", name: t("me.sections.terms"), heading: t("me.sections.terms") },
   { path: "/me/about", name: t("me.sections.about"), heading: t("me.sections.about") },
 ];
 

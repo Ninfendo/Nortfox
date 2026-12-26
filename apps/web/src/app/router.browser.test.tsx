@@ -11,7 +11,7 @@ import type { Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, MY_APPEARANCE, NO_LINKS, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 
 const { t } = translator("sv", sv);
@@ -20,6 +20,7 @@ const signedOut = () =>
   fakeClient({
     getSession: () => Promise.reject(SIGNED_OUT()),
     getLoginMethods: () => Promise.resolve(NO_METHODS),
+    getOperatorLinks: () => Promise.resolve(NO_LINKS),
   });
 
 /** What the picker's lists and the frame's permissions read, for a person with one company. */
@@ -123,6 +124,7 @@ const REQUEST_ID = "nfq_MadeUpRequestIdOfTheRouterTest_000000000001";
 /** The operations that the pages of slice 2c's links read, for a browser with the session given or none. */
 const LINK_PAGES_READ = {
   getLoginMethods: () => Promise.resolve(NO_METHODS),
+  getOperatorLinks: () => Promise.resolve(NO_LINKS),
   getAuthorizationRequest: () =>
     Promise.resolve({ kind: "mcp" as const, clientName: "Testklienten Kassaboken", redirectHost: "127.0.0.1", scopes: ["profile" as const], serviceAccount: false, companies: [] }),
   getInvitation: () => Promise.resolve({ name: "Nora Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),

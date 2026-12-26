@@ -202,6 +202,7 @@ describe("the credentials in the API description", () => {
       resetMyAppearance: [{ sessionCookie: [] }, { bearer: [] }],
       getAppearanceCatalogue: [{ sessionCookie: [] }, { bearer: [] }],
       getLoginMethods: undefined,
+      getOperatorLinks: undefined,
     });
   });
 

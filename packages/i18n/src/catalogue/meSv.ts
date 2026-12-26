@@ -17,18 +17,22 @@ export const meSv = {
   // The page: the greeting, "Logga ut", the heading and the sections' names
   // are established. Provisional: both links back, "Avsnitt", the offline
   // bar's text, what the server-failed look says over what an earlier read
-  // gave, and the form of the document's title.
+  // gave, what it says when the section itself could not be read, and the
+  // form of the document's title.
   "me.page.back-to-company": "Tillbaka till {company}",
   "me.page.back-to-picker": "Tillbaka till Välj företag",
   "me.page.welcome": "Välkommen {name}",
   "me.page.logout": "Logga ut",
   "me.page.offline": "Du är offline. Att ändra dina uppgifter kräver anslutning.",
   "me.page.old": "Servern svarade inte som väntat. Det som visas kan vara gammalt.",
+  "me.page.section-failed": "Servern svarade inte som väntat. Avsnittet kunde inte visas.",
   "me.page.title": "Hantera ditt NortFox ID",
   "me.page.section": "Avsnitt",
   "me.title.section": "{section} | Hantera NortFox ID",
   "me.sections.personal": "Personuppgifter",
   "me.sections.activity": "Kontoaktivitet",
+  "me.sections.privacy": "Data och integritet",
+  "me.sections.terms": "Avtal och villkor",
   "me.sections.about": "Om NortFox ID",
 
   // Personuppgifter: the headings, the rows' names and why the personnummer
@@ -92,6 +96,16 @@ export const meSv = {
   "me.activity.application.compatible-client": "Integration",
   "me.activity.client-name": "”{name}”",
   "me.activity.account": "{provider}, {label}",
+
+  // Data och integritet (issue #245): the heading and the link are
+  // established. The text is provisional: it says who wrote the notice.
+  "me.privacy.notice": "Integritetsmeddelande",
+  "me.privacy.intro": "Här kan du läsa hur dina personuppgifter behandlas. Integritetsmeddelandet kommer från den som driver den här installationen av NortFox.",
+  "me.privacy.read": "Läs hela integritetsmeddelandet",
+
+  // Avtal och villkor (issue #245). Provisional.
+  "me.terms.intro": "Här hittar du villkoren för att använda NortFox. De kommer från den som driver den här installationen.",
+  "me.terms.read": "Läs villkoren",
 
   // Om NortFox ID. Established. The second text leaves out its end, on full
   // control over who reaches the person's data: a company's system

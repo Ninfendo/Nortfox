@@ -78,6 +78,7 @@ export const OPERATION_MAP = {
   getAuthorizationRequest: { method: "GET", path: "/v1/oauth/requests/{requestId}", status: 200, permission: "signed-in" },
   approveAuthorizationRequest: { method: "POST", path: "/v1/oauth/requests/{requestId}/approve", status: 200, permission: "signed-in" },
   denyAuthorizationRequest: { method: "POST", path: "/v1/oauth/requests/{requestId}/deny", status: 200, permission: "signed-in" },
+  getOperatorLinks: { method: "GET", path: "/v1/operator-links", status: 200, permission: "public" },
   listPermissions: { method: "GET", path: "/v1/permissions", status: 200, permission: "signed-in" },
   getSession: { method: "GET", path: "/v1/session", status: 200, permission: "signed-in" },
   selectCompany: { method: "POST", path: "/v1/session/company", status: 200, permission: "signed-in" },
