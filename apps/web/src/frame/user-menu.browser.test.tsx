@@ -32,7 +32,7 @@ import { en } from "@nortfox/i18n/en";
 import { initialsOf } from "@nortfox/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_LINKS, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
@@ -144,7 +144,7 @@ describe("the user menu", () => {
     [360, "a click"],
   ] as const)("Hantera NortFox ID is the first entry, with its icon, and opens /me: at %i px, with %s (slice 2g, E1)", async (width, how) => {
     await page.viewport(width, 740);
-    const app = await renderApp(frameClient(), "/");
+    const app = await renderApp(frameClient(undefined, { getOperatorLinks: () => Promise.resolve(NO_LINKS) }), "/");
     await openUserMenu();
     const first = page.getByRole("menu").getByRole("menuitem").first();
     expect(first.element().textContent).toBe("Hantera NortFox ID");

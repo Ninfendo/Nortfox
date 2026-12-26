@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Om NortFox ID (issue #148; docs/design/screens/profile.md, section 5):
-// two paragraphs under the section's heading, and no call.
+// two paragraphs under the section's heading, and no call of its own. The
+// page that the sections share reads the operator's links (issue #245).
 
 import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
-import { SESSION, fakeClient } from "../../../test/fake-client.ts";
+import { NO_LINKS, SESSION, fakeClient } from "../../../test/fake-client.ts";
 import { renderApp } from "../../../test/render-app.tsx";
 // The file of the pages of /me is there before the first test, so no test's wait holds its load.
 import "../routes.tsx";
@@ -30,8 +31,8 @@ describe("Om NortFox ID", () => {
     ["Swedish", "sv", "Om NortFox ID"],
     ["English", "en", "About NortFox ID"],
   ] as const)("the two paragraphs, in Swedish and English: %s", async (_name, language, heading) => {
-    // Only getSession: the section makes no call, and any other fails the test.
-    await renderApp(fakeClient({ getSession: () => Promise.resolve({ ...SESSION, user: { ...SESSION.user, language } }) }), "/me/about");
+    // Only getSession, and getOperatorLinks, which every page of /me makes: the section itself makes no call, and any other fails the test.
+    await renderApp(fakeClient({ getSession: () => Promise.resolve({ ...SESSION, user: { ...SESSION.user, language } }), getOperatorLinks: () => Promise.resolve(NO_LINKS) }), "/me/about");
     await expect.element(page.getByRole("heading", { level: 2, name: heading, exact: true })).toBeVisible();
     expect([...document.querySelectorAll("#content p")].map((one) => one.textContent)).toEqual(PARAGRAPHS[language]);
   });

@@ -35,7 +35,7 @@ export function OperatorLink({ address, children }: OperatorLinkProps) {
   }
   return (
     <a href={url.href} target="_blank" rel="noopener noreferrer" className="flex w-fit max-w-full items-center gap-1 rounded-sm text-link underline-offset-4 hover:underline">
-      <span className="min-w-0">{children}</span>
+      <span className="min-w-0 wrap-anywhere">{children}</span>
       <ExternalLink aria-hidden className="size-4 shrink-0" />{" "}
       <span className="sr-only">{t("outside.new-tab")}</span>
     </a>
