@@ -5,18 +5,19 @@
 // starts its login against the stack, and the person's browser opens the
 // consent page with the request's login cookie (support/mcp.ts). The owner
 // signs in on the page, after a wrong password, chooses the company and
-// approves; a click at once after the page shows approves nothing, while
-// the spec holds the page's clock still, so a slow machine cannot let the
-// gate's second pass first. The
-// browser goes back to the client, the one request to another origin, which
-// the spec answers itself, and the client takes its tokens. Kontoaktivitet
-// names the client as the application of both sign-ins on the page, and
-// the web app as that of a sign-in on the login page in another tab, which
-// leaves the page's request working. Nothing of the page keeps the id, the
-// answer or a password. Each document carries D23's CSP, and axe finds no violation
-// in light and in dark, signed out and signed in. The fixture fails each
-// test on a request that the app must not make, and on a violation of the
-// CSP. The texts come from the catalogue. The client's names are made up.
+// approves; a click at once after the page shows approves nothing. The spec
+// holds the page's clock still but for 100 ms, in which the browser draws
+// the page and the gate's second starts, so a slow machine cannot let that
+// second pass first. The browser goes back to the client, the one request
+// to another origin, which the spec answers itself, and the client takes
+// its tokens. Kontoaktivitet names the client as the application of both
+// sign-ins on the page, and the web app as that of a sign-in on the login
+// page in another tab, which leaves the page's request working. Nothing of
+// the page keeps the id, the answer or a password. Each document carries
+// D23's CSP, and axe finds no violation in light and in dark, signed out
+// and signed in. The fixture fails each test on a request that the app must
+// not make, and on a violation of the CSP. The texts come from the
+// catalogue. The client's names are made up.
 
 import { sv, translator } from "@nortfox/i18n";
 import type { Page } from "@playwright/test";
@@ -91,12 +92,16 @@ test("Kontoaktivitet names the client: an MCP client's login through the consent
   await roomFor(1);
   await page.getByRole("button", { name: t("login.submit") }).click();
   await expect(page.getByRole("alert")).toBeVisible();
-  // The page's clock stands still from before the request's page shows until the click at once has had its answer.
+  // The page's clock stands still from before the request's page shows until the click at once has had its answer, but
+  // for the 100 ms below: the gate counts its second from the page's first frame, which waits for that clock too.
   await page.clock.pauseAt(new Date(Date.now() + 10_000));
   await signInHere(page, owner, () => requestShown(page), "owner");
 
   // A click at once after the page shows does nothing: not even the missing company's text.
-  await page.getByRole("button", { name: t("consent.approve") }).click();
+  const approve = page.getByRole("button", { name: t("consent.approve") });
+  await expect(approve).toBeVisible();
+  await page.clock.runFor(100);
+  await approve.click();
   await page.waitForTimeout(200);
   await expect(page.getByText(t("consent.choose-company"))).toHaveCount(0);
   expect(approvals).toEqual([]);

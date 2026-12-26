@@ -56,9 +56,9 @@
 // after a while (askForReload).
 // A style's or a font's file, which is no code-split one, is as gone after
 // an upgrade: person-look.tsx tells of it here (reloadsForLook), and the
-// page reloads once for it too, but no look takes the page's place, and
-// while the page holds what a reload would lose, it goes on in the style
-// that it has.
+// page reloads once for it too, but no look takes the page's place. While
+// the page holds what a reload would lose, it goes on in the style that it
+// has, and asks for the file once more after that, as for a script.
 // It is the one module that reloads the page (eslint.config.js).
 
 import { lazy, useEffect, useLayoutEffect, useState, type ComponentType, type ReactNode } from "react";
@@ -191,14 +191,14 @@ export function chunkFailed(storage: MarkStorage | null = sessionMarks()): "relo
 /**
  * A file of the look, a style's or a font's, did not load while the browser
  * is online: whether the page reloads for it, once, as for a failed chunk
- * (chunkFailed). When it does not, the page stays in use as it is, in the
- * style that it has. So it does while it holds what a reload would lose
- * (useHoldsReload): nothing is marked then, and the next such file that
- * fails may reload it. It takes no storage, so no caller can make the page
- * reload without end.
+ * (chunkFailed), or waits with that while it holds what a reload would lose
+ * (useHoldsReload). Then nothing is marked, and `again` is called once the
+ * page holds it no more, to ask for the file once more. When it is false,
+ * the page stays in use as it is, in the style that it has. It takes no
+ * storage, so no caller can make the page reload without end.
  */
-export function reloadsForLook(): boolean {
-  return unjudged.held === 0 && chunkFailed() === "reloaded";
+export function reloadsForLook(again: () => void): boolean {
+  return waitsForHold(again) || chunkFailed() === "reloaded";
 }
 
 /** Clears the mark, so the next failed chunk may reload again. */
@@ -210,12 +210,14 @@ function clearMark(storage: MarkStorage | null): void {
   }
 }
 
-/**
- * What the page has heard and not judged: each failure, by whether the
- * browser was online then, how many files load quietly now, whose failures
- * they may be, and how many parts of the page hold what a reload would lose.
- */
-const unjudged: { heard: boolean[]; quiet: number; held: number } = { heard: [], quiet: 0, held: 0 };
+/** What the page has heard and not judged: each failure, by whether the browser was online then. */
+let unjudged: boolean[] = [];
+
+/** How many files load quietly now, whose failures the unjudged ones may be. */
+let quiet = 0;
+
+/** How many parts of the page hold what a reload would lose. */
+let held = 0;
 
 /**
  * A file loaded well: the mark is cleared once it holds no more now
@@ -226,7 +228,7 @@ const unjudged: { heard: boolean[]; quiet: number; held: number } = { heard: [],
  * sessionStorage, there is no mark, and it does nothing.
  */
 export function chunksLoaded(storage: MarkStorage | null = sessionMarks()): void {
-  if (pageLoad.failed || unjudged.heard.includes(true)) {
+  if (pageLoad.failed || unjudged.includes(true)) {
     return;
   }
   let holds = false;
@@ -254,13 +256,13 @@ function onlineAgain(): Promise<void> {
 }
 
 /** Shows the server-failed look: ChunkGuard's, while it is on the page. */
-const look: { show: () => void } = { show: () => undefined };
+let showLook: () => void = () => undefined;
 
 /** Judges a failed file: the page reloads, or shows the look. What else was heard goes with the page. */
 function judge(): void {
-  unjudged.heard = [];
+  unjudged = [];
   if (chunkFailed() === "failed") {
-    look.show();
+    showLook();
   }
 }
 
@@ -271,11 +273,11 @@ function judge(): void {
  * online, since a reload before would take the page away.
  */
 function settle(): boolean {
-  if (unjudged.quiet > 0 || unjudged.held > 0) {
+  if (quiet > 0 || held > 0) {
     return false;
   }
-  if (!unjudged.heard.includes(true)) {
-    unjudged.heard = [];
+  if (!unjudged.includes(true)) {
+    unjudged = [];
     return false;
   }
   if (!navigator.onLine) {
@@ -289,10 +291,20 @@ function settle(): boolean {
 /** The files that wait until no part of the page holds what a reload would lose. */
 const waiting: (() => void)[] = [];
 
+/** A file failed: whether it waits, since the page holds what a reload would lose. `again` then loads it once more when the page holds it no more, and no good load clears the mark meanwhile. */
+function waitsForHold(again: () => void): boolean {
+  if (held === 0) {
+    return false;
+  }
+  pageLoad.failed = true;
+  waiting.push(again);
+  return true;
+}
+
 /** No part of the page may hold what a reload would lose any more: what waited goes on. */
 function freed(): void {
   // When the page reloads, or shows the look, nothing needs its file again.
-  if (unjudged.held === 0 && !settle()) {
+  if (held === 0 && !settle()) {
     for (const load of waiting.splice(0)) {
       load();
     }
@@ -311,9 +323,9 @@ export function useHoldsReload(holds: boolean): void {
     if (!holds) {
       return undefined;
     }
-    unjudged.held += 1;
+    held += 1;
     return () => {
-      unjudged.held -= 1;
+      held -= 1;
       queueMicrotask(freed);
     };
   }, [holds]);
@@ -321,9 +333,9 @@ export function useHoldsReload(holds: boolean): void {
 
 /** A file that loaded quietly has ended, well or not: its own failure is the last one heard, and goes, and what it kept waiting is judged. */
 function endedQuietly(loaded: unknown): void {
-  unjudged.quiet -= 1;
+  quiet -= 1;
   if (loaded === undefined) {
-    unjudged.heard.pop();
+    unjudged.pop();
   } else {
     chunksLoaded();
   }
@@ -359,7 +371,7 @@ export async function loadChunk<T>(load: () => Promise<T>, wanted?: AbortSignal)
   let loads = true;
   wanted?.addEventListener("abort", () => {
     if (loads) {
-      unjudged.quiet += 1;
+      quiet += 1;
     }
   });
   const loaded: T | undefined = await load();
@@ -373,22 +385,19 @@ export async function loadChunk<T>(load: () => Promise<T>, wanted?: AbortSignal)
     return loaded;
   }
   // The file's own failure is the last one heard, unless it was judged as it came.
-  const own = unjudged.heard.pop();
+  const own = unjudged.pop();
   if (!(own ?? navigator.onLine)) {
     await onlineAgain();
     return loadChunk(load, wanted);
   }
-  if (unjudged.held > 0) {
-    pageLoad.failed = true;
-    await new Promise<void>((resolve) => {
-      waiting.push(resolve);
-    });
-    return loadChunk(load, wanted);
-  }
-  if (own === true) {
-    judge();
-  }
-  return never();
+  return new Promise((resolve) => {
+    const again = () => {
+      resolve(loadChunk(load, wanted));
+    };
+    if (!waitsForHold(again) && own === true) {
+      judge();
+    }
+  });
 }
 
 /**
@@ -397,7 +406,7 @@ export async function loadChunk<T>(load: () => Promise<T>, wanted?: AbortSignal)
  * nothing.
  */
 export async function loadQuietly<T>(load: () => Promise<T>): Promise<T | undefined> {
-  unjudged.quiet += 1;
+  quiet += 1;
   const loaded: T | undefined = await load();
   endedQuietly(loaded);
   return loaded;
@@ -418,12 +427,12 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
   const { t } = useTexts();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    look.show = () => {
+    showLook = () => {
       setFailed(true);
     };
     const heard = (event: Event) => {
       event.preventDefault();
-      unjudged.heard.push(navigator.onLine);
+      unjudged.push(navigator.onLine);
       settle();
     };
     // The browser went back or forward while the reload was on its way, which stops the reload.

@@ -46,11 +46,13 @@
 // the page stays as it is,
 // and the other tabs hear nothing. The logout of the new session is its
 // person's: when the tab reads that person's session, the logout goes on,
-// and its failure shows, but not when the tab's first read of that session
-// finds it in another company than the sign-in gave it, by a choice in
-// another tab. A read that finds another person, or nobody, drops
-// it. So does every read when the page could not tell whose session its
-// sign-in made: no one sees a failure that may be another person's.
+// and its failure shows. A failure that has shown goes when the tab's first
+// read of that session finds it in another company than the sign-in gave
+// it, by a choice in another tab. One that came while the session could not
+// be read has not shown to anyone yet, so it shows then too. A read that
+// finds another person, or nobody, drops it. So does every read when the
+// page could not tell whose session its sign-in made: no one sees a failure
+// that may be another person's.
 // The language: a choice saves it with updateMe and a key, which "Försök
 // igen" sends again. The new language's texts load before the session takes
 // the answer, so the screen changes in one update. While a change runs, the
@@ -212,8 +214,8 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
     live.current = { read: true, person };
     const theirs = <T extends LogoutRun>(run: T | undefined) => (run?.of.person === person ? run : undefined);
     const { running, failed } = logoutNow.current;
-    // The first read of a session that a page's own sign-in made finds it in another company: a choice in another tab came first, and the failure stays behind.
-    const left = running === undefined && failed?.unread === true && failed.of.at !== undefined && failed.of.at !== here;
+    // The first read of a session that a page's own sign-in made finds it in another company: a choice in another tab came first, and a failure that has shown stays behind.
+    const left = running === undefined && failed?.unread === true && failed.at !== undefined && failed.of.at !== undefined && failed.of.at !== here;
     logoutNow.current = { running: theirs(running), failed: left ? undefined : theirs(failed) };
     setLogoutState(logoutNow.current);
   }, [state, person, here]);

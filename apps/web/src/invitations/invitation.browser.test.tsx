@@ -935,6 +935,48 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     expect(app.location()).toBe("/login");
   });
 
+  it.each([
+    ["the same company", NORA],
+    ["another company, which they chose in another tab", { ...NORA, company: COMPANY }],
+  ])("shows the failure of a logout that came under the look of a session that could not be read, with focus on it, though the tab's first read of that session then finds its person in %s: nobody has seen it yet (#231, #238)", async (_where, after) => {
+    const logout = heldWrite<undefined>();
+    const calls: string[] = [];
+    let session: () => Promise<Session> = () => Promise.reject(SIGNED_OUT());
+    await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), {
+      logout: logout.call,
+      getSession: () => {
+        calls.push("getSession");
+        return session();
+      },
+      loginWithPassword: () => {
+        session = () => Promise.resolve(NORA);
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+    });
+    const signInAgain = page.getByRole("button", { name: t("outside.sign-in-again") });
+    await signInAgain.click();
+    await expect.poll(() => logout.keys.length).toBe(1);
+    session = () => Promise.reject(refusal(500, "internal-error", "Made-up detail."));
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "company" });
+    other.close();
+    const look = page.getByRole("alert").getByText(t("app.session-failed"));
+    await expect.element(look).toBeVisible();
+    logout.answer().reject(refusal(500, "internal-error", "Made-up detail."));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    session = () => Promise.resolve(after);
+    await retryButton().click();
+    await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
+    await expect.element(logoutFailed()).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await expect.element(signInAgain).not.toHaveAttribute("aria-busy");
+    // It has shown now: the next company that the person chooses takes it away, as any other.
+    session = () => Promise.resolve({ ...NORA, company: COMPANY_B });
+    await tabComesBack(calls);
+    expect(logoutFailed().elements()).toEqual([]);
+    await expect.element(signInAgain).toHaveFocus();
+  });
+
   /**
    * The page's own sign-in succeeds a moment after an older read of the
    * session has answered as `older` lets it, `next` after it: before React

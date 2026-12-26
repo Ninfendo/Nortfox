@@ -325,14 +325,18 @@ describe("a page that a change of the session leaves as it is, when the session 
     ["after the browser has told that it is offline again", "event"],
   ] as const)("gives focus back to the place of the offline bar when the connection came back for a moment alone, and the read then fails %s", async (_when, first) => {
     const { client } = keptClient();
-    const second = deferred<Session>();
-    let reads = 0;
+    const last = deferred<Session>();
+    // The reads since the connection came back. Before that, each is answered by the connection, whatever asked for it.
+    let reads: number | undefined;
     await renderApp(
       fakeClient({
         ...client,
         getSession: (options) => {
+          if (reads === undefined) {
+            return navigator.onLine ? client.getSession(options) : Promise.reject(dropped());
+          }
           reads += 1;
-          return reads === 1 ? client.getSession(options) : reads === 2 ? Promise.reject(dropped()) : second.promise;
+          return last.promise;
         },
       }),
       "/login/recovery",
@@ -345,8 +349,11 @@ describe("a page that a change of the session leaves as it is, when the session 
     const bar = page.getByRole("status").getByText(t("app.session-offline"));
     await expect.element(bar).toBeVisible();
     await expect.element(page.getByRole("main")).toHaveFocus();
+    // The page moves the focus a moment before it waits for the connection: one that came back in between would be read twice.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    reads = 0;
     goOnline();
-    await expect.poll(() => reads).toBe(3);
+    await expect.poll(() => reads).toBe(1);
     await expect.poll(() => bar.elements()).toEqual([]);
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const tells = () => window.dispatchEvent(new Event("offline"));
@@ -354,7 +361,7 @@ describe("a page that a change of the session leaves as it is, when the session 
       tells();
       await expect.element(bar).toBeVisible();
     }
-    second.reject(dropped());
+    last.reject(dropped());
     await expect.element(bar).toBeVisible();
     await expect.element(page.getByRole("main")).toHaveFocus();
     if (first === "failure") {
@@ -362,8 +369,8 @@ describe("a page that a change of the session leaves as it is, when the session 
       await new Promise((resolve) => setTimeout(resolve, 100));
       await expect.element(page.getByRole("main")).toHaveFocus();
     }
-    // Once the browser is online, the session is read once more.
-    expect(reads).toBe(3);
+    // Once the browser is online again, the session is read once more, and not before.
+    expect(reads).toBe(1);
   });
 
   it("shows the look alone when the first read of the session fails", async () => {

@@ -456,16 +456,27 @@ describe("a file that the page can do without", () => {
     return <p>{text}</p>;
   }
 
-  it("does not reload for a style's or a font's file that is gone while a part of the page holds what a reload would lose, and marks nothing, so it reloads for the next one (#236)", async () => {
+  it("does not reload for a style's or a font's file that is gone while a part of the page holds what a reload would lose: it is loaded once more when that part is gone, and the page reloads for it then (#236)", async () => {
+    markedAgo(HOURS);
+    const mark = sessionStorage.getItem(CHUNK_FLAG);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     const shown = await render(<Holds text="a made-up key" />);
-    expect(reloadsForLook()).toBe(false);
+    const again = vi.fn();
+    expect(reloadsForLook(again)).toBe(true);
+    // A file that loads well meanwhile clears no mark: one has failed.
+    await loadChunk(() => Promise.resolve("another file"));
+    await settled();
+    expect(again).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe(mark);
     expect(document.body.inert).toBe(false);
     await shown.unmount();
-    expect(reloadsForLook()).toBe(true);
+    await settled();
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+    expect(reloadsForLook(again)).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
+    expect(again).toHaveBeenCalledTimes(1);
   });
 
   it.each([
