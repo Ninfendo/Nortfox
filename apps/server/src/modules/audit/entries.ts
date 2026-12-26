@@ -8,22 +8,23 @@
 //
 // - A sign-in: Program "Användare" (users), Rubrik "Inloggning" (sign-in),
 //   written by the person in the company that the web app chooses, at each
-//   choice (selectCompany), and in the company where the person approves an
-//   MCP client's authorization request (approveAuthorizationRequest). Its
+//   choice (selectCompany), and in the company where the person approves a
+//   client's authorization request (approveAuthorizationRequest). Its
 //   details: the method, the second step, the time of the identification
 //   (when the session began, once the sign-in's last step passed), the
 //   personnummer when the method gives one, the application (web, "Webb",
-//   for the web app; mcp-client for an MCP login, with the client's public
-//   id and its name beside it, clientId and clientName, which the line
-//   Applikation shows), the IP address and the outcome. The client names
-//   itself at its registration, so the kind and the name are kept apart: no
-//   name takes the web app's code. The method and the time share the line Identifiering, as
+//   for the web app; mcp-client for an MCP login and compatible-client for
+//   the login of a client of the compatible API, each with the client's
+//   public id and its name beside it, clientId and clientName, which the line
+//   Applikation shows), the IP address and the outcome. A client is named by
+//   those who register it, so the kind and the name are kept apart: no name
+//   takes the web app's code. The method and the time share the line Identifiering, as
 //   the established entry shows them: "Identifiering: <method>, <date and
 //   time>". So an entry of a switch of company is told from one of a new
 //   sign-in.
 // - A failed sign-in: the same, with the outcome failed, in each company
 //   where the tried identity is an active member, by that identity (choice
-//   7), after the answer. At the authorization step of an MCP login its
+//   7), after the answer. At the authorization step of a client's login its
 //   application is the client's, as above. At most one entry per identity,
 //   company and minute (choice 22), with the count of the identity's failed
 //   sign-ins in the last hour, from its Kontoaktivitet, which gets each one.
@@ -84,7 +85,7 @@ export const ENTRY_WORDS = {
     clientName: "Applikation",
     ipAddress: "IP-adress",
   },
-  applications: { web: "Webb", "mcp-client": "MCP-klient" },
+  applications: { web: "Webb", "mcp-client": "MCP-klient", "compatible-client": "Integration" },
 } as const;
 
 /** Whether a sign-in method gives the personnummer, which a sign-in's entry then holds: a password sign-in by the personnummer, and BankID. */
@@ -127,22 +128,22 @@ export interface SignIn {
   readonly personalIdentityNumber?: string | undefined;
   readonly request: RequestFacts;
   readonly outcome: "succeeded" | "failed";
-  /** The application it signed in to: an MCP client for an MCP login. By default the web app. */
+  /** The application it signed in to: a client at the authorization step of its request. By default the web app. */
   readonly application?: SignInApplication | undefined;
 }
 
-/** The application of a sign-in: the web app, or an MCP client at the authorization step of its request, by its public id and its name. */
-export type SignInApplication = { readonly kind: "web" } | { readonly kind: "mcp-client"; readonly clientId: string; readonly clientName: string };
+/** The application of a sign-in: the web app, or an MCP client or a compatible client at the authorization step of its request, by its public id and its name. */
+export type SignInApplication = { readonly kind: "web" } | { readonly kind: "mcp-client" | "compatible-client"; readonly clientId: string; readonly clientName: string };
 
 /** The application of a sign-in through /v1 in the web app. */
 export const WEB: SignInApplication = { kind: "web" };
 
-/** The facts of an application: its kind, and for an MCP client its id and its name, apart from the kind. */
+/** The facts of an application: its kind, and for a client its id and its name, apart from the kind. */
 export function applicationDetails(application: SignInApplication): Readonly<Record<string, string>> {
-  return application.kind === "web" ? { application: "web" } : { application: "mcp-client", clientId: application.clientId, clientName: application.clientName };
+  return application.kind === "web" ? { application: "web" } : { application: application.kind, clientId: application.clientId, clientName: application.clientName };
 }
 
-/** The details of a sign-in's entry, through /v1: the web app's, or an MCP login's at its authorization step. */
+/** The details of a sign-in's entry, through /v1: the web app's, or a client's login's at its authorization step. */
 export function signInEntryDetails(signIn: SignIn): EntryDetails {
   return {
     method: signIn.method,

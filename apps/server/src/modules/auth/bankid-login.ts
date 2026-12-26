@@ -12,10 +12,10 @@
 //   it in access.bankid_orders for 10 minutes, bound to the browser's login
 //   cookie: the one the browser holds, or a new one, which the answer sets
 //   for 10 minutes either way. The order keeps the authorization request
-//   whose id, nfq_, the sign-in passed, while that request lives and is
-//   bound to the same cookie (the owner's choice B of 2026-12-01). An order
-//   for another device answers NortFox's own order id, nfb_, and the QR data
-//   at the start, and never the auto-start token. An order for this device
+//   whose id, nfq_ or nfw_, the sign-in passed, while that request lives
+//   and is bound to the same cookie (the owner's choice B of 2026-12-01). An
+//   order for another device answers NortFox's own order id, nfb_, and the QR
+//   data at the start, and never the auto-start token. An order for this device
 //   answers the order id and the auto-start token; it gets a new nonce
 //   (nfn_), which goes to BankID only inside the return URL, the install's
 //   origin, the body's return path or /login, and #nonce=, and which the
@@ -125,7 +125,7 @@
 //   wrong one. A step whose login changed keeps its count, as
 //   loginWithPassword's does.
 //
-// A sign-in at an MCP client's authorization step names the client as its
+// A sign-in at a client's authorization step names the client as its
 // application, in Kontoaktivitet and in a failed sign-in's entries, while
 // the request that the order keeps lives and the login cookie is bound to it
 // (signInApplication, account-events.ts).
@@ -135,7 +135,7 @@ import { bankIdFailed, handleNone, invalidInput, ok, refused, tooManyAttempts, t
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type LookupQueryable, type Queryable } from "../../db/database.ts";
 import type { SignInApplication } from "../audit/entries.ts";
-import { addAccountEvent, asPerson, servedRequest, signInApplication, signInDetails } from "./account-events.ts";
+import { addAccountEvent, asPerson, servedRequest, signInApplication, signInDetails, type ServedRow } from "./account-events.ts";
 import {
   BANKID_NOT_CONFIGURED,
   BANKID_ORDER_MS,
@@ -187,12 +187,12 @@ const UNKNOWN_PERSON: RuleRefusal = {
  * signed, failed, or waiting at the password step.
  */
 type LoginOrder = QrSource &
-  AddressSource & {
+  AddressSource &
+  ServedRow & {
     readonly order_id: string;
     readonly status: "pending" | "signed" | "failed" | "password-step";
     readonly identity_id: string | null;
     readonly personal_identity_number: string | null;
-    readonly oauth_request_id: string | null;
     readonly nonce_hash: Buffer | null;
     /** BankID's last pending hint code, or its failed one; none for an order that NortFox failed. */
     readonly hint_code: string | null;
@@ -203,7 +203,7 @@ type LoginOrder = QrSource &
 /** The live login order `orderId` that the login cookie `login` binds, or undefined. */
 async function loginOrder(tx: Queryable, orderId: string, login: string, at: Date): Promise<LoginOrder | undefined> {
   const found = await tx.query<LoginOrder>(
-    `SELECT order_id, status, order_ref, qr_start_token, qr_start_secret, started_at, identity_id, personal_identity_number, oauth_request_id,
+    `SELECT order_id, status, order_ref, qr_start_token, qr_start_secret, started_at, identity_id, personal_identity_number, oauth_request_id, compatible_request_id,
        kind, nonce_hash, start_address, hint_code, failed_on_own_error
      FROM access.bankid_login_order($1, $2, $3)`,
     [tokenHash(orderId), tokenHash(login), at],
@@ -248,10 +248,10 @@ async function startLogin(call: NoneCall, { body }: InputOf<typeof startBankIdLo
   await database.write({ channel }, async (tx) => {
     const served = await servedRequest(tx, { ...request, login: binding }, body.authorizationRequestId, at);
     // An order for this device keeps its nonce's hash and its start address, sealed; one for another device neither.
-    await tx.query("SELECT access.open_bankid_login($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)", [
+    await tx.query("SELECT access.open_bankid_login($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)", [
       tokenHash(orderId),
       tokenHash(binding),
-      served.id,
+      served.oauth_request_id,
       body.kind,
       thisDevice === undefined ? null : tokenHash(thisDevice.nonce),
       thisDevice === undefined ? null : sealStartAddress(services.installKey, started.orderRef, endUserIp),
@@ -260,6 +260,7 @@ async function startLogin(call: NoneCall, { body }: InputOf<typeof startBankIdLo
       sealQrSecret(services.installKey, started),
       at,
       new Date(at.getTime() + BANKID_ORDER_MS),
+      served.compatible_request_id,
     ]);
     return commit(undefined);
   });
@@ -306,7 +307,7 @@ async function finish(call: NoneCall, tx: LookupQueryable, order: LoginOrder, mo
   if (session === undefined) {
     return rollBack("used");
   }
-  const application = await signInApplication(tx, call.request, order.oauth_request_id, at);
+  const application = await signInApplication(tx, call.request, order, at);
   await addAccountEvent(tx, moved.identity_id, { kind: "sign-in", details: signInDetails("bankid", undefined, call.request, "succeeded", application) });
   return commit({ session });
 }
@@ -615,7 +616,7 @@ export const confirmBankIdLoginHandler = handleNone(confirmBankIdLogin, async (c
     if ("wait" in attempt) {
       return rollBack(attempt);
     }
-    return commit({ ...attempt, order, application: await signInApplication(tx, request, order.oauth_request_id, at) });
+    return commit({ ...attempt, order, application: await signInApplication(tx, request, order, at) });
   });
   if (claim === "no-step") {
     return refused(STEP_FAILED);

@@ -6,10 +6,10 @@
 // where the identity is an active member, after the answer, as one entry of
 // access.events with the tried identity as the person (choice 7): Program
 // "Användare", Rubrik "Inloggning", with the method, the application, the IP
-// address and the outcome failed. At the authorization step of an MCP login,
-// where the sign-in passes the id of a live request that the browser's login
-// cookie is bound to, the application is the client's name, in the entries
-// and in Kontoaktivitet. A wrong password at the first BankID login's
+// address and the outcome failed. At the authorization step of an MCP client
+// or a compatible client, where the sign-in passes the id of a live request
+// that the browser's login cookie is bound to, the application is the
+// client's name, in the entries and in Kontoaktivitet. A wrong password at the first BankID login's
 // password step is a failed sign-in too, with the method bankid. A
 // burst writes at most one entry per identity, company and minute, with the
 // count of failed sign-ins of the last hour. One for an identifier that
@@ -20,11 +20,11 @@
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
+import { CLIENT_KINDS } from "../../../test/client-kinds.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership, changeMembership, type Company } from "../../../test/memberships.ts";
 import { BANKID_PACE_MS, collectLogin, confirmLogin, startedLogin } from "../../../test/bankid.ts";
-import { authorizeOverHttp, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import {
   MINUTE,
   SECOND,
@@ -260,12 +260,12 @@ describe("the behandlingshistorik of a failed sign-in", () => {
     expect(racer.reports).toEqual([]);
   });
 
-  it("so is a failure at the OAuth authorization step, with the client's name, in the entries and in Kontoaktivitet", async () => {
+  it.each(CLIENT_KINDS)("so is a failure at the authorization step of $named, with the client's name, in the entries and in Kontoaktivitet", async ({ application, register, open }) => {
     const { person, alfa, beta } = await memberOfTwo({ twoStep: "every_login" });
-    const clientId = await registerOverHttp(server, { client_name: "Kodassistenten" });
-    const request = await authorizeOverHttp(server, clientId, someVerifier());
+    const clientId = await register(server, app, "Kodassistenten");
+    const request = await open(server, clientId);
     const browser = { ipAddress: ADDRESS, cookies: { login: request.binding } };
-    const client = { application: "mcp-client", clientId, clientName: "Kodassistenten" };
+    const client = { application, clientId, clientName: "Kodassistenten" };
     // A wrong password in the browser of the request, with the request's id.
     expect((await passwordStep(server, person.email, "fel-lösenord-i-steget", browser, request.request)).status).toBe(422);
     const byPassword = await entriesOf(person);
@@ -287,8 +287,8 @@ describe("the behandlingshistorik of a failed sign-in", () => {
       [person.id],
     );
     expect(account.rows.map((row) => [row.details["outcome"], row.details["application"], row.details["clientId"], row.details["clientName"]])).toEqual([
-      ["failed", "mcp-client", clientId, "Kodassistenten"],
-      ["failed", "mcp-client", clientId, "Kodassistenten"],
+      ["failed", application, clientId, "Kodassistenten"],
+      ["failed", application, clientId, "Kodassistenten"],
     ]);
     // The id of a request that has ended names no client: the application is the web app's.
     server.clock.advance(10 * MINUTE);

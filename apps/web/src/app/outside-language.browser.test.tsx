@@ -157,9 +157,11 @@ describe("a page that stays when a person signs in in another tab", () => {
 
 describe("the consent page", () => {
   const REQUEST: AuthorizationRequest = {
+    kind: "mcp",
     clientName: "Testklienten Kassaboken",
     redirectHost: "127.0.0.1",
     scopes: ["profile", "companies"],
+    serviceAccount: false,
     companies: [{ id: COMPANY.id, name: COMPANY.name, organizationNumber: COMPANY.organizationNumber, databaseNumber: COMPANY.databaseNumber }],
   };
 

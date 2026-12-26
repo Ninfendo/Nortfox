@@ -38,6 +38,17 @@ test("fails a request to the compatible API's path that is not the client's fetc
   await asked;
 });
 
+test("fails a request to the authorization step of the compatible API that is not the client's fetch: an image of /oauth-v1", async ({ page }) => {
+  test.fail();
+  const asked = page.waitForRequest((request) => request.url().endsWith("/oauth-v1/auth"));
+  await page.evaluate(() => {
+    const image = new Image();
+    image.src = "/oauth-v1/auth";
+    document.body.append(image);
+  });
+  await asked;
+});
+
 test("fails a WebSocket to the server's path on the site's own origin", async ({ page }) => {
   test.fail();
   // A made-up page of the site's origin, which Playwright answers itself, opens the socket, as a page of the app might.

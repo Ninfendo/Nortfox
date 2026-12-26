@@ -38,7 +38,7 @@ const BRAND_ORDER = ["google", "microsoft", "apple"] as const;
 export interface SignInOptions {
   /** Whether BankID's button shows when the install has BankID: not on the consent page. Slice 2f's pages leave it out too. */
   readonly withBankId?: boolean | undefined;
-  /** The id of the MCP client's authorization request, on the consent page. */
+  /** The id of the client's authorization request, on the consent page. */
   readonly requestId?: string | undefined;
 }
 

@@ -155,6 +155,14 @@ export const sv = {
   "consent.not-approved": "Programmet har inte fått åtkomst.",
   "consent.not-denied": "Begäran är inte avböjd.",
 
+  // The consent page's own words for a client of the compatible API (login.md, section 6).
+  // Provisional: the line of a page that leaves.
+  "consent.activation-title": "Aktivering",
+  "consent.activation-intro": "För att genomföra aktiveringen behöver du godkänna att {client} får åtkomst till:",
+  "consent.cancel": "Avbryt",
+  "consent.activate": "Godkänn & aktivera",
+  "consent.leaving-program": "Skickar dig tillbaka till programmet.",
+
   // The invitation page (login.md, section 7), and the company picker's
   // notice after "Koppla ihop med befintligt NortFox ID".
   "invitation.heading": "Inbjudan",
@@ -335,6 +343,7 @@ export const sv = {
   "problem.api-token-not-found": "Företaget har ingen giltig API-token med det id som tokenId anger och som aktören får återkalla.",
   "problem.authorization-request-invalid": "Auktoriseringsbegäran fungerar inte: den är okänd, redan godkänd eller nekad, äldre än 10 minuter eller startades i en annan webbläsare.",
   "problem.scope-not-requested": "Klienten bad inte om omfånget som {pointer} anger: godkänn bara omfång som begäran ber om.",
+  "problem.scopes-as-asked": "Klienten får de omfång som begäran ber om, varken fler eller färre: godkänn alla, och inga andra.",
   "problem.consent-not-found": "Företaget har inget giltigt medgivande med det id som consentId anger och som aktören får återkalla.",
   "problem.client-not-found": "Företaget har ingen giltig klient med det klient-id som clientId anger.",
   "problem.verification-required": "En ändring av inloggningsuppgifter kräver en verifiering: personens lösenord, skickat med ändringen.",
@@ -350,7 +359,7 @@ export const sv = {
   "problem.bankid-unknown-person": "Inget NortFox ID har personnumret som loggade in i BankID-appen. Lägg först till ditt personnummer i ditt NortFox ID, inloggad på ett annat sätt.",
   "problem.bankid-login-required": "En verifiering med BankID kräver en session från en inloggning med BankID. Ange lösenordet som verifiering i stället.",
   "problem.password-verification-required": "BankID får inte godkänna den här ändringen: en ändring som ger ut ett annat sätt att logga in kräver lösenordet.",
-  "problem.bankid-session-not-allowed": "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
+  "problem.bankid-session-not-allowed": "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen klient. Logga in med lösenordet för att göra det.",
   "problem.bankid-already-in-progress": "BankID har redan en order för det här personnumret som pågår. Avsluta den i BankID-appen, eller vänta tills den har gått ut, och försök igen.",
   "problem.bankid-failed": "BankID-ordern misslyckades: BankID svarade med ett fel, gick inte att nå eller svarade i en form som servern inte kan läsa. Starta en ny order.",
   "problem.bankid-unavailable": "BankID har underhåll just nu. Försök igen efter så många sekunder som Retry-After anger.",
@@ -576,7 +585,11 @@ export const sv = {
   "permission.register.anonymise-fiscal-year": "Anonymisera räkenskapsår",
   "permission.register.removed-users": "Hantera borttagna användare",
   "permission.register.delete-processing-history": "Radera behandlingshistorik",
-  // The scopes' labels on the consent page (plan D37), by the scope's name: NortFox's own words (provisional).
+  // The scopes' labels on every screen that shows one (plan D37; slice 2e, plan 2.12), by the scope's name, in
+  // the contract's order: an MCP client's scopes, then the names that a compatible client alone may ask for. The
+  // established consent page was seen with bookkeeping, companyinformation, settings, costcenter, project,
+  // currency, supplier, supplierinvoice, payment, archive, inbox, connectfile and profile, and they have its
+  // words. The rest are NortFox's own (provisional). A right of the same name keeps its own word above.
   "scope.companyinformation": "Företagsinformation",
   "scope.profile": "Profil",
   "scope.companies": "Företag",
@@ -584,17 +597,30 @@ export const sv = {
   "scope.tokens": "API-token",
   "scope.bookkeeping": "Bokföring",
   "scope.settings": "Inställningar",
-  "scope.costcenter": "Kostnadsställen",
+  "scope.costcenter": "Kostnadsställe",
   "scope.project": "Projekt",
-  "scope.currency": "Valutor",
-  "scope.supplier": "Leverantörer",
-  "scope.supplierinvoice": "Leverantörsfakturor",
+  "scope.currency": "Valuta",
+  "scope.supplier": "Leverantör",
+  "scope.supplierinvoice": "Leverantörsfaktura",
   "scope.payment": "Betalningar",
   "scope.connectfile": "Koppla filer",
-  "scope.inbox": "Inkorg",
-  "scope.archive": "Arkiv",
+  "scope.inbox": "Inbox",
+  "scope.archive": "Arkivplats",
   "scope.deletevoucher": "Radera verifikationer",
   "scope.integrations": "Integrationer",
+  "scope.article": "Artikel",
+  "scope.assets": "Anläggningsregister",
+  "scope.customer": "Kund",
+  "scope.developerapi": "Utvecklar-API",
+  "scope.invoice": "Faktura",
+  "scope.offer": "Offert",
+  "scope.order": "Order",
+  "scope.price": "Pris",
+  "scope.print": "Utskrift",
+  "scope.salary": "Lön",
+  "scope.timereporting": "Tidredovisning",
+  "scope.warehouse": "Lager",
+  "scope.warehousecustomdocument": "Egna lagerdokument",
 
   // Utseende, the appearance (docs/design/theming.md): each value's name, as getAppearanceCatalogue gives it
   // and the switcher shows it. The styles' and the fonts' names are their own. The base colours, the hues,

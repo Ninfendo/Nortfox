@@ -49,9 +49,11 @@ const serverFailed = (what: string) => t("outside.server-failed-then", { what })
 
 /** The request, as getAuthorizationRequest gives it. */
 const REQUEST: AuthorizationRequest = {
+  kind: "mcp",
   clientName: "Testklienten Kassaboken",
   redirectHost: "127.0.0.1",
   scopes: ["profile", "companies", "bookkeeping"],
+  serviceAccount: false,
   companies: [summaryOf(COMPANY), summaryOf(COMPANY_B)],
 };
 

@@ -12,15 +12,15 @@
 //   of the start that gives it, and an MCP login's code and tokens in the
 //   answer that issues each (test/oauth.ts), in that answer only; an OIDC
 //   request's state (nff_) in the address that a start gives, and an MCP
-//   client's request id (nfq_) in the consent page's address that an OIDC
-//   sign-in sends the browser back to, each in that answer only, where the
-//   address's nonce and PKCE challenge are read by their form, since a value
-//   made at random may hold a token's pattern by chance (ANY_TOKEN); a
-//   session's token never is, since it comes only in a cookie. A list's
-//   cursor is read by its form anywhere: the sort key it holds, and not its
-//   signature, which is such a value (withCursorsRead). It also fails
-//   on any PKCE verifier that the test file kept (below), in any answer.
-//   Beside it, expectNoSecretsInAnswers fails on any password, recovery code
+//   client's request id (nfq_) or a compatible client's (nfw_) in the
+//   consent page's address that an OIDC sign-in sends the browser back to,
+//   each in that answer only, where the address's nonce and PKCE challenge
+//   are read by their form, since a value made at random may hold a token's
+//   pattern by chance (ANY_TOKEN); a session's token never is, since it comes
+//   only in a cookie. A list's cursor is read by its form anywhere: the sort
+//   key it holds, and not its signature, which is such a value
+//   (withCursorsRead). It also fails on any PKCE verifier that the test file
+//   kept (below), in any answer. Beside it, expectNoSecretsInAnswers fails on any password, recovery code
 //   or code of six digits that the test sent, was shown or was mailed, in an
 //   answer that does not need it or in what the reporter received: only
 //   createRecoveryCode's answer shows a recovery code, once, and no answer
@@ -88,8 +88,9 @@ import type { TestDatabase } from "./database.ts";
 
 /**
  * A token of any kind, anywhere in a text: nf, a letter, an underscore and
- * 43 characters, or a compatible client's secret, nfx_ and 28 letters and
- * digits (slice 2e, D17). The range takes both, and a public client id,
+ * 43 characters, or of the compatible login (slice 2e, D17), a client's
+ * secret, nfx_ and 28 letters and digits, or its code, nfe_ and 36
+ * hexadecimal digits. The range takes all three, and a public client id,
  * nfg_ and 8, is no secret. It has no boundary, so it finds a token written
  * straight after other characters: after another value in a log, or after
  * %2F or %3D in an encoded address. So it matches inside a longer random
@@ -137,10 +138,10 @@ function cursorSortKey(payload: string): readonly string[] | undefined {
  * it holds nothing more. The signature is not read: it is an HMAC over ids
  * that each run makes at random, so it may hold a token's pattern by chance
  * (#172), and it is shorter than a token of NortFox's, 47 characters, so it
- * holds none whole. A compatible client's secret, 32 characters, would fit,
- * but no list gives one. A token glued to a cursor, before or after it, or
- * in its sort key, is still found: glued, the text is no cursor, and is read
- * whole.
+ * holds none whole. A compatible client's secret, 32 characters, and its
+ * code, 40, would fit, but no list gives either. A token glued to a cursor,
+ * before or after it, or in its sort key, is still found: glued, the text is
+ * no cursor, and is read whole.
  */
 function withCursorsRead(text: string): string {
   return text.replace(CURSOR, (cursor, payload: string) => {
@@ -153,8 +154,9 @@ function withCursorsRead(text: string): string {
  * A value made at random, as an OIDC request's nonce (32 random bytes) and a
  * PKCE challenge (RFC 7636, 4.2) are: 43 characters of base64url. It is
  * shorter than a token of NortFox's, 47 characters, so it holds none whole.
- * A compatible client's secret, 32 characters, would fit, but has no part
- * in an OIDC request or an MCP client's login, where such values are made.
+ * A compatible client's secret, 32 characters, and its code, 40, would fit,
+ * but no step puts either in a nonce or a PKCE challenge, and only those are
+ * read by this form.
  */
 const RANDOM_VALUE = /^[A-Za-z0-9_-]{43}$/;
 
@@ -264,12 +266,14 @@ export function tokensIn(value: unknown): string[] {
 /**
  * The columns that hold a value made at random, which the database holds to
  * 43 characters of base64url: an OIDC request's nonce, and the PKCE
- * challenge that an MCP client sent, in its request and in its code.
+ * challenge that a client sent, in its request and in its code.
  */
 const RANDOM_COLUMNS: Readonly<Partial<Record<string, readonly string[]>>> = {
   "access.oidc_requests": ["nonce"],
   "access.oauth_requests": ["code_challenge"],
   "access.oauth_codes": ["code_challenge"],
+  "access.compatible_requests": ["code_challenge"],
+  "access.compatible_codes": ["code_challenge"],
 };
 
 /**
@@ -351,7 +355,7 @@ const RANDOM_PARAMETERS = ["nonce", "code_challenge"];
  * Whether a body is the answer of an OIDC start or callback that sends the
  * browser on: its location alone, which holds a token only in one
  * parameter, once and whole: the state (nff_) of the provider's address that
- * startOidcLogin or startOidcLink gives, or the request id (nfq_) of the
+ * startOidcLogin or startOidcLink gives, or the request id (nfq_ or nfw_) of the
  * consent page's address that completeOidcLogin sends the browser back to.
  * The provider's address also carries the nonce and the PKCE challenge,
  * each at most once: values made at random, which may hold a token's
@@ -378,7 +382,7 @@ export function isOidcLocationAnswer(body: string): boolean {
   const consent = url.pathname === "/oauth/authorize";
   const name = consent ? "request" : "state";
   const carried = url.searchParams.getAll(name);
-  if (carried.length !== 1 || !(consent ? /^nfq_[A-Za-z0-9_-]{43}$/ : /^nff_[A-Za-z0-9_-]{43}$/).test(carried[0] ?? "")) {
+  if (carried.length !== 1 || !(consent ? /^nf[qw]_[A-Za-z0-9_-]{43}$/ : /^nff_[A-Za-z0-9_-]{43}$/).test(carried[0] ?? "")) {
     return false;
   }
   url.searchParams.delete(name);

@@ -11,12 +11,23 @@
 // the registry, names no scope, or has a path id with no answer for an id
 // that names nothing; and one to a list that names no paging variant, or
 // whose handler takes no offset.
+//
+// Beside it, the authorization step of the login, GET /oauth-v1/auth
+// (login/authorize.ts; plan 2.13). It is a page of the browser's way, so it
+// has no CORS headers. Each of its answers, the limit's too, carries
+// Cache-Control: no-store, and each request counts in the limit of its
+// address for work before sign-in (api/rate-limit.ts; D35). A POST there
+// gets a bare 403, whatever it holds. Hono answers a HEAD as the GET, with
+// no body, and any other method gets the app's 404.
 
 import type { Hono } from "hono";
 import type { Handler } from "../../api/operation.ts";
+import { noStore } from "../../api/oidc-callbacks.ts";
+import { limitRequests } from "../../api/rate-limit.ts";
 import { compatibleListProblems, compatibleTableProblems } from "../../api/route-guard.ts";
 import type { V1Deps, V1Env } from "../../api/v1.ts";
 import { CATALOGUE } from "./errors/catalogue.ts";
+import { AUTHORIZATION_PATH, authorizeCompatible, bareForbidden } from "./login/authorize.ts";
 import { serveCompatible, type Segment, type ServedRoute } from "./request.ts";
 import type { CompatibleRoute } from "./route.ts";
 
@@ -36,7 +47,7 @@ function orderOf(segments: readonly Segment[]): string {
   return segments.map((segment) => (segment.id ? "1" : "0")).join("");
 }
 
-/** Mounts `routes` under /3, each with the handler of its operation. Throws on a table with a problem. */
+/** Mounts `routes` under /3, each with the handler of its operation, and the authorization step. Throws on a table with a problem. */
 export function mountCompatible(app: Hono<V1Env>, routes: readonly CompatibleRoute[], handlers: readonly Handler[], deps: V1Deps): void {
   const problems = [
     ...compatibleTableProblems(
@@ -58,4 +69,8 @@ export function mountCompatible(app: Hono<V1Env>, routes: readonly CompatibleRou
   const serve = serveCompatible(table, deps);
   app.all("/3", serve);
   app.all("/3/*", serve);
+  const limit = limitRequests<V1Env>(deps.limit);
+  const login = { database: deps.database, now: deps.now, publicOrigin: deps.services.publicOrigin };
+  app.get(AUTHORIZATION_PATH, noStore, limit, (c) => authorizeCompatible(login, new URL(c.req.url)));
+  app.post(AUTHORIZATION_PATH, noStore, limit, bareForbidden);
 }

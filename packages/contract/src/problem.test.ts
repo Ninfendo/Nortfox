@@ -55,8 +55,8 @@ const INVITATION_REFUSALS = [
   "personal-identity-number-taken",
 ] as const;
 
-/** The refusals of the API tokens, of the person's step of the MCP login, and of the consents, each at 422. */
-const TOKEN_REFUSALS = ["api-token-not-found", "authorization-request-invalid", "scope-not-requested", "consent-not-found"] as const;
+/** The refusals of the API tokens, of the person's step of an authorization request, and of the consents, each at 422. */
+const TOKEN_REFUSALS = ["api-token-not-found", "authorization-request-invalid", "scope-not-requested", "scopes-as-asked", "consent-not-found"] as const;
 
 /** The refusals of a change of the person's own login data, of a password reset link and of a recovery code. */
 const PROFILE_REFUSALS = ["verification-required", "verification-failed", "personal-identity-number-set", "reset-link-invalid", "recovery-failed"] as const;
@@ -466,6 +466,7 @@ describe("the problem codes", () => {
       "api-token-not-found": 422,
       "authorization-request-invalid": 422,
       "scope-not-requested": 422,
+      "scopes-as-asked": 422,
       "consent-not-found": 422,
     });
   });

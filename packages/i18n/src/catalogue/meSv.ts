@@ -93,6 +93,7 @@ export const meSv = {
   "me.activity.kind.company-left": "Lämnade företag",
   // What an event's line has at its end, beside a name that somebody else wrote. Provisional.
   "me.activity.application.mcp-client": "MCP-klient",
+  "me.activity.application.compatible-client": "Integration",
   "me.activity.client-name": "”{name}”",
   "me.activity.account": "{provider}, {label}",
 

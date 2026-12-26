@@ -131,7 +131,8 @@ const REQUEST_ID = "nfq_MadeUpRequestIdOfTheRouterTest_000000000001";
 const LINK_PAGES_READ = {
   getLoginMethods: () => Promise.resolve(NO_METHODS),
   getOperatorLinks: () => Promise.resolve(NO_LINKS),
-  getAuthorizationRequest: () => Promise.resolve({ clientName: "Testklienten Kassaboken", redirectHost: "127.0.0.1", scopes: ["profile" as const], companies: [] }),
+  getAuthorizationRequest: () =>
+    Promise.resolve({ kind: "mcp" as const, clientName: "Testklienten Kassaboken", redirectHost: "127.0.0.1", scopes: ["profile" as const], serviceAccount: false, companies: [] }),
   getInvitation: () => Promise.resolve({ name: "Nora Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),
 };
 

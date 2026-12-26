@@ -8,8 +8,8 @@
 // it, with the refusal's code alone in the parameter error
 // (OIDC_LOGIN_REFUSALS). A field problem of the address, 403, 429, 500 and
 // 503 come from no rule, so they stay problem details. The page is the
-// consent page of the MCP client's authorization request,
-// <origin>/oauth/authorize?request=<nfq_ id>&error=<code>, when the login
+// consent page of the client's authorization request,
+// <origin>/oauth/authorize?request=<id>&error=<code>, when the login
 // request that completeOidcLogin used kept such a request, and it still
 // lives and is bound to the browser's login cookie; and the login page,
 // <origin>/login?error=<code>, otherwise. The server builds the address from
@@ -24,14 +24,15 @@
 // - startOidcLogin keeps a login request in access.oidc_requests for 10
 //   minutes, bound to the browser's login cookie, with its state (nff_,
 //   kept as its hash), its nonce, and its PKCE verifier sealed under the
-//   install key, and answers 303 to the provider. At an MCP client's
-//   authorization step the page passes the id of the request, nfq_ (the
-//   owner's choice B of 2026-12-01): while that request lives and is bound to
-//   the browser's login cookie, the start keeps that cookie instead of
-//   making a new one, and the login request keeps the request's row id and
-//   its nfq_ id, sealed as the verifier is. Otherwise a new login cookie
-//   binds the request. Either way the answer sets the cookie for 10
-//   minutes, so a kept one lasts as long as the login request too.
+//   install key, and answers 303 to the provider. At a client's
+//   authorization step the page passes the id of the request, nfq_ of an
+//   MCP client or nfw_ of a compatible one (the owner's choice B of
+//   2026-12-01): while that request lives and is bound to the browser's login
+//   cookie, the start keeps that cookie instead of making a new one, and the
+//   login request keeps the request's row id and that id, sealed as the
+//   verifier is. Otherwise a new login cookie binds the request. Either way
+//   the answer sets the cookie for 10 minutes, so a kept one lasts as long as
+//   the login request too.
 // - completeOidcLogin, where the provider brings the browser back, reads the
 //   login cookie and the state, and uses the login request once: the one of
 //   this provider, bound to this cookie, before its end. Any other, a link
@@ -47,11 +48,11 @@
 //   provider and the link's label. An account that no active identity has
 //   linked gets oidc-account-not-linked, and is written nowhere. The
 //   answer is 303 to the authorization request's consent page,
-//   <origin>/oauth/authorize?request=<nfq_ id>, an address the server builds
+//   <origin>/oauth/authorize?request=<id>, an address the server builds
 //   itself, while the request whose id the start kept lives and is bound to
 //   the login cookie; to <origin>/ otherwise.
 //
-// A sign-in at an MCP client's authorization step names the client as its
+// A sign-in at a client's authorization step names the client as its
 // application while the request that the login request keeps lives and the
 // login cookie is bound to it (signInApplication, account-events.ts).
 
@@ -63,7 +64,7 @@ import type { InstallKey } from "../../auth/install-key.ts";
 import { open, seal } from "../../auth/secret-box.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending } from "../../db/database.ts";
-import { addAccountEvent, servedRequest, signInApplication, signInDetails } from "./account-events.ts";
+import { NONE_SERVED, addAccountEvent, servedRequest, signInApplication, signInDetails, type ServedRow } from "./account-events.ts";
 import { redirectUriOf } from "./oidc.ts";
 import { openSession } from "./sign-in.ts";
 import { message } from "@nortfox/i18n";
@@ -80,12 +81,12 @@ export const OIDC_NOT_CONFIGURED: RuleRefusal = {
 /** The web app's login page, which shows a refused sign-in by its code. */
 const LOGIN_PAGE = "/login";
 
-/** The web app's consent page of an MCP client's authorization request. */
+/** The web app's consent page of a client's authorization request. */
 const CONSENT_PAGE = "/oauth/authorize";
 
 /**
  * A refused sign-in's answer: 303 to the page that shows it, with the code
- * alone. The consent page of `authorizationRequest`, the nfq_ id that the
+ * alone. The consent page of `authorizationRequest`, the id that the
  * login request kept, while that request lives and the login cookie is bound
  * to it; the login page otherwise. No cookie is set.
  */
@@ -144,18 +145,21 @@ export const startOidcLoginHandler = handleNone(startOidcLogin, async (call, { p
   const held = request.login !== undefined && tokenKind(request.login) === "login" ? request.login : undefined;
   const effects: CookieEffect[] = await database.write({ channel }, async (tx) => {
     // The request's own cookie, when the browser holds the one that the authorization request is bound to; a new one otherwise.
-    const served = held === undefined ? { id: null } : await servedRequest(tx, { ...request, login: held }, query.authorizationRequestId, at);
-    const binding = served.id === null || held === undefined ? newToken("login") : held;
-    await tx.query("SELECT access.open_oidc_login($1, $2, $3, $4, $5, $6, $7, $8, $9)", [
+    const served = held === undefined ? NONE_SERVED : await servedRequest(tx, { ...request, login: held }, query.authorizationRequestId, at);
+    // A request that lives names its client.
+    const kept = served.application.kind === "web" ? undefined : query.authorizationRequestId;
+    const binding = kept === undefined || held === undefined ? newToken("login") : held;
+    await tx.query("SELECT access.open_oidc_login($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", [
       stateHash,
       checks.nonce,
       sealForRequest(services.installKey, stateHash, "verifier", checks.codeVerifier),
       provider,
       tokenHash(binding),
-      served.id,
-      served.id === null || query.authorizationRequestId === undefined ? null : sealForRequest(services.installKey, stateHash, "authorization-request", query.authorizationRequestId),
+      served.oauth_request_id,
+      kept === undefined ? null : sealForRequest(services.installKey, stateHash, "authorization-request", kept),
       at,
       new Date(at.getTime() + OIDC_REQUEST_MS),
+      served.compatible_request_id,
     ]);
     // The cookie, kept or new, is set for the login request's 10 minutes: a kept one may be near the end of the authorization step's.
     return commit([{ kind: "set-login", token: binding }]);
@@ -164,10 +168,10 @@ export const startOidcLoginHandler = handleNone(startOidcLogin, async (call, { p
 });
 
 /** A login request that completeOidcLogin used, as access.use_oidc_login gives it. */
-interface UsedRequest {
+interface UsedRequest extends ServedRow {
   readonly nonce: string;
   readonly code_verifier: Buffer;
-  readonly oauth_request_id: string | null;
+  /** The id of the authorization request that the sign-in serves, an MCP client's or a compatible client's, sealed. */
   readonly oauth_request_token: Buffer | null;
 }
 
@@ -187,7 +191,7 @@ export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (cal
   const at = call.now();
   const stateHash = tokenHash(query.state);
   const used = await database.write({ channel }, async (tx): Promise<Ending<UsedRequest | undefined>> => {
-    const found = await tx.query<UsedRequest>("SELECT nonce, code_verifier, oauth_request_id, oauth_request_token FROM access.use_oidc_login($1, $2, $3, $4)", [
+    const found = await tx.query<UsedRequest>("SELECT nonce, code_verifier, oauth_request_id, compatible_request_id, oauth_request_token FROM access.use_oidc_login($1, $2, $3, $4)", [
       stateHash,
       tokenHash(login),
       provider,
@@ -209,7 +213,7 @@ export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (cal
   if (account === undefined) {
     return refusedTo(services.publicOrigin, "sign-in-failed", authorizationRequest);
   }
-  const signedIn = await signInAs(call, provider, account, used.oauth_request_id, at);
+  const signedIn = await signInAs(call, provider, account, used, at);
   if (signedIn === "not-linked") {
     return refusedTo(services.publicOrigin, "oidc-account-not-linked", authorizationRequest);
   }
@@ -226,7 +230,7 @@ export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (cal
  * and no second step, and its Kontoaktivitet gets the sign-in, with the
  * provider and the link's label.
  */
-function signInAs(call: NoneCall, provider: string, account: { readonly subject: string; readonly tid: string | null }, oauthRequest: string | null, at: Date): Promise<SignedIn> {
+function signInAs(call: NoneCall, provider: string, account: { readonly subject: string; readonly tid: string | null }, served: ServedRow, at: Date): Promise<SignedIn> {
   const { request } = call;
   return call.database.lookup(call.channel, async (tx): Promise<Ending<SignedIn>> => {
     const found = await tx.query<{ identity_id: string; account_label: string }>("SELECT identity_id, account_label FROM access.oidc_login_identity($1, $2, $3)", [
@@ -244,7 +248,7 @@ function signInAs(call: NoneCall, provider: string, account: { readonly subject:
     if (session === undefined) {
       return rollBack("failed");
     }
-    const application = await signInApplication(tx, request, oauthRequest, at);
+    const application = await signInApplication(tx, request, served, at);
     await addAccountEvent(tx, linked.identity_id, {
       kind: "sign-in",
       details: { ...signInDetails("oidc", undefined, request, "succeeded", application), provider, accountLabel: linked.account_label },
