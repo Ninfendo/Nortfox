@@ -34,14 +34,16 @@
 # them with the HTTPS answer it goes to.
 #
 # Caddy's log replaces every NortFox token in a request's URI, and the value
-# of every code parameter, and keeps no address of the client: Caddy logs
-# the URI and the addresses of a request that it cannot pass to the server.
-# A setup link, an invitation and an authorization request travel in a
-# path, and an OIDC provider brings the browser back with its authorization
-# code in the query (completeOidcLogin). A client's address is personal
-# data, which NortFox keeps only in a sign-in's entries, so the log drops
-# the connection's address, the client's, and an X-Forwarded-For that the
-# client or a proxy before Caddy sent.
+# of every code and every state parameter, and keeps no address of the
+# client: Caddy logs the URI and the addresses of a request that it cannot
+# pass to the server. A setup link, an invitation and an authorization
+# request travel in a path, an OIDC provider brings the browser back with its
+# authorization code in the query (completeOidcLogin), and a program or an
+# MCP client sends a browser to log in with its own state in the query, which
+# guards it against a forged login (/oauth-v1/auth, /v1/oauth/authorize). A
+# client's address is personal data, which NortFox keeps only in a sign-in's
+# entries, so the log drops the connection's address, the client's, and an
+# X-Forwarded-For that the client or a proxy before Caddy sent.
 #
 # The web app's files are its build, in the image (deploy/caddy/Dockerfile),
 # with a br, a zstd and a gzip copy of each text file, which file_server
@@ -78,7 +80,7 @@
 	log default {
 		format filter {
 			wrap json
-			request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED
+			request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED
 			request>remote_ip delete
 			request>client_ip delete
 			request>headers>X-Forwarded-For delete

@@ -556,13 +556,34 @@ describe("the Caddyfile", () => {
       "log default {",
       "format filter {",
       "wrap json",
-      "request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED",
+      "request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED",
       "request>remote_ip delete",
       "request>client_ip delete",
       "request>headers>X-Forwarded-For delete",
       "}",
       "}",
     ]);
+  });
+
+  /** A request's URI as Caddy logs it when it cannot pass the request on: the filter of the global options, as JavaScript reads its pattern, which RE2 reads the same. */
+  function logged(uri: string): string {
+    const [, pattern, to] = /^request>uri regexp (\S+) (\S+)$/m.exec(GLOBAL_OPTIONS.join("\n")) ?? [];
+    if (pattern === undefined || to === undefined) {
+      throw new Error("The global options hold no filter of a request's URI.");
+    }
+    return uri.replaceAll(new RegExp(pattern, "g"), to.replace("${1}", "$1"));
+  }
+
+  // What stands in the query of each step that a program, an MCP client or a provider sends a browser to.
+  it.each([
+    ["/oauth-v1/auth?client_id=nfg_AAAAAAAA&response_type=code&state=made-up%26state&scope=bookkeeping", "/oauth-v1/auth?client_id=REDACTED&response_type=code&state=REDACTED&scope=bookkeeping"],
+    ["/oauth-v1/auth?state=first&state=last", "/oauth-v1/auth?state=REDACTED&state=REDACTED"],
+    ["/oauth-v1/auth?code=made-up&state=", "/oauth-v1/auth?code=REDACTED&state=REDACTED"],
+    ["/v1/oauth/authorize?code_challenge_method=S256&state=made-up-state", "/v1/oauth/authorize?code_challenge_method=S256&state=REDACTED"],
+    ["/v1/auth/oidc/google/callback?state=made-up&code=made-up-code", "/v1/auth/oidc/google/callback?state=REDACTED&code=REDACTED"],
+    ["/v1/company?estate=1", "/v1/company?estate=1"],
+  ])("logs %s with no code, no state and no token in it", (uri, kept) => {
+    expect(logged(uri)).toBe(kept);
   });
 
   /**
@@ -619,9 +640,9 @@ describe("the Caddyfile", () => {
     "such as a 502 while the server restarts. With defer, such an error would go without them.";
   const GLOBAL =
     "deploy/caddy/Caddyfile: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, " +
-    "and log default, whose format filter wraps json, has request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED, " +
+    "and log default, whose format filter wraps json, has request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED, " +
     "and deletes request>remote_ip, request>client_ip and request>headers>X-Forwarded-For, and nothing else. " +
-    "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request or an OIDC provider's code travels in the URI, " +
+    "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request, an OIDC provider's code or the state of a program's login travels in the URI, " +
     "and a client's address is personal data, which NortFox keeps only in a sign-in's entries.";
   const PATH_LINES = SERVER_PATHS.map((path) => `\t\tpath ${path}\n`).join("");
   const PROXY = "deploy/caddy/Caddyfile: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.";
@@ -664,14 +685,16 @@ describe("the Caddyfile", () => {
     ["the headers set as the answer goes out, which skips Caddy's own errors", '\t\tX-Content-Type-Options "nosniff"\n', '\t\tX-Content-Type-Options "nosniff"\n\t\tdefer\n', HEADERS],
     [
       "no log filter",
-      "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n" +
+      "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n" +
         "\t\t\trequest>remote_ip delete\n\t\t\trequest>client_ip delete\n\t\t\trequest>headers>X-Forwarded-For delete\n\t\t}\n\t}\n",
       "",
       GLOBAL,
     ],
-    ["a log that keeps the tokens", "\t\t\trequest>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n", "", GLOBAL],
+    ["a log that keeps the tokens", "\t\t\trequest>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n", "", GLOBAL],
     ["a log filter of one token kind", "|nf[a-z]_", "|nfq_", GLOBAL],
-    ["a log that keeps an OIDC provider's code", "regexp ([?&]code=)[^&]*|nf[a-z]_", "regexp nf[a-z]_", GLOBAL],
+    ["a log that keeps every code and state", "regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_", "regexp nf[a-z]_", GLOBAL],
+    ["a log that keeps an OIDC provider's code", "(?:code|state)=", "(?:state)=", GLOBAL],
+    ["a log that keeps the state of a program", "(?:code|state)=", "(?:code)=", GLOBAL],
     ["a log that drops the parameter's name with its code", "${1}REDACTED", "REDACTED", GLOBAL],
     ["a log that keeps the connection's address", "\t\t\trequest>remote_ip delete\n", "", GLOBAL],
     ["a log that keeps the client's address", "\t\t\trequest>client_ip delete\n", "", GLOBAL],

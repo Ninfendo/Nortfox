@@ -79,9 +79,10 @@ export const SERVER_MATCHER =
  * end: no trust store, HTTP/1.1 and HTTP/2 alone, and Caddy's log as JSON
  * with every NortFox token in a request's URI replaced, and the value of
  * every code parameter, such as an OIDC provider's authorization code at
- * completeOidcLogin, and with no address
- * of the client. Caddy logs the URI and the addresses of a request that it
- * cannot pass to the server. A setup link, an invitation and an
+ * completeOidcLogin, and of every state parameter, such as the one that a
+ * program or an MCP client sends a browser to log in with, and with no
+ * address of the client. Caddy logs the URI and the addresses of a request
+ * that it cannot pass to the server. A setup link, an invitation and an
  * authorization request travel in a path. A client's address is personal
  * data, which NortFox keeps only in a sign-in's entries (issue 12), so the
  * log keeps neither the connection's address, the client's, nor an
@@ -95,7 +96,7 @@ export const GLOBAL_OPTIONS: readonly string[] = [
   "log default {",
   "format filter {",
   "wrap json",
-  "request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED",
+  "request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED",
   "request>remote_ip delete",
   "request>client_ip delete",
   "request>headers>X-Forwarded-For delete",
@@ -1111,9 +1112,9 @@ export function caddyfileProblems(text: string): string[] {
   if (!sameLines(linesOf(options), GLOBAL_OPTIONS)) {
     problems.push(
       `${CADDYFILE}: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, ` +
-        "and log default, whose format filter wraps json, has request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED, " +
+        "and log default, whose format filter wraps json, has request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED, " +
         "and deletes request>remote_ip, request>client_ip and request>headers>X-Forwarded-For, and nothing else. " +
-        "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request or an OIDC provider's code travels in the URI, " +
+        "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request, an OIDC provider's code or the state of a program's login travels in the URI, " +
         "and a client's address is personal data, which NortFox keeps only in a sign-in's entries.",
     );
   }

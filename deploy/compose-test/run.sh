@@ -37,9 +37,9 @@
 #   the key's id;
 # - while the server is stopped, Caddy's own 502 carries the five browser
 #   headers, and Caddy's log of such a request holds no token of its path,
-#   no OIDC provider's code of its query, and no address of the client,
-#   neither its own nor an X-Forwarded-For it sent; with its own key the
-#   server starts again;
+#   no OIDC provider's code and no program's state of its query, and no
+#   address of the client, neither its own nor an X-Forwarded-For it sent;
+#   with its own key the server starts again;
 # - web.ts: the web app's files through Caddy, with their CSP, caching and
 #   compressed copies, the token pages' paths, the brand logos, from the
 #   made-up logo folder that this script makes, and a POST form to an OIDC
@@ -349,11 +349,16 @@ oidc_state=$(made_up_token f)
 # A made-up authorization code of an OIDC provider, as one brings the
 # browser back with it to completeOidcLogin.
 provider_code="made-up-provider-code-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+# A made-up state of a program that sends a browser to the authorization step
+# of the compatible API: any text, so no token's form tells it apart.
+client_id=$(made_up_token g)
+program_state="made-up-program-state-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 # A made-up address of a documentation range (RFC 5737), as a proxy before
 # Caddy would send it.
 forwarded="203.0.113.$((RANDOM % 200 + 20))"
 for path in "/v1/oauth/requests/$request_id/approve" "/v1/setup/$setup_token" "/v1/oauth/authorize?request=$request_id" \
-  "/v1/auth/oidc/google/callback?code=$provider_code&state=$oidc_state"; do
+  "/v1/auth/oidc/google/callback?code=$provider_code&state=$oidc_state" \
+  "/oauth-v1/auth?client_id=$client_id&response_type=code&state=$program_state&scope=bookkeeping"; do
   expect "the status of a made-up token's path while the server is stopped" "$(raw_get "$path" "$forwarded" | head -n 1)" 502
 done
 logs=$(compose logs --no-color caddy)
@@ -361,10 +366,12 @@ grep --quiet --fixed-strings '"uri":"/v1/oauth/requests/REDACTED/approve"' <<< "
   fail "Caddy's log holds no line of the request that it could not pass to the server."
 grep --quiet --fixed-strings '"uri":"/v1/auth/oidc/google/callback?code=REDACTED&state=REDACTED"' <<< "$logs" ||
   fail "Caddy's log holds no line of the OIDC callback that it could not pass to the server, with its code and state replaced."
-if grep --quiet --fixed-strings -e "$request_id" -e "$setup_token" -e "$oidc_state" -e "$provider_code" <<< "$logs"; then
-  fail "Caddy's log holds a token or a provider's code of a request's URI."
+grep --quiet --fixed-strings '"uri":"/oauth-v1/auth?client_id=REDACTED&response_type=code&state=REDACTED&scope=bookkeeping"' <<< "$logs" ||
+  fail "Caddy's log holds no line of the authorization step that it could not pass to the server, with the program's state replaced."
+if grep --quiet --fixed-strings -e "$request_id" -e "$setup_token" -e "$oidc_state" -e "$provider_code" -e "$client_id" -e "$program_state" <<< "$logs"; then
+  fail "Caddy's log holds a token, a provider's code or a program's state of a request's URI."
 fi
-step "ok, Caddy's log replaces the tokens and a provider's code of a request's URI."
+step "ok, Caddy's log replaces the tokens, a provider's code and a program's state of a request's URI."
 errors=$(grep --fixed-strings '"logger":"http.log.error"' <<< "$logs" || true)
 [[ -n "$errors" ]] || fail "Caddy's log holds no error line of the requests that it could not pass to the server."
 if grep --quiet --extended-regexp '"(remote_ip|client_ip)"' <<< "$errors"; then
