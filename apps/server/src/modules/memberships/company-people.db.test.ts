@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The people of a company (db/README.md, the schema access).
-// access.company_people(ids) gives the id, the name and the e-mail address,
-// never the personnummer or the mobile number, of each identity among `ids`
+// access.company_people(ids) gives the id, the whole name, the first and the
+// last name when they are known, and the e-mail address, never the
+// personnummer or the mobile number, of each identity among `ids`
 // that holds a membership of any status in the transaction's company:
 // removed and left members too, so the history keeps its names. It gives
 // nothing for a person outside the company, whatever person the transaction
@@ -20,7 +21,14 @@ import { aCompany, addMembership, changeMembership, type Company } from "../../.
 interface Person {
   readonly id: string;
   readonly name: string;
+  readonly first_name: string | null;
+  readonly last_name: string | null;
   readonly email: string | null;
+}
+
+/** The names of a person made here: the whole name alone, as addIdentity makes one. */
+function whole(name: string): Pick<Person, "name" | "first_name" | "last_name"> {
+  return { name, first_name: null, last_name: null };
 }
 
 describe("the people of a company", () => {
@@ -36,7 +44,7 @@ describe("the people of a company", () => {
   async function person(name: string, extra: { personalIdentityNumber?: string; mobile?: string } = {}): Promise<string> {
     const email = someEmail();
     const id = await addIdentity(owner, { name, email, ...extra });
-    people.set(name, { id, name, email });
+    people.set(name, { id, ...whole(name), email });
     return id;
   }
 
@@ -60,7 +68,7 @@ describe("the people of a company", () => {
         owner.query<{ name: string; email: string }>("SELECT name, email FROM access.identities WHERE id = $1", [alfa.owner]),
       )
     ).rows;
-    people.set("Alfa's owner", { id: alfa.owner, name: alfaOwner?.name ?? "", email: alfaOwner?.email ?? "" });
+    people.set("Alfa's owner", { id: alfa.owner, ...whole(alfaOwner?.name ?? ""), email: alfaOwner?.email ?? "" });
     // Alfa: an active member with a personnummer and a mobile number, an
     // inactive one, a removed one, one who left, one whose identity was
     // deleted, and an invitation that holds no person yet.
@@ -79,7 +87,7 @@ describe("the people of a company", () => {
       kind: "user",
     });
     await deleteIdentity(app, idOf("Karl Berg"));
-    people.set("Karl Berg", { id: idOf("Karl Berg"), name: "Karl Berg", email: null });
+    people.set("Karl Berg", { id: idOf("Karl Berg"), ...whole("Karl Berg"), email: null });
     await addMembership(app, owner, alfa, { status: "invited" });
     // Beta: its owner, Gunnar too, and a member of Beta only.
     await addMembership(app, owner, beta, { user: idOf("Gunnar Holm") });
@@ -89,7 +97,7 @@ describe("the people of a company", () => {
         owner.query<{ name: string; email: string }>("SELECT name, email FROM access.identities WHERE id = $1", [beta.owner]),
       )
     ).rows;
-    people.set("Beta's owner", { id: beta.owner, name: betaOwner?.name ?? "", email: betaOwner?.email ?? "" });
+    people.set("Beta's owner", { id: beta.owner, ...whole(betaOwner?.name ?? ""), email: betaOwner?.email ?? "" });
   });
 
   afterAll(async () => {
@@ -119,16 +127,16 @@ describe("the people of a company", () => {
     expect(found).toEqual(expected("Alfa's owner", "Gunnar Holm", "Hedda Sjö", "Ivar Lund", "Jonna Ek", "Karl Berg"));
   });
 
-  it("never gives the personnummer or the mobile number: it gives three columns", async () => {
+  it("never gives the personnummer or the mobile number: it gives five columns", async () => {
     const [gunnar] = await companyPeople({ company: alfa.id, ...alfa.asOwner }, [idOf("Gunnar Holm")]);
-    expect(Object.keys(gunnar ?? {})).toEqual(["id", "name", "email"]);
+    expect(Object.keys(gunnar ?? {})).toEqual(["id", "name", "first_name", "last_name", "email"]);
     expect(JSON.stringify(gunnar)).not.toContain(PERSONAL_IDENTITY_NUMBERS[0]);
     expect(JSON.stringify(gunnar)).not.toContain("070-174");
   });
 
   it("gives a deleted identity's name, which it keeps, and no e-mail, which it has not", async () => {
     expect(await companyPeople({ company: alfa.id, ...alfa.asOwner }, [idOf("Karl Berg")])).toEqual([
-      { id: idOf("Karl Berg"), name: "Karl Berg", email: null },
+      { id: idOf("Karl Berg"), ...whole("Karl Berg"), email: null },
     ]);
   });
 
@@ -159,12 +167,12 @@ describe("the people of a company", () => {
     expect(await companyPeople({ actor: idOf("Gunnar Holm"), kind: "integration" }, everyone())).toEqual([]);
   });
 
-  it("takes only the ids, gives three columns, and runs as the owner", async () => {
+  it("takes only the ids, gives five columns, and runs as the owner", async () => {
     const found = await owner.query<{ args: string; result: string; definer: boolean; volatility: string }>(
       `SELECT pg_catalog.pg_get_function_identity_arguments(p.oid) AS args, pg_catalog.pg_get_function_result(p.oid) AS result,
          p.prosecdef AS definer, p.provolatile AS volatility
        FROM pg_catalog.pg_proc AS p WHERE p.oid = 'access.company_people'::pg_catalog.regproc`,
     );
-    expect(found.rows).toEqual([{ args: "ids uuid[]", result: "TABLE(id uuid, name text, email text)", definer: true, volatility: "s" }]);
+    expect(found.rows).toEqual([{ args: "ids uuid[]", result: "TABLE(id uuid, name text, first_name text, last_name text, email text)", definer: true, volatility: "s" }]);
   });
 });

@@ -86,7 +86,7 @@ describe("the first steps by REST", () => {
     const link = await createSetupLink(pool.database, TEST_ORIGIN, server.clock.now());
     const token = new URL(link.url).pathname.split("/").at(-1) ?? "";
     const setup = await jsonOf<{ user: { id: string }; totpEnrolment: { otpauthUri: string } }>(
-      await postAsBrowser(server, `/v1/setup/${token}`, { name: "Signe Ek", email: "signe.ek@example.com", password }),
+      await postAsBrowser(server, `/v1/setup/${token}`, { firstName: "Signe", lastName: "Ek", email: "signe.ek@example.com", password }),
       201,
     );
     const secret = base32Decode(new URL(setup.totpEnrolment.otpauthUri).searchParams.get("secret") ?? "");
@@ -107,7 +107,7 @@ describe("the first steps by REST", () => {
     expect(await jsonOf<{ membership: { roles: string[] } }>(await getAs(server, session, "/v1/me"))).toMatchObject({ membership: { roles: ["owner"] } });
 
     // A second user, invited and given the role of a bookkeeper.
-    const invited = await jsonOf<UserAnswer>(await writeAs(server, session, "POST", "/v1/users", { name: "Klara Ny", email: "klara.ny@example.com" }), 201);
+    const invited = await jsonOf<UserAnswer>(await writeAs(server, session, "POST", "/v1/users", { firstName: "Klara", lastName: "Ny", email: "klara.ny@example.com" }), 201);
     expect(invited.status).toBe("invited");
     expect(server.mail.lastTo("klara.ny@example.com").subject).toBe("Inbjudan till Testbolaget Alfa AB i NortFox");
     await jsonOf(await writeAs(server, session, "PUT", `/v1/users/${invited.id}/programs/bookkeeping`, { full: true }));
@@ -174,7 +174,7 @@ describe("the first steps by MCP", () => {
     const inBeta = await mcpClient(server.app, { token: again.tokens.access_token });
     try {
       expect(await callTool(inBeta, "getCompany")).toMatchObject({ isError: false, structured: { id: beta } });
-      const invited = await callTool(inBeta, "inviteUser", { name: "Klara Ny", email: "klara.ny@example.com", idempotencyKey: "invite-klara" });
+      const invited = await callTool(inBeta, "inviteUser", { firstName: "Klara", lastName: "Ny", email: "klara.ny@example.com", idempotencyKey: "invite-klara" });
       expect(invited).toMatchObject({ isError: false, structured: { status: "invited" } });
       const memberId = (invited.structured as { id: string }).id;
       expect(await callTool(inBeta, "assignProgram", { memberId, program: "bookkeeping", full: true, idempotencyKey: "klara-books" })).toMatchObject({ isError: false });

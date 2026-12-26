@@ -67,7 +67,7 @@ const BROWSER_HEADERS: readonly (readonly [string, string])[] = [
 ];
 
 /** The made-up person and company. */
-const PERSON = { name: "Elsa Lind", email: "elsa.lind@example.org", password: "compose-testets-lösenord" } as const;
+const PERSON = { firstName: "Elsa", lastName: "Lind", email: "elsa.lind@example.org", password: "compose-testets-lösenord" } as const;
 const COMPANY = { name: "Testbolaget Alfa AB", organizationNumber: "556000-0167" } as const;
 
 /** Where the MCP client says the browser comes back. Nothing listens there: the script takes the redirect itself. */
@@ -269,6 +269,7 @@ async function serverPathsAndThePage(): Promise<void> {
 async function firstSteps(browser: Browser, client: Operations): Promise<Company> {
   check(SETUP_LINK.startsWith(`${ORIGIN}/v1/setup/nfu_`), "the setup command printed no link to the install's origin.");
   const setup = await client.completeSetup({ token: SETUP_LINK.slice(`${ORIGIN}/v1/setup/`.length), ...PERSON });
+  check(setup.user.name === `${PERSON.firstName} ${PERSON.lastName}`, "the first person's whole name is not the first and the last name.");
   const secret = new URL(setup.totpEnrolment.otpauthUri).searchParams.get("secret");
   check(secret !== null, "the setup's otpauth URI holds no secret.");
   const signIn = await client.loginWithPassword({ identifier: PERSON.email, password: PERSON.password });

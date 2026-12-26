@@ -10,8 +10,10 @@
 //
 // - updateMe changes the name, the mobile number and the language at once,
 //   and opens a change of the personal e-mail address, whose code goes to
-//   the new address (email-change.ts). Every field but the language needs a
-//   verification, which the check verifies before the call's transaction
+//   the new address (email-change.ts). The first and the last name come
+//   together, as the contract takes them, and make the whole name. Every
+//   field but the language needs a verification, a field that is added later
+//   too, and the check verifies it before the call's transaction
 //   (verification.ts): the person's password, or, in a session from a BankID
 //   login, a BankID order for exactly the change, which approves the name and
 //   the mobile number but no new address. The change uses the order in its
@@ -38,13 +40,13 @@
 // Kontoaktivitet records each change of the e-mail address, the mobile
 // number and the personnummer.
 
-import { addPersonalIdentityNumber, confirmPersonalEmail, updateMe, type Profile } from "@nortfox/contract";
+import { addPersonalIdentityNumber, confirmPersonalEmail, updateMe, type Profile, type User } from "@nortfox/contract";
 import { handlePerson, ok, refused, type RuleRefusal } from "../../api/operation.ts";
 import type { Queryable } from "../../db/database.ts";
 import { MAIL_NOT_CONFIGURED_FOR_CODE } from "../../mail/mailer.ts";
 import { addAccountEvent, changeDetails } from "../auth/account-events.ts";
 import { claimEmailChange, codeMatches, openEmailChange } from "./email-change.ts";
-import { readMe } from "./identity.ts";
+import { readMe, wholeName } from "./identity.ts";
 import { message } from "@nortfox/i18n";
 import {
   CODE_FAILED,
@@ -80,16 +82,26 @@ export const updateMeHandler = handlePerson<typeof updateMe, Verified | undefine
       return used;
     }
     const before = await readMe(tx, person);
-    const name = body.name ?? before.user.name;
+    // The two names come together, or neither does, and the whole name goes with them.
+    const { firstName, lastName } = body;
+    const names: Pick<User, "name" | "firstName" | "lastName"> =
+      firstName === undefined || lastName === undefined ? before.user : { name: wholeName(firstName, lastName), firstName, lastName };
     const mobile = body.mobile === undefined ? (before.mobile ?? null) : body.mobile;
-    await tx.query("UPDATE access.identities SET name = $2, mobile = $3, language = $4 WHERE id = $1", [person, name, mobile, body.language ?? before.user.language]);
+    await tx.query("UPDATE access.identities SET name = $2, first_name = $3, last_name = $4, mobile = $5, language = $6 WHERE id = $1", [
+      person,
+      names.name,
+      names.firstName ?? null,
+      names.lastName ?? null,
+      mobile,
+      body.language ?? before.user.language,
+    ]);
     if (mobile !== (before.mobile ?? null)) {
       await addAccountEvent(tx, person, { kind: "mobile-changed", details: changeDetails(request) });
     }
     // The check refused a new address on an install with no mail set up.
     if (body.email !== undefined && body.email !== before.user.email && services.mail !== undefined) {
       // The code mail is in the person's language, as this change leaves it (plan D9).
-      await openEmailChange(tx, services.mail, services.installKey, { person, name, email: body.email, language: body.language ?? before.user.language }, at);
+      await openEmailChange(tx, services.mail, services.installKey, { person, name: names.name, email: body.email, language: body.language ?? before.user.language }, at);
     }
     return ok(await readProfile(tx, person, at));
   }, passwordOf),
@@ -101,8 +113,8 @@ export const updateMeHandler = handlePerson<typeof updateMe, Verified | undefine
       if (body.verification !== undefined) {
         return checkVerification(call, "updateMe", body, body.verification);
       }
-      // Språk alone needs no verification.
-      const changesLoginData = body.name !== undefined || body.email !== undefined || body.mobile !== undefined;
+      // Språk alone needs no verification. The rule names no other field, so one that is added later needs one too.
+      const changesLoginData = Object.entries(body).some(([field, value]) => field !== "language" && value !== undefined);
       return changesLoginData ? refused(VERIFICATION_REQUIRED) : ok(undefined);
     },
   },

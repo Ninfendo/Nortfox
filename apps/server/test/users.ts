@@ -84,16 +84,30 @@ export interface TestMember {
   readonly id: string;
 }
 
+/**
+ * The first and the last name of a made-up name of exactly two words, as
+ * the operations take them. Any other name throws: nothing here guesses
+ * where a last name starts, and a test that needs another gives both itself.
+ */
+export function namesOf(name: string): { readonly firstName: string; readonly lastName: string } {
+  const [firstName, lastName, ...rest] = name.split(" ");
+  if (firstName === undefined || firstName === "" || lastName === undefined || lastName === "" || rest.length > 0) {
+    throw new Error(`A made-up name here is two words, and this one is not: ${JSON.stringify(name)}.`);
+  }
+  return { firstName, lastName };
+}
+
 /** A made-up name for an invited person. */
 const INVITED_NAME = "Gunnar Holm";
 
 /**
- * Invites `email` to the company of `session` with inviteUser, and gives the
+ * Invites `email` to the company of `session` with inviteUser, with the two
+ * names of `name`, a made-up one of two words (namesOf), and gives the
  * new member's id and the token of the invitation's link, which the fake
  * mail sink holds.
  */
 export async function invite(server: SignInApp, session: string, email: string, name = INVITED_NAME): Promise<{ readonly id: string; readonly token: string }> {
-  const member = await jsonOf<{ id: string }>(await calls.inviteUser(server, session, { name, email }), 201);
+  const member = await jsonOf<{ id: string }>(await calls.inviteUser(server, session, { ...namesOf(name), email }), 201);
   return { id: member.id, token: server.mail.invitationTokenTo(email) };
 }
 

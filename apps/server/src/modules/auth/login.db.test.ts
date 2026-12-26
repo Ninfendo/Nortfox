@@ -40,7 +40,7 @@ import type { Database, Queryable, TransactionSettings } from "../../db/database
 import { createSetupLink } from "../../setup.ts";
 
 /** The first person of the install, made through completeSetup at the production cost. */
-const FIRST = { name: "Maja Lind", email: "Maja.Lind@example.com", password: "majas-lösenord-på-riktigt" };
+const FIRST = { firstName: "Maja", lastName: "Lind", email: "Maja.Lind@example.com", password: "majas-lösenord-på-riktigt" };
 
 describe("the password sign-in", () => {
   let db: TestDatabase;

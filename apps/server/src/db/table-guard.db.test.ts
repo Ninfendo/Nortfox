@@ -659,6 +659,7 @@ describe("the table guard", () => {
         expect(entry.why, table).toMatch(/^[A-Z].*\.$/);
       }
       // The app updates the identities by column: every column but the time BankID was turned on, from migration 0013 on, and the user number of 0017.
+      // Migration 0023 added the first and the last name.
       expect(INSTALL_TABLES.get("access.identities")).toEqual({
         class: "person",
         column: "id",
@@ -666,6 +667,7 @@ describe("the table guard", () => {
         updateColumns: {
           columns: ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"],
           since: "access.bankid_orders",
+          added: ["first_name", "last_name"],
         },
         why: expect.any(String) as unknown,
       });
@@ -866,6 +868,36 @@ describe("the table guard", () => {
         "access.not_made_yet: is in the schema access, but is neither a company table nor on the install-wide list.",
         "access.probe_columns: nortfox_app has UPDATE on the whole table, but may update only the columns its entry lists: note, label.",
       ]);
+    });
+
+    // The guard runs after each migration, so a column of a later one is not there yet when a fresh install applies the earlier ones.
+    it("holds a table to the UPDATE of a column that a later migration adds only once the table has the column, as the identities to their first and last name", async () => {
+      const list = new Map(LIST);
+      const updateColumns = { columns: ["note", "label"], since: "access.probe_columns", added: ["later"] };
+      list.set("access.probe_columns", { class: "person", column: "identity_id", commands: ["SELECT", "UPDATE"], updateColumns, why: "A probe." });
+      const add = "ALTER TABLE access.probe_columns ADD COLUMN later text;";
+      const grant = "GRANT UPDATE (later) ON access.probe_columns TO nortfox_app;";
+      expect(await installProblems(PROTECTED, list)).toEqual([]);
+      expect(await installProblems(`${PROTECTED} ${add} ${grant}`, list)).toEqual([]);
+      expect(await installProblems(`${PROTECTED} ${add}`, list)).toEqual(["access.probe_columns: nortfox_app has no UPDATE on later, which its entry lists."]);
+      // The columns from before stay as strict: one that is not there is one that the app may not update.
+      expect(await installProblems(`${PROTECTED} ALTER TABLE access.probe_columns DROP COLUMN label;`, list)).toEqual([
+        "access.probe_columns: nortfox_app has no UPDATE on label, which its entry lists.",
+      ]);
+      // On an entry that does not list it, the same grant is a problem, as any other.
+      expect(await installProblems(`${PROTECTED} ${add} ${grant}`)).toEqual(["access.probe_columns: nortfox_app has UPDATE on later, which its entry does not list."]);
+    });
+
+    it("names no added column that the finished database lacks, so a misspelled one cannot hide", async () => {
+      const added = [...INSTALL_TABLES].flatMap(([table, entry]) => (entry.class === "person" ? (entry.updateColumns?.added ?? []).map((column) => ({ table, column })) : []));
+      expect(added).toEqual([
+        { table: "access.identities", column: "first_name" },
+        { table: "access.identities", column: "last_name" },
+      ]);
+      for (const { table, column } of added) {
+        const found = await owner.query("SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = $1::pg_catalog.regclass AND attname = $2 AND attnum > 0 AND NOT attisdropped", [table, column]);
+        expect(found.rowCount, `${table}.${column}`).toBe(1);
+      }
     });
 
     it("fails a table on the list outside the schema access, and a table in it that is on no list", async () => {

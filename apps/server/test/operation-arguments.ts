@@ -107,7 +107,7 @@ const none: ArgumentsOf = () => Promise.resolve({});
 export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   getHealth: none,
   getCompany: none,
-  completeSetup: async (fixture) => ({ token: await fixture.setupToken(), name: "Signe Ek", email: "signe.ek@example.com", password: "signes-första-lösenord" }),
+  completeSetup: async (fixture) => ({ token: await fixture.setupToken(), firstName: "Signe", lastName: "Ek", email: "signe.ek@example.com", password: "signes-första-lösenord" }),
   loginWithPassword: async (fixture) => {
     const person = await fixture.person();
     return { identifier: person.email, password: person.password };
@@ -136,11 +136,11 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
     idempotencyKey: "move-the-program",
   }),
   updateUserRights: async (fixture, actor) => ({ memberId: await fixture.memberOf(actorOf(actor), "read"), permissions: ["reports.vat"], idempotencyKey: "set-the-rights" }),
-  inviteUser: () => Promise.resolve({ name: "Klara Ny", email: "klara.ny@example.com", idempotencyKey: "invite-the-user" }),
+  inviteUser: () => Promise.resolve({ firstName: "Klara", lastName: "Ny", email: "klara.ny@example.com", idempotencyKey: "invite-the-user" }),
   resendInvitation: async (fixture, actor) => ({ memberId: await fixture.invitedOf(actorOf(actor)), idempotencyKey: "invite-again" }),
   disconnectUserIdentity: async (fixture, actor) => ({ memberId: await fixture.memberOf(actorOf(actor)), idempotencyKey: "disconnect-the-user" }),
   getInvitation: async (fixture) => ({ token: await fixture.invitationToken() }),
-  acceptInvitation: async (fixture) => ({ token: await fixture.invitationToken(), newIdentity: { name: "Sixten Ny", password: "sixtens-lösenord" } }),
+  acceptInvitation: async (fixture) => ({ token: await fixture.invitationToken(), newIdentity: { firstName: "Sixten", lastName: "Ny", password: "sixtens-lösenord" } }),
   leaveCompany: async (fixture, actor) => ({ companyId: await fixture.joinedCompanyOf(actorOf(actor)), idempotencyKey: "leave-the-company" }),
   createApiToken: () => Promise.resolve({ name: "Bokföringsexport", scopes: ["bookkeeping"], idempotencyKey: "make-the-token" }),
   listApiTokens: none,
@@ -187,10 +187,10 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   collectBankIdLogin: async (fixture) => ({ orderId: await fixture.bankIdLogin() }),
   cancelBankIdLogin: async (fixture) => ({ orderId: await fixture.bankIdLogin() }),
   confirmBankIdLogin: async (fixture) => ({ ...(await fixture.bankIdFirstLogin()) }),
-  startBankIdVerification: () => Promise.resolve({ operation: "updateMe", change: { name: "Alva Bankid" }, kind: "other-device", idempotencyKey: "start-my-verification" }),
+  startBankIdVerification: () => Promise.resolve({ operation: "updateMe", change: { firstName: "Alva", lastName: "Bankid" }, kind: "other-device", idempotencyKey: "start-my-verification" }),
   // The verification's collect and cancel take no idempotency key (slice 2f, the keyless mark).
-  collectBankIdVerification: async (fixture, actor) => ({ orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { name: "Alva Bankid" }) }),
-  cancelBankIdVerification: async (fixture, actor) => ({ orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { name: "Alva Bankid" }) }),
+  collectBankIdVerification: async (fixture, actor) => ({ orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { firstName: "Alva", lastName: "Bankid" }) }),
+  cancelBankIdVerification: async (fixture, actor) => ({ orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { firstName: "Alva", lastName: "Bankid" }) }),
   startOidcLogin: () => Promise.resolve({ provider: "test-idp" }),
   completeOidcLogin: async (fixture) => ({ provider: "test-idp", ...(await fixture.oidcLogin()) }),
   startOidcLink: () => Promise.resolve({ provider: "test-idp", idempotencyKey: "start-my-link" }),

@@ -28,6 +28,7 @@ import { refused, type Answer, type PageRequest, type PageResult } from "../../a
 import type { Turn } from "../../api/turns.ts";
 import type { Queryable } from "../../db/database.ts";
 import { addAccountEvent } from "../auth/account-events.ts";
+import type { InvitationTo } from "./invitations.ts";
 import { grantOutput, memberAccess, readProgramsOf, type MembershipPrograms } from "./programs.ts";
 import type { LiveMembership } from "./resolve.ts";
 
@@ -291,13 +292,13 @@ export async function removeMember(tx: Queryable, member: HeldMember): Promise<v
 
 /**
  * Whom a disconnect of a held active or inactive member invites again: the
- * person's name, and the member's work e-mail address, read before the
+ * person's names, and the member's work e-mail address, read before the
  * disconnect erases it. Every active and inactive member has a work e-mail,
  * so a member without one is a fault of the server.
  */
-export async function invitedAgain(tx: Queryable, member: HeldMember): Promise<{ readonly name: string; readonly email: string }> {
-  const found = await tx.query<{ name: string; email: string }>(
-    `SELECT p.name, c.work_email AS email FROM access.company_people($1) AS p
+export async function invitedAgain(tx: Queryable, member: HeldMember): Promise<InvitationTo> {
+  const found = await tx.query<InvitationTo>(
+    `SELECT p.name, p.first_name AS "firstName", p.last_name AS "lastName", c.work_email AS email FROM access.company_people($1) AS p
      JOIN access.membership_contacts AS c ON c.contact_company_id = $2 AND c.membership_id = $3
      WHERE c.work_email IS NOT NULL`,
     [[member.userId], member.companyId, member.id],

@@ -213,9 +213,9 @@ describe("the owner's decided points, through the real provider", () => {
     it("approves the name, the mobile number, an unlink and the deletion, each with an order that the stand-in completed", async () => {
       const { person, session } = await bankIdSigned();
       const number = person.personalIdentityNumber;
-      const name = await standInVerifiedOrder(bankId, session, number, "updateMe", { name: "Alva Godkänd" });
+      const name = await standInVerifiedOrder(bankId, session, number, "updateMe", { firstName: "Alva", lastName: "Godkänd" });
       expect(name.collected).toEqual({ status: "complete" });
-      expect(await jsonOf(await profile.updateMe(bankId.server, session, { name: "Alva Godkänd", verification: { bankIdOrderId: name.orderId } }))).toMatchObject({
+      expect(await jsonOf(await profile.updateMe(bankId.server, session, { firstName: "Alva", lastName: "Godkänd", verification: { bankIdOrderId: name.orderId } }))).toMatchObject({
         user: { name: "Alva Godkänd" },
       });
       const mobile = await standInVerifiedOrder(bankId, session, number, "updateMe", { mobile: "070-174 06 28" });
@@ -235,7 +235,7 @@ describe("the owner's decided points, through the real provider", () => {
     it("approves nothing with an order that the person cancelled: the cancel ends it at BankID through the real provider, and the change gets 422 verification-failed", async () => {
       const { person, session } = await bankIdSigned();
       for (const [operation, change, send] of [
-        ["updateMe", { name: "Alva Avbruten" }, (bankIdOrderId: string) => profile.updateMe(bankId.server, session, { name: "Alva Avbruten", verification: { bankIdOrderId } })],
+        ["updateMe", { firstName: "Alva", lastName: "Avbruten" }, (bankIdOrderId: string) => profile.updateMe(bankId.server, session, { firstName: "Alva", lastName: "Avbruten", verification: { bankIdOrderId } })],
         ["deleteMe", { confirmation: true }, (bankIdOrderId: string) => profile.deleteMe(bankId.server, session, { confirmation: true, verification: { bankIdOrderId } })],
       ] as const) {
         bankId.server.clock.advance(MINUTE);
@@ -253,7 +253,7 @@ describe("the owner's decided points, through the real provider", () => {
 
     it.each([
       ["updateMe with the e-mail address", "updateMe", { email: "alva.bankid@example.com" }, "/change/email"],
-      ["updateMe with the e-mail address and the name", "updateMe", { email: "alva.bankid@example.com", name: "Alva Ny" }, "/change/email"],
+      ["updateMe with the e-mail address and the name", "updateMe", { email: "alva.bankid@example.com", firstName: "Alva", lastName: "Ny" }, "/change/email"],
       ["updateMe with the e-mail address and the mobile number", "updateMe", { email: "alva.bankid@example.com", mobile: "070-174 06 29" }, "/change/email"],
       ["enrolTotp", "enrolTotp", {}, "/operation"],
       ["updateTwoStep", "updateTwoStep", { twoStep: "every_login" }, "/operation"],
@@ -270,9 +270,9 @@ describe("the owner's decided points, through the real provider", () => {
 
     it("updateMe with a new e-mail address refuses a complete order with password-verification-required at /verification, and nothing changes", async () => {
       const { person, session } = await bankIdSigned();
-      const right = await standInVerifiedOrder(bankId, session, person.personalIdentityNumber, "updateMe", { name: "Alva Ny" });
+      const right = await standInVerifiedOrder(bankId, session, person.personalIdentityNumber, "updateMe", { firstName: "Alva", lastName: "Ny" });
       const before = await loginRows(person.id);
-      const answer = await profile.updateMe(bankId.server, session, { name: "Alva Ny", email: "alva.ny.bankid@example.com", verification: { bankIdOrderId: right.orderId } });
+      const answer = await profile.updateMe(bankId.server, session, { firstName: "Alva", lastName: "Ny", email: "alva.ny.bankid@example.com", verification: { bankIdOrderId: right.orderId } });
       expect(await jsonOf(answer, 422)).toEqual({ ...PASSWORD_VERIFICATION_REQUIRED, pointer: "/verification" });
       expect(await loginRows(person.id)).toBe(before);
     });
@@ -284,14 +284,14 @@ describe("the owner's decided points, through the real provider", () => {
       ["linkOidc", (session: string, body: object) => linkOidcWith(bankId.server, session, "test-idp", { code: "a-code-of-the-provider", state: `nff_${"S".repeat(43)}`, ...body })],
     ] as const)("%s takes the password alone: a complete order gets 400 invalid-request under /verification, and nothing changes", async (_id, call) => {
       const { person, session } = await bankIdSigned();
-      const right = await standInVerifiedOrder(bankId, session, person.personalIdentityNumber, "updateMe", { name: "Alva Ny" });
+      const right = await standInVerifiedOrder(bankId, session, person.personalIdentityNumber, "updateMe", { firstName: "Alva", lastName: "Ny" });
       const before = await loginRows(person.id);
       const problem = await jsonOf<{ code: string; errors: readonly { code: string; pointer: string }[] }>(await call(session, { verification: { bankIdOrderId: right.orderId } }), 400);
       expect(problem.code).toBe("invalid-request");
       expect(problem.errors.map((each) => `${each.code} ${each.pointer}`).sort()).toEqual(["missing-field /verification/password", "unknown-field /verification/bankIdOrderId"]);
       expect(await loginRows(person.id)).toBe(before);
       // The order still works for its own change, and the password for these.
-      expect((await profile.updateMe(bankId.server, session, { name: "Alva Ny", verification: { bankIdOrderId: right.orderId } })).status).toBe(200);
+      expect((await profile.updateMe(bankId.server, session, { firstName: "Alva", lastName: "Ny", verification: { bankIdOrderId: right.orderId } })).status).toBe(200);
       expect((await profile.updateTwoStep(bankId.server, session, { twoStep: "every_login", ...verification(person.password) })).status).toBe(204);
     });
   });

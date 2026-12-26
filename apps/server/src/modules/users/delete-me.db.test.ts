@@ -229,7 +229,7 @@ describe("deleting an identity", () => {
       await resetTokenFor(server, person.email);
       // BankID: the first BankID login turns it on with the password, and a verification order of a session from it waits.
       const bankIdSession = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
-      expect((await startVerification(server, bankIdSession, "updateMe", { name: "Alva Ny" })).status).toBe(201);
+      expect((await startVerification(server, bankIdSession, "updateMe", { firstName: "Alva", lastName: "Ny" })).status).toBe(201);
       bankIdOrder = await startedLogin(server);
       // OIDC: an account linked with its label, a request to link another that waits, and a sign-in with the account whose answer comes back after the deletion.
       account = idp.addAccount("test-idp", { id: `alva-${randomUUID()}`, email: "alva.konto@example.org" }).id;

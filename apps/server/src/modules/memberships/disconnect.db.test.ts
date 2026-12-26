@@ -142,7 +142,7 @@ describe("disconnecting a member's identity", () => {
     expect(invited.rows).toEqual([{ email: composed }]);
     expect(await jsonOf<{ email: string }>(await calls.getInvitation(server, token))).toMatchObject({ email: composed });
     const accepted = await jsonOf<{ user: { id: string; email: string }; membership: { workEmail: string } }>(
-      await calls.acceptInvitation(server, token, { newIdentity: { name: "Maja Ny", password: "majas-lösenord" } }),
+      await calls.acceptInvitation(server, token, { newIdentity: { firstName: "Maja", lastName: "Ny", password: "majas-lösenord" } }),
     );
     expect(accepted.user.email).toBe(composed);
     expect(accepted.membership.workEmail).toBe(composed);
@@ -156,7 +156,7 @@ describe("disconnecting a member's identity", () => {
     await server.app.afterAnswer.idle();
     const token = server.mail.invitationTokenTo("cilla.arbete@example.com");
     const accepted = await jsonOf<{ user: { id: string; email: string }; membership: { id: string; adminLevel: string; programs: { program: string }[]; workEmail: string } }>(
-      await calls.acceptInvitation(server, token, { newIdentity: { name: "Cilla Ny", password: "cillas-lösenord" } }),
+      await calls.acceptInvitation(server, token, { newIdentity: { firstName: "Cilla", lastName: "Ny", password: "cillas-lösenord" } }),
     );
     expect(accepted.user.email).toBe("cilla.arbete@example.com");
     expect(accepted.membership).toMatchObject({ id: member.id, adminLevel: "admin", workEmail: "cilla.arbete@example.com" });
@@ -190,7 +190,7 @@ describe("disconnecting a member's identity", () => {
       expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
       await server.app.afterAnswer.idle();
       const token = server.mail.invitationTokenTo("gun.arbete@example.com");
-      const accepted = await jsonOf<{ user: { id: string } }>(await calls.acceptInvitation(server, token, { newIdentity: { name: "Gun Ny", password: "guns-lösenord!" } }));
+      const accepted = await jsonOf<{ user: { id: string } }>(await calls.acceptInvitation(server, token, { newIdentity: { firstName: "Gun", lastName: "Ny", password: "guns-lösenord!" } }));
       held.gate.open();
       expect(await jsonOf<ProblemBody>(await changing, 422)).toMatchObject({ code: "company-not-available", pointer: "/companyId" });
       // The next person's membership is as the acceptance made it.
@@ -326,7 +326,7 @@ describe("disconnecting a member's identity", () => {
   });
 
   it("refuses an invited member, one the company does not have, and the last system administrator", async () => {
-    const invited = await jsonOf<{ id: string }>(await calls.inviteUser(server, company.session, { name: "Frida Bjuden", email: "frida.bjuden@example.com" }), 201);
+    const invited = await jsonOf<{ id: string }>(await calls.inviteUser(server, company.session, { firstName: "Frida", lastName: "Bjuden", email: "frida.bjuden@example.com" }), 201);
     expect(await jsonOf<ProblemBody>(await calls.disconnectUserIdentity(server, company.session, invited.id), 422)).toEqual({
       type: "about:blank",
       title: "Unprocessable Content",

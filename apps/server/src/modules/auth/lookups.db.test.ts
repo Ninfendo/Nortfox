@@ -108,7 +108,7 @@ describe("the setup link", () => {
 
   async function complete(client: Client, hash: Buffer, at: Date, person: string = randomUUID()): Promise<boolean | undefined> {
     const row = await first(
-      anonymously<{ done: boolean }>(client, "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7) AS done", [
+      anonymously<{ done: boolean }>(client, "SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7) AS done", [
         hash,
         at,
         person,
@@ -200,7 +200,7 @@ describe("a setup link that replaces the first identity", () => {
 
   function complete(hash: Buffer, at: Date, person: string, email: string): Promise<{ done: boolean } | undefined> {
     return first(
-      anonymously<{ done: boolean }>(app, "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7) AS done", [
+      anonymously<{ done: boolean }>(app, "SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7) AS done", [
         hash,
         at,
         person,
@@ -257,17 +257,17 @@ describe("a setup link that replaces the first identity", () => {
       const link = tokenHash();
       await call("SELECT link_id FROM access.create_setup_token($1, $2, $3)", [link, T0, END]);
       const old = randomUUID();
-      await call("SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", [link, later(T0, 1), old, someEmail(), phcString(), randomUUID(), sealedSecret()]);
+      await call("SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7)", [link, later(T0, 1), old, someEmail(), phcString(), randomUUID(), sealedSecret()]);
       const before = tokenHash();
       await call("SELECT link_id FROM access.create_setup_token($1, $2, $3)", [before, later(T0, 2), END]);
       // Another identity, which only the owner or a later part could add; deleted, it is still none that a setup link replaced.
       const stranger = await addIdentity(otherOwner);
       await expectRefusal(call("SELECT link_id FROM access.create_setup_token($1, $2, $3)", [tokenHash(), later(T0, 3), END]), "install_not_empty", {});
       const use = [before, later(T0, 3), randomUUID(), someEmail(), phcString(), randomUUID(), sealedSecret()];
-      await expectRefusal(call("SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", use), "install_not_empty", {});
+      await expectRefusal(call("SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7)", use), "install_not_empty", {});
       await deleteIdentity(otherApp, stranger);
       await expectRefusal(call("SELECT link_id FROM access.create_setup_token($1, $2, $3)", [tokenHash(), later(T0, 4), END]), "install_not_empty", {});
-      await expectRefusal(call("SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", use), "install_not_empty", {});
+      await expectRefusal(call("SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7)", use), "install_not_empty", {});
       const kept = await otherOwner.query("SELECT status FROM access.identities WHERE id = $1", [old]);
       expect(kept.rows).toEqual([{ status: "active" }]);
       await expectNoSecretsAtRest(other);
@@ -286,13 +286,13 @@ describe("a setup link that replaces the first identity", () => {
         const link = tokenHash();
         await call("SELECT link_id FROM access.create_setup_token($1, $2, $3)", [link, T0, END]);
         const old = randomUUID();
-        await call("SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", [link, later(T0, 1), old, someEmail(), phcString(), randomUUID(), sealedSecret()]);
+        await call("SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7)", [link, later(T0, 1), old, someEmail(), phcString(), randomUUID(), sealedSecret()]);
         const before = tokenHash();
         await call("SELECT link_id FROM access.create_setup_token($1, $2, $3)", [before, later(T0, 2), END]);
         await otherOwner.query(`UPDATE access.totp_secrets SET ${confirmed} WHERE identity_id = $1`, confirmed.includes("$2") ? [old, T0] : [old]);
         await expectRefusal(call("SELECT link_id FROM access.create_setup_token($1, $2, $3)", [tokenHash(), later(T0, 3), END]), "install_not_empty", {});
         await expectRefusal(
-          call("SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", [before, later(T0, 3), randomUUID(), someEmail(), phcString(), randomUUID(), sealedSecret()]),
+          call("SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7)", [before, later(T0, 3), randomUUID(), someEmail(), phcString(), randomUUID(), sealedSecret()]),
           "install_not_empty",
           {},
         );
@@ -403,7 +403,7 @@ describe("the table locks of the setup links and the install keys", () => {
       await owner.query("INSERT INTO access.setup_tokens (token_hash, created_at, expires_at) VALUES ($1, $2, $3)", [link, T0, END]);
     }
     const use = (link: Buffer | undefined): unknown[] => [link, later(T0, 2), randomUUID(), someEmail(), phcString(), randomUUID(), sealedSecret()];
-    const [done, refused] = await overlapping("SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7) AS done", [use(links[0]), use(links[1])]);
+    const [done, refused] = await overlapping("SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7) AS done", [use(links[0]), use(links[1])]);
     expect(done).toEqual({ rows: [{ done: true }] });
     expect("error" in refused).toBe(true);
     await expectRefusal(Promise.reject("error" in refused ? (refused.error as Error) : new Error("The second use made an identity.")), "install_not_empty", {});
@@ -415,7 +415,7 @@ describe("the isolation level of the setup functions", () => {
   const END = later(T0, 28 * 24 * 60);
   const SNAPSHOT_LEVELS = ["repeatable read", "serializable"] as const satisfies readonly IsolationLevel[];
   const CREATE = "SELECT link_id FROM access.create_setup_token($1, $2, $3)";
-  const COMPLETE = "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7) AS done";
+  const COMPLETE = "SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7) AS done";
 
   /** The input of a link's use at `at`. */
   function use(link: Buffer, at: Date): unknown[] {

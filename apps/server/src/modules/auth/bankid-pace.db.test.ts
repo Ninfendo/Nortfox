@@ -209,7 +209,7 @@ describe("the pace of a BankID order", () => {
     }
     const own = session ?? (await bankIdSession());
     const from = clock.now().getTime();
-    const answer = await jsonOf<BankIdOrderAnswer>(await startVerification(target, own, "updateMe", { name: "Alva Takt" }, undefined, ipAddress, { kind }), 201);
+    const answer = await jsonOf<BankIdOrderAnswer>(await startVerification(target, own, "updateMe", { firstName: "Alva", lastName: "Takt" }, undefined, ipAddress, { kind }), 201);
     return {
       from,
       answer,

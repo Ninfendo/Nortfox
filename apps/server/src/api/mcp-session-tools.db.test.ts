@@ -209,7 +209,7 @@ describe("the session operations on /mcp", () => {
       server.clock.advance(MINUTE);
       const { session } = await signIn(server, person);
       expect((await chooseCompany(server, session, company.id)).status).toBe(200);
-      const invited = await jsonOf<{ id: string }>(await writeAs(server, session, "POST", "/v1/users", { name: "Tove Ny", email: someEmail() }), 201);
+      const invited = await jsonOf<{ id: string }>(await writeAs(server, session, "POST", "/v1/users", { firstName: "Tove", lastName: "Ny", email: someEmail() }), 201);
       return invited.id;
     },
     invitationToken: async () => {
