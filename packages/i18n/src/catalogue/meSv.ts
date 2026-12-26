@@ -51,6 +51,39 @@ export const meSv = {
   "me.personal.settings": "Kontoinställningar",
   "me.personal.failed": "Servern svarade inte som väntat. Dina uppgifter kunde inte visas.",
 
+  // The verification dialog, which asks for proof of one change: the title
+  // is established. Provisional: the text, the password field's help text
+  // and its two errors, "Avbryt", and what did not happen when the server
+  // failed. "Lösenord", "Visa lösenord" and "Verifiera" are the login
+  // page's and the recovery screen's.
+  "me.verify.title": "Verifiera din identitet",
+  "me.verify.intro": "Ange ditt lösenord för att spara ändringen.",
+  "me.verify.password-only": "Den här ändringen kräver ditt lösenord.",
+  "me.verify.password-missing": "Ange ditt lösenord.",
+  "me.verify.password-wrong": "Lösenordet stämmer inte.",
+  "me.verify.cancel": "Avbryt",
+  "me.verify.not-saved": "Ändringen är inte sparad.",
+
+  // What a refused change says, by the server's code (the page never shows
+  // the server's own text of one), and then by the field that a 400 names.
+  // Provisional.
+  "me.refusal.too-many-attempts": "För många försök. Vänta en stund och försök igen.",
+  "me.refusal.server-busy": "Servern är upptagen just nu. Vänta en stund och försök igen.",
+  "me.refusal.verification-required": "Ändringen måste verifieras. Ange ditt lösenord.",
+  "me.refusal.bankid-login-required": "Du har inte loggat in med BankID. Ange ditt lösenord i stället.",
+  "me.refusal.password-verification-required": "BankID räcker inte för den här ändringen. Ange ditt lösenord.",
+  "me.refusal.idempotency-key-in-use": "Ändringen pågår redan. Vänta en stund.",
+  "me.refusal.idempotency-key-reused": "Ändringen kunde inte skickas. Avbryt och börja om.",
+  "me.refusal.mail-not-configured": "Den här installationen kan inte skicka e-post, så e-postadressen går inte att byta. Kontakta den som driver installationen.",
+  "me.refusal.email-taken": "E-postadressen finns redan på ett annat NortFox ID.",
+  "me.refusal.personal-identity-number-taken": "Personnumret finns redan på ett annat NortFox ID.",
+  "me.refusal.personal-identity-number-set": "Ditt NortFox ID har redan ett personnummer.",
+  "me.refusal.first-name": "Ange ett förnamn på högst 100 tecken, på en rad.",
+  "me.refusal.last-name": "Ange ett efternamn på högst 100 tecken, på en rad.",
+  "me.refusal.email": "Ange en giltig e-postadress. Före @ får den inte ha å, ä eller ö.",
+  "me.refusal.mobile": "Ange ett mobilnummer på högst 50 tecken, på en rad.",
+  "me.refusal.personal-identity-number": "Personnumret är inte giltigt. Kontrollera siffrorna.",
+
   // Säkerhet's two-step choices, which Kontoaktivitet names too. Provisional.
   "me.security.two-step.new_device_90_days": "På nya enheter och var 90:e dag på en känd enhet",
   "me.security.two-step.every_login": "Vid varje inloggning",
