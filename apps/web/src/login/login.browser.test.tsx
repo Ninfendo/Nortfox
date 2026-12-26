@@ -344,17 +344,17 @@ describe("Försök igen of a failed sign-in", () => {
   });
 
   it.each([
-    ["an emptied password", () => password(), "", "login.password-missing"],
-    ["an emptied address", () => identifier(), "", "login.identifier-missing"],
-    ["an address of spaces alone", () => identifier(), "  ", "login.identifier-missing"],
-  ] as const)("Försök igen with %s shows its text and sends nothing (#235)", async (_which, field, text, key) => {
+    ["an emptied password", () => password(), "", t("login.password-missing")],
+    ["an emptied address", () => identifier(), "", t("login.identifier-missing")],
+    ["an address of spaces alone", () => identifier(), "  ", t("login.identifier-missing")],
+  ] as const)("Försök igen with %s shows its text and sends nothing (#235)", async (_which, field, text, missing) => {
     const { sent, ...calls } = callsOf("the password", () => Promise.reject(failure()));
     await failedStep("the password", calls);
     await field().fill(text);
     await retry().click();
-    await expect.element(page.getByText(t(key), { exact: true })).toBeVisible();
+    await expect.element(page.getByText(missing, { exact: true })).toBeVisible();
     await expect.element(field()).toHaveAttribute("aria-invalid", "true");
-    await expect.element(field()).toHaveAccessibleDescription(t(key));
+    await expect.element(field()).toHaveAccessibleDescription(missing);
     await expect.element(field()).toHaveFocus();
     expect(failed().elements()).toEqual([]);
     expect(retry().elements()).toEqual([]);
