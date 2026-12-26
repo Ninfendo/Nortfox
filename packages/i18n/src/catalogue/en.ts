@@ -34,6 +34,10 @@ export const en = {
   "outside.retry": "Try again",
   "outside.copy-error-id": "Copy error ID",
 
+  // The link to the operator's privacy notice, and what a screen reader hears after the words of any link to another site.
+  "outside.privacy-notice": "Privacy notice",
+  "outside.new-tab": "opens in a new tab",
+
   // The login page.
   "login.identifier": "E-mail or personal identity number",
   "login.password": "Password",
