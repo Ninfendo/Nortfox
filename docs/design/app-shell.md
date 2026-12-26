@@ -24,7 +24,7 @@ Plan slice 2d builds the frame as this file describes it. The financial year swi
 | Top bar | 52 px | `--background`, bottom border `--border` |
 | Content | fills, scrolls on its own | `--background`; page padding 24 px, 16 px under 768 px |
 
-Sidebar secondary text (org. number, e-mail) is `--sidebar-foreground` mixed 68% over `--sidebar`, which holds 4.5:1 in every menu colour.
+Sidebar secondary text (org. number, e-mail) is `--sidebar-foreground` mixed 80 % over `--sidebar`, which holds 4.5:1 in every menu colour, glass too.
 
 ## Top bar
 
@@ -54,7 +54,7 @@ Order for the first release:
 
 Rules:
 - Items the user's role can't use are hidden from navigation (unlike locked records, a module you have no role for is not content). Opening such a URL directly shows the *you may not* state with the permission's label.
-- The current item has `aria-current="page"` and the active colours. The menu accent setting chooses subtle (`--sidebar-accent`) or bold (`--sidebar-primary`).
+- The current item has `aria-current="page"` and the active colours. The menu accent setting chooses subtle (`--sidebar-accent`) or bold (`--sidebar-primary`). In a contrast theme, which takes both backgrounds away, it has the system's own colours of a selected item.
 - Count badges show work waiting for the user, nothing else.
 - Offline, before the person's permissions have come, `Kräver anslutning` stands where the modules would. Startsida needs no permission and shows.
 - The toggle collapses the sidebar to icons; labels remain as tooltips and `aria-label`s. The company switcher and the user menu keep both their lines so: the name with the org. number, and the name with the company. The sidebar has no shortcut: the toggle is a named Tab stop, and the sidebar component's own key handler is not used.
@@ -111,7 +111,7 @@ Bottom of the sidebar: initials, name and the current company. Opens upward as a
 
 - **Header:** the name; the current company; `Systemadministratör` as a badge where the person is one there. No other role.
 - `Hantera NortFox ID` (`user-round-cog`): opens [screens/profile.md](screens/profile.md), outside the frame. The first item, so it has the focus when the menu opens.
-- `Utseende` (`palette`): opens the appearance side panel ([theming.md](theming.md)).
+- `Utseende` (`palette`): opens the appearance side panel ([theming.md](theming.md#the-switcher-per-user)). Mitt utseende has the same icon in the sidebar.
 - `Språk` (`languages`) with the current language on the right. Activating it expands two radio items in the same menu, `Svenska` and `Engelska` (`menuitemradio`). Choosing one saves at once, holds in every company, closes the menu and confirms `Språket är engelska. Det gäller i alla företag.` It is the same value as `Språk` in Hantera NortFox ID.
 - `Kortkommandon` (`keyboard`) with `?` on the right.
 - separator

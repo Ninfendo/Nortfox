@@ -54,6 +54,11 @@
 // the page again from its back-forward cache when it left the page. When the
 // person stops the reload, nothing tells the page: it takes input again
 // after a while (askForReload).
+// A style's or a font's file, which is no code-split one, is as gone after
+// an upgrade: person-look.tsx tells of it here (reloadsForLook), and the
+// page reloads once for it too, but no look takes the page's place, and
+// while the page holds what a reload would lose, it goes on in the style
+// that it has.
 // It is the one module that reloads the page (eslint.config.js).
 
 import { lazy, useEffect, useLayoutEffect, useState, type ComponentType, type ReactNode } from "react";
@@ -181,6 +186,19 @@ export function chunkFailed(storage: MarkStorage | null = sessionMarks()): "relo
   }
   askForReload();
   return "reloaded";
+}
+
+/**
+ * A file of the look, a style's or a font's, did not load while the browser
+ * is online: whether the page reloads for it, once, as for a failed chunk
+ * (chunkFailed). When it does not, the page stays in use as it is, in the
+ * style that it has. So it does while it holds what a reload would lose
+ * (useHoldsReload): nothing is marked then, and the next such file that
+ * fails may reload it. It takes no storage, so no caller can make the page
+ * reload without end.
+ */
+export function reloadsForLook(): boolean {
+  return unjudged.held === 0 && chunkFailed() === "reloaded";
 }
 
 /** Clears the mark, so the next failed chunk may reload again. */

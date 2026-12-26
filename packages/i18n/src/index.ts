@@ -9,8 +9,8 @@
 // languages, which the web app loads with those pages. This entry gives only
 // their types.
 
-export { AmountFormatError, DECIMAL_SIGNS, GROUP_SIGNS, MINUS, formatAmount, minorUnits, parseAmount } from "./amount.ts";
-export type { AmountFormatErrorCode, AmountOptions } from "./amount.ts";
+export { AmountFormatError, DECIMAL_SIGNS, GROUP_SIGNS, MINUS, amountOnScreen, editableAmount, formatAmount, minorUnits, parseAmount, readAmount } from "./amount.ts";
+export type { AmountFormatErrorCode, AmountOptions, AmountReading, AmountTextError } from "./amount.ts";
 export { catalogueProblems, DASHES } from "./check.ts";
 export type { CatalogueNames } from "./check.ts";
 export { sv } from "./catalogue/sv.ts";

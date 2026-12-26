@@ -11,7 +11,10 @@
 // (D54), however the change came: the tab's own switch, another tab's news,
 // or a read on the tab's return. The person's choice of the sidebar, open
 // or collapsed to its icons, outlives the frame of a company, in memory
-// only (app-shell.md: a switch reloads data, not the app). An address that
+// only (app-shell.md: a switch reloads data, not the app). So does the side
+// panel "Utseende", which stays open over a switch; it closes when the
+// person changes, when the app leaves the frame, and on "Mitt utseende",
+// which has the same controls. An address that
 // the session's routes lack goes to the session's start, through go.tsx,
 // which takes a path of the app only.
 // Hantera NortFox ID, the pages of /me, stands before the signed-in
@@ -81,6 +84,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Route, createRoutesFromElements, matchPath, useLocation, useRoutes } from "react-router";
 import { errorIdOf, type Failure } from "../api/call.ts";
+import { APPEARANCE_PATH } from "../appearance/path.ts";
 import { LoginPage } from "../login/login-page.tsx";
 import type { FrameProps } from "../frame/frame.tsx";
 import type { NewSecret } from "../invitations/invitation-page.tsx";
@@ -165,6 +169,9 @@ type Known = Extract<SessionState, { readonly status: "signed-out" | "signed-in"
 /** The consent page, which is the person's, whatever company the session has: a change of the person alone mounts it anew. */
 const OF_THE_PERSON = "/oauth/authorize";
 
+/** The addresses that close the side panel "Utseende": every page outside the frame, and the page with the panel's controls. */
+const NO_PANEL = ["/companies", "/me/*", OF_THE_PERSON, ...STAYS, APPEARANCE_PATH] as const;
+
 /**
  * The person and the company of the routes, and the address where they last
  * changed, until the app moves from it: from there the frame lands on
@@ -220,6 +227,8 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const [moved, setMoved] = useState<Moved>({ key: undefined, at: undefined });
   // The frame goes with its company, but the person's choice of the sidebar stays: a switch reloads data, not the app.
   const [sidebar, setSidebar] = useState<SidebarChoice | undefined>(undefined);
+  // Whose side panel "Utseende" is open: it outlives the frame of a company too, but not the frame itself.
+  const [panelOf, setPanelOf] = useState<string | undefined>(undefined);
   const [retrying, setRetrying] = useState(false);
   // The consent page's address whose OIDC refusal its form has shown, in memory only.
   const [refusedAt, setRefusedAt] = useState<string | undefined>(undefined);
@@ -264,6 +273,10 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   // React renders again at once with the new state, before the routes render.
   if (secret !== undefined && pathname !== secret.at) {
     setSecret(undefined);
+  }
+  const inFrame = state.status === "signed-in" && state.session.company !== undefined && NO_PANEL.every((path) => matchPath(path, pathname) === null);
+  if (panelOf !== undefined && !(inFrame && state.session.user.id === panelOf)) {
+    setPanelOf(undefined);
   }
   const secretHere = secret?.at === pathname ? secret.made : undefined;
   if (given !== undefined) {
@@ -438,6 +451,12 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
                       open: expanded,
                       onOpenChange: (open) => {
                         setSidebar({ user, expanded: open });
+                      },
+                    }}
+                    panel={{
+                      open: panelOf === user,
+                      onOpenChange: (open) => {
+                        setPanelOf(open ? user : undefined);
                       },
                     }}
                     menu={frame.menu}

@@ -13,6 +13,7 @@ import { AppearanceChangesProvider } from "../src/app/appearance-changes.tsx";
 import { SessionProvider, useSession } from "../src/app/session.tsx";
 import { TextsProvider } from "../src/app/texts.tsx";
 import { PersonActionsProvider } from "../src/app/person-actions.tsx";
+import { PersonLookProvider } from "../src/app/person-look.tsx";
 import { ChoicesProvider } from "../src/companies/choose.tsx";
 
 /** Each cache the probe saw, the first first. */
@@ -34,18 +35,20 @@ function Probe() {
 export async function renderSession(client: Operations, children?: ReactNode) {
   seenCaches.length = 0;
   return render(
-    <ClientContext value={client}>
-      <SessionProvider>
-        <AppearanceChangesProvider>
-          <TextsProvider>
-            <Probe />
-            <ChoicesProvider>
-              <PersonActionsProvider>{children}</PersonActionsProvider>
-            </ChoicesProvider>
-          </TextsProvider>
-        </AppearanceChangesProvider>
-      </SessionProvider>
-    </ClientContext>,
+    <PersonLookProvider>
+      <ClientContext value={client}>
+        <SessionProvider>
+          <AppearanceChangesProvider>
+            <TextsProvider>
+              <Probe />
+              <ChoicesProvider>
+                <PersonActionsProvider>{children}</PersonActionsProvider>
+              </ChoicesProvider>
+            </TextsProvider>
+          </AppearanceChangesProvider>
+        </SessionProvider>
+      </ClientContext>
+    </PersonLookProvider>,
   );
 }
 

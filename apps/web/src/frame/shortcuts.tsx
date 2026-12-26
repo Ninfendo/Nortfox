@@ -27,14 +27,16 @@
 // Under 768 px the sidebar is a sheet, a modal dialog, and dialogs never
 // stack (rules.md, section 8): from the sheet, and with ? while it is open,
 // the sheet closes, the dialog opens, and when it closes focus goes to the
-// sheet's toggle, "Öppna menyn".
+// sheet's toggle, "Öppna menyn". So does the side panel "Utseende", which
+// covers the screen there and is modal too; from 768 px the dialog opens
+// over it, and gives focus back to it.
 
 import { Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Switch, useSidebar } from "@nortfox/ui";
-import { CloudOff } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Appearance } from "../app/appearance.ts";
 import { Loading } from "../app/loading.tsx";
 import { useTexts } from "../app/texts.tsx";
+import { SaveStatusLine } from "../appearance/save-status.tsx";
 import { RowFailure } from "../companies/row-failure.tsx";
 import type { PageKey } from "./menu.ts";
 
@@ -68,13 +70,15 @@ export interface ShortcutsProps {
   readonly appearance: Appearance;
   /** The sheet's toggle, "Öppna menyn", where focus goes when the dialog opened from the sheet closes. */
   readonly toggle: RefObject<HTMLButtonElement | null>;
+  /** The side panel "Utseende", which closes first where it covers the screen. */
+  readonly panel: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void };
   readonly children: ReactNode;
 }
 
 /** The dialog and the ? key, around the frame, whose user menu opens the dialog too. */
-export function Shortcuts({ page, keys, appearance, toggle, children }: ShortcutsProps) {
+export function Shortcuts({ page, keys, appearance, toggle, panel, children }: ShortcutsProps) {
   const { t } = useTexts();
-  const { openNarrow, setOpenNarrow } = useSidebar();
+  const { openNarrow, setOpenNarrow, narrow } = useSidebar();
   const [open, setOpen] = useState(false);
   const back = useRef<HTMLElement | null>(null);
   const close = useRef<HTMLButtonElement>(null);
@@ -86,13 +90,16 @@ export function Shortcuts({ page, keys, appearance, toggle, children }: Shortcut
       if (openNarrow) {
         setOpenNarrow(false);
         back.current = toggle.current;
+      } else if (narrow && panel.open) {
+        panel.onOpenChange(false);
+        back.current = toggle.current;
       } else if (content.current?.contains(from) !== true) {
         // Focus in the dialog itself: it is closing, and opens again with the opener it had.
         back.current = from;
       }
       setOpen(true);
     },
-    [openNarrow, setOpenNarrow, toggle],
+    [openNarrow, setOpenNarrow, narrow, panel, toggle],
   );
   useEffect(() => {
     const pressed = (event: KeyboardEvent) => {
@@ -176,16 +183,11 @@ export function Shortcuts({ page, keys, appearance, toggle, children }: Shortcut
                   render={<button type="button" />}
                   checked={singleKey}
                   onCheckedChange={(checked) => {
-                    appearance.change({ ...values, singleKeyShortcuts: checked });
+                    appearance.change({ singleKeyShortcuts: checked }, values);
                   }}
                 />
               </div>
-              <p role="status" className={status === "failed" ? "flex items-start gap-2 text-sm text-destructive-ink" : "text-sm text-muted-foreground"}>
-                {status === "failed" && <CloudOff aria-hidden className="mt-0.5 size-4 shrink-0" />}
-                {status === "saving" && t("appearance.saving")}
-                {status === "saved" && t("appearance.saved")}
-                {status === "failed" && <span>{t("appearance.save-failed")}</span>}
-              </p>
+              <SaveStatusLine status={status} />
             </div>
           )}
           <DialogFooter>

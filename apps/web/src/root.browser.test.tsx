@@ -8,8 +8,8 @@
 // tokens, and a change of the scheme changes the look with no reload. The
 // page's color-scheme follows the mode, so the browser draws its own parts,
 // such as the scroll bars, in it. The
-// style is Nova and the font Inter alone in both. The frame shows the same
-// look until slice 2d's part 5 shows the person's values there.
+// style is Nova and the font Inter alone in both. The frame shows the
+// person's look once it has been read (app/person-look.browser.test.tsx).
 
 import { DEFAULT_APPEARANCE, resolveAppearance } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";

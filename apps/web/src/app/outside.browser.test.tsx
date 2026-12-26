@@ -32,6 +32,23 @@ async function renderFrame(width: number, height: number) {
   return { main: getComputedStyle(main), card: getComputedStyle(card), name: getComputedStyle(name) };
 }
 
+describe("the web app's CSS", () => {
+  it("leaves out a class that only a test names, of the web app or of packages/ui, which would cost every first load its bytes", async () => {
+    // The second is the width of a box in packages/ui's amount-field.browser.test.tsx. The third is of the frame below.
+    const screen = await render(
+      <>
+        <div data-testid="web" className="w-[4321px]" />
+        <div data-testid="ui" className="w-[640px]" />
+        <div data-testid="page" className="max-w-[400px]" />
+      </>,
+    );
+    const box = (id: string) => getComputedStyle(screen.getByTestId(id).element());
+    expect(box("web").width).not.toBe("4321px");
+    expect(box("ui").width).not.toBe("640px");
+    expect(box("page").maxWidth).toBe("400px");
+  });
+});
+
 describe("the frame of the pages outside the app", () => {
   it("puts space above the word NortFox, and fills the width of a phone with no card", async () => {
     const { main, card, name } = await renderFrame(360, 640);

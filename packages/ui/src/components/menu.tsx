@@ -22,6 +22,12 @@ export function MenuTrigger(props: MenuPrimitive.Trigger.Props) {
  */
 type InitialFocus = () => HTMLElement | boolean | null | undefined;
 
+/**
+ * The menu's popup. It is opaque in every look: the user menu opens over the
+ * sidebar, which a menu colour may make dark in a light page, and its texts
+ * would lose their contrast over it through shadcn's menu of glass. It
+ * opens and closes at once.
+ */
 export function MenuContent({
   align = "start",
   alignOffset = 0,
@@ -38,7 +44,7 @@ export function MenuContent({
           data-slot="dropdown-menu-content"
           {...props}
           className={cn(
-            "cn-dropdown-menu-content cn-dropdown-menu-content-logical cn-menu-target cn-menu-translucent z-50 max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto outline-none data-closed:overflow-hidden",
+            "cn-dropdown-menu-content cn-dropdown-menu-content-logical cn-menu-target z-50 animate-none max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto outline-none data-closed:overflow-hidden",
             className,
           )}
         />

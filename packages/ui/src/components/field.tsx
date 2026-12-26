@@ -54,7 +54,7 @@ export function FieldGroup({ className, ...props }: ComponentProps<"div">) {
 const fieldVariants = cva("cn-field group/field flex w-full", {
   variants: {
     orientation: {
-      vertical: "cn-field-orientation-vertical flex-col *:w-full [&>.sr-only]:w-auto",
+      vertical: "cn-field-orientation-vertical flex-col *:w-full [&>.sr-only]:w-auto [&>[data-slot=amount-field]]:w-fit",
       horizontal:
         "cn-field-orientation-horizontal flex-row items-center has-[>[data-slot=field-content]]:items-start *:data-[slot=field-label]:flex-auto has-[>[data-slot=field-content]]:[&>[role=checkbox],[role=radio]]:mt-px",
     },
@@ -64,7 +64,7 @@ const fieldVariants = cva("cn-field group/field flex w-full", {
   },
 });
 
-/** A control with its label, description and error, as one group. */
+/** A control with its label, description and error, as one group. An amount field in a vertical one keeps its own width (docs/design/rules.md, section 3); the other parts take the form's. */
 export function Field({ className, orientation = "vertical", ...props }: ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
   return (
     <div

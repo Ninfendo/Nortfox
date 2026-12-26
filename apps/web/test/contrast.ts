@@ -51,6 +51,24 @@ export async function motionEnded(): Promise<void> {
   await expect.poll(() => document.getAnimations().filter((one) => one.playState === "running").length).toBe(0);
 }
 
+/** The contrast of two colours, from 1 to 21. */
+function ratio(one: Rgb, other: Rgb): number {
+  const [low = 0, high = 0] = [luminance(one), luminance(other)].sort((a, b) => a - b);
+  return (high + 0.05) / (low + 0.05);
+}
+
+/** The contrast of what `element` paints with what shows around it, its parent's paint, from 1 to 21 (WCAG 2.2, 1.4.11). */
+export function fillContrast(element: Element): number {
+  const paint = (node: Element | null): Rgb => {
+    if (node === null) {
+      return [1, 1, 1];
+    }
+    const behind = paint(node.parentElement);
+    return over(getComputedStyle(node).backgroundColor, behind);
+  };
+  return ratio(paint(element), paint(element.parentElement));
+}
+
 /** The contrast of `element`'s text, or of the text of its part `pseudo`, such as ::placeholder, with what the page paints behind it, from 1 to 21. */
 export function textContrast(element: Element, pseudo?: string): number {
   const nodes: Element[] = [];
@@ -67,7 +85,5 @@ export function textContrast(element: Element, pseudo?: string): number {
     return blended(behind, paint(at + 1, over(backgroundColor, behind), ink), Number(opacity));
   };
   // The canvas of the page is white, under every background.
-  const back = luminance(paint(0, [1, 1, 1]));
-  const front = luminance(paint(0, [1, 1, 1], getComputedStyle(element, pseudo).color));
-  return (Math.max(back, front) + 0.05) / (Math.min(back, front) + 0.05);
+  return ratio(paint(0, [1, 1, 1]), paint(0, [1, 1, 1], getComputedStyle(element, pseudo).color));
 }

@@ -103,6 +103,37 @@ describe("Sheet", () => {
     await expect.element(sheet).not.toBeInTheDocument();
   });
 
+  it("lets Tab go on past its last control when it is not modal, with no stop on Base UI's own focus guard, and keeps Tab inside while it is modal", async () => {
+    /** A sheet that no trigger of its own opened, as the side panel is. */
+    const sheet = (modal: boolean) => (
+      <>
+        <button type="button">{BEHIND}</button>
+        <Dialog modal={modal} open disablePointerDismissal={!modal}>
+          <SheetContent showCloseButton={false}>
+            <SheetTitle>{TITLE}</SheetTitle>
+            <DialogClose>{CLOSE}</DialogClose>
+            <DialogClose>{DONE}</DialogClose>
+          </SheetContent>
+        </Dialog>
+      </>
+    );
+    const { rerender } = await render(sheet(false));
+    const [first, last, behind] = [CLOSE, DONE, BEHIND].map((name) => page.getByRole("button", { name, exact: true }));
+    /** Tab from the sheet's last control, until a control has focus: the page is a frame here, and past its end stand the browser's own. */
+    const past = async () => {
+      (last?.element() as HTMLElement).focus();
+      for (let press = 0; press === 0 || (press < 30 && document.activeElement === document.body); press += 1) {
+        await userEvent.keyboard("{Tab}");
+      }
+      return document.activeElement;
+    };
+    expect(await past()).toBe(behind?.element());
+    await rerender(sheet(true));
+    await expect.poll(past).toBe(first?.element());
+    await rerender(sheet(false));
+    expect(await past()).toBe(behind?.element());
+  });
+
   it("opens on the right by default, and dims the page behind it when it is modal", async () => {
     await render(
       <Dialog defaultOpen>

@@ -30,7 +30,7 @@ import { render } from "vitest-browser-react";
 import { MY_APPEARANCE, SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { pressWithAStill } from "../../test/still-press.ts";
-import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, loadQuietly, marking, pageLoad, reloading, useHoldsReload } from "./chunk-reload.tsx";
+import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, loadQuietly, marking, pageLoad, reloading, reloadsForLook, useHoldsReload } from "./chunk-reload.tsx";
 
 // The start of this page load as the module gave it, and as the page's
 // clocks give it now, before any test sets it (newPageLoad).
@@ -455,6 +455,18 @@ describe("a file that the page can do without", () => {
     useHoldsReload(holds);
     return <p>{text}</p>;
   }
+
+  it("does not reload for a style's or a font's file that is gone while a part of the page holds what a reload would lose, and marks nothing, so it reloads for the next one (#236)", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const shown = await render(<Holds text="a made-up key" />);
+    expect(reloadsForLook()).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+    expect(document.body.inert).toBe(false);
+    await shown.unmount();
+    expect(reloadsForLook()).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
 
   it.each([
     ["it fails again", "fails"],

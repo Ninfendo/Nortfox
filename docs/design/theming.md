@@ -21,11 +21,11 @@ Derived values (computed from the tokens above, never set by a theme):
 |---|---|
 | `--destructive-tint`, `--destructive-ink` | AA-safe tint and text of `destructive` |
 | `--destructive-solid` | `destructive`; darkened in dark mode so white text holds 4.5:1 |
-| `--link` | `primary`, adjusted to 4.5:1 on `background` |
+| `--link` | `primary`, adjusted to 4.5:1 on `background` and on `popover` |
 | `--nav-active-bg`, `--nav-active-fg` | `sidebar-accent` pair (menu accent subtle) or `sidebar-primary` pair (bold) |
 | `--font-sans`, `--font-heading`, `--font-num` | Body font, heading font, number font (Inter when the body font has no tabular digits) |
 | `--radius-sm/md/lg/xl`, `--radius-control` | From `radius`; `--radius-control` is fully round in pill styles |
-| `--control-h`, `--row-h`, `--pad`, `--gap`, `--shadow-xs`, `--shadow-card`, `--shadow-pop` | From the style and the density setting |
+| `--control-h`, `--row-h`, `--pad`, `--gap`, `--shadow-xs`, `--shadow-card`, `--shadow-pop` | From the style and the density setting. Slice 2d sets none of these, nor `--radius-control`: its screens take these sizes from the style's own file |
 
 Screens use only these names. No hex, no rgb, no raw oklch in a screen.
 
@@ -38,10 +38,15 @@ Applied in place to every theme, imported ones included. The value keeps its hue
 | `muted-foreground` on `muted` | 4.5:1 |
 | `input` on `background` | 3:1 |
 | `ring` on `background` | 3:1 |
-| `--link` on `background` | 4.5:1 |
+| `--link` on `background`, and on `popover`, which a popup and the side panel paint | 4.5:1 |
 | `destructive-ink` on `destructive-tint` (and ok, warning) | 4.5:1 |
 | `chart-1` … `chart-5` on `card` | 3:1 |
 | `primary` against `primary-foreground` (theme colours) | 4.5:1 |
+| `sidebar-primary` against `sidebar-primary-foreground` (the bold menu accent) | 4.5:1 |
+
+The popup of a menu and of a list is opaque in every style and look, so what is behind it never moves its contrast.
+
+A switch that is on has its knob in `primary-foreground`, in light too, so its side shows on every theme colour, Gul and Lime among them.
 
 Explicit admin choices in the style builder (a forced text colour on the theme colour, a custom theme colour) are **not** adjusted. They are tested, and the style can't be saved until they pass.
 
@@ -73,11 +78,15 @@ Appearance is a set of values. Never CSS.
 Resolution order: user setting, then company style, then the NortFox default (Nova, Neutral, Inter with headings inherited, light, compact).
 
 API:
-- `GET/PUT /me/appearance`: the user's values. Saved on every change, no save button.
+- `GET/PUT /v1/me/appearance`: the user's values. Saved on every change, no save button. `DELETE /v1/me/appearance` is `Återställ`: it takes the user's own values away, one-key shortcuts and Talformat among them, and the next layer below shows.
 - `GET/PUT /companies/{id}/appearance`: the company style. Admin role. The server validates the values and the contrast; a failing style returns 422 with the failing pairs.
-- `GET /appearance/catalogue`: styles, colours, fonts and their locks, so every client shows the same options.
+- `GET /v1/appearance/catalogue`: styles, colours, fonts and their locks, so every client shows the same options.
 
 All changes apply live, without a reload, by rewriting the custom properties on `:root`.
+
+The look is the person's in the frame, and on Hantera ditt NortFox ID once a later part of slice 2g brings it there ([screens/profile.md](screens/profile.md)); that page shows the default look until then. Until their values have come, and on the login page, the company picker and the other pages outside the frame, the default look shows, in the browser's own light or dark. A person who has chosen nothing gets the default, which is light, also in a dark browser. A switch of company keeps the look and the person's Talformat, also while the values are read again and when that read fails. Another person's frame starts from the default, and shows nothing of the last one's, saved or not.
+
+When a style's or a font's file does not load, the page keeps the style that it has. If the browser is offline, the file is asked for again once it is online. If it is online, the file is most often gone with an upgrade, so the page reloads once to get the new build, as for a page's own file, and only when the person's choice is saved. The invitation page does not while a reload would lose a key or an answer ([login.md](screens/login.md), section 7). When that does not help, the page stays in use, and the switcher's status line says `Servern svarade inte som väntat. Utseendet kunde inte visas.` (provisional), after `Sparat.` where the choice was just saved, in `--destructive-ink` with `server-off`. It goes when the file loads or another look is chosen.
 
 ## Styles
 
@@ -113,25 +122,32 @@ A locked setting is shown read-only with its reason, never hidden:
 
 Two entries to the same controls:
 - **User menu, then `Utseende`:** a non-modal side panel on the right (420 px). The app stays visible and changes as you choose. Footer: `Följer företagets stil` or `Egna inställningar`, `Öppna som sida`, `Återställ`.
-- **Inställningar, then `Mitt utseende`:** the same controls on a page, style tiles four across.
+- **Inställningar, then `Mitt utseende`:** the same controls on a page at `/settings/appearance`, style tiles four across, and fewer where the browser's text is larger, so each style's name shows whole, with `Återställ` and whose values they are at the bottom. On that page the user menu's `Utseende` moves focus to the page's content and opens no panel.
+
+The side panel stays open when the person switches company; focus goes to the company switcher, as after every switch. It closes when the person leaves the frame. Tab goes on from its last control to the page, and Shift+Tab from its first. Focus starts on `Stäng` and goes back to the user menu's button. While the panel is open, the user menu's `Utseende` moves focus to its `Stäng`. Esc closes a menu or a dialog over the panel first.
+
+With a larger font in the browser, up to twice the normal size, the controls still never scroll sideways: `Stäng` goes under the panel's title, a chosen name goes under its heading, and the choices stand in fewer columns, where they do not fit.
 
 Control order: Läge (Ljust, Mörkt, System), Stil (tiles with a small shape preview), Basfärg, Temafärg, Diagramfärger, Hörn, Tabeller (Täthet, Radfärg), Meny (Färg, Accent), Typsnitt (Brödtext, Rubriker), Talformat.
 
-Every control is a radio group with `aria-checked`; colour swatches have `aria-label` with the colour name, and the selected name is written next to the heading.
+Every control is a radio group with `aria-checked` and one Tab stop, which is the chosen option, also after `Återställ` or a lock has moved the choice; colour swatches have `aria-label` with the colour name, and the selected name is written next to the heading. When a change saved in another window locks the setting that has focus, or takes the focused option away or bars it, focus stays in that setting: on the read-only value, or on its chosen option. When the values can't be read, the failure look stands in place of the controls, and once `Försök igen` has read them, focus goes to the chosen option of Läge.
 
-Under 768 px the side panel opens as a full-screen sheet: the header with `Stäng` stays on top, the controls run in one column, style tiles two across, and `Återställ` sits at the bottom.
+Under 768 px the side panel opens as a full-screen sheet: the header with `Stäng` stays on top, the controls run in one column, style tiles two across, and `Återställ` sits at the bottom. When the window of an open panel goes under 768 px, the panel becomes that sheet if focus is in it. If focus is elsewhere the panel closes, so it never covers what the person is using.
 
-**Saving.** Every change applies at once and is saved 400 ms after the last change. The panel header has one status line (`role="status"`): `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
+**Saving.** Every change applies at once and is saved 400 ms after the last change. A save holds what the person changed, over the newest values that the window has read. When the 400 ms end while the window still reads the values again, as after its return to the front, the save waits until that read has ended. So it takes back nothing else that another window saved before this one came to the front. If the read fails, the save goes over the values that the window has. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
 
 ### Words in the switcher
 
 - **Läge:** Ljust, Mörkt, System.
 - **Hörn:** Stilens, Inga, Små, Mellan, Stora. A style that forces square corners replaces the control with `Raka hörn` and its reason.
-- **Meny, Färg:** Standard, Inverterad, Glas, Inverterat glas (`default`, `inverted`, `default-translucent`, `inverted-translucent`). Two locks, each shown read-only with its reason under the control: an inverted menu in dark mode gives the standard menu, `I mörkt läge visas menyn i standardfärg.`; the two glass menus always use the subtle accent, `En meny av glas har alltid diskret markering.` (the Accent control then shows Diskret, read-only).
+- **Meny, Färg:** Standard, Inverterad, Glas, Inverterat glas (`default`, `inverted`, `default-translucent`, `inverted-translucent`). Two locks, each shown read-only with its reason under the control: an inverted menu in dark mode gives the standard menu, `I mörkt läge visas menyn i standardfärg.` (with Mörkt the two inverted choices show but can't be picked; with System, which may be light, they can, and the reason shows while one of them is chosen); the two glass menus always use the subtle accent, `En meny av glas har alltid diskret markering.` (the Accent control then shows Diskret, read-only).
+- **Glas** paints the sidebar as one opaque colour, 70 % of its own over `--background`, the blend that the contrast check computes. Nothing shows through it.
 - **Meny, Accent:** Diskret, Tydlig.
 - **Temafärg:** the base colour's own grey, then the hues in [Colours and fonts](#colours-and-fonts).
-- **Diagramfärger:** the base colour's own grey, then the hues by the same names.
+- **Diagramfärger:** the base colour's own grey, then the hues by the same names. Each swatch has the five shades that a chart gets, after the [AA adjustments](#aa-adjustments).
 - **Typsnitt:** Brödtext, Rubriker (`Samma som brödtext` or a font). When the body font has no tabular digits, a note under the control: `Raleway saknar tabellsiffror. Belopp i kolumner visas i Inter.`
+- **Tabeller:** Täthet (Kompakt, Standard) and Radfärg (Av, Åtgärd, Alla) are saved from slice 2d on. No screen of 2d has a table, so nothing shows them before the first list.
+- **Rubriker** is the font of every heading, `h1` to `h6`, a dialog's title among them.
 - **Talformat:** below.
 
 ### Talformat
@@ -144,7 +160,7 @@ The last control, after Typsnitt, in the `Utseende` side panel and on `Mitt utse
 | `space-comma` | the example itself | `-1 234,50` |
 | `comma-point` | the example itself | `-1,234.50` |
 
-- Each example is drawn by the same amount component as every amount cell.
+- Each example is drawn by the same amount component as every amount cell, and can be marked and copied like one. Marking it with the mouse chooses nothing.
 - `browser` reads the browser's languages in order; the first that is Swedish or English decides. With neither, the Swedish form applies. It follows a change of the browser's language.
 - A change applies to every amount on screen at once, with no reload. `Återställ` sets it back to `browser`.
 - It has no lock and no company layer: it is always the person's own, and the style builder does not show it.
@@ -159,6 +175,6 @@ The last control, after Typsnitt, in the `Utseende` side panel and on `Mitt utse
 - **Vyer:** a small shell with menu, a supplier invoice list with statuses and totals, a voucher entry card and a chart.
 - **Komponenter:** buttons, fields (normal, error, locked), checkbox, switch, select, badges, the three failure kinds, a dialog.
 
-Under the preview, **Kontrast** lists 15 pairs with sample, ratio and `Klarar` / `Klarar inte`.
+Under the preview, **Kontrast** lists 16 pairs with sample, ratio and `Klarar` / `Klarar inte`.
 
 Fixed footer: status text, `Visa värden` (the JSON that will be saved), `Återställ`, and the primary `Spara som företagets stil`. If any pair fails, saving is refused and the reason is written next to the button: `Kan inte sparas: 1 färgpar klarar inte kontrastkravet. Se listan Kontrast.`

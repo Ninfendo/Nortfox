@@ -61,6 +61,7 @@ describe("the contrast pairs", () => {
       "primary-foreground on primary: 4.5, foreground",
       "sidebar-primary-foreground on sidebar-primary: 4.5, foreground",
       "link on background: 4.5, foreground",
+      "link on popover: 4.5, foreground",
       "destructive-ink on destructive-tint: 4.5, foreground",
       "ok-ink on ok-tint: 4.5, foreground",
       "warning-ink on warning-tint: 4.5, foreground",
@@ -161,6 +162,18 @@ describe("adjustTokens", () => {
     const adjusted = adjustTokens(tokens, false);
     expect(checkPairs(adjusted, false).filter((check) => check.ratio < check.minimum)).toEqual([]);
     expect(parseOklch(adjusted["link"] ?? "").l).toBeLessThan(0.9);
+  });
+});
+
+describe("a link", () => {
+  it("moves once more for a popup that is lighter than the page in dark, and still holds on the page", () => {
+    // A link that holds 4.5:1 on a dark page, and not on the lighter popup over it.
+    const tokens = { ...CLEAN, background: "oklch(0.145 0 0)", popover: "oklch(0.205 0 0)", link: "oklch(0.6 0.2 27)" };
+    expect(ratioOf(tokens.link, tokens.background)).toBeGreaterThanOrEqual(4.5);
+    expect(ratioOf(tokens.link, tokens.popover)).toBeLessThan(4.5);
+    const link = adjustTokens(tokens, false)["link"] ?? "";
+    expect(ratioOf(link, tokens.popover)).toBeGreaterThanOrEqual(4.5 + MARGIN);
+    expect(ratioOf(link, tokens.background)).toBeGreaterThan(ratioOf(link, tokens.popover));
   });
 });
 

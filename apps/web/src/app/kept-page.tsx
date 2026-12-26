@@ -24,12 +24,6 @@
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
-/** What a call's answer brings that takes focus: a message, a line that stands for one (data-answer), or a refused field. */
-const ANSWER = "[role=alert][tabindex], [data-answer], [aria-invalid=true]";
-
-/** The field of a one-time code. It is an answer too when it is new, as in a sign-in's next step. One that was there is so only when it is refused. */
-const CODE = "[autocomplete^=one]";
-
 /** Where a page or a look starts: the first of its heading, its message and its fields, whichever takes focus. */
 const START = 'main [tabindex="-1"], main input';
 
@@ -52,9 +46,12 @@ export function KeptPage({ over, children }: KeptPageProps) {
   const hidden = over !== undefined;
   // Each look that shows, another one after a try that failed too, and the page once it shows again.
   useLayoutEffect(() => {
-    // Once the page shows again, the look has gone: these are the page's own.
-    const answers = [...document.querySelectorAll(ANSWER)];
-    const code = document.querySelector(CODE);
+    // What a call's answer brings that takes focus: a message, a line that stands for one (data-answer), or a refused
+    // field. Once the page shows again, the look has gone: these are the page's own.
+    const answers = [...document.querySelectorAll("[role=alert][tabindex], [data-answer], [aria-invalid=true]")];
+    // The field of a one-time code is an answer too when it is new, as in a sign-in's next step. One that was there is
+    // so only when it is refused.
+    const code = document.querySelector("[autocomplete^=one]");
     if (hidden) {
       before.current ??= [document.activeElement, code, ...answers];
       const look = own.current?.previousElementSibling;

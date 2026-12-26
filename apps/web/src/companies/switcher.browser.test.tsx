@@ -34,6 +34,7 @@ import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
 import { render } from "vitest-browser-react";
 import { setColourScheme } from "../../test/colour-scheme.ts";
+import { motionEnded } from "../../test/contrast.ts";
 import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { holdSearchWait } from "../../test/search-wait.ts";
@@ -99,6 +100,12 @@ const option = (name: string) => page.getByRole("option", { name: new RegExp(`^$
 async function open() {
   await switcher().click();
   await expect.element(search()).toHaveFocus();
+}
+
+/** Opens the switcher and waits until its popover has grown to its size, as a person sees it. */
+async function openWhole() {
+  await open();
+  await motionEnded();
 }
 
 afterEach(async () => {
@@ -390,11 +397,11 @@ describe("the company switcher", () => {
 
   it("is 300 px wide, and no wider than the screen less 32 px at 320 px (D54)", async () => {
     await renderSwitcher([COMPANY, COMPANY_B]);
-    await open();
+    await openWhole();
     expect(page.getByRole("dialog").element().getBoundingClientRect().width).toBe(300);
     await userEvent.keyboard("{Escape}");
     await page.viewport(320, 640);
-    await open();
+    await openWhole();
     const box = page.getByRole("dialog").element().getBoundingClientRect();
     expect(box.width).toBeLessThanOrEqual(320 - 32);
     expect(box.left).toBeGreaterThanOrEqual(0);
@@ -407,7 +414,7 @@ describe("the company switcher", () => {
   ])("keeps its search, its count line and Alla företag on a screen of %i x %i px, and the list scrolls between them", async (width, height) => {
     await page.viewport(width, height);
     await renderSwitcher([COMPANY, ...madeUpCompanies(13)], [...madeUpCompanies(2, 50), COMPANY_B]);
-    await open();
+    await openWhole();
     await expect.poll(() => page.getByRole("option").elements().length).toBe(15);
     const count = page.getByText(t("companies.count-search-more", { shown: 12, total: 14 }));
     const all = page.getByRole("dialog").getByRole("link", { name: t("companies.all") });
