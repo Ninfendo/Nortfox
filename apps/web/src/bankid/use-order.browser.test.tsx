@@ -1049,6 +1049,37 @@ describe("the answer that comes after the time ran out", () => {
     expect(server.newCalls()).toEqual([]);
   });
 
+  it("ends the time by itself when the page has not noted that it ran out, as in a tab whose timers are slow, and brings no new collect", async () => {
+    const order = await keep();
+    const collected = deferred<BankIdLoginStatus>();
+    server.collect = () => collected.promise;
+    await clock.pass(SECOND);
+    clock.sleepTo(START + 6 * MINUTE);
+    server.newCalls();
+    collected.resolve(pending("outstandingTransaction"));
+    await settle();
+    expect(order.ended().end).toEqual({ why: "time-out" });
+    await clock.pass(MINUTE);
+    expect(order.ended().end).toEqual({ why: "time-out" });
+    expect(server.newCalls()).toEqual([]);
+  });
+
+  it("does so too when the answer is that of the silent new order's start", async () => {
+    const order = await keep();
+    const started = deferred<BankIdOrder>();
+    server.collect = () => Promise.resolve(failed("startFailed"));
+    server.start = () => started.promise;
+    await clock.pass(SECOND);
+    expect(server.newCalls()).toEqual(["start other-device", "collect 1", "start other-device"]);
+    clock.sleepTo(START + 6 * MINUTE);
+    started.resolve({ orderId: orderId(2), kind: "other-device", qrData: qrCode(2, 0) });
+    await settle();
+    expect(order.ended().end).toEqual({ why: "time-out" });
+    await clock.pass(MINUTE);
+    expect(order.ended().end).toEqual({ why: "time-out" });
+    expect(server.newCalls()).toEqual([]);
+  });
+
   it("goes on with an order whose code was scanned in time", async () => {
     const order = await late();
     server.collect = () => Promise.resolve(pending("userSign"));
