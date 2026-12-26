@@ -23,6 +23,7 @@ import {
   COMPANY,
   COMPANY_B,
   MY_APPEARANCE,
+  NO_LINKS,
   NO_METHODS,
   SESSION,
   SESSION_IN_B,
@@ -123,6 +124,7 @@ function browserWith(session: Session | undefined, operations: Partial<Operation
     getMe: () => Promise.resolve(meIn(browser.session ?? SESSION, [])),
     getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     getLoginMethods: () => Promise.resolve(NO_METHODS),
+    getOperatorLinks: () => Promise.resolve(NO_LINKS),
     listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
     listRecentCompanies: () => Promise.resolve({ companies: [] }),
     logout: () => {
@@ -142,6 +144,12 @@ function browserWith(session: Session | undefined, operations: Partial<Operation
   });
   return { client, calls, browser, names: () => calls.map(({ name }) => name) };
 }
+
+/** The public operations that the web app calls: the server never reads the session's cookie for them. */
+const PUBLIC: readonly string[] = ["getLoginMethods", "getOperatorLinks"];
+
+/** The calls that count, of those that the page made. */
+const counted = (names: readonly string[]) => names.filter((name) => !PUBLIC.includes(name));
 
 /** Whether a message on the channel is of a call that counts. */
 const isCall = (data: unknown): data is CountedCall => typeof data === "object" && data !== null && "at" in data;
@@ -1120,13 +1128,13 @@ describe("the page's clock", () => {
     ]);
   });
 
-  it("does not move with the login page's own read of the sign-in methods, nor with the consent page's", async () => {
+  it("does not move with the login page's own reads of the sign-in methods and of the operator's links", async () => {
     const other = anotherTab();
     const app = browserWith(undefined);
     await renderApp(app.client, "/login");
     await expect.element(loginShown()).toBeVisible();
     await settle();
-    expect(app.names()).toEqual(["getSession", "getLoginMethods"]);
+    expect(app.names().toSorted()).toEqual(["getLoginMethods", "getOperatorLinks", "getSession"]);
     // The first read of the session, which got a 401.
     expect(other.calls().map(({ step }) => step)).toEqual(["left", "failed"]);
   });
@@ -1137,8 +1145,24 @@ describe("the page's clock", () => {
     await renderApp(app.client, "/oauth/authorize?request=nfq_MadeUpRequestIdOfTheConsentPageTest_0000001");
     await expect.poll(app.names).toContain("getLoginMethods");
     await settle();
-    expect(other.calls().filter(({ step }) => step === "left")).toHaveLength(app.names().length - 1);
+    expect(other.calls().filter(({ step }) => step === "left")).toHaveLength(counted(app.names()).length);
     expect(other.calls().map(({ step }) => step)).not.toContain("answered");
+  });
+
+  it.each([
+    ["the invitation page", "/invitations/nfi_made-up-link-of-the-test", "getInvitation"],
+    ["the profile page", "/me", "getMe"],
+  ])("asks the operator's links on %s as a call that does not count", async (_page, address, own) => {
+    const other = anotherTab();
+    const app = browserWith(QUARTER, {
+      getInvitation: () =>
+        Promise.resolve({ name: "Nora Vik", firstName: "Nora", lastName: "Vik", email: "nora.vik@example.org", expiresAt: "2090-03-20T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),
+    });
+    await renderApp(app.client, address);
+    await expect.poll(app.names).toContain("getOperatorLinks");
+    await settle();
+    expect(app.names()).toContain(own);
+    expect(other.calls().filter(({ step }) => step === "left")).toHaveLength(counted(app.names()).length);
   });
 
   it("asks Kontoaktivitet's sign-in methods, which name a provider, as a call that does not count", async () => {
@@ -1151,7 +1175,7 @@ describe("the page's clock", () => {
     await expect.poll(app.names).toContain("getLoginMethods");
     await settle();
     expect(app.names()).toContain("listMyActivity");
-    expect(other.calls().filter(({ step }) => step === "left")).toHaveLength(app.names().length - 1);
+    expect(other.calls().filter(({ step }) => step === "left")).toHaveLength(counted(app.names()).length);
   });
 
   it("moves with another tab's call, which closes this tab's dialog, makes no call here, and never moves it back", async () => {
@@ -1711,7 +1735,7 @@ describe("no answer logs out", () => {
     setVisibility("visible");
     window.dispatchEvent(new Event("focus"));
     await expect.element(loginShown()).toBeVisible();
-    await expect.poll(names).toEqual(["logout", "getLoginMethods"]);
+    await expect.poll(() => names().toSorted()).toEqual(["getLoginMethods", "getOperatorLinks", "logout"]);
   });
 
   it("reads the session when the tab is shown again before its end, which keeps the session, and the dialog goes", async () => {
