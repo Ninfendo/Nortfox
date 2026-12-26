@@ -106,12 +106,6 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
     const what = whatOf(input);
     const change = kept.current?.what === what ? kept.current : { what, key: crypto.randomUUID() };
     kept.current = change;
-    /** The change has ended: the next try takes a new key, unless a new change has taken its place. */
-    const end = () => {
-      if (kept.current === change) {
-        kept.current = undefined;
-      }
-    };
     running.current = true;
     setBusy(true);
     if (!again) {
@@ -121,7 +115,7 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
       for (let retries = 0; ; retries += 1) {
         try {
           const answer = await call(({ signal }) => send(input, { signal, idempotencyKey: change.key }));
-          end();
+          kept.current = undefined;
           setFailure(undefined);
           return { done: true, answer };
         } catch (error) {
@@ -140,7 +134,7 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
               setFailure((before) => failureAfter(before, shown));
             }
             if (conflict === "answer-shown-once") {
-              end();
+              kept.current = undefined;
             }
             return { done: false, failure: shown };
           }

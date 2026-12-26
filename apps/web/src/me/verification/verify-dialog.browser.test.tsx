@@ -327,6 +327,15 @@ describe("a change that is refused or gets no answer", () => {
     await expect.element(said).not.toBeInTheDocument();
   });
 
+  it("a refusal that the pages have no text of shows the server's, so the person sees why", async () => {
+    const { send, last } = write();
+    await openDialog({ send });
+    await userEvent.fill(password(), PASSWORD);
+    await userEvent.click(verify());
+    last().reject(refusal(422, "made-up-code", DETAIL));
+    await expect.element(page.getByRole("alert")).toHaveTextContent(DETAIL);
+  });
+
   it("a refusal that the opener shows closes the dialog, which says nothing of it", async () => {
     const { send, last } = write();
     const onRefused = vi.fn((problem: Parameters<NonNullable<Props["onRefused"]>>[0]) => fieldText(problem, "/firstName") !== undefined);

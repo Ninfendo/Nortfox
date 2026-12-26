@@ -21,6 +21,9 @@ interface Named {
 
 const NAME: Named = { name: "Elin Sten", password: PASSWORD };
 
+/** The answer of a write that the test gives (held.ts). */
+type Answer = ReturnType<ReturnType<typeof held<typeof SAVED>>["answer"]>;
+
 const inUse = () => refusal(409, "idempotency-key-in-use", "Made-up detail of idempotency-key-in-use.");
 const wrong = () => refusal(422, "verification-failed", "Made-up detail of verification-failed.", { pointer: "/verification/password" });
 
@@ -120,16 +123,20 @@ describe("the key of a change", () => {
     expect(third).not.toBe(first);
   });
 
-  it("a reset while the change runs leaves the new change without the old one's failure and key", async () => {
+  it.each([
+    ["is refused", (answer: Answer) => { answer.reject(wrong()); }, { done: false }],
+    ["is saved", (answer: Answer) => { answer.resolve(SAVED); }, { done: true, answer: SAVED }],
+  ] as const)("a reset while the change runs, which then %s, leaves the next one without its failure and its key", async (_, settle, ended) => {
     const write = held<typeof SAVED>();
-    const hook = await renderHook(() => useChange<Named, typeof SAVED>((_, options) => write.call(options)));
+    const hook = await renderHook(() => useChange<Named, typeof SAVED>((__, options) => write.call(options)));
     const first = hook.result.current.run(NAME);
     await expect.poll(() => write.keys).toHaveLength(1);
     await hook.act(async () => {
       hook.result.current.reset();
-      write.answer().reject(wrong());
+      settle(write.answer());
       await first;
     });
+    expect(await first).toMatchObject(ended);
     expect(hook.result.current).toMatchObject({ busy: false, failure: undefined });
     void hook.result.current.run(NAME);
     await expect.poll(() => new Set(write.keys).size).toBe(2);
@@ -300,8 +307,8 @@ describe("a change whose key the server still works on", () => {
 describe("a change that ends after its view has closed", () => {
   it("gives its answer still, since the change is made, and no failure", async () => {
     for (const [settle, ended] of [
-      [(answer: ReturnType<ReturnType<typeof held<typeof SAVED>>["answer"]>) => { answer.resolve(SAVED); }, { done: true, answer: SAVED }],
-      [(answer: ReturnType<ReturnType<typeof held<typeof SAVED>>["answer"]>) => { answer.reject(wrong()); }, { done: false, failure: undefined }],
+      [(answer: Answer) => { answer.resolve(SAVED); }, { done: true, answer: SAVED }],
+      [(answer: Answer) => { answer.reject(wrong()); }, { done: false, failure: undefined }],
     ] as const) {
       const write = held<typeof SAVED>();
       const hook = await renderHook(() => useChange<Named, typeof SAVED>((_, options) => write.call(options)));
