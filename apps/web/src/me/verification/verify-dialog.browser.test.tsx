@@ -148,6 +148,7 @@ describe("the verification dialog", () => {
   it.each([
     ["Esc", () => userEvent.keyboard("{Escape}")],
     ["Avbryt", () => userEvent.click(cancel())],
+    ["a press outside", () => userEvent.click(document.querySelector("[data-slot=dialog-overlay]") ?? document.body, { position: { x: 4, y: 4 } })],
   ])("%s closes it and focus returns to the opener, and nothing is sent", async (_, close) => {
     const { calls, send } = write();
     const onDone = vi.fn();

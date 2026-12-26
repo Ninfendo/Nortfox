@@ -85,6 +85,7 @@ export function VerifyDialog<B extends object, T>(props: VerifyDialogProps<B, T>
   const { open, onClose, finalFocus, fields } = props;
   const password = useRef<HTMLInputElement>(null);
   useSecretView(open ? onClose : undefined);
+  // The key takes the form, with the password, from the document as the dialog closes, not when it has faded.
   return (
     // The dialog opens from the opener alone, so it asks for one change only: to close.
     <Dialog open={open} onOpenChange={onClose}>
