@@ -22,7 +22,7 @@ import {
 import { CATALOGUE_PERMISSIONS, INVITED_PATTERN, MAILBOX_PATTERN } from "@nortfox/contract";
 import { APPEARANCE_SETTINGS, BASE_COLOURS, FONT_IDS, HEADING_FONTS, LOCKS, MENU_ACCENTS, MENU_COLOURS, MODES, NUMBER_FORMATS, RADII, ROW_TINTS, STYLES, THEME_COLOURS } from "@nortfox/engine";
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   CURSOR_KEY,
   TEST_INSTALL_KEY,
@@ -2685,8 +2685,14 @@ function testApp(database = untouchedDatabase(), report: (error: unknown) => voi
 }
 
 describe("tools/list", () => {
+  // One app for these tests: they only list the tools, and the build of an app, the first in the process above all, took most of a test's time (issue #224).
+  let app: ReturnType<typeof testApp>;
+  beforeAll(() => {
+    app = testApp();
+  });
+
   it.each(MCP_ERAS)("lists exactly the registry's operations, in its order, each with the schemas written here, to a client of the %s era", async (era) => {
-    const client = await mcpClient(testApp(), { era, token: "reader" });
+    const client = await mcpClient(app, { era, token: "reader" });
     const listed = await client.listTools();
     expect(listed.tools).toEqual(TOOLS);
     expect(listed.nextCursor).toBeUndefined();
@@ -2694,7 +2700,6 @@ describe("tools/list", () => {
   });
 
   it("lists the same tools to every actor", async () => {
-    const app = testApp();
     const reader = await mcpClient(app, { token: "reader" });
     const writer = await mcpClient(app, { token: "writer" });
     expect((await reader.listTools()).tools).toEqual((await writer.listTools()).tools);
@@ -2703,7 +2708,7 @@ describe("tools/list", () => {
   });
 
   it("asks a write for its idempotency key, and no read", async () => {
-    const client = await mcpClient(testApp(), { token: "reader" });
+    const client = await mcpClient(app, { token: "reader" });
     const { tools } = await client.listTools();
     const inputOf = (name: string) => tools.find((tool) => tool.name === name)?.inputSchema;
     expect(inputOf("testBookVoucher")?.required).toContain("idempotencyKey");

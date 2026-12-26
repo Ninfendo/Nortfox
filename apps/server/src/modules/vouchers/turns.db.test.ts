@@ -20,14 +20,18 @@ import { addBooks, balanced, bookVoucher, someUser, writeRow, writeVoucher, type
 /** How many connections book at the same time, back to back. Three kept a change waiting for as long as they ran. */
 const BOOKERS = 3;
 
-/** How long the bookers book, at most, in milliseconds. */
-const BOOK_FOR = 8_000;
+/** How many times each booker has booked when the change starts, so the bookings overlap by then. */
+const BOOKINGS_FIRST = 3;
 
-/** How long the bookers go on booking before the change starts, once each could have booked once, in milliseconds. */
-const OVERLAP_FIRST = 300;
-
-/** How long the test waits at most for the first bookings, and for a booking after the change, in milliseconds. */
-const WAIT_AT_MOST = 3_000;
+/**
+ * How many bookings the bookers make at most while the change waits, all
+ * together. Then they stop by themselves, so a change that never gets its
+ * turn commits at last, and the test fails. The test counts bookings and
+ * reads no clock, so a slow machine changes nothing (issue #224). A change
+ * waits only for the bookings that were open: two or three passed it in each
+ * run measured, and over a hundred with the turn taken out.
+ */
+const BOOKINGS_MEANWHILE = 120;
 
 type Change = (books: Books) => readonly [sql: string, params: readonly unknown[]];
 
@@ -66,34 +70,42 @@ describe("the company's turn", () => {
 
   it.each(CHANGES)("commits %s while bookings overlap, and the bookings go on after it", async (_name, change) => {
     const books = await addBooks(app, who);
-    const deadline = Date.now() + BOOK_FOR;
     let stop = false;
-    /** When each booking committed, by the clock of this process. */
-    const committed: number[] = [];
-    const booking = bookers.map(async (client) => {
-      while (!stop && Date.now() < deadline) {
-        await bookVoucher(client, books.company, { year: books.year.id, series: "A", date: "2090-06-15", rows: balanced(500n) }, who);
-        committed.push(Date.now());
+    /** How many bookings each booker has committed. */
+    const committed = bookers.map(() => 0);
+    const all = (): number => committed.reduce((sum, count) => sum + count, 0);
+    /** How many bookings had committed when the change started, while it runs. */
+    let changing: number | undefined;
+    let running = BOOKERS;
+    const booking = bookers.map(async (client, booker) => {
+      try {
+        while (!stop && (changing === undefined || all() - changing < BOOKINGS_MEANWHILE)) {
+          await bookVoucher(client, books.company, { year: books.year.id, series: "A", date: "2090-06-15", rows: balanced(500n) }, who);
+          committed[booker] = (committed[booker] ?? 0) + 1;
+        }
+      } finally {
+        running -= 1;
       }
     });
-    /** Waits, for at most WAIT_AT_MOST, until `done` holds. */
+    /** Waits until `done` holds, or a booker has stopped, which none does before the test stops them. */
     const until = async (done: () => boolean): Promise<void> => {
-      for (let waited = 0; waited < WAIT_AT_MOST && !done(); waited += 10) {
+      while (!done() && running === BOOKERS) {
         await delay(10);
       }
     };
     try {
-      await until(() => committed.length >= BOOKERS);
-      await delay(OVERLAP_FIRST);
+      await until(() => committed.every((count) => count >= BOOKINGS_FIRST));
       const [sql, params] = change(books);
-      const startedAt = Date.now();
+      const before = all();
+      changing = before;
       await inTransaction(changer, { company: books.company, ...setter }, () => changer.query(sql, [...params]));
-      const changedAt = Date.now();
+      changing = undefined;
+      const changedAfter = all();
       // The change committed while the bookings still ran, and soon, not when they would have stopped by themselves.
-      expect(changedAt).toBeLessThan(deadline);
-      expect(changedAt - startedAt).toBeLessThan(BOOK_FOR / 2);
-      await until(() => committed.some((at) => at > changedAt));
-      expect(committed.filter((at) => at > changedAt).length).toBeGreaterThan(0);
+      expect(running).toBe(BOOKERS);
+      expect(changedAfter - before).toBeLessThan(BOOKINGS_MEANWHILE / 2);
+      await until(() => all() > changedAfter);
+      expect(all()).toBeGreaterThan(changedAfter);
     } finally {
       stop = true;
       await Promise.all(booking);
