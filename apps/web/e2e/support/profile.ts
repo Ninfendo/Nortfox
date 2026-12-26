@@ -18,18 +18,21 @@ export const meTexts = withMeTexts(translator("sv", sv));
 
 const { t } = meTexts;
 
-/** A section: its address, its name in the side menu, its heading, and a text that it shows once it has read what it shows. */
+/** A section: its address, its name in the side menu, its heading, a text that it shows once it has read what it shows, and the words of the link that it ends with, if it has one. */
 export interface ProfileSection {
   readonly path: string;
   readonly name: string;
   readonly heading: string;
   readonly read: string;
+  readonly link?: string;
 }
 
-/** The sections that are built, in the side menu's order. */
+/** The sections that are built, in the side menu's order. The compose test sets both addresses of the operator, so the two sections that show them are there (issue #245). */
 export const PROFILE_SECTIONS: readonly ProfileSection[] = [
   { path: "/me", name: t("me.sections.personal"), heading: t("me.personal.title"), read: t("me.personal.settings") },
   { path: "/me/activity", name: t("me.sections.activity"), heading: t("me.sections.activity"), read: t("me.activity.sign-in.succeeded") },
+  { path: "/me/privacy", name: t("me.sections.privacy"), heading: t("me.sections.privacy"), read: t("me.privacy.intro"), link: t("me.privacy.read") },
+  { path: "/me/terms", name: t("me.sections.terms"), heading: t("me.sections.terms"), read: t("me.terms.intro"), link: t("me.terms.read") },
   { path: "/me/about", name: t("me.sections.about"), heading: t("me.sections.about"), read: t("me.about.yours") },
 ];
 
@@ -38,6 +41,11 @@ export const sideMenu = (page: Page) => page.getByRole("navigation", { name: t("
 
 /** "Avsnitt", the side menu under 768 px. */
 export const sectionSelect = (page: Page) => page.getByRole("combobox", { name: t("me.page.section") });
+
+/** Waits until the side menu has every section: the operator's two come with an answer of the server (issue #245), later than the rest of the page. */
+export async function wholeSideMenu(page: Page): Promise<void> {
+  await expect(sideMenu(page).getByRole("link")).toHaveText(PROFILE_SECTIONS.map(({ name }) => name));
+}
 
 /** Waits until the section shows, with what it reads from the server. */
 export async function showsSection(page: Page, { path, heading, read }: ProfileSection): Promise<void> {

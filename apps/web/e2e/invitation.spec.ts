@@ -23,6 +23,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { userMenuButton } from "./support/frame.ts";
 import { invite, joinWithNewIdentity, newAddress, ownerClient, tokenOf } from "./support/invite.ts";
+import { noticeLink } from "./support/operator.ts";
 import { roomFor } from "./support/pace.ts";
 import { expectCsp, expectNoAxeViolations, signInHere } from "./support/pages.ts";
 import { world } from "./support/people.ts";
@@ -60,6 +61,8 @@ test("an invited person makes a NortFox ID on the invitation page, signs in with
   await openInvitation(page, pathOf(link));
   await expect(page.getByRole("heading", { level: 1, name: t("invitation.title", { company: alfa.name }) })).toBeVisible();
   await expect(page.getByText(t("invitation.sent-to", { name: "Siv Holm", email }))).toBeVisible();
+  // The operator's privacy notice, before the choice and in both ways to join (issue #245), but not beside the secret.
+  await expect(noticeLink(page)).toBeVisible();
   await expectNoAxeViolations(page);
 
   await page.getByRole("radio", { name: t("invitation.new-identity") }).click();
@@ -67,6 +70,7 @@ test("an invited person makes a NortFox ID on the invitation page, signs in with
   await expect(page.getByLabel(t("invitation.last-name"), { exact: true })).toHaveValue("Holm");
   const password = "sivs lösenord i webbsviten";
   await page.getByLabel(t("invitation.password"), { exact: true }).fill(password);
+  await expect(noticeLink(page)).toBeVisible();
   await expectNoAxeViolations(page);
   await roomFor(1);
   await page.getByRole("button", { name: t("invitation.create") }).click();
@@ -75,6 +79,7 @@ test("an invited person makes a NortFox ID on the invitation page, signs in with
   await expect(qr).toBeVisible();
   await expect(qr.locator("path")).toHaveCount(1);
   await expect(page.locator("img")).toHaveCount(0);
+  await expect(noticeLink(page)).toHaveCount(0);
   const grouped = await page.getByText(/^[A-Z2-7]{4}( [A-Z2-7]{1,4})+$/u).textContent();
   const secret = (grouped ?? "").replace(/ /gu, "");
   expect(secret.length).toBeGreaterThanOrEqual(16);
@@ -111,6 +116,7 @@ test("a person with a NortFox ID joins another company with Koppla ihop, signing
   await openInvitation(page, pathOf(link));
   await expect(page.getByRole("heading", { level: 1, name: t("invitation.title", { company: beta.name }) })).toBeVisible();
   await page.getByRole("radio", { name: t("invitation.existing-identity") }).click();
+  await expect(noticeLink(page)).toBeVisible();
   await expectNoAxeViolations(page);
   // The page accepts the invitation once the sign-in has gone through.
   await roomFor(1);
@@ -139,6 +145,7 @@ test("gives made-up tokens the one text of a link that does not work, with every
     await expect(page.getByText(t("invitation.link-invalid"))).toBeVisible();
   }
   await page.waitForLoadState("networkidle");
+  await expect(noticeLink(page)).toHaveCount(0);
   await expectNoAxeViolations(page);
   const kept = await keptBy(page);
   for (const token of tokens) {

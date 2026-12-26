@@ -7,7 +7,7 @@
 // companies and invites its people with it, and reads an answer that the
 // page does not show. And the mail sink's web API, which the compose test
 // gives this machine (deploy/compose-test/compose.yaml, D40): the link that
-// an invitation's mail holds.
+// an invitation's mail holds, and the mail's text.
 
 import { createClient, type FetchFunction, type Operations } from "@nortfox/client";
 
@@ -70,11 +70,19 @@ interface SinkMessage {
   readonly ID: string;
 }
 
+/** The pages of the install that a mail links to. */
+type MailedPage = "/invitations/" | "/password-reset/";
+
 /**
  * The link of a page of the install that the latest mail to `address`
  * holds, such as an invitation's: it waits for the mail, up to 30 seconds.
  */
-export async function mailedLink(address: string, page: "/invitations/" | "/password-reset/"): Promise<string> {
+export async function mailedLink(address: string, page: MailedPage): Promise<string> {
+  return (await mailWithLink(address, page)).link;
+}
+
+/** The latest mail to `address` that holds such a link: the link, and the mail's text, whose lines end with one line feed. */
+export async function mailWithLink(address: string, page: MailedPage): Promise<{ readonly link: string; readonly text: string }> {
   const sink = setting("NORTFOX_E2E_MAIL");
   const wanted = new RegExp(`${origin().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${page}[A-Za-z0-9_-]+`);
   const until = Date.now() + 30_000;
@@ -84,9 +92,10 @@ export async function mailedLink(address: string, page: "/invitations/" | "/pass
     const latest = messages?.[0];
     if (latest !== undefined) {
       const message = (await (await fetch(`${sink}/api/v1/message/${encodeURIComponent(latest.ID)}`)).json()) as { readonly Text?: string };
-      const link = wanted.exec(message.Text ?? "")?.[0];
+      const text = (message.Text ?? "").replaceAll("\r\n", "\n");
+      const link = wanted.exec(text)?.[0];
       if (link !== undefined) {
-        return link;
+        return { link, text };
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
