@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The fields of the pages outside the app that are not the login form's
-// (docs/design/rules.md, section 3; login.md, section 1): the label above,
+// The fields of the login form, the other pages outside the app and the
+// profile pages (docs/design/rules.md, section 3; login.md, section 1;
+// profile.md): the label above,
 // 40 px tall, the help text under the field, and an inline error in its
 // place, with aria-invalid and the error as the field's description. The
 // password field has the show and hide toggle "Visa lösenord" with
@@ -10,9 +11,9 @@
 // is checked for spelling: a browser's checker may send the text it checks
 // to a server, so the password, the one-time code and the recovery code say
 // spellcheck="false". An e-mail address's field is a text field with an
-// address's keyboard (EmailField), never type="email". The invitation page,
-// the reset page and the recovery screen use them; slice 2g's G19 may move
-// the login form onto them.
+// address's keyboard (EmailField), never type="email". A field has a name
+// only when its form gives it one, as the login form does: a browser may
+// save what a field with a name it knows holds, such as a personnummer.
 
 import { Button, Field, FieldDescription, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { Eye, EyeOff } from "lucide-react";
@@ -22,6 +23,8 @@ import { wordsOf, type Said } from "./said.ts";
 
 export interface TextFieldProps {
   readonly label: string;
+  /** The name that a browser and a password manager may know the field by; none by default. */
+  readonly name?: string | undefined;
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly onBlur?: (() => void) | undefined;
@@ -44,7 +47,7 @@ export interface TextFieldProps {
   readonly after?: ReactNode;
 }
 
-export function TextField({ label, value, onChange, onBlur, type = "text", autoComplete, inputMode, maxLength, spellCheck, autoCapitalize, hint, error, inputRef, className = "h-10", after }: TextFieldProps) {
+export function TextField({ label, name, value, onChange, onBlur, type = "text", autoComplete, inputMode, maxLength, spellCheck, autoCapitalize, hint, error, inputRef, className = "h-10", after }: TextFieldProps) {
   const texts = useTexts();
   const id = useId();
   const below = error ?? hint;
@@ -55,6 +58,7 @@ export function TextField({ label, value, onChange, onBlur, type = "text", autoC
         <Input
           ref={inputRef}
           id={id}
+          name={name}
           className={className}
           type={type}
           autoComplete={autoComplete}

@@ -13,14 +13,16 @@
 // the operator's privacy notice, when one is set (issue #245): it comes
 // late with no move above it, and a call that gives no answer leaves the
 // page as it is, with no error. The texts come from the catalogue. The server's details are made up, so a test tells the server's
-// text from one that the page would pick by the problem's code.
+// text from one that the page would pick by the problem's code. "Försök
+// igen" of a failed sign-in keeps its message and its focus while it runs
+// (#232), and checks the step's fields first, as "Logga in" does (#235).
 
 import type { LoginMethods, Operations, OperatorLinks, Session } from "@nortfox/client";
 import { message, sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { BOTH_LINKS, COMPANY, NO_LINKS, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
-import { goOnline } from "../../test/online.ts";
+import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { NO_ANSWER, drawn, expectLastLine, linksOut, noAnswerFirst, noticeLink, placesAbove } from "../../test/privacy-notice.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { leaving } from "../api/navigate.ts";
@@ -61,6 +63,7 @@ async function fillPassword(): Promise<void> {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
 });
 
 describe("the password", () => {
@@ -243,13 +246,153 @@ describe("the code", () => {
     await page.getByLabelText(t("login.code")).fill("000000");
     await submit().click();
     await expect.element(page.getByRole("alert").getByText("Made-up detail of sign-in-failed for a code.")).toBeVisible();
-    await page.getByLabelText(t("login.code")).fill("12");
+    await page.getByLabelText(t("login.code")).fill("123457");
     await submit().click();
     await expect.element(page.getByLabelText(t("login.code"))).toHaveAttribute("aria-invalid", "true");
+    expect(verifyTotp).toHaveBeenCalledTimes(2);
     await page.getByRole("button", { name: t("login.back") }).click();
     await expect.element(identifier()).toHaveValue("elin@example.com");
     await expect.element(password()).toHaveValue("");
     expect(page.getByLabelText(t("login.code")).elements()).toEqual([]);
+  });
+});
+
+describe("Försök igen of a failed sign-in", () => {
+  const retry = () => page.getByRole("button", { name: t("outside.retry"), exact: true });
+  const code = () => page.getByLabelText(t("login.code"), { exact: true });
+  const failed = () => page.getByRole("alert").getByText(t("outside.server-failed"));
+  const failure = () => refusal(500, "internal-error", "Made-up detail of internal-error.");
+  const totp = () => Promise.resolve({ outcome: "totp-required" as const, challenge: CHALLENGE });
+
+  /** The step's form, once its call has failed: focus is on the message, and Tab goes to "Försök igen". */
+  async function failedStep(step: "the password" | "the code", calls: { readonly loginWithPassword: Operations["loginWithPassword"]; readonly verifyTotp: Operations["verifyTotp"] }) {
+    const app = await renderApp(loginClient(calls).client, "/login");
+    await fillPassword();
+    await submit().click();
+    if (step === "the code") {
+      await code().fill("123456");
+      await submit().click();
+    }
+    await expect.element(failed()).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await userEvent.tab();
+    await expect.element(retry()).toHaveFocus();
+    return app;
+  }
+
+  /** A step's call that fails at first, and then answers as the test says; the other step's call goes well. */
+  function callsOf(step: "the password" | "the code", next: () => Promise<never>) {
+    const loginWithPassword = vi.fn<Operations["loginWithPassword"]>(totp);
+    const verifyTotp = vi.fn<Operations["verifyTotp"]>();
+    const failing = step === "the password" ? loginWithPassword : verifyTotp;
+    failing.mockRejectedValueOnce(failure()).mockImplementation(next);
+    return { loginWithPassword, verifyTotp, sent: () => failing.mock.calls.length };
+  }
+
+  it.each(["the password", "the code"] as const)("focus stays on Försök igen of a failed sign-in while it runs: the message stays, the button is busy, and the next answer takes both: %s (#232)", async (step) => {
+    const again = deferred<never>();
+    const { sent, ...calls } = callsOf(step, () => again.promise);
+    await failedStep(step, calls);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(sent).toBe(2);
+    await expect.element(retry()).toHaveAttribute("aria-busy", "true");
+    await expect.element(retry()).toHaveFocus();
+    await expect.element(failed()).toBeVisible();
+    // A busy button sends nothing more.
+    await userEvent.keyboard("{Enter}");
+    expect(sent()).toBe(2);
+    again.reject(refusal(422, "sign-in-failed", "Made-up detail of sign-in-failed."));
+    await expect.element(page.getByRole("alert").getByText("Made-up detail of sign-in-failed.")).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    expect(failed().elements()).toEqual([]);
+    expect(retry().elements()).toEqual([]);
+  });
+
+  it.each(["the password", "the code"] as const)("a try that fails offline leaves the message, with focus on Försök igen, which then needs a connection: %s (#232)", async (step) => {
+    const again = deferred<never>();
+    const { sent, ...calls } = callsOf(step, () => again.promise);
+    await failedStep(step, calls);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(sent).toBe(2);
+    goOffline();
+    again.reject(dropped());
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(retry()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(retry()).not.toHaveAttribute("aria-busy");
+    await expect.element(retry()).toHaveFocus();
+    await expect.element(failed()).toBeVisible();
+  });
+
+  it("a password that Försök igen sends goes on to the code, with no message and focus in its field", async () => {
+    const loginWithPassword = vi.fn<Operations["loginWithPassword"]>(totp).mockRejectedValueOnce(failure());
+    await failedStep("the password", { loginWithPassword, verifyTotp: vi.fn() });
+    await userEvent.keyboard("{Enter}");
+    await expect.element(code()).toHaveFocus();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("a field problem that Försök igen brings shows on its field, with focus there, and the message goes", async () => {
+    const detail = t("login.identifier-missing");
+    const { sent, ...calls } = callsOf("the password", () => Promise.reject(refusal(400, "invalid-request", "Made-up detail.", { errors: [{ code: "too-long", detail, pointer: "/identifier" }] })));
+    await failedStep("the password", calls);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(detail)).toBeVisible();
+    await expect.element(identifier()).toHaveFocus();
+    expect(sent()).toBe(2);
+    expect(failed().elements()).toEqual([]);
+    expect(retry().elements()).toEqual([]);
+  });
+
+  it.each([
+    ["an emptied password", () => password(), "", "login.password-missing"],
+    ["an emptied address", () => identifier(), "", "login.identifier-missing"],
+    ["an address of spaces alone", () => identifier(), "  ", "login.identifier-missing"],
+  ] as const)("Försök igen with %s shows its text and sends nothing (#235)", async (_which, field, text, key) => {
+    const { sent, ...calls } = callsOf("the password", () => Promise.reject(failure()));
+    await failedStep("the password", calls);
+    await field().fill(text);
+    await retry().click();
+    await expect.element(page.getByText(t(key), { exact: true })).toBeVisible();
+    await expect.element(field()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(field()).toHaveAccessibleDescription(t(key));
+    await expect.element(field()).toHaveFocus();
+    expect(failed().elements()).toEqual([]);
+    expect(retry().elements()).toEqual([]);
+    expect(sent()).toBe(1);
+  });
+
+  it.each([
+    ["Försök igen", "an empty code", ""],
+    ["Försök igen", "a code with five digits", "12345"],
+    ["Logga in", "an empty code", ""],
+    ["Logga in", "a code with five digits", "12345"],
+  ] as const)("%s with %s shows its text on the field, with focus there, and sends nothing (#235)", async (button, _which, text) => {
+    const { sent, ...calls } = callsOf("the code", () => Promise.reject(failure()));
+    await failedStep("the code", calls);
+    await code().fill(text);
+    await (button === "Försök igen" ? retry() : submit()).click();
+    await expect.element(page.getByText("Ange koden med sex siffror.", { exact: true })).toBeVisible();
+    await expect.element(code()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(code()).toHaveAccessibleDescription("Ange koden med sex siffror.");
+    await expect.element(code()).toHaveFocus();
+    expect(failed().elements()).toEqual([]);
+    expect(retry().elements()).toEqual([]);
+    expect(sent()).toBe(1);
+  });
+});
+
+describe("the fields of the form", () => {
+  it("keep the names that a browser and a password manager know them by, and what each holds", async () => {
+    await renderApp(loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }) }).client, "/login");
+    await expect.element(identifier()).toHaveAttribute("name", "identifier");
+    await expect.element(identifier()).toHaveAttribute("autocomplete", "username");
+    await expect.element(password()).toHaveAttribute("name", "password");
+    await expect.element(password()).toHaveAttribute("autocomplete", "current-password");
+    // A spell checker may send what it reads to a server, also a password that shows.
+    await expect.element(password()).toHaveAttribute("spellcheck", "false");
+    await fillPassword();
+    await submit().click();
+    await expect.element(page.getByLabelText(t("login.code"))).toHaveAttribute("name", "code");
   });
 });
 

@@ -11,7 +11,11 @@
 // code, such as an OIDC sign-in's, shows the same way when the page loads.
 // "Logga in" is busy from the call until the page has read the session that
 // the sign-in gave, so a second click sends no used challenge and makes no
-// second session. The consent and invitation pages of slice 2d's part 6 use
+// second session. Both buttons check the step's fields first: an empty one,
+// or a code of fewer than six digits, shows its text and takes focus, and
+// nothing is sent. "Försök igen" is busy while it runs, and keeps its
+// message and the focus until the answer comes, also when that try fails
+// offline. The consent and invitation pages of slice 2d's part 6 use
 // this form too. On the consent page each password attempt carries the
 // authorization request's id in loginWithPassword's body, so the sign-in
 // names the MCP client, a failed one too (plan D3); the TOTP step sends only
@@ -29,15 +33,16 @@
 // keeps its message and its errors with no language (shared/said.ts), since
 // the invitation page shows it also while the page's language changes.
 
-import { Button, Field, FieldError, FieldLabel, Input } from "@nortfox/ui";
+import { Button } from "@nortfox/ui";
 import { message as textOf, type Message } from "@nortfox/i18n";
-import { CircleAlert, Clock, Eye, EyeOff } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import { CircleAlert, Clock } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { ServerFailed } from "../app/failure.tsx";
 import { useTexts } from "../app/texts.tsx";
+import { CodeField, PasswordField, TextField } from "../shared/fields.tsx";
 import { fieldSaid, refusalSaid, wordsOf, type Said } from "../shared/said.ts";
 
 /** A message at the top of the form: a refusal, a refusal that asks to wait, or the server's failure. */
@@ -98,10 +103,8 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
   const texts = useTexts();
   const { t } = texts;
   const client = useClient();
-  const id = useId();
   const [step, setStep] = useState<Step>({ name: "password" });
   const [values, setValues] = useState<Record<FieldName, string>>({ identifier: "", password: "", code: "" });
-  const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<FieldName, Said>>>({});
   const [message, setMessage] = useState<FormMessage | undefined>(refusal === undefined ? undefined : { look: "refusal", text: refusal });
@@ -116,7 +119,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
 
   const fields: readonly FieldName[] = step.name === "password" ? ["identifier", "password"] : ["code"];
 
-  /** Shows a failure: each field problem of a field of the step on its field, and the rest as the form's message. */
+  /** Shows a failure: each field problem of a field of the step on its field, and the rest as the form's message. One that has none leaves the message that "Försök igen" kept. */
   const fail = (failure: Failure) => {
     if (failure.kind === "offline") {
       onOffline();
@@ -125,19 +128,23 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
     const onFields = problems.filter((problem) => (fields as readonly string[]).includes(problem.pointer.slice(1)));
     if (onFields.length > 0) {
       setErrors(Object.fromEntries(onFields.map((problem) => [problem.pointer.slice(1), fieldSaid(problem)])));
+      setMessage(undefined);
       setFocus({ on: onFields[0]?.pointer.slice(1) as FieldName });
       return;
     }
     const shownMessage = messageOf(failure);
-    setMessage(shownMessage);
     if (shownMessage !== undefined) {
+      setMessage(shownMessage);
       setFocus({ on: "message" });
     }
   };
 
-  const send = async () => {
+  /** Sends the step: `again` from "Försök igen", whose message and focus stay while it runs. */
+  const send = async (again: boolean) => {
     setErrors({});
-    setMessage(undefined);
+    if (!again) {
+      setMessage(undefined);
+    }
     setBusy(true);
     onBusy?.(true);
     try {
@@ -145,6 +152,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
         const answer = await call((options) => client.loginWithPassword({ identifier: values.identifier, password: values.password, ...(requestId === undefined ? {} : { authorizationRequestId: requestId }) }, options));
         // totp-required comes with its challenge; signed-in, on a known device, with none.
         if (answer.challenge !== undefined) {
+          setMessage(undefined);
           setStep({ name: "code", challenge: answer.challenge });
           setFocus({ on: "code" });
           return;
@@ -161,24 +169,31 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
     }
   };
 
-  const submit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    // A busy button, and one that needs a connection, takes no click and
-    // no Enter in a field: packages/ui's Button stops both (the tests send each).
-    if (step.name === "password") {
-      const missing: Partial<Record<FieldName, Said>> = {
-        ...(values.identifier === "" ? { identifier: textOf("login.identifier-missing") } : {}),
-        ...(values.password === "" ? { password: textOf("login.password-missing") } : {}),
-      };
-      const [first] = Object.keys(missing) as FieldName[];
-      if (first !== undefined) {
-        setErrors(missing);
-        setMessage(undefined);
-        setFocus({ on: first });
-        return;
-      }
+  /**
+   * Sends the step, from "Logga in" or, with `again`, from "Försök igen",
+   * once its fields hold what they must; else says what is missing, on the
+   * fields. A busy button, and one that needs a connection, takes no click
+   * and no Enter in a field: packages/ui's Button stops both (the tests
+   * send each).
+   */
+  const submit = (again: boolean) => {
+    const missing: Partial<Record<FieldName, Said>> =
+      step.name === "password"
+        ? {
+            ...(values.identifier.trim() === "" ? { identifier: textOf("login.identifier-missing") } : {}),
+            ...(values.password === "" ? { password: textOf("login.password-missing") } : {}),
+          }
+        : values.code.length === 6
+          ? {}
+          : { code: textOf("recovery.email-code-missing") };
+    const [first] = Object.keys(missing) as FieldName[];
+    if (first !== undefined) {
+      setErrors(missing);
+      setMessage(undefined);
+      setFocus({ on: first });
+      return;
     }
-    void send();
+    void send(again);
   };
 
   const back = () => {
@@ -189,37 +204,18 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
     setFocus({ on: "identifier" });
   };
 
-  /** One field: its label, its input and its error. */
-  const field = (name: FieldName, label: string, input: { readonly type?: string; readonly autoComplete: string; readonly inputMode?: "numeric" }, after?: ReactNode) => {
-    const error = errors[name];
-    return (
-      <Field data-invalid={error !== undefined}>
-        <FieldLabel htmlFor={`${id}-${name}`}>{label}</FieldLabel>
-        <div className="relative">
-          <Input
-            ref={(element: HTMLInputElement | null) => {
-              targets.current[name] = element;
-            }}
-            id={`${id}-${name}`}
-            name={name}
-            className={name === "code" ? "h-10 font-num tabular-nums tracking-wider" : "h-10"}
-            type={input.type}
-            autoComplete={input.autoComplete}
-            inputMode={input.inputMode}
-            value={values[name]}
-            aria-invalid={error !== undefined}
-            aria-describedby={error === undefined ? undefined : `${id}-${name}-error`}
-            onChange={(event) => {
-              // The one-time code keeps its first six digits: a paste of "123 456" gives 123456 (rules.md section 3).
-              setValues({ ...values, [name]: name === "code" ? event.target.value.replace(/\D/g, "").slice(0, 6) : event.target.value });
-            }}
-          />
-          {after}
-        </div>
-        <FieldError id={`${id}-${name}-error`}>{error === undefined ? undefined : wordsOf(error, texts)}</FieldError>
-      </Field>
-    );
-  };
+  /** What each field of shared/fields.tsx takes: its name, its value, its error, and the element that takes focus. */
+  const field = (name: FieldName) => ({
+    name,
+    value: values[name],
+    error: errors[name],
+    inputRef: (element: HTMLInputElement | null) => {
+      targets.current[name] = element;
+    },
+    onChange: (value: string) => {
+      setValues((now) => ({ ...now, [name]: value }));
+    },
+  });
 
   const reason = online ? undefined : t("outside.needs-connection");
   const messageRef = (element: HTMLElement | null) => {
@@ -227,9 +223,26 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
   };
 
   return (
-    <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
+    <form
+      noValidate
+      className="flex flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit(false);
+      }}
+    >
       {message?.look === "server" && (
-        <ServerFailed ref={messageRef} text={wordsOf(message.text, texts)} errorId={message.errorId} inForm busy={pageBusy} disabledReason={reason} onRetry={() => void send()} />
+        <ServerFailed
+          ref={messageRef}
+          text={wordsOf(message.text, texts)}
+          errorId={message.errorId}
+          inForm
+          busy={busy || pageBusy}
+          disabledReason={reason}
+          onRetry={() => {
+            submit(true);
+          }}
+        />
       )}
       {message !== undefined && message.look !== "server" && (
         <div
@@ -249,30 +262,13 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
       )}
       {step.name === "password" ? (
         <>
-          {field("identifier", t("login.identifier"), { autoComplete: "username" })}
-          {field(
-            "password",
-            t("login.password"),
-            { type: shown ? "text" : "password", autoComplete: "current-password" },
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="absolute top-1/2 right-1 -translate-y-1/2"
-              aria-label={t("login.show-password")}
-              aria-pressed={shown}
-              onClick={() => {
-                setShown(!shown);
-              }}
-            >
-              {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
-            </Button>,
-          )}
+          <TextField label={t("login.identifier")} autoComplete="username" {...field("identifier")} />
+          <PasswordField label={t("login.password")} autoComplete="current-password" {...field("password")} />
         </>
       ) : (
         <>
           <p>{t("login.code-intro")}</p>
-          {field("code", t("login.code"), { autoComplete: "one-time-code", inputMode: "numeric" })}
+          <CodeField label={t("login.code")} {...field("code")} />
         </>
       )}
       <Button type="submit" className="h-10 w-full" busy={busy || pageBusy} disabledReason={reason}>
