@@ -180,7 +180,7 @@ describe("the new address", () => {
 
   it("a wrong password shows on Lösenord and nothing changes, and the right one then sends the same change with its key (V1's half)", async () => {
     const { client, updateMe, me } = personServer();
-    updateMe.mockImplementationOnce(() => Promise.reject(refusal(422, "verification-failed", "Made-up detail.", { pointer: "/verification/password" })));
+    updateMe.mockImplementationOnce(() => Promise.reject(refusal(422, "verification-failed", "Made-up detail.", { pointer: "/verification" })));
     await shown(client());
     await open(CHANGE);
     await userEvent.fill(field(LABEL), NEW);

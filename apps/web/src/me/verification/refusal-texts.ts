@@ -28,9 +28,9 @@ const BY_CODE = new Map<string, Text>([
   ["personal-identity-number-set", message("me.refusal.personal-identity-number-set")],
 ]);
 
-/** By the field that a verification-failed points at. */
+/** By the field that a verification-failed points at: for a password in a change's verification, the whole verification. */
 const NOT_VERIFIED = new Map<string, Text>([
-  ["/verification/password", message("me.verify.password-wrong")],
+  ["/verification", message("me.verify.password-wrong")],
   ["/password", message("me.verify.password-wrong")],
   ["/code", message("recovery.email-code-wrong")],
 ]);

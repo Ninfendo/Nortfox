@@ -51,7 +51,7 @@ describe("the text of a refused change", () => {
   });
 
   it.each([
-    ["/verification/password", "Lösenordet stämmer inte.", "The password is not right."],
+    ["/verification", "Lösenordet stämmer inte.", "The password is not right."],
     ["/password", "Lösenordet stämmer inte.", "The password is not right."],
     ["/code", "Koden stämmer inte.", "The code is not right."],
   ])("of a verification that failed at %s says what is wrong there", (pointer, swedish, english) => {

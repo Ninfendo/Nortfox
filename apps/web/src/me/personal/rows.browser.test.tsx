@@ -692,7 +692,7 @@ describe("the proof of a change", () => {
   ])("a wrong password shows on Lösenord, nothing changes, and the right one then saves with the same key: $row (V1's half)", async ({ row: name, opens }) => {
     const { client, updateMe, me } = personServer(SESSION, { mobile: MOBILE });
     const before = me();
-    updateMe.mockImplementationOnce(() => Promise.reject(refusal(422, "verification-failed", "Made-up detail.", { pointer: "/verification/password" })));
+    updateMe.mockImplementationOnce(() => Promise.reject(refusal(422, "verification-failed", "Made-up detail.", { pointer: "/verification" })));
     await shown(client());
     await open(name);
     await opens();

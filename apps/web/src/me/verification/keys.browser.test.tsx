@@ -120,7 +120,7 @@ const verify = async (typed = PASSWORD) => {
   await userEvent.keyboard("{Enter}");
 };
 
-const wrongPassword = () => refusal(422, "verification-failed", DETAIL, { pointer: "/verification/password" });
+const wrongPassword = () => refusal(422, "verification-failed", DETAIL, { pointer: "/verification" });
 const wrongCode = () => refusal(422, "verification-failed", DETAIL, { pointer: "/code" });
 
 describe("the key of a change", () => {

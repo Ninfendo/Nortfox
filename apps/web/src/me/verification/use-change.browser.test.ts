@@ -25,7 +25,7 @@ const NAME: Named = { name: "Elin Sten", password: PASSWORD };
 type Answer = ReturnType<ReturnType<typeof held<typeof SAVED>>["answer"]>;
 
 const inUse = () => refusal(409, "idempotency-key-in-use", "Made-up detail of idempotency-key-in-use.");
-const wrong = () => refusal(422, "verification-failed", "Made-up detail of verification-failed.", { pointer: "/verification/password" });
+const wrong = () => refusal(422, "verification-failed", "Made-up detail of verification-failed.", { pointer: "/verification" });
 
 /** The hook on the write `send`, on a page whose data cache is `cache`. */
 const hookOf = <I extends object, T>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient()) =>

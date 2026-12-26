@@ -116,8 +116,8 @@ function VerifyForm<B extends object, T>({ dialog, passwordField }: VerifyFormPr
   const { run, busy, waits, failure, online, clear } = useChange((input: { readonly change: B; readonly password: string }, options) => send(input.change, { password: input.password }, options));
   const closed = useClosed();
 
-  /** What a refusal says of "Lösenord", in the change's verification or beside its fields. */
-  const ofPassword = (problem: Problem) => fieldText(problem, "/verification/password") ?? fieldText(problem, "/password");
+  /** What a refusal says of "Lösenord", in the change's verification or beside its fields. Other refusals point at the verification too, and say nothing of the password. */
+  const ofPassword = (problem: Problem) => (problem.code === "verification-failed" ? (fieldText(problem, "/verification") ?? fieldText(problem, "/password")) : undefined);
 
   const submit = async (again: boolean) => {
     const wrongField = fields !== undefined && !fields.check() ? fields.first : undefined;

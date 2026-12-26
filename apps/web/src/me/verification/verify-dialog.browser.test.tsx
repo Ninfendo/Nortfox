@@ -27,7 +27,8 @@ type Props = VerifyDialogProps<Names, string>;
 const NAMES: Names = { firstName: "Elin", lastName: "Sten" };
 const SAVED = "made-up-answer";
 
-const wrong = () => refusal(422, "verification-failed", DETAIL, { pointer: "/verification/password" });
+/** A wrong password, as the server refuses it: it points at the whole verification, not at the password in it. */
+const wrong = () => refusal(422, "verification-failed", DETAIL, { pointer: "/verification" });
 const failed = () => refusal(500, "internal-error", DETAIL, { errorId: "0f1e2d3c-4b5a-4697-8877-665544332211" });
 
 /** A write whose every call the test answers, and what each call sent. */
@@ -272,6 +273,22 @@ describe("a password that the dialog does not take", () => {
     await expect.element(password()).toHaveAccessibleDescription("Lösenordet stämmer inte.");
     await expect.element(password()).toHaveFocus();
     expect(calls).toHaveLength(2);
+  });
+
+  // The server points each of these at the whole verification too, and none of them says that the password is wrong.
+  it.each([
+    ["verification-required", "Ändringen måste verifieras. Ange ditt lösenord."],
+    ["bankid-login-required", "Du har inte loggat in med BankID. Ange ditt lösenord i stället."],
+    ["password-verification-required", "BankID räcker inte för den här ändringen. Ange ditt lösenord."],
+  ])("%s, at the verification too, shows at the top and not on Lösenord", async (code, said) => {
+    const { send, last } = write();
+    await openDialog({ send });
+    await userEvent.fill(password(), PASSWORD);
+    await userEvent.click(verify());
+    last().reject(refusal(422, code, DETAIL, { pointer: "/verification" }));
+    await expect.element(page.getByRole("alert").getByText(said, { exact: true })).toBeVisible();
+    await expect.element(password()).toHaveAttribute("aria-invalid", "false");
+    await expect.element(password()).not.toHaveAccessibleDescription();
   });
 });
 
