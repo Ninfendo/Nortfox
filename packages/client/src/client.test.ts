@@ -335,9 +335,11 @@ describe("createClient", () => {
     ]);
   });
 
-  it("sends each operation of the MCP login's step and of the consents as its operation takes it", async () => {
-    const request = `nfq_${"A".repeat(43)}`;
-    const read = { clientName: "Kodassistenten", redirectHost: "127.0.0.1", scopes: ["profile"], companies: [] };
+  it.each([
+    ["an MCP client's login", `nfq_${"A".repeat(43)}`, { kind: "mcp", clientName: "Kodassistenten" }],
+    ["a compatible client's login", `nfw_${"A".repeat(43)}`, { kind: "compatible", clientName: "Orderprogrammet" }],
+  ])("sends each operation of the person's step of %s and of the consents as its operation takes it", async (_login, request, asked) => {
+    const read = { ...asked, redirectHost: "127.0.0.1", scopes: ["profile"], serviceAccount: false, companies: [] };
     const back = { redirectTo: "http://127.0.0.1:33418/callback?error=access_denied&iss=https%3A%2F%2Fnortfox.example" };
     const consent = {
       id: "5f6a7b8c-9d0e-4f1a-8b2c-3d4e5f6a7b8c",
@@ -561,7 +563,7 @@ describe("createClient", () => {
   it("sends each operation of OIDC as its operation takes it: the sign-in's as a GET that does not follow its 303, the link's with a key", async () => {
     const provider = "google";
     const state = `nff_${"F".repeat(43)}`;
-    const requestId = `nfq_${"Q".repeat(43)}`;
+    const requestId = `nfw_${"Q".repeat(43)}`;
     const authorize = "https://idp.example.com/authorize?client_id=made-up";
     const back = "https://nortfox.example/";
     const answers: Response[] = [

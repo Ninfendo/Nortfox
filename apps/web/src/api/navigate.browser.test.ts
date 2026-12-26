@@ -2,11 +2,11 @@
 
 // The one module that sends the browser away (plan 2.12): to an operation of
 // the server that answers 303, such as an OIDC sign-in's start, with its path
-// from the client's operation map, or back to an MCP client at its own
-// address, which must be https or http to this machine, in a browser with
-// URL.parse and in one with none, which the build's target takes too
-// (test/older-browser.ts). The page never navigates in the test:
-// `leaving.to` is replaced.
+// from the client's operation map, or back to an MCP client or a client of
+// the compatible API at its own address, which must be https or http to this
+// machine, in a browser with URL.parse and in one with none, which the
+// build's target takes too (test/older-browser.ts). The page never navigates
+// in the test: `leaving.to` is replaced.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lacking } from "../../test/older-browser.ts";

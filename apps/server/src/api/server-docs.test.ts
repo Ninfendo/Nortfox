@@ -5,8 +5,8 @@
 // MCP login's documents and endpoints, the routes under /v1 that the route
 // guard pins beside the registry, there and in decision 3, the fields that
 // Apple's form POST checks, the MCP login's
-// lifetimes, the limit of each
-// address, the challenge of /mcp, the limits on guessing, the lifetimes
+// lifetimes, the compatible API's authorization step with its texts, the
+// limit of each address, the challenge of /mcp, the limits on guessing, the lifetimes
 // and forms of the person's reset link, e-mail code and recovery code, and
 // BankID's: that an install's BankID settings give it its provider, how many
 // BankID operations refuse without one, and that the texts in the BankID app
@@ -22,13 +22,14 @@ import { describe, expect, it } from "vitest";
 import { TOKEN_LETTERS } from "../auth/tokens.ts";
 import { EMAIL_CODE_MINUTES, RESET_LINK_MINUTES, RESET_PAGE, RESET_PASSWORD } from "../mail/texts.ts";
 import { PASSWORD_CAP, PASSWORD_FREE_FAILURES, PASSWORD_MAX_DELAY_SECONDS, PASSWORD_WINDOW_MS, TOTP_CAP, TOTP_LOCK_MS, TOTP_WINDOW_MS } from "../modules/auth/limits.ts";
+import { REDIRECT_URI_MISMATCH, REFUSALS } from "../modules/compatible-api/login/refusals.ts";
 import { WELL_KNOWN } from "../modules/oauth/metadata.ts";
 import { LIFETIMES } from "../modules/oauth/protocol.ts";
 import { RECOVERY_CODE_BYTES, newRecoveryCode } from "../modules/users/recovery.ts";
 import { mcpChallenge } from "./mcp.ts";
 import { FIELD_MAX, FORWARDED } from "./oidc-callbacks.ts";
 import { REQUEST_LIMIT } from "./rate-limit.ts";
-import { PINNED_V1_ROUTES } from "./route-guard.ts";
+import { PINNED_COMPATIBLE_ROUTES, PINNED_V1_ROUTES } from "./route-guard.ts";
 
 /** docs/api.md, as lines. */
 const LINES = readFileSync(new URL("../../../../docs/api.md", import.meta.url), "utf8").split(/\r?\n/);
@@ -118,7 +119,33 @@ describe("docs/api.md's OIDC", () => {
   });
 });
 
+describe("docs/api.md's authorization step of the compatible API", () => {
+  const compatible = section("## The compatible API");
+
+  it("names exactly the endpoints under /oauth-v1 that the route guard pins, each with its method", () => {
+    const pinned = PINNED_COMPATIBLE_ROUTES.map((route) => `${route.method} ${route.path}`).filter((route) => route.includes(" /oauth-v1/"));
+    expect(pinned).toEqual(["GET /oauth-v1/auth", "POST /oauth-v1/auth"]);
+    const named = names(compatible).filter((name) => /^[A-Z]+ \/oauth-v1\//.test(name));
+    expect(new Set(named)).toEqual(new Set(pinned));
+  });
+
+  it("gives the lifetime of a request", () => {
+    expect(compatible.join("\n")).toContain(`A good request is kept for ${String(LIFETIMES.requestMinutes)} minutes, bound to a new login cookie`);
+  });
+
+  it("gives each fixed text of a refusal once, and no other, and the JSON of a redirect URI that differs", () => {
+    const start = compatible.findIndex((line) => /^\| What is wrong +\| The text +\|$/.test(line));
+    const rows = compatible.slice(start + 2).slice(0, compatible.slice(start + 2).findIndex((line) => !line.startsWith("|")));
+    const texts = rows.map((row) => names([row.split("|")[2] ?? ""]).join());
+    expect([...texts].sort()).toEqual([...Object.values(REFUSALS), REDIRECT_URI_MISMATCH].sort());
+  });
+});
+
 describe("docs/api.md's limit of each address", () => {
+  it("counts the compatible API's authorization step", () => {
+    expect(lineStarting(section("## Signing in"), "- Each address gets")).toContain("of the compatible API's authorization step");
+  });
+
   it("gives the requests at once and the refill of each second", () => {
     const refill = REQUEST_LIMIT.refillPerSecond === 1 ? "one more" : `${String(REQUEST_LIMIT.refillPerSecond)} more`;
     expect(lineStarting(section("## Signing in"), "- Each address gets")).toContain(

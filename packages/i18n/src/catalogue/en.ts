@@ -126,6 +126,13 @@ export const en = {
   "consent.not-approved": "The program has not been given access.",
   "consent.not-denied": "The request is not denied.",
 
+  // The consent page's own words for a client of the compatible API (login.md, section 6).
+  "consent.activation-title": "Activation",
+  "consent.activation-intro": "To complete the activation, you need to approve that {client} gets access to:",
+  "consent.cancel": "Cancel",
+  "consent.activate": "Approve & activate",
+  "consent.leaving-program": "Sending you back to the program.",
+
   // The invitation page.
   "invitation.heading": "Invitation",
   "invitation.title": "Invitation to {company}",
@@ -290,6 +297,7 @@ export const en = {
   "problem.api-token-not-found": "The company has no live API token with the id that tokenId names that the actor may revoke.",
   "problem.authorization-request-invalid": "The authorization request does not work: it is unknown, approved or denied already, past its 10 minutes, or started in another browser.",
   "problem.scope-not-requested": "The client did not ask for the scope that {pointer} names: approve only scopes that the request asks for.",
+  "problem.scopes-as-asked": "The client gets the scopes that the request asks for, no more and no fewer: approve all of them, and no others.",
   "problem.consent-not-found": "The company has no live consent with the id that consentId names that the actor may revoke.",
   "problem.client-not-found": "The company has no live client with the client id that clientId names.",
   "problem.verification-required": "A change of login data needs a verification: the person's password, sent with the change.",
@@ -305,7 +313,7 @@ export const en = {
   "problem.bankid-unknown-person": "No NortFox ID has the personnummer that signed in the BankID app. Add your personnummer to your NortFox ID first, signed in another way.",
   "problem.bankid-login-required": "A BankID verification needs a session from a BankID login. Give the password as the verification instead.",
   "problem.password-verification-required": "BankID may not approve this change: a change that gives out another way to sign in needs the password.",
-  "problem.bankid-session-not-allowed": "A session from a BankID login makes no API token, registers no client, gives no client a new secret and approves no MCP client. Sign in with the password to do it.",
+  "problem.bankid-session-not-allowed": "A session from a BankID login makes no API token, registers no client, gives no client a new secret and approves no client. Sign in with the password to do it.",
   "problem.bankid-already-in-progress": "BankID already has an order in progress for this personnummer. End it in the BankID app, or wait until it has run out, and try again.",
   "problem.bankid-failed": "The BankID order failed: BankID answered with an error, could not be reached, or answered in a form that the server cannot read. Start a new order.",
   "problem.bankid-unavailable": "BankID is down for maintenance. Try again after the seconds that Retry-After gives.",
@@ -534,6 +542,19 @@ export const en = {
   "scope.archive": "Archive",
   "scope.deletevoucher": "Delete vouchers",
   "scope.integrations": "Integrations",
+  "scope.article": "Articles",
+  "scope.assets": "Fixed-asset register",
+  "scope.customer": "Customers",
+  "scope.developerapi": "Developer API",
+  "scope.invoice": "Invoices",
+  "scope.offer": "Quotes",
+  "scope.order": "Orders",
+  "scope.price": "Prices",
+  "scope.print": "Printing",
+  "scope.salary": "Payroll",
+  "scope.timereporting": "Time reporting",
+  "scope.warehouse": "Warehouse",
+  "scope.warehousecustomdocument": "Custom warehouse documents",
 
   // The appearance (provisional, as every English screen word).
   "appearance.style.vega": "Vega",

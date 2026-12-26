@@ -11,7 +11,7 @@ import type { Operations } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { BOTH_LINKS, COMPANY, NO_METHODS, SESSION, SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
+import { BOTH_LINKS, COMPANY, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, fakeClient } from "../../test/fake-client.ts";
 import { linksOut } from "../../test/privacy-notice.ts";
 import { renderApp } from "../../test/render-app.tsx";
 
@@ -23,6 +23,7 @@ const PAGES = [
   ["/login/forgot", t("forgot.title"), t("forgot.title")],
   ["/password-reset/nfp_MadeUpResetTokenOfTheNoticeTest_0000000001", t("reset.title"), t("reset.title")],
   ["/oauth/authorize?request=nfq_MadeUpRequestIdOfTheNoticeTest_000000000001", t("consent.sign-in-title"), t("consent.title")],
+  ["/oauth/authorize?request=nfw_MadeUpRequestIdOfTheNoticeTest_000000000001", t("consent.sign-in-title"), t("companies.title")],
 ] as const;
 
 describe("the pages outside the app that have no link to the operator's privacy notice", () => {
@@ -33,7 +34,17 @@ describe("the pages outside the app that have no link to the operator's privacy 
         fakeClient({
           getSession: () => (session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(session)),
           getLoginMethods: () => Promise.resolve(NO_METHODS),
-          getAuthorizationRequest: () => Promise.resolve({ clientName: "Testklienten Kassaboken", redirectHost: "127.0.0.1", scopes: ["profile"], companies: [{ id: COMPANY.id, name: COMPANY.name, organizationNumber: COMPANY.organizationNumber, databaseNumber: COMPANY.databaseNumber }] }),
+          getAuthorizationRequest: ({ requestId }) =>
+            Promise.resolve({
+              kind: requestId.startsWith("nfw_") ? "compatible" : "mcp",
+              clientName: "Testklienten Kassaboken",
+              redirectHost: "127.0.0.1",
+              scopes: ["profile"],
+              serviceAccount: false,
+              companies: [{ id: COMPANY.id, name: COMPANY.name, organizationNumber: COMPANY.organizationNumber, databaseNumber: COMPANY.databaseNumber }],
+            }),
+          listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+          listRecentCompanies: () => Promise.resolve({ companies: [] }),
           getOperatorLinks,
         }),
         address,

@@ -201,14 +201,16 @@ describe("assertV1Routes", () => {
 
 
 describe("compatibleRouteProblems (plan 2.3)", () => {
-  it("pins only the catch-all of /3: no endpoint of /oauth-v1 is served yet", () => {
+  it("pins only the catch-all of /3 and the authorization step's two methods: no other endpoint of /oauth-v1 is served yet", () => {
     expect(PINNED_COMPATIBLE_ROUTES).toEqual([
       { method: "ALL", path: "/3" },
       { method: "ALL", path: "/3/*" },
+      { method: "GET", path: "/oauth-v1/auth" },
+      { method: "POST", path: "/oauth-v1/auth" },
     ]);
   });
 
-  it("accepts the catch-all, each with its chain, and the routes of the rest of the app", () => {
+  it("accepts the pinned routes, each with its chain, and the routes of the rest of the app", () => {
     expect(compatibleRouteProblems([...PINNED_COMPATIBLE_ROUTES, ...PINNED_COMPATIBLE_ROUTES, ...SERVED])).toEqual([]);
   });
 
@@ -223,7 +225,10 @@ describe("compatibleRouteProblems (plan 2.3)", () => {
   });
 
   it.each([
-    ["GET", "/oauth-v1/auth"],
+    ["PUT", "/oauth-v1/auth"],
+    ["ALL", "/oauth-v1/auth"],
+    ["GET", "/oauth-v1/auth/"],
+    ["GET", "/oauth-v1/:endpoint"],
     ["POST", "/oauth-v1/token"],
     ["POST", "/oauth-v1/revoke"],
     ["ALL", "/oauth-v1/*"],
@@ -243,7 +248,7 @@ describe("compatibleRouteProblems (plan 2.3)", () => {
     expect(compatibleRouteProblems([{ method, path }])).toEqual([]);
   });
 
-  it("serves the catch-all in the app as createApp builds it", () => {
+  it("serves each pinned route in the app as createApp builds it", () => {
     const { hono } = buildTestApp({ database: untouchedDatabase(), resolve: testResolver({}) });
     const served = hono.routes.map((route) => `${route.method} ${route.path}`);
     for (const route of PINNED_COMPATIBLE_ROUTES) {

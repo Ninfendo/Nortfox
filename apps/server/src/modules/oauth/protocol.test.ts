@@ -7,7 +7,7 @@
 
 import { SCOPES } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
-import { LIFETIMES, Params, isClientId, isRedirectUri, isState, newClientId, redirectUriMatches, scopesOf, withParams } from "./protocol.ts";
+import { LIFETIMES, Params, isClientId, isRedirectUri, isState, newClientId, redirectUriMatches, scopesOf, withEncodedParams, withParams } from "./protocol.ts";
 
 describe("Params", () => {
   const params = new Params(new URLSearchParams("a=1&b=&c=2&c=3&d=&d=4&e=&e="));
@@ -129,6 +129,24 @@ describe("withParams", () => {
   it("adds no separator after a query that ends with one", () => {
     expect(withParams("https://klient.example/cb?", added)).toBe(`https://klient.example/cb?${query}`);
     expect(withParams("https://klient.example/cb?x=1&", added)).toBe(`https://klient.example/cb?x=1&${query}`);
+  });
+});
+
+// A compatible client's redirect (slice 2e, D22): every value comes back byte for byte, so a program that decodes only
+// percent signs reads a space as one that decodes a form does.
+describe("withEncodedParams", () => {
+  const added = { error: "access_denied", error_description: "Not licensed for requested scope", state: "a b&c=d+e#f%20å/?" };
+  const query = "error=access_denied&error_description=Not%20licensed%20for%20requested%20scope&state=a%20b%26c%3Dd%2Be%23f%2520%C3%A5%2F%3F";
+
+  it("writes each value percent-encoded as UTF-8, a space as %20, in the parameters' order", () => {
+    expect(withEncodedParams("https://program.example.com/callback", added)).toBe(`https://program.example.com/callback?${query}`);
+    expect(Object.fromEntries(new URL(withEncodedParams("https://program.example.com/callback", added)).searchParams)).toEqual(added);
+  });
+
+  it("keeps the URI's own query before them, and adds no separator after one that ends with it", () => {
+    expect(withEncodedParams("https://program.example.com/cb?next=/a~b", added)).toBe(`https://program.example.com/cb?next=/a~b&${query}`);
+    expect(withEncodedParams("https://program.example.com/cb?", added)).toBe(`https://program.example.com/cb?${query}`);
+    expect(withEncodedParams("https://program.example.com/cb?x=1&", added)).toBe(`https://program.example.com/cb?x=1&${query}`);
   });
 });
 

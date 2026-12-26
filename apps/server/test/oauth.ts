@@ -521,7 +521,8 @@ function codeIn(redirectTo: unknown): string | undefined {
 
 const ACCESS_TOKEN = /^nfo_[A-Za-z0-9_-]{43}$/;
 const REFRESH_TOKEN = /^nfr_[A-Za-z0-9_-]{43}$/;
-const CODE = /^nfa_[A-Za-z0-9_-]{43}$/;
+/** An MCP client's code, or a compatible client's (slice 2e, D17). */
+const CODE = /^(?:nfa_[A-Za-z0-9_-]{43}|nfe_[0-9a-f]{36})$/;
 
 /** The fields of the token endpoint's good answer, with and without a refresh token (RFC 6749, 5.1). */
 const TOKEN_ANSWER_FIELDS = ["access_token,expires_in,scope,token_type", "access_token,expires_in,refresh_token,scope,token_type"];
@@ -530,7 +531,7 @@ const TOKEN_ANSWER_FIELDS = ["access_token,expires_in,scope,token_type", "access
  * Whether a body is exactly an answer that gives the MCP login's tokens: the
  * token endpoint's good answer, with an access token, a refresh token when
  * it has one, and no other token; or an approval's redirect back to the
- * client, whose one token is its one code. Any other body, and one of those
+ * client, an MCP client or a compatible one, whose one token is its one code. Any other body, and one of those
  * with a field more, another kind of token or a second token, is not.
  */
 export function issuesTokens(body: string): boolean {
@@ -581,9 +582,11 @@ export function expectNoTokensButIssued(server: Pick<SignInApp, "bodies" | "repo
 
 /** The authorization request as getAuthorizationRequest gives it. */
 export interface AuthorizationRequestAnswer {
+  readonly kind: "mcp" | "compatible";
   readonly clientName: string;
   readonly redirectHost: string;
   readonly scopes: readonly string[];
+  readonly serviceAccount: boolean;
   readonly companies: readonly { readonly id: string; readonly name: string; readonly organizationNumber: string; readonly databaseNumber: number }[];
 }
 

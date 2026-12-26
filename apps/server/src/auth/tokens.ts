@@ -29,6 +29,8 @@ export const TOKEN_LETTERS = {
   oidcState: "f",
   // The nonce of a BankID order for this device, which the BankID app brings back in the return URL's fragment (slice 2f).
   bankidNonce: "n",
+  // An authorization request of a compatible client (slice 2e). Its code, nfe_ and 36 hexadecimal digits, has a form of its own.
+  compatibleRequest: "w",
 } as const;
 
 export type TokenKind = keyof typeof TOKEN_LETTERS;

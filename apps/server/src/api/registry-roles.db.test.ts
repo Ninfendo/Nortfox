@@ -297,6 +297,8 @@ describe("every operation and every role", () => {
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_clients AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_client_secrets AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_requests AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_codes AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM ledger.idempotency_keys AS t),
          (SELECT pg_catalog.count(*) FROM audit.history)

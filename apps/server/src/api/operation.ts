@@ -322,7 +322,18 @@ export interface RequestFacts {
   readonly login?: string;
 }
 
-/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID and OIDC providers, its operator's links, its public origin, and the appearance's theme data. */
+/** What a served operation asks of its caller: the scope that a token needs for it, or null for an operation that no token calls, and the permission. */
+export interface OperationRights {
+  readonly scope: string | null;
+  readonly permission: string;
+}
+
+/** The rights of each operation of `registry` (Services, operationRights). */
+export function operationRightsOf(registry: readonly Operation[]): readonly OperationRights[] {
+  return registry.map(({ "x-nortfox": { scope, permission } }) => ({ scope, permission }));
+}
+
+/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID and OIDC providers, its operator's links, its public origin, the appearance's theme data, and the rights of the operations it serves. */
 export interface Services {
   /** The one wrapper of passwords (auth/password.ts). */
   readonly passwords: PasswordHasher;
@@ -356,6 +367,8 @@ export interface Services {
    * which the engine ships, but in a test that gives a failing one.
    */
   readonly appearance: ThemeData;
+  /** The rights of each operation that the server serves, by which an approval tells whether a scope gives its person anything (modules/oauth/authorization-step.ts). */
+  readonly operationRights: readonly OperationRights[];
 }
 
 /** What a handler of a public operation gets besides its input: the services, and no context and no database. */

@@ -23,7 +23,7 @@ import { z } from "zod";
 import type { CompanyAccess, ContextResolver, Principal, PrincipalKind } from "../src/api/context.ts";
 import { KeysInFlight } from "../src/api/idempotency.ts";
 import { CompanyTurns } from "../src/api/turns.ts";
-import { handleData, handleList, ok, refused, type Handler, type OutputOf, type RunnerDeps, type Services } from "../src/api/operation.ts";
+import { handleData, handleList, ok, operationRightsOf, refused, type Handler, type OutputOf, type RunnerDeps, type Services } from "../src/api/operation.ts";
 import { assertCompatibleRoutes, assertV1Routes } from "../src/api/route-guard.ts";
 import { createApp, type AppOptions, type ServerApp } from "../src/app.ts";
 import { InstallKey } from "../src/auth/install-key.ts";
@@ -257,7 +257,7 @@ export function testHandlers(controls: BookingControls = bookingControls(), vers
 
 /** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, no BankID provider, no OIDC provider, no brand logo, no link of the operator's, the test's public origin, and shadcn's theme values. */
 export function testServices(): Services {
-  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, bankId: undefined, oidc: new OidcProviders([]), brandLogos: [], operatorLinks: {}, publicOrigin: TEST_PUBLIC_ORIGIN, appearance: SHADCN_THEMES };
+  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, bankId: undefined, oidc: new OidcProviders([]), brandLogos: [], operatorLinks: {}, publicOrigin: TEST_PUBLIC_ORIGIN, appearance: SHADCN_THEMES, operationRights: operationRightsOf(TEST_REGISTRY) };
 }
 
 /** The clock of the runner in a test that calls it directly. */

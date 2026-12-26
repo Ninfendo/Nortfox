@@ -8,19 +8,32 @@
 // A typo that would stay for good is refused with 400 bad-format at
 // /personalIdentityNumber. The numbers that pass are the fixture guard's
 // test numbers; the others are no numbers at all.
+//
+// An event of Kontoaktivitet names the application of a sign-in: the web
+// app, an MCP client, or since slice 2e, part 4a, a compatible client.
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { bodySchema } from "../operation.ts";
 import { fieldIssues } from "../problem.ts";
-import { addPersonalIdentityNumber } from "./me.ts";
+import { AccountEventDetails, addPersonalIdentityNumber } from "./me.ts";
 
 /** The problems of a body, as /v1 and MCP answer them, or none. */
 function problemsOf(personalIdentityNumber: string): { code: string; pointer: string }[] {
   const parsed = (bodySchema(addPersonalIdentityNumber) ?? z.never()).safeParse({ personalIdentityNumber, password: "mitt-lösenord" }, { reportInput: true });
   return parsed.success ? [] : fieldIssues(parsed.error.issues).map(({ code, pointer }) => ({ code, pointer }));
 }
+
+describe("the application of an event of Kontoaktivitet", () => {
+  it("is the web app, an MCP client or a compatible client, with the client's id and name beside it, and nothing else", () => {
+    const client = { clientId: "nfg_Ab3dE5gH", clientName: "Orderprogrammet" };
+    expect(AccountEventDetails.safeParse({ application: "web" }).success).toBe(true);
+    expect(AccountEventDetails.safeParse({ application: "mcp-client", ...client }).success).toBe(true);
+    expect(AccountEventDetails.safeParse({ application: "compatible-client", ...client }).success).toBe(true);
+    expect(AccountEventDetails.safeParse({ application: "integration", ...client }).success).toBe(false);
+  });
+});
 
 const BAD_FORMAT = [{ code: "bad-format", pointer: "/personalIdentityNumber" }];
 

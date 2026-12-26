@@ -39,7 +39,7 @@ import { AfterAnswerQueue } from "./api/after-answer.ts";
 import type { ContextResolver } from "./api/context.ts";
 import { KeysInFlight } from "./api/idempotency.ts";
 import { CompanyTurns } from "./api/turns.ts";
-import type { Handler } from "./api/operation.ts";
+import { operationRightsOf, type Handler } from "./api/operation.ts";
 import { mountMcp } from "./api/mcp.ts";
 import { mountOAuth } from "./api/oauth.ts";
 import { languageOf, notFound, problemResponse, serverFailed, type Reporter } from "./api/problem.ts";
@@ -270,6 +270,7 @@ export function createApp(options: AppOptions): ServerApp {
       operatorLinks: options.operatorLinks ?? {},
       publicOrigin: options.publicOrigin,
       appearance: options.appearanceThemes ?? SHADCN_THEMES,
+      operationRights: operationRightsOf(registry),
     },
     report,
     afterAnswer,

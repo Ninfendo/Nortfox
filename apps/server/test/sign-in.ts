@@ -496,7 +496,7 @@ export function sendAsBrowser(app: SignInApp, method: string, path: string, brow
   return app.send(path, { method, headers: { origin: TEST_ORIGIN, ...cookieHeader(browser.cookies ?? {}), ...headers } }, addressOf(browser));
 }
 
-/** loginWithPassword, as the web app sends it; at an MCP client's authorization step, with the id of the request that the step's page serves. */
+/** loginWithPassword, as the web app sends it; at a client's authorization step, with the id of the request that the step's page serves. */
 export function passwordStep(app: SignInApp, identifier: string, password: string, browser: Browser = {}, authorizationRequestId?: string): Promise<Response> {
   return postAsBrowser(app, "/v1/auth/password", { identifier, password, ...(authorizationRequestId === undefined ? {} : { authorizationRequestId }) }, browser);
 }

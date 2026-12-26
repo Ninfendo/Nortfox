@@ -14,7 +14,7 @@
 // second session. The consent and invitation pages of slice 2d's part 6 use
 // this form too. On the consent page each password attempt carries the
 // authorization request's id in loginWithPassword's body, so the sign-in
-// names the MCP client, a failed one too (plan D3); the TOTP step sends only
+// names the client, a failed one too (plan D3); the TOTP step sends only
 // the challenge and the code, since the challenge keeps the id. The login
 // page and the consent page show the links "Glömt ditt lösenord?" and
 // "Använd återställningskod" under the password step (login.md, section 3).
@@ -79,7 +79,7 @@ export interface LoginFormProps {
   /** A call failed while the browser says it is offline. */
   readonly onOffline: () => void;
   /**
-   * The id of the MCP client's authorization request, on the consent page:
+   * The id of the client's authorization request, on the consent page:
    * each password attempt sends it as authorizationRequestId (plan D3).
    */
   readonly requestId?: string | undefined;

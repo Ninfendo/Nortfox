@@ -68,7 +68,7 @@ const BANKID_SESSION_NOT_ALLOWED: ProblemBody = {
   title: "Unprocessable Content",
   status: 422,
   detail:
-    "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
+    "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen klient. Logga in med lösenordet för att göra det.",
   code: "bankid-session-not-allowed",
 };
 

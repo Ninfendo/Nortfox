@@ -258,6 +258,7 @@ export const PROBLEM_CODES = {
   "api-token-not-found": 422,
   "authorization-request-invalid": 422,
   "scope-not-requested": 422,
+  "scopes-as-asked": 422,
   "consent-not-found": 422,
   "client-not-found": 422,
   "verification-required": 422,

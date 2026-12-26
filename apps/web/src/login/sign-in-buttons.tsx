@@ -44,7 +44,7 @@ export interface SignInOptions {
   readonly onBankId?: (() => void) | undefined;
   /** BankID's button, which takes the focus when the view has closed. */
   readonly bankIdRef?: Ref<HTMLButtonElement> | undefined;
-  /** The id of the MCP client's authorization request, on the consent page. */
+  /** The id of the client's authorization request, on the consent page. */
   readonly requestId?: string | undefined;
 }
 

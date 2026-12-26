@@ -38,7 +38,7 @@ import type { MailMessage } from "../mail/mailer.ts";
 import { emailCodeMail, invitationLink, invitationMail, resetLink, resetMail } from "../mail/texts.ts";
 import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
 import { newToken, TOKEN_LETTERS, type TokenKind } from "./tokens.ts";
-import { newClientId, newClientSecret } from "./client-credentials.ts";
+import { newClientId, newClientSecret, newCompatibleCode } from "./client-credentials.ts";
 
 describe("the scan of a database row", () => {
   const row = (fields: Record<string, unknown>): string => JSON.stringify({ id: "0d1a5c3e-1234-4567-8901-123456789012", at: "2090-03-15T10:00:00.123456+00:00", ...fields });
@@ -289,9 +289,15 @@ describe("the scan of an OIDC start's address", () => {
     }).not.toThrow();
   });
 
-  it("lets the request id through in the consent page's address", () => {
-    const answer = JSON.stringify({ location: `https://nortfox.example/oauth/authorize?request=${newToken("oauthRequest")}` });
-    expect(isOidcLocationAnswer(answer)).toBe(true);
+  it("lets the request id through in the consent page's address, an MCP client's and a compatible client's, and no other token there", () => {
+    const answer = (request: string): string => JSON.stringify({ location: `https://nortfox.example/oauth/authorize?request=${request}` });
+    for (const kind of ["oauthRequest", "compatibleRequest"] as const) {
+      expect(isOidcLocationAnswer(answer(newToken(kind))), kind).toBe(true);
+      expect(isOidcLocationAnswer(answer(`${newToken(kind)}x`)), kind).toBe(false);
+    }
+    for (const kind of ["session", "oauthCode", "oidcState", "login"] as const) {
+      expect(isOidcLocationAnswer(answer(newToken(kind))), kind).toBe(false);
+    }
   });
 
   it("fails on a token anywhere else in the address, also glued to other characters", () => {
@@ -359,10 +365,12 @@ describe("the scan of a database row for tokens", () => {
   const BY_CHANCE = "Gq7XbLw2PzRnfs_Vt8kHy3MaJc6EoQ1uWd9iBx-Zr4F";
   const row = (fields: Record<string, unknown>): string => JSON.stringify({ id: "0d1a5c3e-1234-4567-8901-123456789012", ...fields });
 
-  it("takes an OIDC request's nonce and an MCP request's or code's PKCE challenge for no token, though it holds a token's pattern by chance", () => {
+  it("takes an OIDC request's nonce and the PKCE challenge of a request or a code, an MCP client's or a compatible one's, for no token, though it holds a token's pattern by chance", () => {
     expect(tokensAtRest("access.oidc_requests", row({ nonce: BY_CHANCE, provider: "google" }))).toEqual([]);
     expect(tokensAtRest("access.oauth_requests", row({ code_challenge: BY_CHANCE, state: "made-up-state" }))).toEqual([]);
     expect(tokensAtRest("access.oauth_codes", row({ code_challenge: BY_CHANCE }))).toEqual([]);
+    expect(tokensAtRest("access.compatible_requests", row({ code_challenge: BY_CHANCE, state: "made-up-state" }))).toEqual([]);
+    expect(tokensAtRest("access.compatible_codes", row({ code_challenge: BY_CHANCE }))).toEqual([]);
   });
 
   it("still finds the pattern in any other column and table, and a token in such a column that is not 43 characters of base64url", () => {
@@ -371,6 +379,7 @@ describe("the scan of a database row for tokens", () => {
     expect(tokensAtRest("access.oidc_requests", row({ nonce: BY_CHANCE, provider: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
     expect(tokensAtRest("access.oauth_requests", row({ code_challenge: BY_CHANCE, state: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
     expect(tokensAtRest("access.oauth_codes", row({ nonce: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
+    expect(tokensAtRest("access.compatible_requests", row({ code_challenge: BY_CHANCE, state: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
     expect(tokensAtRest("access.oidc_requests", row({ nonce: token }))).toEqual([token]);
     expect(tokensAtRest("access.oidc_requests", row({ nonce: `${BY_CHANCE}x` }))).toEqual([`${BY_CHANCE.slice(11)}x`]);
     expect(tokensAtRest("access.oauth_codes", row({ code_challenge: `x${token}` }))).toEqual([token]);
@@ -770,6 +779,9 @@ describe("the scan of the MCP login's answers", () => {
   const code = newToken("oauthCode");
   const tokens = JSON.stringify({ access_token: access, token_type: "Bearer", expires_in: 3600, refresh_token: refreshed, scope: "profile" });
   const approval = JSON.stringify({ redirectTo: `http://127.0.0.1:33418/callback?code=${code}&state=made-up-state&iss=https%3A%2F%2Fnortfox.example` });
+  // A compatible client's code is nfe_ and 36 hexadecimal digits (slice 2e, D17).
+  const compatibleCode = newCompatibleCode();
+  const compatibleApproval = JSON.stringify({ redirectTo: `https://program.example.com/callback?code=${compatibleCode}&state=made-up-state` });
 
   function scan(bodies: string[], reports: unknown[] = []): void {
     expectNoTokensButIssued({ bodies, reports });
@@ -777,7 +789,7 @@ describe("the scan of the MCP login's answers", () => {
 
   it("lets the tokens through in the answers that issue them", () => {
     expect(() => {
-      scan([tokens, approval, JSON.stringify({ access_token: access, token_type: "Bearer", expires_in: 3600, scope: "profile" }), ""]);
+      scan([tokens, approval, compatibleApproval, JSON.stringify({ access_token: access, token_type: "Bearer", expires_in: 3600, scope: "profile" }), ""]);
     }).not.toThrow();
   });
 
@@ -787,6 +799,8 @@ describe("the scan of the MCP login's answers", () => {
       [[tokens, JSON.stringify({ code: "authentication-required", detail: `No ${access}.` })], []],
       [[approval, JSON.stringify({ error: "invalid_grant", error_description: `The code ${code} was used.` })], []],
       [[tokens], [new Error(`It failed for ${refreshed}.`)]],
+      [[compatibleApproval, JSON.stringify({ code: "authorization-request-invalid", detail: `No ${compatibleCode}.` })], []],
+      [[compatibleApproval], [new Error(`It failed for ${compatibleCode}.`)]],
     ];
     for (const [bodies, reports] of leaks) {
       expect(() => {
@@ -805,6 +819,12 @@ describe("the scan of the MCP login's answers", () => {
       JSON.stringify({ redirectTo: `http://127.0.0.1:33418/callback?code=${code}&code=${newToken("oauthCode")}` }),
       JSON.stringify({ redirectTo: `http://127.0.0.1:33418/callback?code=${newToken("session")}` }),
       JSON.stringify({ redirectTo: `http://127.0.0.1:33418/callback?code=${code}`, more: true }),
+      JSON.stringify({ redirectTo: `https://program.example.com/callback?code=${compatibleCode}&state=${newCompatibleCode()}` }),
+      JSON.stringify({ redirectTo: `https://program.example.com/callback?code=${compatibleCode}&code=${newCompatibleCode()}` }),
+      JSON.stringify({ redirectTo: `https://program.example.com/callback?code=${compatibleCode}a` }),
+      JSON.stringify({ redirectTo: `https://program.example.com/callback?code=${compatibleCode.toUpperCase().replace("NFE_", "nfe_")}` }),
+      JSON.stringify({ redirectTo: `https://program.example.com/callback?state=${compatibleCode}` }),
+      JSON.stringify({ access_token: compatibleCode, token_type: "Bearer", expires_in: 3600, scope: "profile" }),
     ];
     for (const leak of leaks) {
       expect(() => {
