@@ -55,7 +55,7 @@ export function PinRow({ session, me: { user, personalIdentityNumber }, bankId }
                   <Button
                     type="button"
                     variant="outline"
-                    className="min-h-fit max-w-full py-1 whitespace-normal"
+                    className="mt-1 min-h-fit max-w-full py-1 whitespace-normal"
                     disabledReason={online ? undefined : t("outside.needs-connection")}
                     onClick={() => {
                       setOpen(true);

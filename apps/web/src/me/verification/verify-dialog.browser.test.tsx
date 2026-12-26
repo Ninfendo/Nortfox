@@ -2,7 +2,7 @@
 
 import type { Session } from "@nortfox/client";
 import { useRef, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SESSION, deferred, refusal } from "../../../test/fake-client.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
@@ -144,6 +144,18 @@ describe("the verification dialog", () => {
     expect(stops[3]).toBe(password().element());
     await userEvent.tab({ shift: true });
     expect(document.activeElement).toBe(verify().element());
+  });
+
+  it.each([
+    { width: 320, where: "under", under: true, beside: false },
+    { width: 1280, where: "beside", under: false, beside: true },
+  ])("the two buttons stand in Tab's order at $width px: the primary $where Avbryt", async ({ width, under, beside }) => {
+    await page.viewport(width, 740);
+    onTestFinished(() => page.viewport(1280, 800));
+    await openDialog(write());
+    const first = cancel().element().getBoundingClientRect();
+    const second = verify().element().getBoundingClientRect();
+    expect({ under: second.top >= first.bottom, beside: second.left >= first.right }).toEqual({ under, beside });
   });
 
   it.each([

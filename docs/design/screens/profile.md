@@ -31,7 +31,7 @@ One change, one verification. The person edits one value, presses `Spara`, and a
 - The text depends on what may verify the change:
   - BankID offered too: `För att en ändring av dina uppgifter på ditt NortFox ID ska genomföras krävs det att du verifierar din inloggning med antingen e-legitimation eller lösenord.`
   - Otherwise: `Ange ditt lösenord för att spara ändringen.` In a session from a BankID login, the field has the help text `Den här ändringen kräver ditt lösenord.`
-- `Lösenord` with the show/hide toggle; `Avbryt` and `Verifiera` (primary).
+- `Lösenord` with the show/hide toggle; `Avbryt` and `Verifiera` (primary), under one another in that order on a narrow window.
 - **BankID as a second choice** only in a session from a BankID login, and only for four changes: the name, the mobile number, unlinking an account and deleting the NortFox ID.
   - `Verifiera med BankID` only switches the choice. It replaces the password field with the line `Du verifierar med BankID när du väljer Verifiera.` (with the dialog's primary button named) and the link `Använd lösenord i stället`, which takes focus and switches back. It starts nothing.
   - The dialog's primary button starts the order: `Verifiera`, or the destructive `Radera NortFox ID` in the delete dialog. While the order is pending the dialog shows the QR code of each pending answer (black on white, no full-screen view, since dialogs never stack) and `Väntar på BankID.` The change cannot be edited while an order runs. When the order completes, the dialog sends that same change.

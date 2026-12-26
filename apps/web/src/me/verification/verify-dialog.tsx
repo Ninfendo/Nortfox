@@ -191,7 +191,8 @@ function VerifyForm<B extends object, T>({ dialog, passwordField }: VerifyFormPr
       <p role="status" className="text-sm empty:sr-only">
         {waits && t("me.refusal.idempotency-key-in-use")}
       </p>
-      <DialogFooter>
+      {/* Under one another on a narrow window, in the order that Tab takes them. */}
+      <DialogFooter className="flex-col">
         <DialogClose render={<Button type="button" variant="outline" />}>{t("me.verify.cancel")}</DialogClose>
         <Button type="submit" variant={primary?.destructive === true ? "destructive" : "default"} busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")}>
           {primary?.label ?? t("recovery.verify")}
