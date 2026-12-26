@@ -60,15 +60,6 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: No real-looking personal data
         run: pnpm fixtures
-      # Temporary: the memory and the time of lint in one process, as on main, and as scripts/lint.ts runs it (#262). The next commit takes it out.
-      - name: Measure lint
-        run: |
-          sum() { node -e "const m={};for(const l of require(\"fs\").readFileSync(process.argv[1],\"utf8\").split(\"\\n\")){const g=/^\\[(\\d+):.*ms: (Scavenge|Mark-Compact)[^\\d]*([\\d.]+) \\([\\d.]+\\) -> ([\\d.]+)/.exec(l);if(!g)continue;const p=(m[g[1]]??={highest:0,live:0});p.highest=Math.max(p.highest,+g[3]);if(g[2]!==\"Scavenge\")p.live=Math.max(p.live,+g[4])}console.log(JSON.stringify(m))" "$1"; }
-          node -p "\"limit MB \" + Math.round(v8.getHeapStatistics().heap_size_limit / 2 ** 20)"
-          /usr/bin/time -v node --trace-gc node_modules/eslint/bin/eslint.js . --max-warnings 0 > "$RUNNER_TEMP/whole.log" 2> "$RUNNER_TEMP/whole.time"
-          sum "$RUNNER_TEMP/whole.log"; grep -E "Elapsed|Maximum resident|User time" "$RUNNER_TEMP/whole.time"
-          /usr/bin/time -v node --trace-gc scripts/lint.ts > "$RUNNER_TEMP/parts.log" 2> "$RUNNER_TEMP/parts.time"
-          sum "$RUNNER_TEMP/parts.log"; grep -E "Elapsed|Maximum resident|User time" "$RUNNER_TEMP/parts.time"
       - name: Lint
         run: pnpm lint
       - name: Type check
