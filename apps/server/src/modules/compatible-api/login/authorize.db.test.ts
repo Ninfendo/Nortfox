@@ -476,6 +476,20 @@ describe("the authorization step of the compatible API", () => {
     });
   });
 
+  it("answers a HEAD as a GET, with no body", async () => {
+    const good = compatibleQuery(program.clientId);
+    for (const [query, status] of [
+      [good, 303],
+      [`${good}&scope=salary`, 400],
+      [`${good}&code=made-up`, 403],
+    ] as const) {
+      const response = await server.send(`${AUTHORIZATION_PATH}?${query}`, { method: "HEAD" });
+      expect(response.status).toBe(status);
+      expect(await response.text()).toBe("");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+
   it("answers any other method, and any other path beside it, with the app's 404, and has no CORS preflight", async () => {
     const good = compatibleQuery(program.clientId);
     const preflight = { origin: "https://elsewhere.example", "access-control-request-method": "GET" };

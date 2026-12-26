@@ -17,7 +17,8 @@
 // has no CORS headers. Each of its answers, the limit's too, carries
 // Cache-Control: no-store, and each request counts in the limit of its
 // address for work before sign-in (api/rate-limit.ts; D35). A POST there
-// gets a bare 403, whatever it holds, and any other method the app's 404.
+// gets a bare 403, whatever it holds. Hono answers a HEAD as the GET, with
+// no body, and any other method gets the app's 404.
 
 import type { Hono } from "hono";
 import type { Handler } from "../../api/operation.ts";
