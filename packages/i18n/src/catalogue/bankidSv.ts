@@ -37,6 +37,7 @@ export const bankidSv = {
   // NortFox's own words, provisional: what BankID gives no message for, the
   // QR code's button, the time that it shows, what a screen reader hears of
   // that time, and the password step of a person's first sign-in with BankID.
+  // The established system's own words are that step's text, password-intro.
   "bankid-view.update-app": "Uppdatera BankID-appen till den senaste versionen och försök sedan igen.",
   "bankid-view.unknown-person": "Inget NortFox ID har det här personnumret. Logga in på annat sätt och lägg till personnumret under Hantera NortFox ID.",
   "bankid-view.qr-code": "QR-kod för BankID. Tryck för att visa den i helskärm.",

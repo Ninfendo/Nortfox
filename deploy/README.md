@@ -318,7 +318,7 @@ with `"clientSecretFile": "/run/secrets/google-client-secret"` in the file's Goo
 
 A person signs in with BankID, and verifies a change of login data with it, through BankID's relying party API ([docs/api.md](../docs/api.md), BankID). NortFox speaks to BankID itself, over mutual TLS, with the install's own certificate. It trusts only BankID's root of the environment that `NORTFOX_BANKID_ENVIRONMENT` names, never the system's store, and no setting changes BankID's address or its root. Without BankID's settings the install has no BankID: the login page shows no BankID button, and each BankID operation answers 422 `bankid-not-configured`.
 
-**The login page's BankID view comes in a later release.** This release brings the settings and the API. The view that shows the QR code and the BankID app's status comes with slice 2f's part 5, and the way on the same phone with part 6. Until then an install that sets up BankID shows a `Logga in med BankID` button that starts nothing. Set BankID up once that release is in, or now for the API alone.
+**BankID on the same device comes in a later release.** On the login page, `Logga in med BankID` shows a QR code, which the person scans with the BankID app on another device. The way that opens the app on the same phone or computer comes with slice 2f's part 6.
 
 **The agreement and the certificate.** Each install needs its own BankID agreement, with a bank or a reseller that sells BankID to relying parties. NortFox is tied to none of them. With the agreement you make the install's relying party certificate with BankID Keygen, BankID's own tool, and export it as a PKCS#12 file (`.p12` or `.pfx`) with its key and a passphrase. The name that the BankID app shows, the install's display name, is set when the certificate is ordered.
 
@@ -368,11 +368,11 @@ openssl pkcs12 -legacy -in old-certificate.p12 -nodes | openssl pkcs12 -export -
 
 **The logo.** BankID lets only parties with a BankID agreement show its logo. Add `bankid.svg` to the install's logo folder under BankID's brand rules, or leave it out for NortFox's own button with `Logga in med BankID` (Brand logos, below).
 
-**A hand test with a test BankID.** No automated test reaches a person's phone, so test BankID by hand on a test install, once the login page's view is in, with BankID's test environment and a personnummer of `scripts/fixtures/test-values.txt`. The owner runs it in follow-up #156, when BankID matters:
+**A hand test with a test BankID.** No automated test reaches a person's phone, so test BankID by hand on a test install, with BankID's test environment and a personnummer of `scripts/fixtures/test-values.txt`. The owner runs it in follow-up #156, when BankID matters:
 
 1. Set the BankID app to test, as BankID's Test information page says, and issue a test BankID for the personnummer on BankID's test portal.
 2. On a computer, sign in with `Logga in med BankID` and the QR code. At the first login, give the password once.
-3. On an iPhone and on an Android phone, sign in with BankID on the same device, each in the default browser and in another one. Note whether the app returns to the same tab.
+3. Once slice 2f's part 6 is in: on an iPhone and on an Android phone, sign in with BankID on the same device, each in the default browser and in another one. Note whether the app returns to the same tab.
 4. Change the name with `Verifiera med BankID`.
 5. Start an order, and cancel it once in the BankID app.
 
