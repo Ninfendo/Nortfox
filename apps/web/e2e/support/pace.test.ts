@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openProgramRequest } from "./compatible.ts";
 import { joinWithNewIdentity, ownerClient } from "./invite.ts";
 import { startAuthorization } from "./mcp.ts";
 import { AT_ONCE, counted, roomFor } from "./pace.ts";
@@ -168,5 +169,14 @@ describe("the helpers count each request that the server limits", () => {
     // The client's own call then fails; every request that the limit counts came before it.
     await expect(run(flow.finish(back))).rejects.toThrow();
     expect([seen.limited, counted() - before]).toEqual([7, 7]);
+  });
+
+  it("openProgramRequest: the compatible API's authorization step", async () => {
+    const seen = server({
+      "/oauth-v1/auth": () => new Response(null, { status: 303, headers: { location: "/oauth/authorize?request=nfw_made-up", "set-cookie": "__Host-nortfox-login=nfl_made-up; Path=/; Secure; HttpOnly" } }),
+    });
+    const before = counted();
+    expect(await run(openProgramRequest("nfg_madeUp01", "made-up-state"))).toMatchObject({ address: "/oauth/authorize?request=nfw_made-up", requestId: "nfw_made-up" });
+    expect([seen.limited, counted() - before]).toEqual([1, 1]);
   });
 });
