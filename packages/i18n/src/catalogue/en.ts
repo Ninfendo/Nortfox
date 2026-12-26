@@ -407,6 +407,7 @@ export const en = {
   "mail.invitation.link": "Accept the invitation",
   "mail.invitation.terms": "The invitation holds for {days} days, and the link works once. On the page that opens, you choose Create a new NortFox ID or Connect an existing NortFox ID.",
   "mail.invitation.unexpected": "If you did not expect this invitation, you can ignore it.",
+  "mail.invitation.privacy-notice": "Privacy notice",
   "mail.email-code.subject": "Your verification code for NortFox",
   "mail.email-code.body": "Use this code to confirm your new e-mail address for your NortFox ID:",
   "mail.email-code.terms": "The code holds for {minutes} minutes.",

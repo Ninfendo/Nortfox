@@ -10,7 +10,8 @@
 // holds a connection of the pool while it waits. The mail is the same, made
 // in the transaction. One that the mail server refuses is reported, and the
 // change stays: its link reaches no one, and a new resendInvitation sends
-// another.
+// another. Each of the three ends with the address of the operator's privacy
+// notice, when the install has one as the mail goes out (issue 245).
 //
 // - inviteUser, "Lägg till användare": an invited member, and an invitation
 //   to the address with the first and the last name. An address that a
@@ -48,7 +49,7 @@
 // inviteUser and disconnectUserIdentity hold the member's name, so their
 // keys are kept outside every company table.
 
-import { disconnectUserIdentity, inviteUser, localPartInAscii, resendInvitation } from "@nortfox/contract";
+import { disconnectUserIdentity, inviteUser, localPartInAscii, resendInvitation, type OperatorLinks } from "@nortfox/contract";
 import { handleData, ok, refused, type DataCall, type RuleRefusal } from "../../api/operation.ts";
 import type { Queryable } from "../../db/database.ts";
 import { MAIL_NOT_CONFIGURED, type InstallMail, type MailMessage } from "../../mail/mailer.ts";
@@ -83,10 +84,17 @@ const WORK_EMAIL_NOT_MAILABLE: RuleRefusal = {
   pointer: "/memberId",
 };
 
-/** Invites a held invited member of the company to `to` at `at`, and gives the invitation's mail. */
-async function addInvitationMail(tx: Queryable, mail: InstallMail, companyId: string, membershipId: string, to: InvitationTo, at: Date): Promise<MailMessage> {
+/** Invites a held invited member of the company to `to` at `at`, and gives the invitation's mail, which ends with the operator's privacy notice when `links` has one. */
+async function addInvitationMail(tx: Queryable, mail: InstallMail, links: OperatorLinks, companyId: string, membershipId: string, to: InvitationTo, at: Date): Promise<MailMessage> {
   const link = await addInvitation(tx, companyId, membershipId, to, at);
-  return invitationMail({ to: to.email, name: to.name, companyName: link.companyName, inviterName: link.inviterName, link: invitationLink(mail.publicOrigin, link.token) });
+  return invitationMail({
+    to: to.email,
+    name: to.name,
+    companyName: link.companyName,
+    inviterName: link.inviterName,
+    link: invitationLink(mail.publicOrigin, link.token),
+    privacyNotice: links.privacyNotice,
+  });
 }
 
 /**
@@ -95,7 +103,7 @@ async function addInvitationMail(tx: Queryable, mail: InstallMail, companyId: st
  * member's row is free while it goes. A call that rolls back sends none.
  */
 async function inviteAfterCommit(call: DataCall, mail: InstallMail, membershipId: string, to: InvitationTo, at: Date): Promise<void> {
-  const message = await addInvitationMail(call.tx, mail, call.context.company.companyId, membershipId, to, at);
+  const message = await addInvitationMail(call.tx, mail, call.services.operatorLinks, call.context.company.companyId, membershipId, to, at);
   call.afterCommit((aside) => {
     aside(() => mail.mailer.send(message));
     return Promise.resolve();
@@ -117,7 +125,7 @@ export const inviteUserHandler = handleData(inviteUser, async ({ context, tx, no
   const id = await addInvitedMember(tx, companyId);
   const at = now();
   const { firstName, lastName } = body;
-  await mail.mailer.send(await addInvitationMail(tx, mail, companyId, id, { name: wholeName(firstName, lastName), firstName, lastName, email }, at));
+  await mail.mailer.send(await addInvitationMail(tx, mail, services.operatorLinks, companyId, id, { name: wholeName(firstName, lastName), firstName, lastName, email }, at));
   return ok(await heldMemberNow(tx, { id }, at));
 }, { turn: () => INVITATIONS_TURN });
 

@@ -456,6 +456,7 @@ export const sv = {
   "mail.invitation.link": "Acceptera inbjudan",
   "mail.invitation.terms": "Inbjudan gäller i {days} dagar, och länken fungerar en gång. På sidan som öppnas väljer du Skapa ett nytt NortFox ID eller Koppla ihop med befintligt NortFox ID.",
   "mail.invitation.unexpected": "Väntade du dig inte den här inbjudan kan du bortse från den.",
+  "mail.invitation.privacy-notice": "Integritetsmeddelande",
   "mail.email-code.subject": "Din verifieringskod för NortFox",
   "mail.email-code.body": "Använd den här koden för att bekräfta din nya e-postadress för ditt NortFox ID:",
   "mail.email-code.terms": "Koden gäller i {minutes} minuter.",

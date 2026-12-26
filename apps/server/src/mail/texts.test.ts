@@ -4,7 +4,9 @@
 // the invitation's subject names the company, its text names the person,
 // the company and the sender, says that the link works for 14 days and
 // once, and names the two choices of the page it opens; its link text is
-// "Acceptera inbjudan", with the link on its own line after it. The code
+// "Acceptera inbjudan", with the link on its own line after it. When the
+// operator has set a privacy notice, its address comes last in the same
+// form, and without one the mail is as it was (issue 245). The code
 // mail of a new personal e-mail address names the person, gives the code on
 // a line of its own, and says that it works for 20 minutes (issue 12, The
 // login identity 8). The reset mail of "Glömt ditt lösenord?" names the
@@ -61,6 +63,33 @@ describe("the invitation's mail", () => {
     ]);
     expect(ACCEPT_INVITATION).toBe("Acceptera inbjudan");
     expect(invitationTokenIn(mail)).toBe(TOKEN);
+  });
+
+  it("ends with the operator's privacy notice when the install has one, after today's last line and an empty one (issue 245)", () => {
+    const mail = { to: "karin.lund@example.com", name: "Karin Lund", companyName: "Testbolaget Alfa AB", inviterName: "Alva Berg", link: invitationLink(MAIL_ORIGIN, TOKEN) };
+    const withNotice = invitationMail({ ...mail, privacyNotice: "https://operator.example/integritet" });
+    expect(withNotice.subject).toBe("Inbjudan till Testbolaget Alfa AB i NortFox");
+    expect(withNotice.text.split("\n")).toEqual([
+      "Hej Karin Lund!",
+      "",
+      "Alva Berg har bjudit in dig som användare i Testbolaget Alfa AB i NortFox.",
+      "",
+      "Acceptera inbjudan:",
+      `https://nortfox.example/invitations/${TOKEN}`,
+      "",
+      "Inbjudan gäller i 14 dagar, och länken fungerar en gång. På sidan som öppnas väljer du Skapa ett nytt NortFox ID eller Koppla ihop med befintligt NortFox ID.",
+      "",
+      "Väntade du dig inte den här inbjudan kan du bortse från den.",
+      "",
+      "Integritetsmeddelande:",
+      "https://operator.example/integritet",
+    ]);
+    // The invitation's link stays the mail's first, and its only one to the install.
+    expect(invitationTokenIn(withNotice)).toBe(TOKEN);
+    expect(withNotice.text.match(/https:\/\/\S+/g)).toEqual([`https://nortfox.example/invitations/${TOKEN}`, "https://operator.example/integritet"]);
+    // Without a notice, the mail is today's, to the letter.
+    expect(invitationMail({ ...mail, privacyNotice: undefined })).toEqual(invitationMail(mail));
+    expect(`${invitationMail(mail).text}\n\nIntegritetsmeddelande:\nhttps://operator.example/integritet`).toBe(withNotice.text);
   });
 
   it("puts each name on one line, so no name adds a line to the mail or turns its text around", () => {
