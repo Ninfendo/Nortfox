@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Om NortFox ID (issue #148; docs/design/screens/profile.md, section 5):
+// Om NortFox ID (issue #148; docs/design/screens/profile.md, section 6):
 // two paragraphs under the section's heading, and no call of its own. The
 // page that the sections share reads the operator's links (issue #245).
 

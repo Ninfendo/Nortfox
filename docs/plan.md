@@ -361,6 +361,7 @@ The ledger comes first, then what a voucher carries, then the reports and SIE so
   - Ta bort on a linked file moves it to the trash, where it can be restored for 30 days. Emptying the trash deletes its files at once. Removing a link through the compatible API gives the established API's answer. Unless 3e's issue finds a lock check, Ta bort and the removal of a link work the same on a voucher in a locked period.
   - The hash is checked on every read. The size and type limits are enforced by the server.
   - With a test cloud drive connected, a new file is stored in NortFox's own storage and copied to the drive. Disconnecting the drive, or deleting the copy there, loses no file and changes no voucher.
+- **Later, a small item of its own after 3e:** a profile picture (Profilbild) for a person's NortFox ID, in place of the initials. It uses this slice's file storage, and deleting the NortFox ID erases it. Until then the initials stand alone, and the profile page shows no empty card.
 
 **3f. dimensions: cost centres and projects**
 
