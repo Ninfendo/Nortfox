@@ -136,6 +136,10 @@ describe("Försök igen in the lists of companies", () => {
     await expect.element(retry).not.toHaveAttribute("aria-busy");
     await expect.element(retry).toHaveAttribute("aria-disabled", "true");
     await expect.element(retry).toHaveFocus();
+    // While the browser is offline, "Försök igen" starts nothing.
+    await userEvent.keyboard("{Enter}");
+    await expect.element(retry).not.toHaveAttribute("aria-busy");
+    expect(run.keys).toHaveLength(3);
     goOnline();
     await expect.element(retry).not.toHaveAttribute("aria-disabled");
     await userEvent.keyboard("{Enter}");

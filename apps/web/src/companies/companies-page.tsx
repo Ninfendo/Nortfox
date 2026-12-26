@@ -100,7 +100,6 @@ export default function CompaniesPage({ session, notice }: { readonly session: S
 function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | null> }) {
   const texts = useTexts();
   const { t } = texts;
-  const { online } = useOnline();
   const go = useGo();
   const cache = useQueryClient();
   const { chose } = useSession();
@@ -182,8 +181,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
           onRetry={() => {
             if (used === "leave") {
               startLeave(row);
-            } else if (online) {
-              // While the browser is offline, the row says why it chooses nothing (rules.md, section 5).
+            } else {
               startChoice(row);
             }
           }}
