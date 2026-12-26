@@ -136,7 +136,7 @@ describe("a browser session", () => {
     const { person, browser } = await signedInPerson({ personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
     const session = await getSession(browser.session);
     expect(session.status).toBe(200);
-    expect(await session.json()).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email" });
+    expect(await session.json()).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email", idleTimeout: 120 });
     const me = await sendAsBrowser(server, "GET", "/v1/me", { cookies: { session: browser.session } });
     expect(await me.json()).toEqual({
       user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" },
@@ -157,7 +157,7 @@ describe("a browser session", () => {
     server.clock.advance(MINUTE);
     const challenge = await challengeOf(await passwordStep(server, PERSONAL_IDENTITY_NUMBERS[1], byEmail.person.password));
     const byNumber = setCookiesOf(await totpStep(server, challenge, codeOf(byEmail.person, server.clock.now())))["__Host-nortfox-session"]?.value ?? "";
-    expect(await jsonOf(await getSession(byNumber))).toEqual({ user: { id: byEmail.person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: byEmail.person.email, language: "sv" }, method: "password-personnummer" });
+    expect(await jsonOf(await getSession(byNumber))).toEqual({ user: { id: byEmail.person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: byEmail.person.email, language: "sv" }, method: "password-personnummer", idleTimeout: 120 });
     // By BankID: at the first BankID login, through its password step, and at a later one, at the collect.
     const first = await bankIdSignIn(server, server.bankId, { ...byEmail.person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[1] });
     expect(await jsonOf(await getSession(first))).toMatchObject({ method: "bankid" });
@@ -168,7 +168,7 @@ describe("a browser session", () => {
     await linkAccount(server, idp, byEmail.browser.session, "test-idp", account, byEmail.person.password);
     server.clock.advance(MINUTE);
     const byOidc = await oidcSession(server, idp, "test-idp", account);
-    expect(await jsonOf(await getSession(byOidc))).toEqual({ user: { id: byEmail.person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: byEmail.person.email, language: "sv" }, method: "oidc" });
+    expect(await jsonOf(await getSession(byOidc))).toEqual({ user: { id: byEmail.person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: byEmail.person.email, language: "sv" }, method: "oidc", idleTimeout: 120 });
     const methods = await owner.query<{ method: string }>("SELECT method FROM access.sessions WHERE identity_id = $1 ORDER BY started_at", [byEmail.person.id]);
     expect(methods.rows.map((row) => row.method)).toEqual(["password-email", "password-personnummer", "bankid", "bankid", "oidc"]);
     // selectCompany answers the session as getSession does, with its method.

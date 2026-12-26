@@ -27,7 +27,7 @@
 // naming the function, the memberships, the token or the transaction's
 // settings, and from building either object by hand.
 
-import { ADMIN_LEVELS, PROGRAMS, type AdminLevel, type Program } from "@nortfox/contract";
+import { ADMIN_LEVELS, PROGRAMS, type AdminLevel, type Membership, type Program } from "@nortfox/contract";
 import type { Queryable } from "../../db/database.ts";
 
 /** The token that only this module holds. A constructor refuses every caller without it. */
@@ -39,7 +39,7 @@ export interface MembershipRow {
   readonly company_id: string;
   readonly status: string;
   readonly admin_level: string | null;
-  readonly idle_timeout_minutes: number;
+  readonly idle_timeout_minutes: Membership["idleTimeout"];
   readonly company_name: string;
   readonly organization_number: string;
   readonly database_number: number;
@@ -114,7 +114,7 @@ export class ResolvedMembership {
   readonly companyId: string;
   readonly adminLevel: AdminLevel | null;
   /** How long the person's session may go without a request in this company. */
-  readonly idleTimeoutMinutes: number;
+  readonly idleTimeoutMinutes: Membership["idleTimeout"];
   readonly company: MembershipCompany;
   /** The transaction the function answered in. */
   readonly #transaction: Queryable;

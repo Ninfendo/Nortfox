@@ -219,7 +219,7 @@ The addresses that whoever runs the install has set, the privacy notice and the 
 | Full page | Long flows and keyboard-heavy work | Own URL, fixed footer with the primary | Skapa verifikation, Momsrapport, Bankavstämning |
 | Popover | A choice that belongs to a button | Under the button, Esc or click outside closes | Byt företag, Räkenskapsår, filters |
 
-Dialogs never stack. A dialog may open from a side panel. Whether closing a dialog or side panel with unsaved changes asks first follows the screen spec; on the voucher screens it is open. A full-page form also follows its screen spec: the voucher form keeps an unbooked entry in the browser and does not ask. Focus returns to the control that opened the surface.
+Dialogs never stack, but for the warning before the idle sign-out, which comes over any other ([app-shell.md](app-shell.md#the-warning-before-the-idle-sign-out)). A dialog may open from a side panel. Whether closing a dialog or side panel with unsaved changes asks first follows the screen spec; on the voucher screens it is open. A full-page form also follows its screen spec: the voucher form keeps an unbooked entry in the browser and does not ask. Focus returns to the control that opened the surface.
 
 ## 9. Keyboard and focus
 

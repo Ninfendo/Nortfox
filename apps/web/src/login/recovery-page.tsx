@@ -30,9 +30,8 @@
 // useRecoveryCode runs with no actor, so it works with a session live too:
 // then the page shows its notice in place, with "Logga in", which logs
 // that session out first. A change of the session leaves the page as it is
-// (router.tsx), with its step and what the person filled in. When the
-// app's failed look takes the page away after a change was made, the router
-// gives the page its notice back.
+// (router.tsx), with its step and what the person filled in, also while
+// the session cannot be read (app/kept-page.tsx).
 // The calls take no key, so "Försök igen" is a new call. It is busy while
 // it runs, and keeps its message and focus. It checks the step's fields
 // first, as the step's own button does, so a field that the person changed
@@ -42,7 +41,7 @@
 // whose text shows on the field.
 //
 // Slice 2g's parts 3 to 5 read this screen: its route, /login/recovery, its
-// default export RecoveryPage({ onLand, notice }) and groupedRecoveryCode.
+// default export RecoveryPage({ onLand }) and groupedRecoveryCode.
 // Keep them stable.
 
 import { message, type Message } from "@nortfox/i18n";
@@ -64,8 +63,6 @@ import type { FormMessage } from "./login-form.tsx";
 export interface RecoveryPageProps {
   /** Sends the person on to the login page, with its notice (landing.ts). */
   readonly onLand: Land;
-  /** The notice that this page gave and that still waits for the login page, which the router keeps in memory: the page shows it in place. */
-  readonly notice?: Message | undefined;
 }
 
 /** The fields of the screen, by the pointer of useRecoveryCode's input that each holds. */
@@ -85,7 +82,7 @@ export function groupedRecoveryCode(text: string): string {
   return recoveryCodeOf(text)?.replace(/(.{4})(?=.)/gu, "$1-") ?? text;
 }
 
-export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
+export default function RecoveryPage({ onLand }: RecoveryPageProps) {
   const texts = useTexts();
   const { t } = texts;
   const client = useClient();
@@ -109,7 +106,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
   const [errors, setErrors] = useState<Partial<Record<RecoveryField, Said>>>({});
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(notice);
+  const [done, setDone] = useState<Message | undefined>(undefined);
   // The step's first field takes focus when the step shows.
   useEffect(() => {
     (step.name === "change" ? identifierInput : emailCodeInput).current?.focus();

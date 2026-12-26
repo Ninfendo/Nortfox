@@ -63,7 +63,7 @@ export function LoginPage({ notice }: LoginPageProps) {
 
   useEffect(() => {
     const controller = new AbortController();
-    call((options) => client.getLoginMethods(options), { signal: controller.signal }).then(setMethods, () => undefined);
+    call((options) => client.getLoginMethods(options), { signal: controller.signal, counts: false }).then(setMethods, () => undefined);
     return () => {
       controller.abort();
     };

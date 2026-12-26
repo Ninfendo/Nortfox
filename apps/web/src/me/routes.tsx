@@ -61,7 +61,7 @@ function useOperatorLinks(section: Section | undefined): UseQueryResult<Operator
   const [known, setKnown] = useState<OperatorLinks | undefined>(undefined);
   const links = useSessionQuery<OperatorLinks>({
     queryKey: ["operator-links"],
-    queryFn: ({ signal }) => call((options) => client.getOperatorLinks(options), { signal }),
+    queryFn: ({ signal }) => call((options) => client.getOperatorLinks(options), { signal, counts: false }),
     staleTime: Infinity,
     initialData: () => known,
   });

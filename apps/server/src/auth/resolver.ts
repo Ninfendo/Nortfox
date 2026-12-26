@@ -58,7 +58,7 @@
 // lookup runs no query of its own for it, and a session in no company never
 // sets its person in the lookup.
 
-import { PROGRAMS, type Program } from "@nortfox/contract";
+import { PROGRAMS, type Program, type Session } from "@nortfox/contract";
 import type { ContextResolver, Principal, SecondStep, SessionCredential, SignInMethod } from "../api/context.ts";
 import { commit, type Database, type LookupQueryable, type Queryable } from "../db/database.ts";
 import { apiTokenPrincipal, bearerToken, lookedUpLanguage } from "./api-token.ts";
@@ -72,6 +72,9 @@ import { tokenHash, tokenKind } from "./tokens.ts";
 /** A session ends this long after it began (ASVS 4.0.3 3.3.2; choice 12). */
 export const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 
+/** An idle time as the contract gives it: one of the five values of "Utloggning efter inaktivitet". */
+type IdleTimeout = Session["idleTimeout"];
+
 /** A session with no company ends after this many minutes without a request (choice 2). */
 export const NO_COMPANY_IDLE_MINUTES = 120;
 
@@ -81,6 +84,16 @@ export const NO_COMPANY_IDLE_MINUTES = 120;
  * hours (the owner's choice E of 2026-12-01).
  */
 export const BANKID_IDLE_MINUTES = 120;
+
+/** The lower of two idle times. */
+function lowerIdle(one: IdleTimeout, other: IdleTimeout): IdleTimeout {
+  return one < other ? one : other;
+}
+
+/** The idle time in force for a session that signed in with `method`, where its membership, or no company, gives `minutes`. */
+export function idleInForce(method: SignInMethod, minutes: IdleTimeout): IdleTimeout {
+  return method === "bankid" ? lowerIdle(minutes, BANKID_IDLE_MINUTES) : minutes;
+}
 
 const MINUTE_MS = 60 * 1000;
 
@@ -114,7 +127,7 @@ type SessionRow = {
   readonly started_at: Date;
   readonly last_seen_at: Date;
   /** The idle time the session was last seen under. */
-  readonly idle_timeout_minutes: number;
+  readonly idle_timeout_minutes: IdleTimeout;
   /** The identity's language, which the lookup function gives with the session. */
   readonly language: string;
 } & (
@@ -202,7 +215,7 @@ async function liveSession(tx: Queryable, hash: Buffer, read: keyof typeof READ_
 }
 
 /** What the company of a session gives: the company access and the idle time in force, or the end of the session. */
-type SessionCompany = { readonly company: CompanyAccess | undefined; readonly idleMinutes: number } | { readonly end: "membership" };
+type SessionCompany = { readonly company: CompanyAccess | undefined; readonly idleMinutes: IdleTimeout } | { readonly end: "membership" };
 
 /**
  * The company the session works in, from the one membership function in
@@ -222,8 +235,14 @@ async function sessionCompany(tx: LookupQueryable, session: SessionRow, at: Date
   return { company: membership.access(livePermissions(session.permissions, at), administeredPrograms(session.permissions)), idleMinutes: membership.idleTimeoutMinutes };
 }
 
-/** What a request makes of its session: the session's end with its reason, or its company and the idle time in force, and whether the request is noted. */
-type Verdict = { readonly end: "absolute" | "membership" | "idle" } | { readonly company: CompanyAccess | undefined; readonly idleMinutes: number; readonly note: boolean };
+/**
+ * What a request makes of its session: the session's end with its reason, or
+ * its company and the idle time in force, whether the request is noted, and
+ * the idle time that counts from the request on.
+ */
+type Verdict =
+  | { readonly end: "absolute" | "membership" | "idle" }
+  | { readonly company: CompanyAccess | undefined; readonly idleMinutes: IdleTimeout; readonly note: boolean; readonly counted: IdleTimeout };
 
 /** What a request at `at` makes of the session as `session` holds it. */
 async function judge(tx: LookupQueryable, session: SessionRow, at: Date, actAs: (personId: string) => Promise<void>): Promise<Verdict> {
@@ -235,13 +254,15 @@ async function judge(tx: LookupQueryable, session: SessionRow, at: Date, actAs: 
     return chosen;
   }
   // The lower of the idle time the session was last seen under and the one in force now.
-  const idleMinutes = session.method === "bankid" ? Math.min(chosen.idleMinutes, BANKID_IDLE_MINUTES) : chosen.idleMinutes;
-  if (at.getTime() >= session.last_seen_at.getTime() + Math.min(session.idle_timeout_minutes, idleMinutes) * MINUTE_MS) {
+  const idleMinutes = idleInForce(session.method, chosen.idleMinutes);
+  const lower = lowerIdle(session.idle_timeout_minutes, idleMinutes);
+  if (at.getTime() >= session.last_seen_at.getTime() + lower * MINUTE_MS) {
     return { end: "idle" };
   }
   // Noted once a minute, and at once when the idle time in force is not the one the session was last seen under, so a raise holds from now.
   const note = at.getTime() - session.last_seen_at.getTime() >= TOUCH_AFTER_MS || idleMinutes !== session.idle_timeout_minutes;
-  return { ...chosen, idleMinutes, note };
+  // The note puts the session under the one in force. A session seen later than this request keeps the one it was seen under (access.touch_session).
+  return { ...chosen, idleMinutes, note, counted: at.getTime() < session.last_seen_at.getTime() ? lower : idleMinutes };
 }
 
 /** The resolver of the browser's sessions on /v1, for a request without a bearer token. */
@@ -292,6 +313,7 @@ function sessionResolver(options: SessionResolverOptions): (request: Request) =>
           method: session.method,
           ...(session.second_step === null ? {} : { secondStep: session.second_step }),
           identifiedAt: session.started_at,
+          idleTimeout: verdict.counted,
         },
         ...(verdict.company === undefined ? {} : { company: verdict.company }),
         language: lookedUpLanguage(session.language),

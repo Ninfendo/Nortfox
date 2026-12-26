@@ -299,7 +299,7 @@ export function personOf(options: Omit<PrincipalOptions, "permissions"> = {}): P
     personId: options.personId ?? randomUUID(),
     actorKind,
     ...(actorKind === "integration" ? { via: options.via ?? { kind: "api-token", id: randomUUID() } } : {}),
-    credential: { kind: "session", sessionId: randomUUID(), tokenHash: randomBytes(32), method: "password-email", identifiedAt: new Date("2090-03-15T09:00:00.000Z") },
+    credential: { kind: "session", sessionId: randomUUID(), tokenHash: randomBytes(32), method: "password-email", identifiedAt: new Date("2090-03-15T09:00:00.000Z"), idleTimeout: 120 },
     language: options.language ?? "sv",
   };
 }

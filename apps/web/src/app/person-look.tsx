@@ -21,10 +21,13 @@
 // takes the same path (chunk-reload.tsx, D46): the page reloads once, to get
 // the new build. It does so once the person's changes are saved, since a
 // reload loses one that is not: a save asks for the look's files again, and
-// that failure is the one that counts. When the reload brings no such file,
-// or the page has just reloaded, the page keeps the style that it has, and
-// stays in use: the switcher's status line says that the look could not be
-// shown (useLookLost), until its files load or another look is chosen.
+// that failure is the one that counts. While the page holds what a reload
+// would lose, such as a key that shows once, it does not reload: once it
+// holds that no more, it asks for the files again, and reloads if they fail
+// then too. When the reload brings no such file, or the page has just
+// reloaded, the page keeps the style that it has, and stays in use: the
+// switcher's status line says that the look could not be shown
+// (useLookLost), until its files load or another look is chosen.
 
 import type { AppearanceValues } from "@nortfox/client";
 import { DEFAULT_APPEARANCE } from "@nortfox/engine";
@@ -59,17 +62,23 @@ export function PersonLookProvider({ children }: { readonly children: ReactNode 
   // The values whose files did not load, and those for which no reload is left to try.
   const [failed, setFailed] = useState<AppearanceValues | undefined>(undefined);
   const [givenUp, setGivenUp] = useState<AppearanceValues | undefined>(undefined);
+  // How often the page has asked for them once more, since it had held what a reload would lose.
+  const [asked, setAsked] = useState(0);
   // Before the browser paints, so a frame whose values are known never shows another look first.
   useLayoutEffect(
     () =>
       keepAppearance(values, (loaded) => {
         setFailed(loaded ? undefined : values);
       }),
-    [values],
+    [values, asked],
   );
   const gone = failed === values && framed.saved;
   useEffect(() => {
-    if (gone && !reloadsForLook()) {
+    const again = () => {
+      setFailed(undefined);
+      setAsked((times) => times + 1);
+    };
+    if (gone && !reloadsForLook(again)) {
       setGivenUp(values);
     }
   }, [gone, values]);

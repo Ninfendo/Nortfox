@@ -49,6 +49,7 @@ export const WHOLE_NAME_ONLY: User = { id: "6a2c4e8f-1b3d-4f5a-9c7e-0d2b4f6a8c1e
 export const SESSION: Session = {
   user: { ...WHOLE_NAME_ONLY, firstName: "Elin", lastName: "Sten Kilvant" },
   method: "password-email",
+  idleTimeout: 120,
 };
 
 export const SESSION_IN_COMPANY: Session = { ...SESSION, company: COMPANY };
@@ -57,6 +58,7 @@ export const SESSION_IN_COMPANY: Session = { ...SESSION, company: COMPANY };
 export const ANOTHER_IN_COMPANY: Session = {
   user: { id: "3f5b7d9a-2c4e-4a6b-8d0f-1e3a5c7b9d2f", number: 8, name: "Måns Ek Fjällsta", firstName: "Måns", lastName: "Ek Fjällsta", email: "mans@example.com", language: "sv" },
   method: "password-email",
+  idleTimeout: 120,
   company: COMPANY,
 };
 

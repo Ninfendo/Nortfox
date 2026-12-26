@@ -66,7 +66,10 @@ export const sv = {
 
   // After the sign-in: the pages' failures, the company picker's heading,
   // Startsida, and the logout (login.md, section 5; issue #13, open point 8).
+  // The offline bar where the session could not be read says nothing of a
+  // sign-in, since the person may be signed in (issue #242).
   "app.session-failed": "Servern svarade inte som väntat. Sidan kunde inte visas.",
+  "app.session-offline": "Du är offline. Sidan visas när anslutningen är tillbaka.",
   "app.page-failed": "Sidan kunde inte laddas.",
   "session.logout-failed": "Servern svarade inte som väntat. Du är fortfarande inloggad.",
   "companies.title": "Välj företag",
@@ -265,6 +268,15 @@ export const sv = {
   "appearance.look-failed": "Servern svarade inte som väntat. Utseendet kunde inte visas.",
   "frame.offline": "Du är offline. Det du ser finns kvar, men det som kräver servern väntar tills anslutningen är tillbaka.",
   "companies.offline": "Du är offline. Att välja ett företag kräver anslutning.",
+
+  // The warning before the idle sign-out, on every page with a session
+  // (app-shell.md, The warning before the idle sign-out; plan 2.9 and D53).
+  // "Fortsätt" is the owner's word. The rest is NortFox's own, provisional.
+  "idle.title": "Du loggas snart ut",
+  "idle.left": "Du loggas ut om {time} om du inte fortsätter.",
+  "idle.continue": "Fortsätt",
+  "idle.failed": "Servern svarade inte som väntat. Din inloggning förlängdes inte.",
+  "idle.offline": "Du är offline. Att fortsätta kräver anslutning.",
 
   // The display forms of docs/design/rules.md, section 1.
   "form.date-range": "{from} till {to}",

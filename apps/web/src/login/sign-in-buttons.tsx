@@ -7,16 +7,19 @@
 // its providers file. A brand's button shows its logo when the install
 // serves the brand's file, and is NortFox's own with the brand's title when
 // it does not. An OIDC button sends the browser to the provider's start
-// through goToServer. BankID's own screen comes with its provider in slice
-// 2f, so until then its button starts nothing. While the browser is offline,
-// each needs a connection. On the consent page each OIDC start carries the
-// authorization request's id in startOidcLogin's query (plan D3), and
-// BankID is left out, since a session from a BankID login approves no
-// request (the owner's choice G). hasSignInButtons counts the same buttons.
+// through goToServer, and tells first that a sign-in leaves, for the logout
+// of an idle end that still runs in another tab (app/idle.tsx). BankID's own
+// screen comes with its provider in slice 2f, so until then its button
+// starts nothing. While the browser is offline, each needs a connection. On
+// the consent page each OIDC start carries the authorization request's id in
+// startOidcLogin's query (plan D3), and BankID is left out, since a session
+// from a BankID login approves no request (the owner's choice G).
+// hasSignInButtons counts the same buttons.
 
 import type { LoginMethods } from "@nortfox/client";
 import type { Translator } from "@nortfox/i18n";
 import { SignInButton, type Brand } from "@nortfox/ui";
+import { signInLeaves } from "../api/call.ts";
 import { goToServer } from "../api/navigate.ts";
 import { useTexts } from "../app/texts.tsx";
 
@@ -47,6 +50,7 @@ function signInsOf(methods: LoginMethods, { t }: Translator, { withBankId = true
     order: provider.kind === "oidc" ? BRAND_ORDER.length : BRAND_ORDER.indexOf(provider.kind),
     ...(provider.kind === "oidc" ? { label: t("login.with-provider", { name: provider.name }) } : { brand: provider.kind, label: titles[provider.kind] }),
     start: () => {
+      signInLeaves();
       goToServer("startOidcLogin", { provider: provider.id }, { authorizationRequestId: requestId });
     },
   }));

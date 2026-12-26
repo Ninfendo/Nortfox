@@ -35,13 +35,14 @@
 //    the person identified, the personnummer when the method gives one, the
 //    application and the IP address of the request.
 //
-// It answers the session as getSession does, with its sign-in method. The answer names the person, so
+// It answers the session as getSession does, with its sign-in method and the
+// idle time in force in the new company, the held row's. The answer names the person, so
 // its idempotency key is kept outside every company table.
 
 import { effectivePermissions, selectCompany } from "@nortfox/contract";
 import { sessionOf } from "../../api/context.ts";
 import { companyNotAvailable, credentialEnded, handlePerson, inputMembership, ok } from "../../api/operation.ts";
-import { permissionSnapshot } from "../../auth/resolver.ts";
+import { idleInForce, permissionSnapshot } from "../../auth/resolver.ts";
 import { addEntry, givesPersonalIdentityNumber, signInEntryDetails } from "../audit/entries.ts";
 import { readCompany } from "../companies/get-company.ts";
 import { holdActive } from "../memberships/membership.ts";
@@ -92,5 +93,5 @@ export const selectCompanyHandler = handlePerson(selectCompany, async ({ context
     }),
     at,
   });
-  return ok({ user: me.user, company: await readCompany(tx), method: credential.method });
+  return ok({ user: me.user, company: await readCompany(tx), method: credential.method, idleTimeout: idleInForce(credential.method, held.idleTimeoutMinutes) });
 });

@@ -44,6 +44,7 @@ import {
   refusal,
 } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { isNews } from "../../test/tab-news.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 
 const { t } = translator("sv", sv);
@@ -443,7 +444,9 @@ describe("Koppla bort användaren", () => {
       const other = new BroadcastChannel(TAB_CHANNEL);
       const heard: unknown[] = [];
       other.addEventListener("message", (event: MessageEvent<unknown>) => {
-        heard.push(event.data);
+        if (isNews(event.data)) {
+          heard.push(event.data);
+        }
       });
       await leave(COMPANY);
       await rowOf(COMPANY_B.name).click();
@@ -496,7 +499,9 @@ describe("Koppla bort användaren", () => {
     const heard: unknown[] = [];
     const other = new BroadcastChannel(TAB_CHANNEL);
     other.addEventListener("message", (event: MessageEvent<unknown>) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     });
     await leave(COMPANY);
     // Another tab chose B before the server took the leave; its news has not come yet.
@@ -532,7 +537,9 @@ describe("Koppla bort användaren", () => {
     const other = new BroadcastChannel(TAB_CHANNEL);
     const heard: unknown[] = [];
     other.addEventListener("message", (event: MessageEvent<unknown>) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     });
     await leave(COMPANY);
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
@@ -564,7 +571,9 @@ describe("Koppla bort användaren", () => {
     const other = new BroadcastChannel(TAB_CHANNEL);
     const heard: unknown[] = [];
     other.addEventListener("message", (event: MessageEvent<unknown>) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     });
     const reads = getSession.mock.calls.length;
     await leave(COMPANY);
@@ -603,7 +612,9 @@ describe("Koppla bort användaren", () => {
     const other = new BroadcastChannel(TAB_CHANNEL);
     const heard: unknown[] = [];
     other.addEventListener("message", (event: MessageEvent<unknown>) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     });
     const reads = getSession.mock.calls.length;
     // A leave of a company that the session does not work in: the read after it finds the session alive.

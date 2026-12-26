@@ -81,7 +81,7 @@ export async function readMembership(tx: Queryable, membershipId: string, at: Da
 /** The admin level and the idle time of a membership that the transaction holds. */
 export interface HeldMembership {
   readonly adminLevel: AdminLevel | null;
-  readonly idleTimeoutMinutes: number;
+  readonly idleTimeoutMinutes: Membership["idleTimeout"];
 }
 
 /**
@@ -98,7 +98,7 @@ export interface HeldMembership {
  * trigger memberships_end_sessions then ends the session that chose it.
  */
 export async function holdActive(tx: Queryable, membershipId: string, personId: string): Promise<HeldMembership | undefined> {
-  const found = await tx.query<{ admin_level: AdminLevel | null; idle_timeout_minutes: number }>(
+  const found = await tx.query<{ admin_level: AdminLevel | null; idle_timeout_minutes: Membership["idleTimeout"] }>(
     "SELECT admin_level, idle_timeout_minutes FROM access.memberships WHERE id = $1 AND status = 'active' AND live_user_id = $2 FOR SHARE",
     [membershipId, personId],
   );

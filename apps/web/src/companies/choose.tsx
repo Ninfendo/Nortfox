@@ -13,7 +13,8 @@
 // answer that comes after the tab's own logout, or after the session
 // ended, is dropped: the page stays on the login page, and no tab hears of
 // it. A choice that failed keeps its key, so "Försök igen", or the same
-// row again, sends the same key and gets the first answer (D18). Its failure
+// row again, sends the same key and gets the first answer (D18), which may
+// be old by then, so the session is read after it. The choice's failure
 // stays while it is tried again so, and when that try fails because the
 // browser went offline, so "Försök igen" keeps its place and its focus. While a
 // company's choice runs, its key is in flight, and no list chooses that
@@ -219,14 +220,15 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
       lists.current.add(list);
       companies.current.add(companyId);
       const number = next();
-      const write = writes.current.get(companyId) ?? keyedWrite((options) => client.selectCompany({ companyId }, options));
+      const sent = writes.current.get(companyId);
+      const write = sent ?? keyedWrite((options) => client.selectCompany({ companyId }, options));
       writes.current.set(companyId, write);
       keep(name, (was) => {
         // The same choice again, as "Försök igen" makes it: its failure stays while it runs.
         const failure = was?.owner === owner && was.choice.companyId === companyId && was.choice.at === at ? was.choice.failure : undefined;
         return { choice: { companyId, at, running: true, failure }, keyed: write, number, owner, moves: [], carried: false };
       });
-      const started = choosing();
+      const started = choosing(sent !== undefined);
       const end = () => {
         lists.current.delete(list);
         companies.current.delete(companyId);
@@ -242,12 +244,12 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
           } else if (started.later()) {
             moved(number, session);
           }
-          started.done(true);
+          started.done(session);
         },
         (error: unknown) => {
           end();
           change(name, number, (was) => ({ ...was, choice: { ...was.choice, running: false, failure: failureAfter(was.choice.failure, failureOf(error)) } }));
-          started.done(false);
+          started.done();
         },
       );
       return true;

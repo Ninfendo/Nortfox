@@ -8,12 +8,13 @@ import { readMe } from "../users/identity.ts";
 
 /**
  * Serves getSession: the person the browser's session signed in, how it
- * signed in, as access.sessions keeps it, and the company it works in once one
- * is chosen. The screens offer a BankID verification only to a session whose
- * method is bankid.
+ * signed in, as access.sessions keeps it, the company it works in once one
+ * is chosen, and the idle time that the server counts for it. The screens
+ * offer a BankID verification only to a session whose method is bankid, and
+ * warn the person before the idle time ends the session.
  */
 export const getSessionHandler = handlePerson(getSession, async ({ context, tx, company }) => {
   const { user } = await readMe(tx, context.personId);
-  const { method } = sessionOf(getSession.operationId, context.credential);
-  return ok(company.kind === "current" ? { user, company: await readCompany(tx), method } : { user, method });
+  const { method, idleTimeout } = sessionOf(getSession.operationId, context.credential);
+  return ok(company.kind === "current" ? { user, company: await readCompany(tx), method, idleTimeout } : { user, method, idleTimeout });
 });

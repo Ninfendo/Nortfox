@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
+import { readsAgain } from "../../test/read-again.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { openUserMenu } from "../../test/user-menu.ts";
 import { CallFailed } from "../api/call.ts";
@@ -377,17 +378,17 @@ describe("a call that fails because the browser went offline while it ran", () =
     await expect.element(list.getByRole("option")).toBeVisible();
   });
 
-  it("keeps the picker's rows when the network drops the read after a reconnect, and says Kräver anslutning in their place when it drops the first read", async () => {
+  it("keeps the picker's rows when the network drops a read of them again, and says Kräver anslutning in their place when it drops the first read", async () => {
     let answer: () => Promise<ReturnType<typeof companiesPage>> = () => Promise.resolve(companiesPage([COMPANY, COMPANY_B]));
     const listCompanies = vi.fn(() => answer());
     const client = fakeClient({ getSession: () => Promise.resolve(SESSION), listCompanies, listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }) });
+    const readAgain = readsAgain();
     const first = await renderApp(client, "/companies");
     const rows = page.getByRole("button", { name: /^Testbolaget/u });
     await expect.poll(() => rows.elements().length).toBe(3);
-    goOffline();
     let held = deferred<never>();
     answer = () => held.promise;
-    goOnline();
+    readAgain();
     await expect.poll(() => listCompanies.mock.calls.length).toBe(2);
     goOffline();
     held.reject(dropped());
@@ -510,7 +511,7 @@ describe("a call that fails because the browser went offline while it ran", () =
 });
 
 describe("a session that cannot be read because the browser went offline", () => {
-  const bar = () => page.getByRole("status").filter({ hasText: t("outside.offline") });
+  const bar = () => page.getByRole("status").filter({ hasText: t("app.session-offline") });
 
   it.each(["the first read", "the read that another tab's news brings"] as const)("shows the offline bar, not the server-failed look, for %s, and reads the session once more when the browser is online", async (which) => {
     await page.viewport(1280, 800);
@@ -530,6 +531,8 @@ describe("a session that cannot be read because the browser went offline", () =>
     goOffline();
     read.reject(dropped());
     await expect.element(bar()).toBeVisible();
+    // The person may be signed in: the bar says nothing of a sign-in, as the login page's does (#242).
+    expect(document.body.textContent).not.toContain(t("outside.offline"));
     expect(bar().element().getAttribute("data-look")).toBe("offline");
     expect(page.getByRole("alert").elements()).toEqual([]);
     expect(page.getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
