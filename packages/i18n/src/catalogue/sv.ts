@@ -145,6 +145,14 @@ export const sv = {
   "consent.not-approved": "Programmet har inte fått åtkomst.",
   "consent.not-denied": "Begäran är inte avböjd.",
 
+  // The consent page's own words for a client of the compatible API (login.md, section 6).
+  // Provisional: the line of a page that leaves.
+  "consent.activation-title": "Aktivering",
+  "consent.activation-intro": "För att genomföra aktiveringen behöver du godkänna att {client} får åtkomst till:",
+  "consent.cancel": "Avbryt",
+  "consent.activate": "Godkänn & aktivera",
+  "consent.leaving-program": "Skickar dig tillbaka till programmet.",
+
   // The invitation page (login.md, section 7), and the company picker's
   // notice after "Koppla ihop med befintligt NortFox ID".
   "invitation.heading": "Inbjudan",

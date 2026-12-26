@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The consent page for an MCP client, /oauth/authorize?request=<id> (issue
-// #13, W1 and W2; plan 2.17, D3 and D42; docs/design/screens/login.md,
-// section 6). The page reads the request's id from its address into
+// The consent page, /oauth/authorize?request=<id> (issue #13, W1 and W2;
+// plan 2.17, D3 and D42; docs/design/screens/login.md, section 6),
+// for an MCP client and for a client of the compatible API (issue #14). The
+// id's prefix tells which (request-id.ts), so the page has its heading
+// before any read. A request of the second kind, once read, shows in
+// compatible-consent.tsx; parts.tsx holds what both kinds show.
+//
+// The page reads the request's id from its address into
 // memory each time it shows, so after a sign-in, a logout, and an OIDC
 // sign-in that comes back to the page, it reads it again; the id goes to no
 // storage, no history state and no log. An id of another form, and none,
@@ -63,27 +68,16 @@
 // stands over the start-again text and the line of a page that leaves too.
 // A failed approve's or deny's message stands right above the buttons,
 // below the choice that it is about, and takes focus.
-//
-// For slice 2e's part 4a, which composes its compatible consent from these
-// parts: the page's default export and its props (ConsentPageProps),
-// isRequestId (request-id.ts), SignedInAs (shared/signed-in-as.tsx),
-// SCOPE_LABELS (scope-labels.ts), useGate (gate.ts), and the parts below,
-// ConsentClient, ScopeChoice with focusScopeChoice, CompanyChoice with
-// focusCompanyChoice, ConsentButtons, BankIdOffer (BankIdOfferProps),
-// RequestGone (RequestGoneProps), the start-again text, and SentBack, the
-// page once the browser goes back to the client.
 
 import type { AuthorizationRequest, CompanySummary, ConsentScope, LoginMethods, Session } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";
-import { Button, Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
+import { Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useSearchParams } from "react-router";
 import { call, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { leaveFor } from "../api/navigate.ts";
 import { PageLoading } from "../app/loading.tsx";
-import { LogoutFailure } from "../app/logout.tsx";
-import { NotAllowed } from "../app/not-allowed.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
@@ -91,12 +85,13 @@ import { useTexts } from "../app/texts.tsx";
 import { LoginForm, type FormMessage } from "../login/login-form.tsx";
 import { oidcRefusalText } from "../login/login-page.tsx";
 import { SignInButtons, hasSignInButtons } from "../login/sign-in-buttons.tsx";
-import { useFocusAfterFailure, useOutsideLogout } from "../shared/outside-logout.tsx";
-import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
+import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
 import { wordsOf, type Said } from "../shared/said.ts";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
+import { CompatibleConsent } from "./compatible-consent.tsx";
 import { useGate } from "./gate.ts";
-import { isRequestId } from "./request-id.ts";
+import { BankIdOffer, ConsentButtons, Heading, RequestGone, SentBack, WORDS, isGone } from "./parts.tsx";
+import { isRequestId, kindOf } from "./request-id.ts";
 import { SCOPE_LABELS } from "./scope-labels.ts";
 
 /** From this many companies on, so with more than eight, a filter stands above the list (login.md, section 6). */
@@ -114,10 +109,8 @@ export interface ConsentPageProps {
 export default function ConsentPage({ session, refusalShown = false, onRefusalShown }: ConsentPageProps) {
   const [params] = useSearchParams();
   // Read once as the page shows, into memory: the address keeps them, so the page reads them again when it shows again.
-  const [requestId] = useState(() => {
-    const id = params.get("request");
-    return isRequestId(id) ? id : undefined;
-  });
+  const [given] = useState(() => params.get("request"));
+  const requestId = isRequestId(given) ? given : undefined;
   // The refusal of an OIDC return shows once: a logout on the page shows the form with none, though the address keeps its code.
   const [refusal] = useState(() => (refusalShown ? undefined : oidcRefusalText(params.get("error"))));
   const shows = session === undefined && requestId !== undefined && refusal !== undefined;
@@ -127,83 +120,9 @@ export default function ConsentPage({ session, refusalShown = false, onRefusalSh
     }
   }, [shows, onRefusalShown]);
   if (requestId === undefined) {
-    return <RequestGone />;
+    return <RequestGone kind={kindOf(given)} />;
   }
   return session === undefined ? <SignInForRequest requestId={requestId} refusal={refusal} /> : <RequestOfSession session={session} requestId={requestId} />;
-}
-
-/** The heading of the page, which takes focus when the page shows, never "Godkänn" (login.md, section 6), unless a refusal that an action brought takes it. */
-function Heading({ text, takesFocus = true }: { readonly text: string; readonly takesFocus?: boolean }) {
-  const own = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (takesFocus) {
-      own.current?.focus();
-    }
-  }, [takesFocus]);
-  return (
-    <h1 ref={own} tabIndex={-1} className="text-2xl font-semibold outline-none">
-      {text}
-    </h1>
-  );
-}
-
-export interface RequestGoneProps {
-  /** Whether an action brought it, approve, deny or "Försök igen" of the read: then focus moves to the text; as the page loads, the heading has it. */
-  readonly takesFocus?: boolean | undefined;
-}
-
-/** The start-again text, in the refusal's look: the request does not work, or the address holds none (login.md, sections 1 and 6). */
-export function RequestGone({ takesFocus = false }: RequestGoneProps) {
-  const { t } = useTexts();
-  const { online } = useOnline();
-  return (
-    <OutsidePage consent>
-      <OfflineBar online={online} />
-      <Heading text={t("consent.title")} takesFocus={!takesFocus} />
-      <PageRefusal text={message("consent.request-invalid")} takesFocus={takesFocus} />
-    </OutsidePage>
-  );
-}
-
-/**
- * Approved or denied: the page says that the browser goes back to the
- * client. The line takes the place of the page and of the button that had
- * focus, so focus moves to it: it never falls to the body, and a screen
- * reader reads the line, though it is a status that is new on the page. A
- * browser may keep the page as it left it, and show it again when
- * the person comes back (its back-forward cache): the answer is given by
- * then and the request is used up, so the page shows the start-again text,
- * as a new page load would.
- */
-export function SentBack({ host }: { readonly host: string }) {
-  const { t } = useTexts();
-  const { online } = useOnline();
-  const [restored, setRestored] = useState(false);
-  const own = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    own.current?.focus();
-  }, []);
-  useEffect(() => {
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        setRestored(true);
-      }
-    };
-    window.addEventListener("pageshow", onPageShow);
-    return () => {
-      window.removeEventListener("pageshow", onPageShow);
-    };
-  }, []);
-  return restored ? (
-    <RequestGone />
-  ) : (
-    <OutsidePage consent>
-      <OfflineBar online={online} />
-      <p ref={own} role="status" tabIndex={-1} className="outline-none">
-        {t("consent.leaving", { host })}
-      </p>
-    </OutsidePage>
-  );
 }
 
 /** Signed out: the page's own login form, with every sign-in button but BankID's, each carrying the request's id (D3). */
@@ -245,11 +164,6 @@ type Read =
   | { readonly status: "failed"; readonly failure: Failure }
   | { readonly status: "gone" };
 
-/** Whether a failure says that the request no longer works: start again from the program. */
-function isGone(failure: Failure): boolean {
-  return failure.kind === "refused" && (failure.problem.code === "authorization-request-invalid" || failure.problem.code === "answer-shown-once");
-}
-
 /** Signed in: the request, or the BankID session's refusal before any click. */
 function RequestOfSession({ session, requestId }: { readonly session: Session; readonly requestId: string }) {
   const { t } = useTexts();
@@ -262,6 +176,7 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
   const bankId = session.method === "bankid";
   const company = session.company?.id;
   const companyNow = useRef(company);
+  const kind = kindOf(requestId);
   useLayoutEffect(() => {
     companyNow.current = company;
   }, [company]);
@@ -300,7 +215,7 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
     return (
       <OutsidePage consent>
         <OfflineBar online={online} />
-        <Heading text={t("consent.title")} />
+        <Heading text={WORDS[kind].title} />
         <SignedInAs user={session.user} online={online} onOffline={recheck} failureElsewhere />
         <BankIdOffer online={online} onOffline={recheck} />
       </OutsidePage>
@@ -310,12 +225,12 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
     case "loading":
       return <PageLoading />;
     case "gone":
-      return <RequestGone takesFocus={retried} />;
+      return <RequestGone kind={kind} takesFocus={retried} />;
     case "failed":
       return (
         <OutsidePage consent>
           <OfflineBar online={online} />
-          <Heading text={t("consent.title")} />
+          <Heading text={WORDS[kind].title} />
           <SignedInAs user={session.user} online={online} onOffline={recheck} />
           {notRead !== undefined && (
             <PageMessage
@@ -332,49 +247,12 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
         </OutsidePage>
       );
     case "shown":
-      return <Consent session={session} requestId={requestId} request={read.request} onReadAgain={read.company === company ? undefined : start} />;
+      return read.request.kind === "compatible" ? (
+        <CompatibleConsent session={session} requestId={requestId} request={read.request} />
+      ) : (
+        <Consent session={session} requestId={requestId} request={read.request} onReadAgain={read.company === company ? undefined : start} />
+      );
   }
-}
-
-export interface BankIdOfferProps {
-  /** Whether focus moves to the refusal as it shows: when approve's refusal brought it in place of the buttons, not when the page loads with it. */
-  readonly takesFocus?: boolean | undefined;
-  /** Whether the browser is online, as the page's bar reads it: offline, the logout needs a connection. */
-  readonly online: boolean;
-  /** The logout failed while the browser says it is offline: the page reads it again, and shows its bar. */
-  readonly onOffline: () => void;
-}
-
-/**
- * "Logga in med lösenord": a session from a BankID login approves no
- * request, and a logout shows the page's form for the same request. A
- * failed logout shows above the refusal, and its "Försök igen" sends the
- * same key; offline, the logout needs a connection, and one that failed
- * offline shows the page's bar. When the failure goes and takes focus with
- * it, focus goes to the button (shared/outside-logout.tsx).
- */
-export function BankIdOffer({ takesFocus = false, online, onOffline }: BankIdOfferProps) {
-  const { t } = useTexts();
-  const { logout, disabledReason } = useOutsideLogout(online, onOffline);
-  const own = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  useFocusAfterFailure(logout.failure !== undefined, button);
-  useEffect(() => {
-    if (takesFocus) {
-      own.current?.focus();
-    }
-  }, [takesFocus]);
-  return (
-    <>
-      <LogoutFailure logout={logout} disabledReason={disabledReason} />
-      <NotAllowed ref={own} alert>
-        <p>{t("consent.bankid-session")}</p>
-        <Button ref={button} type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
-          {t("consent.sign-in-with-password")}
-        </Button>
-      </NotAllowed>
-    </>
-  );
 }
 
 /**
@@ -530,35 +408,6 @@ export function focusCompanyChoice(choice: HTMLElement | null): void {
   (find("[role=radio][aria-checked=true]") ?? find("[role=radio]") ?? find("input[type=search]"))?.focus();
 }
 
-/** "Avböj" (outline) and "Godkänn" (primary), side by side and right-aligned from 600 px, stacked under it (login.md, section 1). */
-export function ConsentButtons({
-  running,
-  online,
-  onDeny,
-  onApprove,
-}: {
-  readonly running: "approve" | "deny" | undefined;
-  readonly online: boolean;
-  readonly onDeny: () => void;
-  /** None when the person has no company: "Avböj" alone. */
-  readonly onApprove?: (() => void) | undefined;
-}) {
-  const { t } = useTexts();
-  const reason = online ? undefined : t("outside.needs-connection");
-  return (
-    <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
-      <Button type="button" variant="outline" className="h-10" busy={running === "deny"} disabledReason={reason} onClick={onDeny}>
-        {t("consent.deny")}
-      </Button>
-      {onApprove !== undefined && (
-        <Button type="button" className="h-10" busy={running === "approve"} disabledReason={reason} onClick={onApprove}>
-          {t("consent.approve")}
-        </Button>
-      )}
-    </div>
-  );
-}
-
 /** What went wrong with the person's choice, at its place. */
 interface ChoiceErrors {
   readonly scopes?: Said | undefined;
@@ -696,15 +545,15 @@ function Consent({
   };
 
   if (outcome === "gone") {
-    return <RequestGone takesFocus />;
+    return <RequestGone kind="mcp" takesFocus />;
   }
   if (outcome === "sent-back") {
-    return <SentBack host={request.redirectHost} />;
+    return <SentBack kind="mcp" text={message("consent.leaving", { host: request.redirectHost })} />;
   }
   return (
     <OutsidePage consent>
       <OfflineBar online={online} />
-      <Heading text={t("consent.title")} />
+      <Heading text={WORDS.mcp.title} />
       <SignedInAs user={session.user} online={online} onOffline={recheck} failureElsewhere={outcome === "bankid"} />
       <ConsentClient request={request} />
       {outcome === "bankid" ? (
@@ -755,6 +604,7 @@ function Consent({
             />
           )}
           <ConsentButtons
+            kind="mcp"
             running={running}
             online={online}
             onDeny={deny}

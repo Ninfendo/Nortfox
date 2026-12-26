@@ -2528,7 +2528,7 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  * - openapi: @nortfox/client/openapi.json, with or without a query, in each
  *   way to load a module: no browser code imports it (D27). No module drops
  *   it.
- * - leaveFor: the way back to an MCP client, which only the consent page,
+ * - leaveFor: the way back to the program that asked, which only the consent page,
  *   apps/web/src/oauth/, takes, and navigate.ts declares.
  * - console: the console anywhere but before a dot, so no token reaches it
  *   under another name or by a destructuring, and the console read as a
@@ -2708,7 +2708,7 @@ const WAY_MESSAGES = {
   operationMap: "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map (plan 2.12, D27).",
   openapi:
     "No browser code imports openapi.json, the named modules neither: apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map, a few KB (plan 2.12, D27).",
-  leaveFor: "Only the consent page, apps/web/src/oauth/, sends the browser back to an MCP client (plan 2.12).",
+  leaveFor: "Only the consent page, apps/web/src/oauth/, sends the browser back to the program that asked (plan 2.12).",
   console: "The web app and packages/ui write nothing to the console, so no token from an address reaches it (plan 2.12): not under another name either.",
   tests:
     "The source of apps/web and packages/ui imports no test, no test's support and nothing of the browser suite: the browser guard does not read them, and the suite may use fetch (plan 2.12).",

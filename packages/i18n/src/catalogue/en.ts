@@ -120,6 +120,13 @@ export const en = {
   "consent.not-approved": "The program has not been given access.",
   "consent.not-denied": "The request is not denied.",
 
+  // The consent page's own words for a client of the compatible API (login.md, section 6).
+  "consent.activation-title": "Activation",
+  "consent.activation-intro": "To complete the activation, you need to approve that {client} gets access to:",
+  "consent.cancel": "Cancel",
+  "consent.activate": "Approve & activate",
+  "consent.leaving-program": "Sending you back to the program.",
+
   // The invitation page.
   "invitation.heading": "Invitation",
   "invitation.title": "Invitation to {company}",

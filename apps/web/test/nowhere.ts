@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // No token from an address, login challenge, recovery code, otpauth URI or
-// redirect back to an MCP client goes to storage or history state (plan
+// redirect back to a client goes to storage or history state (plan
 // 2.17; issue #13, W1). expectNowhere reads each place where a page could
 // keep a value: localStorage, sessionStorage, history.state, the name of
 // each IndexedDB database and of its stores, and what each store holds, its
