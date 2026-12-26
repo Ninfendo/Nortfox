@@ -88,8 +88,9 @@ import type { TestDatabase } from "./database.ts";
 
 /**
  * A token of any kind, anywhere in a text: nf, a letter, an underscore and
- * 43 characters, or a compatible client's secret, nfx_ and 28 letters and
- * digits (slice 2e, D17). The range takes both, and a public client id,
+ * 43 characters, or of the compatible login (slice 2e, D17), a client's
+ * secret, nfx_ and 28 letters and digits, or its code, nfe_ and 36
+ * hexadecimal digits. The range takes all three, and a public client id,
  * nfg_ and 8, is no secret. It has no boundary, so it finds a token written
  * straight after other characters: after another value in a log, or after
  * %2F or %3D in an encoded address. So it matches inside a longer random
@@ -137,10 +138,10 @@ function cursorSortKey(payload: string): readonly string[] | undefined {
  * it holds nothing more. The signature is not read: it is an HMAC over ids
  * that each run makes at random, so it may hold a token's pattern by chance
  * (#172), and it is shorter than a token of NortFox's, 47 characters, so it
- * holds none whole. A compatible client's secret, 32 characters, would fit,
- * but no list gives one. A token glued to a cursor, before or after it, or
- * in its sort key, is still found: glued, the text is no cursor, and is read
- * whole.
+ * holds none whole. A compatible client's secret, 32 characters, and its
+ * code, 40, would fit, but no list gives either. A token glued to a cursor,
+ * before or after it, or in its sort key, is still found: glued, the text is
+ * no cursor, and is read whole.
  */
 function withCursorsRead(text: string): string {
   return text.replace(CURSOR, (cursor, payload: string) => {
@@ -153,8 +154,9 @@ function withCursorsRead(text: string): string {
  * A value made at random, as an OIDC request's nonce (32 random bytes) and a
  * PKCE challenge (RFC 7636, 4.2) are: 43 characters of base64url. It is
  * shorter than a token of NortFox's, 47 characters, so it holds none whole.
- * A compatible client's secret, 32 characters, would fit, but has no part
- * in an OIDC request or an MCP client's login, where such values are made.
+ * A compatible client's secret, 32 characters, and its code, 40, would fit,
+ * but no step puts either in a nonce or a PKCE challenge, and only those are
+ * read by this form.
  */
 const RANDOM_VALUE = /^[A-Za-z0-9_-]{43}$/;
 
