@@ -663,6 +663,9 @@ describe("the operator's links (issue 245)", () => {
     ["a path with å", "https://operator.example/så-behandlar-vi", "https://operator.example/s%C3%A5-behandlar-vi"],
     ["a host alone", "https://operator.example", "https://operator.example/"],
     ["the scheme in capitals", "HTTPS://operator.example/integritet", "https://operator.example/integritet"],
+    ["a colon last in the path", "https://operator.example/om:", "https://operator.example/om:"],
+    ["another address in the query", "https://operator.example?u=https://example.org/", "https://operator.example/?u=https://example.org/"],
+    ["an IPv6 host that ends in colons", "https://[2001:db8::]/integritet", "https://[2001:db8::]/integritet"],
     ["the install's own host", "https://nortfox.example/privacy.html", "https://nortfox.example/privacy.html"],
   ])("take %s, and hold the address in visible ASCII", (_what, text, address) => {
     const links = linksOf({ [NOTICE]: text, [TERMS]: text });
@@ -693,6 +696,13 @@ describe("the operator's links (issue 245)", () => {
     ["no host", "https://"],
     ["a query for a host", "https://?id=7"],
     ["a host that is none", "https://operator.example:99999/integritet"],
+    ["the scheme twice", "https://https://operator.example/integritet"],
+    ["http after the scheme", "https://http://operator.example/integritet"],
+    ["two addresses", "https://operator.example,https://operator.example/integritet"],
+    ["a colon with no port", "https://operator.example:/integritet"],
+    ["a colon with no port, last", "https://operator.example:"],
+    ["a colon with no port before a query", "https://operator.example:?id=7"],
+    ["a colon with no port before a fragment", "https://operator.example:#integritet"],
     ["a backslash in the host", "https://operator.example\\integritet"],
     ["a backslash first", "https://\\operator.example/integritet"],
     ["a backslash in the path", "https://operator.example/en\\sida"],

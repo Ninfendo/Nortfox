@@ -138,7 +138,7 @@ The compose file gives the server these settings: the database's as `nortfox_app
 | `NORTFOX_TEST_INSTALL` | `1` on a test install, which holds no real person's data, and `0` or unset on any other. Only a test install may use BankID's test environment. Any other value stops the server at start. |
 | `NORTFOX_OIDC_PROVIDERS_FILE` | The file of the install's OIDC providers (The OIDC providers, below). Unset, the install has none. |
 | `NORTFOX_BRAND_LOGOS_DIR` | The folder of the install's brand logo files (Brand logos, below). Unset, the install has none. A path that is no folder, or a file that the server cannot read or that fails the check, stops the server at start. |
-| `NORTFOX_PRIVACY_NOTICE_URL` | The address of your privacy notice (The privacy notice and the terms, below), such as `https://example.org/privacy`. It is whole: `https://`, a host, and at most 2000 characters in all, with no space, control character, invisible character, backslash, user name or password in it. Unset or empty, no link to a notice shows. Any other value stops the server at start, with a message that does not repeat it. |
+| `NORTFOX_PRIVACY_NOTICE_URL` | The address of your privacy notice (The privacy notice and the terms, below), such as `https://example.org/privacy`. It is whole: `https://`, a host, and at most 2000 characters in all, with no space, control character, invisible character, backslash, user name or password in it, and no colon after the host without a port. So an address with `https://` written twice is refused. Unset or empty, no link to a notice shows. Any other value stops the server at start, with a message that does not repeat it. |
 | `NORTFOX_TERMS_URL` | The address of your terms, such as `https://example.org/terms`, of the same form. Unset or empty, no link to terms shows. |
 | `PORT` | The port the server listens on. By default 4100. |
 
@@ -271,7 +271,7 @@ NortFox has no privacy notice and no terms of its own: you write both, and publi
 
 Nobody accepts either of them in NortFox, and NortFox keeps no record of who has opened one.
 
-1. Set `NORTFOX_PRIVACY_NOTICE_URL`, `NORTFOX_TERMS_URL` or both in `deploy/.env`.
+1. Set `NORTFOX_PRIVACY_NOTICE_URL`, `NORTFOX_TERMS_URL` or both in `deploy/.env`. Put an address that holds a dollar sign in single quotes, such as `NORTFOX_PRIVACY_NOTICE_URL='https://example.org/about?$page=privacy'`. Without them, Compose takes `$page` for a variable that is not set and leaves it out, and the link leads somewhere else.
 2. Run `docker compose up --detach` in `deploy/`. It makes the server's container again, with the new values. `docker compose restart` keeps the old ones.
 3. Open both links under Hantera NortFox ID. The server never opens an address, so it does not know whether your page is there.
 

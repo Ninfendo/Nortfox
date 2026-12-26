@@ -12,8 +12,10 @@
 // would otherwise believe that people get the notice. The text is checked
 // before it is read as a URL, because the URL parser repairs a wrong text
 // without a word: it reads https:/integritet and https:integritet as whole
-// addresses, with the first word as the host, and it drops a line break, a
-// tab and a character that no one sees, or turns a backslash into a slash.
+// addresses, with the first word as the host. It drops a colon that has no
+// port after it, so it reads https://https://example.org as an address on a
+// host named https. It also drops a line break, a tab and a character that no
+// one sees, or turns a backslash into a slash.
 // What the server keeps is the URL's one form, which holds visible ASCII
 // alone, so an address adds no line to a mail.
 
@@ -30,6 +32,9 @@ const SETTINGS = {
 /** The start of a whole address: the scheme, two slashes and a host's first character. */
 const WHOLE = /^https:\/\/[^/\\]/i;
 
+/** A colon after the host with no port after it. An address whose scheme stands twice has one: its host is the word https. */
+const NO_PORT = /^https:\/\/[^/?#]*:(?:[/?#]|$)/i;
+
 /** What the URL parser drops or rewrites without a word: a backslash, a space of any kind, a control character, and a character that no one sees. */
 const REPAIRED = /[\\\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
@@ -39,7 +44,7 @@ function addressOf(env: Environment, { name, example }: { readonly name: string;
   if (text === undefined || text === "") {
     return undefined;
   }
-  const url = WHOLE.test(text) && !REPAIRED.test(text) && URL.canParse(text) ? new URL(text) : undefined;
+  const url = WHOLE.test(text) && !NO_PORT.test(text) && !REPAIRED.test(text) && URL.canParse(text) ? new URL(text) : undefined;
   // The first of these also refuses a text that gave no URL: its user name is undefined, not empty.
   if (url?.username !== "" || url.password !== "" || url.href.length > OPERATOR_LINK_MAX) {
     throw new Error(
