@@ -5,12 +5,13 @@
 // client (nfq_) or of a compatible one (nfw_). A login challenge, a BankID
 // login order and an OIDC login request each keep the request's row id, in a
 // column for each kind and never in both, and give it back only while the
-// request lives: not used, before its end, its client there and with the
-// same redirect URI. An order and an OIDC request give it only to the login
-// cookie that the request is bound to, as they do an MCP client's; a login
-// challenge gives it with no look at the cookie, since the sign-in then
-// names the client by the cookie. An OIDC request keeps the request's own id
-// too, sealed. The people and the programs are made up.
+// request lives: it is not used, it is before its end, and its client is
+// there and may still make it as the client is now (its redirect URI, its
+// scopes, PKCE and service accounts). An order and an OIDC request give it
+// only to the login cookie that the request is bound to, as they do an MCP
+// client's; a login challenge gives it with no look at the cookie, since the
+// sign-in then names the client by the cookie. An OIDC request keeps the
+// request's own id too, sealed. The people and the programs are made up.
 
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
