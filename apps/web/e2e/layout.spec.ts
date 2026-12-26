@@ -17,6 +17,7 @@
 import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
 import { startOf } from "./support/frame.ts";
+import { noticeLink } from "./support/operator.ts";
 import { signIn, world } from "./support/people.ts";
 import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu } from "./support/profile.ts";
 import { sidewaysScrollers } from "./support/sideways.ts";
@@ -29,6 +30,7 @@ test("scrolls no page sideways at 360 px, and opens the sidebar as a sheet over 
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/login");
   await expect(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  await expect(noticeLink(page)).toBeVisible();
   expect(await sidewaysScrollers(page)).toEqual([]);
   await signIn(page, "owner");
   await expect(page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) })).toBeVisible();

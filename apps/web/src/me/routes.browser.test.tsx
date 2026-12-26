@@ -26,8 +26,10 @@ const { t } = ME_TEXTS.sv;
 /**
  * The issue's sections that are built, as literals: the address, the key of
  * the name in the side menu, and the key of the heading. Säkerhet
- * (/me/security) and Data och integritet (/me/privacy) come with the parts
- * that build them, and each adds its line here.
+ * (/me/security) comes with the part that builds it, which adds its line
+ * here. Data och integritet (/me/privacy) and Avtal och villkor (/me/terms)
+ * are there when the operator has set their addresses, which no test here
+ * does: operator-links.browser.test.tsx has them.
  */
 const SECTIONS = [
   ["/me", "me.sections.personal", "me.personal.title"],
@@ -71,8 +73,8 @@ describe("the routes of /me", () => {
     expect(document.title).toBe(`${meEn["me.sections.activity"]} | Manage NortFox ID`);
   });
 
-  it.each(["/me/security", "/me/privacy", "/me/oidc/google/callback", "/me/none", "/me/activity/more", "/me/%FF"])(
-    "another path under /me, a section's path not yet in the list among them, goes to /me in place of its own address: %s",
+  it.each(["/me/security", "/me/privacy", "/me/terms", "/me/oidc/google/callback", "/me/none", "/me/activity/more", "/me/%FF"])(
+    "another path under /me, a section's path not yet in the list and the two whose link is not set among them, goes to /me in place of its own address: %s",
     async (path) => {
       const length = history.length;
       const app = await renderAppInHistory(profileClient(SESSION_IN_COMPANY), path);

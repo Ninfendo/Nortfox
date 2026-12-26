@@ -20,13 +20,13 @@
 // stand the page's looks: the offline bar, a logout that failed, and what a
 // change of the language ended with, also one that the person started in the
 // frame (app/person-actions.tsx). Then the heading. The side menu lists the
-// sections of sections.ts, the current one marked. Under 768 px, the frame's
-// own breakpoint, the Select "Avsnitt" takes its place, and the focus that the
-// one had goes to the other. A chosen section's heading takes focus, so a
-// screen reader reads it and Tab goes on into the section; the first section
-// of a visit moves no focus, as a page that loads does. The heading also
-// takes the focus of a look that goes, such as a failed read's "Försök igen"
-// that succeeded. The document's title names the section.
+// sections that routes.tsx gives it, the current one marked. Under 768 px,
+// the frame's own breakpoint, the Select "Avsnitt" takes its place, and the
+// focus that the one had goes to the other. A chosen section's heading takes
+// focus, so a screen reader reads it and Tab goes on into the section; the
+// first section of a visit moves no focus, as a page that loads does. The
+// heading also takes the focus of a look that goes, such as a failed read's
+// "Försök igen" that succeeded. The document's title names the section.
 
 import type { Company, Session } from "@nortfox/client";
 import {
@@ -54,7 +54,7 @@ import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { OfflineBar } from "../app/offline-bar.tsx";
 import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
-import { SECTIONS, type Section } from "./sections.ts";
+import type { Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
 import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
@@ -63,11 +63,13 @@ export interface ProfileLayoutProps {
   readonly session: Session;
   /** The section that the address names. */
   readonly section: Section;
+  /** The sections that the side menu lists, `section` among them. */
+  readonly sections: readonly Section[];
   /** What the section shows under its heading. */
   readonly children: ReactNode;
 }
 
-export function ProfileLayout({ session, section, children }: ProfileLayoutProps) {
+export function ProfileLayout({ session, section, sections, children }: ProfileLayoutProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const { online } = useOnline();
@@ -114,7 +116,7 @@ export function ProfileLayout({ session, section, children }: ProfileLayoutProps
           </div>
         </header>
         <div className="mx-auto grid w-full max-w-[960px] grid-cols-[13rem_minmax(0,1fr)] gap-x-8 gap-y-6 px-4 py-6 max-[768px]:grid-cols-1">
-          <SideMenu section={section} />
+          <SideMenu section={section} sections={sections} />
           <main id="content" tabIndex={-1} className="min-w-0 outline-none">
             <section key={section.path} aria-labelledby={headingId} className="flex flex-col gap-4">
               <h2 ref={heading} id={headingId} tabIndex={-1} className="text-xl font-semibold wrap-anywhere outline-none">
@@ -159,6 +161,13 @@ function BackLink({ company }: { readonly company: Company | undefined }) {
   );
 }
 
+interface SideMenuProps {
+  /** The current section. */
+  readonly section: Section;
+  /** Every section that the menu lists, in order. */
+  readonly sections: readonly Section[];
+}
+
 /**
  * The side menu: the sections' links, or "Avsnitt" under 768 px. When the
  * window crosses that width, as when a phone is turned or the page is
@@ -166,7 +175,7 @@ function BackLink({ company }: { readonly company: Company | undefined }) {
  * the page's body: the other takes it, on "Avsnitt" or on the current
  * section's link.
  */
-function SideMenu({ section }: { readonly section: Section }) {
+function SideMenu({ section, sections }: SideMenuProps) {
   const { t } = useMeTexts();
   const narrow = useMediaQuery(NARROW_SCREEN);
   const menu = useRef<HTMLElement>(null);
@@ -188,17 +197,17 @@ function SideMenu({ section }: { readonly section: Section }) {
         focused.current = event.target === document.activeElement;
       }}
     >
-      {narrow ? <SectionSelect section={section} /> : <SectionLinks section={section} />}
+      {narrow ? <SectionSelect section={section} sections={sections} /> : <SectionLinks section={section} sections={sections} />}
     </nav>
   );
 }
 
 /** A link to each section, the current one marked: the one that the router found, also at an address with a slash at its end, which a NavLink takes for another. */
-function SectionLinks({ section }: { readonly section: Section }) {
+function SectionLinks({ section, sections }: SideMenuProps) {
   const texts = useMeTexts();
   return (
     <ul className="flex flex-col gap-1">
-      {SECTIONS.map(({ path, name }) => (
+      {sections.map(({ path, name }) => (
         <li key={path}>
           <Link
             to={appPath(path)}
@@ -219,7 +228,7 @@ function SectionLinks({ section }: { readonly section: Section }) {
  * has a Select of its own, so a list that stands open while the browser's
  * Back brings another section goes with the one before.
  */
-function SectionSelect({ section }: { readonly section: Section }) {
+function SectionSelect({ section, sections }: SideMenuProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const go = useGo();
@@ -227,12 +236,12 @@ function SectionSelect({ section }: { readonly section: Section }) {
   return (
     <Field>
       <FieldLabel htmlFor={id}>{t("me.page.section")}</FieldLabel>
-      <Select key={section.path} items={SECTIONS.map(({ path, name }) => ({ value: path, label: texts.text(name) }))} value={section.path} onValueChange={(path: Section["path"]) => { go(path); }}>
+      <Select key={section.path} items={sections.map(({ path, name }) => ({ value: path, label: texts.text(name) }))} value={section.path} onValueChange={(path: Section["path"]) => { go(path); }}>
         <SelectTrigger id={id} className="w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent aria-label={t("me.page.section")}>
-          {SECTIONS.map(({ path, name }) => (
+          {sections.map(({ path, name }) => (
             <SelectItem key={path} value={path}>
               {texts.text(name)}
             </SelectItem>

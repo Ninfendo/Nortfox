@@ -106,9 +106,13 @@ BankID's animated QR code and the authenticator app's QR code: black on white, a
   - `sign-in-failed`: `Inloggningen misslyckades. Försök igen eller logga in på annat sätt.`
   - `oidc-account-not-linked`: `Kontot är inte kopplat till något NortFox ID. Logga in på annat sätt och koppla kontot under Hantera NortFox ID.`
 
+**The privacy notice.** The page's last line, in both steps, is the link `Integritetsmeddelande`, when whoever runs the install has set its address (`getOperatorLinks`; [rules.md](../rules.md#a-link-to-another-site)). The word stands alone, and the terms have no link here. It is the page's own: the same form on the consent page has none, and neither do the pages of sections 6, 8 and 9.
+- The page works while the answer is on its way, and no empty place waits for the link. When it comes, nothing above it moves, and focus and what was typed stay. In a window that the link makes the page higher than, a scroll bar may come and move the page a few pixels to the side.
+- When the call fails, gets no answer in 30 seconds or finds the browser offline, there is no link and no error. The page does not ask again while it stays open.
+
 **After sign-in** the company picker shows, also for a person with one company. A sign-in on the consent page or the invitation page stays on that page.
 
-**Keyboard path.** Skip link, the sign-in buttons in order, `E-post eller personnummer`, `Lösenord`, the toggle, `Logga in`, `Glömt ditt lösenord?`, `Använd återställningskod`. Focus starts in `E-post eller personnummer`. In step 2 it moves to `Kod`.
+**Keyboard path.** Skip link, the sign-in buttons in order, `E-post eller personnummer`, `Lösenord`, the toggle, `Logga in`, `Glömt ditt lösenord?`, `Använd återställningskod`, `Integritetsmeddelande`. Focus starts in `E-post eller personnummer`. In step 2 it moves to `Kod`, and Tab goes on to `Logga in`, `Tillbaka` and `Integritetsmeddelande`.
 
 **After a reset or a recovery** the page shows a notice above the form (`--ok-tint`, `circle-check`): `Ditt lösenord är ändrat. Logga in med det nya lösenordet.` (section 8), `Mobilnumret är ändrat. Logga in som vanligt.` or `Din personliga e-post är ändrad. Logga in som vanligt.` (section 9). After an accepted invitation whose session has ended, it shows `Du är nu med i {företag}.` there (section 7).
 
@@ -224,6 +228,8 @@ Opened from the invitation mail's `Acceptera inbjudan`. The link works once, for
 - Heading `Inbjudan till {företag}`, then `{namn} har bjudit in dig till {företag}.` and `Inbjudan skickades till {namn}, {e-post}.` With a live session, who is signed in with `Logga ut från NortFox`.
 - `Hur vill du gå med?`: two radio cards, `Skapa ett nytt NortFox ID` and `Koppla ihop med befintligt NortFox ID`. An invitation is accepted once, so while one way sends, the other's buttons are busy. What was typed in a way, its step and what it answered stay while the other way shows, and focus stays on the choice.
 
+- The page's last line, under both ways, is the link `Integritetsmeddelande`, as on the login page (section 3): before the choice, and in both ways to join. It does not show with a dead link's text, with an invitation that could not be read, or with the secret of a new NortFox ID. In English, for a signed-in person whose language is English, it says `Privacy notice`.
+
 **Skapa ett nytt NortFox ID.**
 - `Förnamn` (`autocomplete="given-name"`), then `Efternamn` (`family-name`) under it, each filled from the invitation, editable, 1 to 100 characters. An invitation that was sent to a whole name alone, from before the two fields, fills neither. The page takes away spaces first and last before it sends. An empty field shows `Ange ditt förnamn.` or `Ange ditt efternamn.`, and nothing is sent.
 - `E-post` as text: the new NortFox ID takes the invitation's address. Before the password the form also holds that address in a read-only field that is not shown (`autocomplete="username"`), since a password manager could otherwise keep the last name as the user name.
@@ -241,7 +247,7 @@ When the acceptance fails after the sign-in, the page keeps its choice and the s
 
 **Errors.** `invitation-link-invalid`, one text for every cause: `Länken har blivit inaktiv. Be den som bjöd in dig att skicka en ny inbjudan.`, under the page's heading, `Inbjudan` when the page could not read the invitation. `email-taken` on the form. A field error at `/newIdentity/firstName`, `/newIdentity/lastName` or `/newIdentity/password` on its field; focus goes to the first of them in the form's order.
 
-**Keyboard.** The choice is a radio group (arrows). Then the fields, then the primary. Focus starts on the heading; after the secret appears, on its heading.
+**Keyboard.** The choice is a radio group (arrows). Then the fields, then the primary, then `Integritetsmeddelande`. Focus starts on the heading; after the secret appears, on its heading.
 
 ## 8. Password reset
 
@@ -278,6 +284,7 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 |---|---|
 | `getSession` | every page |
 | `getLoginMethods` (`GET /v1/auth/methods`) | login, consent |
+| `getOperatorLinks` (`GET /v1/operator-links`) | login, invitation |
 | `loginWithPassword` (`POST /v1/auth/password`; optional `authorizationRequestId`), `verifyTotp` (`POST /v1/auth/totp`) | login, consent, invitation |
 | `startOidcLogin` (`GET /v1/auth/oidc/{provider}/start`, a navigation) | login, consent |
 | `startBankIdLogin`, `collectBankIdLogin` (once a second), `confirmBankIdLogin` | BankID (2f) |
@@ -308,4 +315,4 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 
 ## Provisional words
 
-Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Du är offline. Att välja ett företag kräver anslutning.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels, `Avböj`, `Godkänn`, `Välj ett företag.`, `Inbjudan`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Ange ditt förnamn.`, `Ange ditt efternamn.`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `30 sekunder kvar. Välj Förläng tiden för att få mer tid.`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, every notice and refusal text written here that is not the server's.
+Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Du är offline. Att välja ett företag kräver anslutning.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels, `Avböj`, `Godkänn`, `Välj ett företag.`, `Inbjudan`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Ange ditt förnamn.`, `Ange ditt efternamn.`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `30 sekunder kvar. Välj Förläng tiden för att få mer tid.`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, `Integritetsmeddelande` (as a link on the login page and the invitation page), `öppnas i en ny flik`, every notice and refusal text written here that is not the server's.

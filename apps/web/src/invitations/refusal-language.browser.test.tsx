@@ -22,7 +22,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { COMPANY, NO_LINKS, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { pressWithAStill } from "../../test/still-press.ts";
 import { CallFailed } from "../api/call.ts";
@@ -113,6 +113,7 @@ async function invitationPage({
   const client: Partial<Operations> = {
     getSession: () => (signedIn ? whose() : Promise.reject(SIGNED_OUT())),
     getInvitation: () => Promise.resolve(INVITATION),
+    getOperatorLinks: () => Promise.resolve(NO_LINKS),
     loginWithPassword: () => {
       const refused = refuses();
       if (refused !== undefined) {

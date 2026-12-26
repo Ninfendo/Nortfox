@@ -58,10 +58,14 @@
 //   (modules/auth/brand-logos.ts): bankid.svg, google.svg, microsoft.svg and
 //   apple.svg, each optional. The server checks each file at start. With it
 //   unset the install has none, and each brand's button is NortFox's own.
+// - NORTFOX_PRIVACY_NOTICE_URL and NORTFOX_TERMS_URL: the addresses of the
+//   operator's privacy notice and terms (modules/status/operator-links.ts),
+//   each optional and each alone, whole and over https. With one unset, its
+//   link shows nowhere.
 
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { OIDC_PROVIDER_ID, type BrandLogo } from "@nortfox/contract";
+import { OIDC_PROVIDER_ID, type BrandLogo, type OperatorLinks } from "@nortfox/contract";
 import { INSTALL_SECRET_MIN_BYTES, InstallKey } from "./auth/install-key.ts";
 import { isOrigin } from "./auth/origin.ts";
 import type { Environment } from "./db/connect.ts";
@@ -70,6 +74,7 @@ import type { BankIdProvider } from "./modules/auth/bankid/provider.ts";
 import { bankIdProviderOf } from "./modules/auth/bankid/settings.ts";
 import { brandLogosOf, type LogoFolder } from "./modules/auth/brand-logos.ts";
 import type { OidcProviderEntry } from "./modules/auth/oidc.ts";
+import { operatorLinksOf } from "./modules/status/operator-links.ts";
 
 export interface ServerConfig {
   /** The origin people open NortFox at: the one browser origin that /v1 and /mcp allow. */
@@ -88,6 +93,8 @@ export interface ServerConfig {
   readonly oidc: readonly OidcProviderEntry[];
   /** The brands whose logo file the install serves, each checked: none without a logo folder. */
   readonly brandLogos: readonly BrandLogo[];
+  /** The addresses of the operator's privacy notice and terms, each absent while it is unset. */
+  readonly operatorLinks: OperatorLinks;
 }
 
 /** Whether a proxy stands in front of the server, from NORTFOX_TRUST_PROXY: 1 when one does, 0 or unset when none does. Throws on any other value. */
@@ -236,6 +243,7 @@ export function serverConfig(
     bankIdCertificateEnd: bankId?.certificateEndsAt,
     oidc: oidcProvidersOf(env, readFile),
     brandLogos: brandLogosOf(env, logoFolder),
+    operatorLinks: operatorLinksOf(env),
   };
 }
 

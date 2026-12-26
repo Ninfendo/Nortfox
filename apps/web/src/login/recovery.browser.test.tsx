@@ -14,7 +14,7 @@ import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { ANOTHER_IN_COMPANY, COMPANY_B, NO_METHODS, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY_B, NO_LINKS, NO_METHODS, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
@@ -45,6 +45,7 @@ function recoveryClient(options: { readonly session?: Session | undefined } & Pa
   const client = fakeClient({
     getSession: () => (browser.session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(browser.session)),
     getLoginMethods: () => Promise.resolve(NO_METHODS),
+    getOperatorLinks: () => Promise.resolve(NO_LINKS),
     useRecoveryCode: () => Promise.resolve(),
     logout: () => {
       browser.session = undefined;

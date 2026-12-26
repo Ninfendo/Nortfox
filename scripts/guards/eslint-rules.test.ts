@@ -925,6 +925,7 @@ const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an e
 const GO: Refusal = [WAY_RULE, "Only apps/web/src/app/go.tsx moves the app to another of its pages"];
 const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
 const LOGO_SRC: Refusal = [WAY_RULE, "Only packages/ui/src/brands/logo.tsx gives an element a src"];
+const HREF: Refusal = [WAY_RULE, "Only apps/web/src/shared/operator-link.tsx gives a link an href"];
 const TESTS: Refusal = [WAY_RULE, "The source of apps/web and packages/ui imports no test"];
 const OWN_SOURCE: Refusal = [WAY_RULE, "The source of apps/web and packages/ui loads by a path only the files of its own src folder"];
 const PATH_TO_PART: Refusal = ["nortfox/no-path-to-another-part", "Import another part of the repository by its package name, never by a path."];
@@ -1141,7 +1142,9 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["an @import in a string", 'export const css = "@import \\"/x.css\\";";', WAY],
     ["a JSX src from a variable", "export const show = (url: string) => <img src={url} alt='' />;", LOGO_SRC],
     ["a JSX src of the server", 'export const x = <img src="/v1/me" alt="" />;', WAY],
-    ["a JSX href from a variable", "export const show = (url: string) => <a href={url} />;", WAY],
+    ["a JSX href from a variable", "export const show = (url: string) => <a href={url} />;", HREF],
+    ["a component's JSX href from a variable", "export const show = (url: string) => <Go href={url} />;", WAY],
+    ["an SVG image's JSX href from a variable, which loads with no click", "export const show = (url: string) => <svg><image href={url} /></svg>;", WAY],
     ["a JSX srcSet from a variable", "export const show = (url: string) => <img srcSet={url} alt='' />;", WAY],
     ["a JSX imageSrcSet from a variable", "export const show = (url: string) => <img imageSrcSet={url} alt='' />;", WAY],
     ["a JSX formAction from a variable", "export const show = (url: string) => <button formAction={url} />;", WAY],
@@ -1369,9 +1372,10 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
   it("refuses an attribute that loads in another letter case in a .jsx file, which no type check reads", async () => {
     for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
       expect(await refusedBy(path, "export const show = (url) => <img Src={url} alt='' />;", LOGO_SRC), path).toBe(true);
+      expect(await refusedBy(path, "export const show = (url) => <a HREF={url} />;", HREF), path).toBe(true);
       for (const code of [
         "export const show = (url) => <img srcset={url} alt='' />;",
-        "export const show = (url) => <a HREF={url} />;",
+        "export const show = (url) => <image HREF={url} />;",
         "export const show = (url) => <object DATA={url} />;",
         "export const show = (url) => <video Poster={url} />;",
         "export const show = (url) => <meta HTTP-EQUIV='refresh' content={url} />;",
@@ -2386,6 +2390,7 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ],
     ["packages/ui/src/theme/apply.ts", 'export const x = document.createElement("link");\nexport const set = (link: HTMLLinkElement, href: string) => { link.setAttribute("rel", "stylesheet"); link.href = href; };\nexport const token = (name: string, value: string) => { document.documentElement.style.setProperty(name, value); };'],
     ["packages/ui/src/brands/logo.tsx", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;'],
+    ["apps/web/src/shared/operator-link.tsx", 'export const OperatorLink = ({ address }: { address: string }) => <a href={address} target="_blank" rel="noopener noreferrer" />;'],
     [
       "apps/web/src/app/go.tsx",
       'import { Navigate, useNavigate } from "react-router";\nexport function useGo() { const navigate = useNavigate(); return (path: string) => { void navigate(path); }; }\nexport const GoTo = ({ to }: { to: string }) => <Navigate to={to} replace />;',
@@ -2454,6 +2459,7 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["the failed chunk of chunk-reload.tsx through a namespace", 'import * as chunks from "../app/chunk-reload.tsx";\nexport const again = () => chunks.chunkFailed();', RELOAD],
     ["a <link>", 'export const x = document.createElement("link");', LINK],
     ["a src from a map", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;', LOGO_SRC],
+    ["a link to an address that the server gives", 'export const OperatorLink = ({ address }: { address: string }) => <a href={address} target="_blank" rel="noopener noreferrer" />;', HREF],
     ["a move to another page of the app", 'import { useNavigate } from "react-router";\nexport function useGo() { const navigate = useNavigate(); return (path: string) => { void navigate(path); }; }', GO],
     ["a <Navigate>", 'import { Navigate } from "react-router";\nexport const GoTo = ({ to }: { to: string }) => <Navigate to={to} replace />;', GO],
   ] as const)("refuses %s in any other file", async (_name, code, refusal) => {
@@ -2521,7 +2527,7 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
   });
 
   it("holds each named module to every other rule", async () => {
-    for (const path of ["apps/web/src/api/client.ts", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/oauth/consent.tsx", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
+    for (const path of ["apps/web/src/api/client.ts", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/oauth/consent.tsx", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/shared/operator-link.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
       expect(await refused(path, "export const x = document.location;"), path).toBe(true);
       expect(await refused(path, "export const go = (url: string) => { location.href = url; };"), path).toBe(true);
       expect(await refused(path, "const here = location;\nexport const go = (url: string) => { here.href = url; };"), path).toBe(true);
@@ -2538,12 +2544,27 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     expect(await refusedBy("apps/web/src/api/client.ts", 'import { leaveFor } from "./navigate.ts";\nexport const x = leaveFor;', LEAVE_FOR)).toBe(true);
     expect(await refusedBy("apps/web/src/oauth/consent.tsx", 'import { leaving } from "../api/navigate.ts";\nexport const x = leaving;', NAVIGATE)).toBe(true);
     expect(await refusedBy("packages/ui/src/brands/logo.tsx", 'export const x = document.createElement("link");', LINK)).toBe(true);
-    expect(await refusedBy("packages/ui/src/brands/logo.tsx", "export const Go = (address: string) => <a href={address} />;", WAY)).toBe(true);
+    expect(await refusedBy("packages/ui/src/brands/logo.tsx", "export const Go = (address: string) => <a href={address} />;", HREF)).toBe(true);
     expect(await refusedBy("packages/ui/src/theme/apply.ts", 'export const css = "url(/x.png)";', WAY)).toBe(true);
     // logoSrc holds in each named module of .tsx but logo.tsx; navigate.ts and the other .ts modules hold no JSX at all.
-    for (const path of ["apps/web/src/app/chunk-reload.tsx", "apps/web/src/oauth/consent.tsx"]) {
+    for (const path of ["apps/web/src/app/chunk-reload.tsx", "apps/web/src/oauth/consent.tsx", "apps/web/src/shared/operator-link.tsx"]) {
       expect(await refusedBy(path, "export const Logo = (address: string) => <img src={address} alt='' />;", LOGO_SRC), path).toBe(true);
     }
+    // operatorHref holds in each named module of .tsx but operator-link.tsx, which gives an address to an <a> alone: an SVG image loads with no click.
+    for (const path of ["apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/oauth/consent.tsx"]) {
+      expect(await refusedBy(path, "export const Go = (address: string) => <a href={address} />;", HREF), path).toBe(true);
+    }
+    for (const code of [
+      "export const show = (address: string) => <svg><image href={address} /></svg>;",
+      "export const show = (address: string) => <Go href={address} />;",
+      "export const show = (address: string) => <img srcSet={address} alt='' />;",
+      "export const show = (address: string) => <a {...{ href: address }} />;",
+      'export const show = (address: string) => <a href="#content" ping={address} />;',
+    ]) {
+      expect(await refusedBy("apps/web/src/shared/operator-link.tsx", code, WAY), code).toBe(true);
+    }
+    expect(await refusedBy("apps/web/src/shared/operator-link.tsx", "export const go = (address: string) => { location.assign(address); };", NAVIGATE)).toBe(true);
+    expect(await refusedBy("apps/web/src/shared/operator-link.tsx", "export const go = (anchor: HTMLAnchorElement, address: string) => { anchor.href = address; };", LINK)).toBe(true);
   });
 
   it("refuses the console in the web app", async () => {

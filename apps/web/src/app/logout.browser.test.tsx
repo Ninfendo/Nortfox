@@ -12,7 +12,7 @@
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
-import { MY_APPEARANCE, NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { MY_APPEARANCE, NO_LINKS, NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
@@ -51,6 +51,7 @@ describe("the logout", () => {
     const client = fakeClient({
       getSession: () => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT())),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       getMe,
       getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
       logout,
@@ -121,6 +122,7 @@ describe("the logout", () => {
       fakeClient({
         getSession: () => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT())),
         getLoginMethods: () => Promise.resolve(NO_METHODS),
+        getOperatorLinks: () => Promise.resolve(NO_LINKS),
         getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
         getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
         logout,

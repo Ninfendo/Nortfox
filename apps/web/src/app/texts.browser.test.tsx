@@ -17,7 +17,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, MY_APPEARANCE, NO_LINKS, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
@@ -45,7 +45,7 @@ afterEach(async () => {
 
 describe("the screens' texts", () => {
   it("are Swedish before the sign-in, on the login page, with lang sv and the direction ltr (D8)", async () => {
-    await renderApp(fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS) }), "/login");
+    await renderApp(fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS), getOperatorLinks: () => Promise.resolve(NO_LINKS) }), "/login");
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     expect(document.documentElement.lang).toBe("sv");
     expect(document.documentElement.dir).toBe("ltr");
@@ -130,6 +130,7 @@ describe("the screens' texts", () => {
         getMe: () => Promise.resolve(meIn(session, [])),
         getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
         getLoginMethods: () => Promise.resolve(NO_METHODS),
+        getOperatorLinks: () => Promise.resolve(NO_LINKS),
         logout: () => {
           signedIn = false;
           return Promise.resolve();

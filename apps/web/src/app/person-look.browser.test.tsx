@@ -27,7 +27,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
-import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
@@ -100,6 +100,7 @@ function lookClient(first: () => Promise<MyAppearance>, more: Parameters<typeof 
       getMe: () => session().then((now) => meIn(now, [])),
       getMyAppearance,
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
       logout: () => Promise.resolve(),
@@ -643,6 +644,7 @@ describe("a style's file that does not load while the page holds what a reload w
         getInvitation: () => Promise.resolve({ name: "Nora Vik", firstName: "Nora", lastName: "Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),
         acceptInvitation: () => acceptance.promise,
         getLoginMethods: () => Promise.resolve(NO_METHODS),
+        getOperatorLinks: () => Promise.resolve(NO_LINKS),
       }),
       "/invitations/nfi_MadeUpInvitationTokenOfTheLookTest_000000001",
     );

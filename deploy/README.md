@@ -122,7 +122,7 @@ Never empty a path that holds another install's backups.
 
 ## The server's settings
 
-The compose file gives the server these settings: the database's as `nortfox_app`, the install secret from `secrets/install-key`, `NORTFOX_PUBLIC_ORIGIN`, the mail settings, BankID's settings and the test-install mark from `deploy/.env`, and `NORTFOX_TRUST_PROXY` 1, since Caddy stands in front of it. Whoever runs the server image another way, or `pnpm --filter @nortfox/server dev`, gives it the settings below. The server does not start without each of them, and says which one is missing or wrong.
+The compose file gives the server these settings: the database's as `nortfox_app`, the install secret from `secrets/install-key`, `NORTFOX_PUBLIC_ORIGIN`, the mail settings, BankID's settings, the test-install mark and the addresses of your privacy notice and your terms from `deploy/.env`, and `NORTFOX_TRUST_PROXY` 1, since Caddy stands in front of it. Whoever runs the server image another way, or `pnpm --filter @nortfox/server dev`, gives it the settings below. The server does not start without each of them, and says which one is missing or wrong.
 
 | Setting | What it holds |
 | --- | --- |
@@ -138,9 +138,11 @@ The compose file gives the server these settings: the database's as `nortfox_app
 | `NORTFOX_TEST_INSTALL` | `1` on a test install, which holds no real person's data, and `0` or unset on any other. Only a test install may use BankID's test environment. Any other value stops the server at start. |
 | `NORTFOX_OIDC_PROVIDERS_FILE` | The file of the install's OIDC providers (The OIDC providers, below). Unset, the install has none. |
 | `NORTFOX_BRAND_LOGOS_DIR` | The folder of the install's brand logo files (Brand logos, below). Unset, the install has none. A path that is no folder, or a file that the server cannot read or that fails the check, stops the server at start. |
+| `NORTFOX_PRIVACY_NOTICE_URL` | The address of your privacy notice (The privacy notice and the terms, below), such as `https://example.org/privacy`. It is whole: `https://`, a host, and at most 2000 characters in all, with no space, control character, invisible character, backslash, user name or password in it, and no colon after the host without a port. So an address that starts with `https://https://` is refused. Unset or empty, no link to a notice shows. Any other value stops the server at start, with a message that does not repeat it. |
+| `NORTFOX_TERMS_URL` | The address of your terms, such as `https://example.org/terms`, of the same form. Unset or empty, no link to terms shows. |
 | `PORT` | The port the server listens on. By default 4100. |
 
-The server connects to the database at start, for the key check below. `NORTFOX_OLD_SECRET_KEY_FILES`, `NORTFOX_TRUST_PROXY`, `NORTFOX_TEST_INSTALL`, `NORTFOX_OIDC_PROVIDERS_FILE`, `NORTFOX_BRAND_LOGOS_DIR` and `PORT` may be left out, and so may the mail settings and BankID's three settings (below), each as a group. `NORTFOX_BANKID_PROVIDER` is gone: any value stops the server at start, with a message that names BankID's settings.
+The server connects to the database at start, for the key check below. `NORTFOX_OLD_SECRET_KEY_FILES`, `NORTFOX_TRUST_PROXY`, `NORTFOX_TEST_INSTALL`, `NORTFOX_OIDC_PROVIDERS_FILE`, `NORTFOX_BRAND_LOGOS_DIR`, `NORTFOX_PRIVACY_NOTICE_URL`, `NORTFOX_TERMS_URL` and `PORT` may be left out, each alone, and so may the mail settings and BankID's three settings (below), each as a group. `NORTFOX_BANKID_PROVIDER` is gone: any value stops the server at start, with a message that names BankID's settings.
 
 ### The install secret
 
@@ -252,6 +254,30 @@ secrets:
   smtp-password:
     file: ./secrets/smtp-password
 ```
+
+### The privacy notice and the terms
+
+NortFox has no privacy notice and no terms of its own: you write both, and publish each on a page of yours. NortFox holds only their addresses, and shows each as a link that opens in a new tab.
+
+**The duty is the controller's.** Whoever decides why and how personal data is handled, the controller, must tell people how their data is handled (GDPR art. 13 and 14). For the NortFox IDs of an install that is normally whoever runs it: you.
+
+| | Your privacy notice | Your terms |
+| --- | --- | --- |
+| Hantera NortFox ID, the profile page | Under Data och integritet | Under Avtal och villkor |
+| The invitation's mail, also when it is sent again | Its last lines | No |
+| The invitation page | Its last line | No |
+| The login page | Its last line | No |
+| The pages of a password reset, of the recovery code and of an AI client's consent, and the other mails | No | No |
+
+Nobody accepts either of them in NortFox, and NortFox keeps no record of who has opened one.
+
+1. Set `NORTFOX_PRIVACY_NOTICE_URL`, `NORTFOX_TERMS_URL` or both in `deploy/.env`. Put an address that holds a dollar sign in single quotes, such as `NORTFOX_PRIVACY_NOTICE_URL='https://example.org/about?$page=privacy'`. Without them, Compose takes `$page` for a variable that is not set and leaves it out, and the link leads somewhere else.
+2. Run `docker compose up --detach` in `deploy/`. It makes the server's container again, with the new values. `docker compose restart` keeps the old ones.
+3. Open both links under Hantera NortFox ID. The server never opens an address, so it does not know whether your page is there.
+
+- **Set the notice before you invite anyone.** The invitation's mail is the first message that a person gets, and it holds the address that is set when it goes out. A mail that has been sent does not change. So when the notice moves, let the old address lead to the new one.
+- **With no notice set, NortFox shows nothing about it.** See to it then that the people you invite are informed in another way.
+- **An address on the install itself**, such as `https://nortfox.example/privacy`, shows NortFox and not your text, unless Caddy serves files of your own there. Put the pages on another site, such as your company's own.
 
 ### The OIDC providers
 
@@ -500,7 +526,7 @@ It runs `backup-test/pitr.sh`. The test builds and starts PostgreSQL and the mig
 pnpm compose:test
 ```
 
-It runs `compose-test/run.sh`. The test builds and starts this whole compose file under a project of its own, `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`, with made-up secrets, a second local volume in place of the off-site repository, the site address `localhost`, and two free ports of the machine for Caddy's HTTPS and HTTP. The name must be a compose project name, as for the restore test. It also gives Caddy a logo folder with a made-up logo, as an install's `compose.override.yaml` gives its own, and runs a mail sink, Mailpit, pinned by its digest, beside the stack. The server sends its mail there (`NORTFOX_SMTP_URL` is `smtp://mailpit:1025`), and the sink's web API answers on `127.0.0.1` alone, at a third free port, so the browser suite reads the links of the mails. An install runs no mail sink. The compose test adds it in a file of its own, and `scripts/guards/deploy.ts` lets that file add nothing more, with the sink's image and its one port. The install's compose file pulls no image at all, which `scripts/guards/images.test.ts` checks. It checks that the migrate step finished, that the server is healthy and publishes no port, and that the setup command in the stack prints a link to the install's origin.
+It runs `compose-test/run.sh`. The test builds and starts this whole compose file under a project of its own, `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`, with made-up secrets, a second local volume in place of the off-site repository, the site address `localhost`, and two free ports of the machine for Caddy's HTTPS and HTTP. The name must be a compose project name, as for the restore test. It also gives Caddy a logo folder with a made-up logo, as an install's `compose.override.yaml` gives its own, and runs a mail sink, Mailpit, pinned by its digest, beside the stack. The server sends its mail there (`NORTFOX_SMTP_URL` is `smtp://mailpit:1025`), and the sink's web API answers on `127.0.0.1` alone, at a third free port, so the browser suite reads the links of the mails. An install runs no mail sink. The compose test adds it in a file of its own, and `scripts/guards/deploy.ts` lets that file add nothing more, with the sink's image and its one port. The test sets both addresses of The privacy notice and the terms to a made-up site, `https://operator.example`, and the browser suite answers for that site itself, so no request leaves the machine. The install's compose file pulls no image at all, which `scripts/guards/images.test.ts` checks. It checks that the migrate step finished, that the server is healthy and publishes no port, and that the setup command in the stack prints a link to the install's origin.
 
 Then `compose-test/compatible-login.ts` runs against Caddy, trusting Caddy's own root certificate. `/3/companyinformation` with no token gets the server's 403 with 2000311 as JSON, never the web app's page, and with a made-up bearer token the server's 401. `/3/CompanyInformation` reaches the server, which answers 2000764. `/3x` and `/3/../v1/health` get the page. Each of the server's answers carries `Cache-Control: no-store`, and every answer the five headers.
 

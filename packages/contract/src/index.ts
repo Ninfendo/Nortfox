@@ -213,7 +213,7 @@ export {
 } from "./operations/users.ts";
 export { SIGN_IN_METHODS, Session, getSession, selectCompany } from "./operations/session.ts";
 export type { SignInMethod } from "./operations/session.ts";
-export { Health, getHealth } from "./operations/status.ts";
+export { Health, OPERATOR_LINK_MAX, OperatorLinks, getHealth, getOperatorLinks } from "./operations/status.ts";
 export { ApiToken, NewApiToken, ScopeKey, createApiToken, listApiTokens, revokeApiToken } from "./operations/tokens.ts";
 export { AuthorizationRedirect, AuthorizationRequest, approveAuthorizationRequest, denyAuthorizationRequest, getAuthorizationRequest } from "./operations/oauth.ts";
 export { CONSENT_KINDS, Consent, ConsentClient, ConsentScopeKey, listConsents, revokeConsent } from "./operations/consents.ts";

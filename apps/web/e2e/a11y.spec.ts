@@ -143,6 +143,6 @@ test("axe finds nothing on each section of Hantera NortFox ID, in light and dark
   }
   await page.setViewportSize({ width: 320, height: 800 });
   await sectionSelect(page).click();
-  await expect(page.getByRole("option").first()).toBeVisible();
+  await expect(page.getByRole("option")).toHaveText(PROFILE_SECTIONS.map(({ name }) => name));
   await expectNoAxeViolations(page);
 });

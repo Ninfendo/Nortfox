@@ -14,6 +14,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
+import { noticeLink } from "./support/operator.ts";
 import { freshCode, remember } from "./support/people.ts";
 import { person } from "./support/person.ts";
 
@@ -49,6 +50,8 @@ test("makes every request of the login page to the install's own origin (I38)", 
   page.on("request", (request) => requests.push(request.url()));
   await page.goto("/login");
   await expect(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  // The link to the operator's site, which nobody has pressed (issue #245).
+  await expect(noticeLink(page)).toBeVisible();
   await page.waitForLoadState("networkidle");
   expect(requests.length).toBeGreaterThan(3);
   expect(requests.filter((url) => new URL(url).origin !== new URL(String(baseURL)).origin)).toEqual([]);
@@ -61,6 +64,7 @@ for (const scheme of ["light", "dark"] as const) {
     test(`has no violation that axe finds on the login page (I35, ${scheme})`, async ({ page }) => {
       await page.goto("/login");
       await expect(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+      await expect(noticeLink(page)).toBeVisible();
       // The default look follows the browser's scheme (D55).
       await page.waitForFunction((dark) => document.documentElement.classList.contains("style-nova") && document.documentElement.classList.contains("dark") === dark, scheme === "dark");
       await page.waitForLoadState("networkidle");
@@ -84,6 +88,7 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByLabel(t("login.password"), { exact: true }).fill("made-up password of the test");
       await page.getByRole("button", { name: t("login.submit") }).click();
       await expect(page.getByRole("alert").filter({ hasText: t("outside.server-failed") }).getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+      await expect(noticeLink(page)).toBeVisible();
       await page.waitForFunction((dark) => document.documentElement.classList.contains("style-nova") && document.documentElement.classList.contains("dark") === dark, scheme === "dark");
       await page.waitForLoadState("networkidle");
       const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
