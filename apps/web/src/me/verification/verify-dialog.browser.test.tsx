@@ -132,18 +132,19 @@ describe("the verification dialog", () => {
   it("Tab stays inside", async () => {
     await openDialog(write());
     await expect.element(password()).toHaveFocus();
-    const stops = [];
-    for (let press = 0; press < 4; press += 1) {
-      await userEvent.tab();
-      stops.push(document.activeElement);
-    }
+    /** The control that Tab gives the focus to. The dialog's guard at each end takes it first, and passes it on a moment later. */
+    const next = async (shift = false) => {
+      await userEvent.tab({ shift });
+      await expect.poll(() => document.activeElement?.hasAttribute("data-base-ui-focus-guard")).toBe(false);
+      return document.activeElement;
+    };
+    const stops = [await next(), await next(), await next(), await next()];
     expect(stops[0]).toBe(page.getByRole("button", { name: t("login.show-password"), exact: true }).element());
     expect(stops[1]).toBe(cancel().element());
     expect(stops[2]).toBe(verify().element());
     // Round to the first control again, never to the page behind.
     expect(stops[3]).toBe(password().element());
-    await userEvent.tab({ shift: true });
-    expect(document.activeElement).toBe(verify().element());
+    expect(await next(true)).toBe(verify().element());
   });
 
   it.each([
