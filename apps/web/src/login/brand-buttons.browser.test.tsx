@@ -212,7 +212,7 @@ describe("the sign-in buttons", () => {
     vi.spyOn(leaving, "to").mockImplementation(() => {
       order.push("the browser goes");
     });
-    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(METHODS) });
+    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(METHODS), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
     await renderApp(client, "/login");
     const google = page.getByRole("button", { name: t("login.with-google") });
     await expect.element(google).toBeVisible();
