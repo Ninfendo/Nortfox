@@ -37,7 +37,7 @@
 // calls go through call() and not through a query or a mutation.
 
 import type { BankIdLoginStatus, BankIdOrder, Operations } from "@nortfox/client";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { failureOf, type Failure } from "../api/call.ts";
 
 /** How the person uses the BankID app: on another device, which scans the QR code, or on this one. */
@@ -475,7 +475,8 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
 export function useOrder({ use, kind, online, onOffline }: OrderOptions): OrderControls {
   const [state, setState] = useState(STARTING);
   const [orders] = useState(() => openOrders({ use, online, onOffline }, setState));
-  useEffect(() => {
+  // With the change on the screen, not after it: once the page shows that the browser is offline, no call leaves.
+  useLayoutEffect(() => {
     orders.give({ use, online, onOffline });
   }, [orders, use, online, onOffline]);
   useEffect(() => {
