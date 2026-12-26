@@ -8,7 +8,7 @@ import { refusal } from "../../../test/fake-client.ts";
 import { held } from "../../../test/held.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
-import { useChange } from "./use-change.ts";
+import { useChange, type ChangeOptions } from "./use-change.ts";
 
 const PASSWORD = "made-up-password-of-elin";
 const SAVED = { saved: true } as const;
@@ -27,6 +27,10 @@ type Answer = ReturnType<ReturnType<typeof held<typeof SAVED>>["answer"]>;
 const inUse = () => refusal(409, "idempotency-key-in-use", "Made-up detail of idempotency-key-in-use.");
 const wrong = () => refusal(422, "verification-failed", "Made-up detail of verification-failed.", { pointer: "/verification/password" });
 
+/** The hook on the write `send`, on a page whose data cache is `cache`. */
+const hookOf = <I extends object, T>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient()) =>
+  renderHook(() => useChange<I, T>(send), { wrapper: ({ children }) => createElement(QueryClientProvider, { client: cache }, children) });
+
 /** The hook on a write that answers from `answers`, one for each call: a value, or an error to throw. It gives each call's input and key. */
 async function changeOf<I extends object = Named>(...answers: readonly unknown[]) {
   const left = [...answers];
@@ -36,7 +40,8 @@ async function changeOf<I extends object = Named>(...answers: readonly unknown[]
     const answer = left.shift();
     return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
   };
-  const hook = await renderHook(() => useChange<I, unknown>(send));
+  const cache = new QueryClient();
+  const hook = await hookOf<I, unknown>(send, cache);
   /** Runs the change to its end, as a press of its button does. */
   const run = async (input: I, again?: boolean) => {
     let outcome: Awaited<ReturnType<typeof hook.result.current.run>> | undefined;
@@ -45,7 +50,7 @@ async function changeOf<I extends object = Named>(...answers: readonly unknown[]
     });
     return outcome;
   };
-  return { ...hook, run, calls, keys: () => calls.map(({ key }) => key) };
+  return { ...hook, run, cache, calls, keys: () => calls.map(({ key }) => key) };
 }
 
 /** The timers of the wait before a try again, in the test's hands. */
@@ -128,7 +133,7 @@ describe("the key of a change", () => {
     ["is saved", (answer: Answer) => { answer.resolve(SAVED); }, { done: true, answer: SAVED }],
   ] as const)("a reset while the change runs, which then %s, leaves the next one without its failure and its key", async (_, settle, ended) => {
     const write = held<typeof SAVED>();
-    const hook = await renderHook(() => useChange<Named, typeof SAVED>((__, options) => write.call(options)));
+    const hook = await hookOf<Named, typeof SAVED>((__, options) => write.call(options));
     const first = hook.result.current.run(NAME);
     await expect.poll(() => write.keys).toHaveLength(1);
     await hook.act(async () => {
@@ -170,9 +175,7 @@ describe("what a change keeps", () => {
 
   it("no entry in the mutation cache, and the password nowhere", async () => {
     const cache = new QueryClient();
-    const hook = await renderHook(() => useChange<Named, unknown>(() => Promise.reject(wrong())), {
-      wrapper: ({ children }) => createElement(QueryClientProvider, { client: cache }, children),
-    });
+    const hook = await hookOf<Named, unknown>(() => Promise.reject(wrong()), cache);
     await hook.act(async () => {
       await hook.result.current.run(NAME);
     });
@@ -186,8 +189,7 @@ describe("what a change keeps", () => {
 describe("while a change runs", () => {
   it("is busy, sends nothing more, and a new try takes the last failure away unless it is Försök igen", async () => {
     const write = held<typeof SAVED>();
-    const hook = await renderHook(() => useChange<Named, typeof SAVED>((_, options) => write.call(options)));
-    const { result, act } = hook;
+    const { result, act } = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
     await act(() => {
       void result.current.run(NAME);
     });
@@ -311,12 +313,85 @@ describe("a change that ends after its view has closed", () => {
       [(answer: Answer) => { answer.reject(wrong()); }, { done: false, failure: undefined }],
     ] as const) {
       const write = held<typeof SAVED>();
-      const hook = await renderHook(() => useChange<Named, typeof SAVED>((_, options) => write.call(options)));
+      const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
       const outcome = hook.result.current.run(NAME);
       await expect.poll(() => write.keys).toHaveLength(1);
       await hook.unmount();
       settle(write.answer());
       expect(await outcome).toEqual(ended);
     }
+  });
+});
+
+describe("a change that may be made though no answer came (issue #148)", () => {
+  /** How many times getMe is asked for again, in the cache of the page. */
+  const readsAgain = (cache: QueryClient) => {
+    const asked = vi.spyOn(cache, "invalidateQueries");
+    return () => asked.mock.calls.map(([filters]) => filters?.queryKey);
+  };
+
+  it.each([
+    ["the server failed", refusal(500, "internal-error", "Made-up.")],
+    ["the network dropped it", dropped()],
+  ])("when the person gives up on it, by closing its view, getMe is read again, once: %s", async (_, failure) => {
+    const { run, cache, unmount } = await changeOf(failure);
+    const read = readsAgain(cache);
+    await run(NAME);
+    // While the view is open, "Försök igen" settles it, with the same key.
+    expect(read()).toEqual([]);
+    await unmount();
+    expect(read()).toEqual([["me"]]);
+  });
+
+  it("a refusal of the next try settles nothing: the first may be made still", async () => {
+    const { run, cache, unmount } = await changeOf(dropped(), refusal(429, "too-many-attempts", "Made-up."));
+    const read = readsAgain(cache);
+    await run(NAME);
+    await run(NAME, true);
+    await unmount();
+    expect(read()).toEqual([["me"]]);
+  });
+
+  it("nothing is read again after a refusal alone, after an answer, or when nothing was sent", async () => {
+    for (const answers of [[], [wrong()], [SAVED], [dropped(), SAVED]]) {
+      const { run, cache, unmount } = await changeOf(...answers);
+      const read = readsAgain(cache);
+      for (const [index] of answers.entries()) {
+        await run(NAME, index > 0);
+      }
+      await unmount();
+      expect(read()).toEqual([]);
+    }
+  });
+
+  it("a try that ends without an answer after its view has closed reads it again too, and a refused one does not", async () => {
+    for (const [failure, reads] of [
+      [dropped(), [["me"]]],
+      [wrong(), []],
+    ] as const) {
+      const write = held<typeof SAVED>();
+      const cache = new QueryClient();
+      const read = readsAgain(cache);
+      const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), cache);
+      const outcome = hook.result.current.run(NAME);
+      await expect.poll(() => write.keys).toHaveLength(1);
+      await hook.unmount();
+      expect(read()).toEqual([]);
+      write.answer().reject(failure);
+      expect(await outcome).toEqual({ done: false, failure: undefined });
+      expect(read()).toEqual(reads);
+    }
+  });
+
+  it("a change that the server still works on as its view closes is read again, once", async () => {
+    holdTimers();
+    const { cache, result, act, unmount } = await changeOf(inUse(), SAVED);
+    const read = readsAgain(cache);
+    await act(() => {
+      void result.current.run(NAME);
+    });
+    await unmount();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(read()).toEqual([["me"]]);
   });
 });

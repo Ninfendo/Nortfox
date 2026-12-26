@@ -20,12 +20,18 @@
 // change again, at most five times, and after that the server has failed.
 // Nothing goes once the view that holds the hook has closed.
 //
+// A try that got no answer, as when the network dropped it, may have made
+// the change all the same. "Försök igen" settles it, with the same key. A
+// person who gives up on it closes the view instead, and the page then reads
+// getMe again, so it shows what the server has.
+//
 // The state is the component's own. No change goes through TanStack Query's
 // mutations, whose cache would keep the password.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, failureAfter, failureOf, type Failure } from "../../api/call.ts";
 import { useOnline } from "../../app/online.ts";
+import { useMeCache } from "../shared/me-cache.ts";
 
 /** The fields that prove who sends a change, which no key's change is known by. */
 const PROOFS: ReadonlySet<string> = new Set(["password", "oldPassword", "newPassword", "code", "verification"]);
@@ -98,6 +104,17 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
   const kept = useRef<Kept | undefined>(undefined);
   const running = useRef(false);
   const closed = useClosed();
+  const { readAgain } = useMeCache();
+  // Whether a try got no answer, and none has come since: the change may be made.
+  const unsure = useRef(false);
+  const settle = useCallback(() => {
+    if (unsure.current) {
+      unsure.current = false;
+      readAgain();
+    }
+  }, [readAgain]);
+  // The view closes.
+  useEffect(() => settle, [settle]);
 
   const run = async (input: I, again = false): Promise<Outcome<T>> => {
     if (running.current) {
@@ -116,12 +133,15 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
         try {
           const answer = await call(({ signal }) => send(input, { signal, idempotencyKey: change.key }));
           kept.current = undefined;
+          unsure.current = false;
           setFailure(undefined);
           return { done: true, answer };
         } catch (error) {
           const failed = failureOf(error);
           const conflict = conflictOf(failed);
+          unsure.current ||= failed.kind !== "refused" || conflict === "idempotency-key-in-use";
           if (closed()) {
+            settle();
             return NOTHING;
           }
           if (conflict !== "idempotency-key-in-use" || retries === MOST_RETRIES) {
