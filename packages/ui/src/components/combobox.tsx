@@ -22,6 +22,7 @@ export function ComboboxInput({ className, ...props }: WithClassName<ComboboxPri
   );
 }
 
+/** The list's popup, opaque in every look and with no motion, as the menu's is (menu.tsx). */
 export function ComboboxContent({
   className,
   side = "bottom",
@@ -37,7 +38,7 @@ export function ComboboxContent({
           data-slot="combobox-content"
           {...props}
           className={cn(
-            "cn-combobox-content cn-combobox-content-logical cn-menu-target cn-menu-translucent group/combobox-content relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin)",
+            "cn-combobox-content cn-combobox-content-logical cn-menu-target group/combobox-content relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin) animate-none",
             className,
           )}
         />

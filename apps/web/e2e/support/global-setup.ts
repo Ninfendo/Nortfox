@@ -12,7 +12,9 @@
 // whose language session.spec.ts changes, is a person of its own, so no
 // other spec sees the change: invited to Alfa with a new NortFox ID, and to
 // the second company, whose invitation it accepts signed in, so it keeps
-// its device cookie. All of it is made up, at example.org.
+// its device cookie. A stylist, whose appearance the specs of the theme
+// switcher change, is one of its own too, invited to Alfa. All of it is made
+// up, at example.org.
 
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -97,6 +99,7 @@ export default async function globalSetup(): Promise<void> {
   const auditor = await invite(owner, "Tove Ek", "tove.ek@example.org", "tove-eks-lösenord-i-testet");
   await owner.assignProgram({ memberId: auditor.memberId, program: "auditor", full: true }, key());
   await owner.selectCompany({ companyId: alfa.id }, key());
+  const stylist = await invite(owner, "Vera Strand", "vera.strand@example.org", "vera-strands-lösenord-i-testet");
   const speakerInAlfa = await invite(owner, "Ines Holm", "ines.holm@example.org", "ines-holms-lösenord-i-testet");
   await owner.selectCompany({ companyId: beta.id }, key());
   const speaker = await inviteSignedIn(owner, speakerInAlfa.someone, await mailedLink("ines.holm@example.org", "/invitations/"));
@@ -117,6 +120,7 @@ export default async function globalSetup(): Promise<void> {
     member: member.someone,
     auditor: auditor.someone,
     speaker,
+    stylist: stylist.someone,
   };
   saveWorld(made);
   // login.spec.ts signs the owner in with a code too: it takes a later step.

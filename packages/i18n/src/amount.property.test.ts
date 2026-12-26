@@ -5,12 +5,13 @@
 // was, but a text that the two forms read as two amounts, which is refused
 // (below); a written amount holds no dash and no typographic
 // minus; no text means two amounts (D48); and a fraction of the currency's
-// minor unit is always refused, also when its extra digits are zeros.
+// minor unit is always refused, also when its extra digits are zeros. What
+// a screen draws and what a field holds are the same amount as the text.
 
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { DASHES } from "./check.ts";
-import { AmountFormatError, formatAmount, minorUnits, parseAmount } from "./amount.ts";
+import { AmountFormatError, GROUP_SIGNS, amountOnScreen, editableAmount, formatAmount, minorUnits, parseAmount } from "./amount.ts";
 import { NUMBER_FORMS, type NumberForm } from "./number-form.ts";
 
 /**
@@ -129,6 +130,27 @@ describe("amount form properties", () => {
         const pattern = of === "space-comma" ? /^-?(0|[1-9][0-9]{0,2}( [0-9]{3})*),[0-9]{2}$/u : /^-?(0|[1-9][0-9]{0,2}(,[0-9]{3})*)\.[0-9]{2}$/u;
         expect(formatAmount(minor, "SEK", of, { allSek: true })).toMatch(pattern);
       }),
+    );
+  });
+
+  it("a screen's pieces, with the gap between them written as a space, are the written amount, and hold no space themselves", () => {
+    fc.assert(
+      fc.property(wire, currency, form, (minor, code, of) => {
+        const pieces = amountOnScreen(minor, code, of);
+        expect(pieces.join(" ")).toBe(formatAmount(minor, code, of));
+        expect(digitsOf(pieces.join(""), code)).not.toMatch(/\s/u);
+      }),
+    );
+  });
+
+  it("a field's text is the written amount with no group sign, and reads back as it was unless the two forms read it as two amounts", () => {
+    fc.assert(
+      fc.property(wire, currency, form, (minor, code, of) => {
+        const text = editableAmount(minor, code, of);
+        expect(text).toBe(digitsOf(formatAmount(minor, code, of), code).replaceAll(GROUP_SIGNS[of], ""));
+        expect([minor, "ambiguous"]).toContain(outcome(text, code, of));
+      }),
+      { examples: BOUNDS },
     );
   });
 

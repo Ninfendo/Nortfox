@@ -40,26 +40,48 @@ describe("every shipped colour combination", () => {
   });
 });
 
-// The sidebar's secondary text, such as the company's organisation number
-// in the switcher (docs/design/app-shell.md): the sidebar's foreground at
-// 68 % over the sidebar, as the CSS mix of packages/ui's theme.css paints
-// it (slice 2d, part 4a). It is no pair of the API's contrast check, since
-// it is the screen's mix of two tokens that the check holds already.
-// app-shell.md says it holds 4.5:1 in every menu colour. It does in every
-// shipped combination but one menu: the inverted menu of glass in light
-// mode, a dark sidebar at 70 % over a light page, where it falls to 3.79:1;
-// 80 % would hold there. Until part 5 the frame shows the default look
-// only, whose menu is the default, so no page shows that menu yet. The
-// owner settles it before part 5 makes the menu colour a choice (part 4a's
-// PR, a question for the owner). The test names the gap exactly, so any
-// other failing combination fails it, and so does the gap's end.
-const GLASS_INVERTED_LIGHT = /\/inverted-translucent\/(subtle|bold)\/light: /;
+// Every link has one colour, --link (docs/design/theming.md), wherever it
+// stands: on the page, on a popup or a side panel, which paint the popover,
+// and on a card. In dark the last two are lighter than the page.
 
-describe("the sidebar's secondary text", () => {
-  it("holds 4.5:1 at 68 % over the sidebar in every shipped colour combination and mode but the inverted menu of glass in light mode", { timeout: 60_000 }, () => {
-    expect(SIDEBAR_SECONDARY_ALPHA).toBe(0.68);
+describe("a link", () => {
+  it("holds 4.5:1 on the page, on a popup or a side panel, and on a card, in every shipped base and theme colour and mode", () => {
     const failures: string[] = [];
     let checked = 0;
+    for (const base of BASE_COLOURS) {
+      for (const accent of [base, ...HUES]) {
+        const resolved = resolveAppearance({ ...DEFAULT_APPEARANCE, base, accent, mode: "system" });
+        for (const mode of resolved.modes) {
+          for (const surface of ["background", "popover", "card"]) {
+            const ratio = pairRatio(resolved[mode].tokens, { foreground: "link", background: surface }, false);
+            checked += 1;
+            if (ratio < 4.5) {
+              failures.push(`${base}/${accent}/${mode} on ${surface}: ${ratio.toFixed(3)}`);
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(7 * 18 * 2 * 3);
+    expect(failures).toEqual([]);
+  });
+});
+
+// The sidebar's secondary text, such as the company's organisation number
+// in the switcher (docs/design/app-shell.md): the sidebar's foreground at
+// 80 % over the sidebar, as the CSS mix of packages/ui's theme.css paints
+// it (slice 2d, part 5). It is no pair of the API's contrast check, since
+// it is the screen's mix of two tokens that the check holds already.
+// app-shell.md says it holds 4.5:1 in every menu colour. The lowest is the
+// inverted menu of glass in light mode, a dark sidebar at 70 % over a light
+// page: 4.56:1, where the 68 % that part 4a had fell to 3.79:1.
+
+describe("the sidebar's secondary text", () => {
+  it("holds 4.5:1 at 80 % over the sidebar in every shipped colour combination, menu colour and mode", { timeout: 60_000 }, () => {
+    expect(SIDEBAR_SECONDARY_ALPHA).toBe(0.8);
+    const failures: string[] = [];
+    let checked = 0;
+    let lowest = Number.POSITIVE_INFINITY;
     for (const base of BASE_COLOURS) {
       const offered = [base, ...HUES];
       for (const accent of offered) {
@@ -69,6 +91,7 @@ describe("the sidebar's secondary text", () => {
             for (const mode of resolved.modes) {
               const ratio = sidebarSecondaryRatio(resolved[mode].tokens, resolved[mode].menu.endsWith("-translucent"));
               checked += 1;
+              lowest = Math.min(lowest, ratio);
               if (ratio < 4.5) {
                 failures.push(`${base}/${accent}/${menu}/${menuAccent}/${mode}: ${ratio.toFixed(3)}`);
               }
@@ -78,10 +101,9 @@ describe("the sidebar's secondary text", () => {
       }
     }
     expect(checked).toBe(7 * 18 * 4 * 2 * 2);
-    expect(failures.filter((failure) => !GLASS_INVERTED_LIGHT.test(failure))).toEqual([]);
-    // The gap: every base and theme colour, with either accent, at 3.79:1 at worst.
-    expect(failures).toHaveLength(7 * 18 * 2);
-    expect(Math.min(...failures.map((failure) => Number(failure.split(": ")[1])))).toBeGreaterThanOrEqual(3.79);
+    expect(failures).toEqual([]);
+    // The inverted menu of glass in light mode, on the olive base.
+    expect(lowest).toBeCloseTo(4.56, 2);
   });
 
   it("is below the sidebar's own text, so the check measures the mix and not the text", () => {

@@ -29,6 +29,8 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 - Dates: `2026-11-01`. Whether a date field also accepts shorthands such as `20261101`, `261101` and `1101` follows the screen spec. The voucher screens accept ISO dates only.
 - Amounts in the Swedish form: `1234,5`, `1234.5`, `1 234,50` all become `1 234,50`. In the English form: `1234.5` and `1,234.50` both become `1,234.50`, and `1234,5` gets an inline error.
 - Invalid input stays in the field as typed and gets an inline error.
+- While an amount input has focus, it holds the digits with no group sign, `-1234,50` in the Swedish form and `-1234.50` in the English one. Without focus it shows the amount as every amount on a screen, with the gap from the layout or the comma; a click or Tab opens it. The digits keep their place but for the gaps, so a click opens the text where the person clicked. Where the currency's code follows the amount, it stays beside the text while the person types. Enter reads the text too, and keeps focus.
+- An amount on a screen is `Amount`, and an input for one is `AmountField`, both in `packages/ui`. No other component formats or reads an amount.
 - Amount inputs read the person's Talformat only. Text that the two forms would read as two different amounts is refused with its own error, for example `1,234` in a currency with three decimals.
 
 **The paste check** (plan slice 2d, D47) looked for the space between thousands that every checked spreadsheet reads as a number, as the plan asks. It found none: Excel set to Swedish read only the plain space U+0020, and Google Sheets set to Sweden read no grouped amount as a number, with U+0020, U+00A0 or U+202F, in either paste. Only `-5,00`, with no group sign, passed there.
@@ -110,10 +112,10 @@ In the gap rows, "On screen" writes the gap as a space; the page held no charact
 - **Labels** sit above the field and are always visible. Placeholder text is an example, never a label.
 - **Optional fields** are marked `(valfritt)`. Required fields are not marked. In grids (voucher rows), nothing is marked and the row is validated.
 - **Help text** sits under the field, one sentence at most, linked with `aria-describedby`.
-- **Inline errors** replace the help text under the field: icon plus text in `--destructive-ink`, field border `--destructive-ink`, `aria-invalid="true"`. The text says what to do: `Konto 1930 finns redan i kontoplanen. Välj ett annat nummer.`
-- **Validation** runs on blur and on submit. What happens on submit follows the screen spec: by default focus moves to the first error, and more than one error adds a summary at the top of the form, with links to the fields. On the voucher form this is open.
+- **Inline errors** replace the help text under the field: icon plus text in `--destructive-ink`, field border `--destructive-ink`, `aria-invalid="true"`. The text says what to do: `Konto 1930 finns redan i kontoplanen. Välj ett annat nummer.` `AmountField` draws this one line itself: the screen gives it the help text and any error of its own, such as the server's refusal, and puts no other line under it.
+- **Validation** runs on blur and on submit. The line under an amount field changes once the mouse is up, so the button under the field does not move away from the click that leaves the field. What happens on submit follows the screen spec: by default focus moves to the first error, and more than one error adds a summary at the top of the form, with links to the fields. On the voucher form this is open.
 - **Server validation (422)** maps to fields through the API error's field pointer. Where errors without a field show follows the screen spec.
-- **Field width follows content:** date 128 px, account 88 px, amount 144 px right-aligned, text fills.
+- **Field width follows content:** date 128 px, account 88 px, amount 144 px right-aligned, text fills. An amount field is wider when the amount it holds needs it, so no digit, minus or currency code is ever outside it.
 - **Tab order** equals visual order, unless the screen spec gives a measured Tab path. Whether `Ctrl Enter` (`Cmd Enter`) runs the form's primary action follows the screen spec.
 - **Field order** follows the workflow of the task, as defined in each screen spec.
 

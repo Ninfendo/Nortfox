@@ -4,9 +4,10 @@
 // theme.css and the eight style files, with its root outside the repository,
 // as the web app's build has a root of its own. The browser tests compile the
 // same CSS with the repository as Vite's root, so the page's CSS must not
-// depend on the root: Tailwind scans packages/ui/src and nothing else. And
-// each variable that a style file reads with no fallback must be one that the
-// page defines, or one that the theme runtime or Base UI sets.
+// depend on the root: Tailwind scans packages/ui/src without its tests, and
+// nothing else. And each variable that a style file reads with no fallback
+// must be one that the page defines, or one that the theme runtime or Base
+// UI sets.
 
 import tailwindcss from "@tailwindcss/vite";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -86,6 +87,12 @@ describe("the styles in a build", () => {
 
   it("gives the page the same CSS whatever Vite's root is, so the browser tests load the build's CSS", () => {
     expect(atRepository.page).toBe(own.page);
+  });
+
+  it("leaves out a class that only a test names, which would cost every first load its bytes", () => {
+    // The width of a box in that test, and of no component.
+    expect(readFileSync(`${UI}/src/amount-field.browser.test.tsx`, "utf8")).toContain('className="w-[640px]"');
+    expect(own.page).not.toContain(String.raw`.w-\[640px\]`);
   });
 
   it.each(STYLES)("%s reads no variable that nothing defines", (style) => {

@@ -151,17 +151,43 @@ export interface AmountOptions {
   readonly allSek?: boolean;
 }
 
-/** Writes `minor`, in `currency`'s minor unit, in `form`, with the currency's code after it unless `options.allSek` leaves SEK out. */
-export function formatAmount(minor: bigint, currency: string, form: NumberForm, options: AmountOptions = {}): string {
+/** `minor` in `form`, cut before each group of three digits after the first: the minus stands in the first piece, the decimals in the last. */
+function groupsOf(minor: bigint, currency: string, form: NumberForm): string[] {
   assertMinor(minor);
   assertForm(form);
   const decimals = minorUnits(currency);
   const negative = minor < 0n;
   const digits = (negative ? -minor : minor).toString().padStart(decimals + 1, "0");
-  const whole = digits.slice(0, digits.length - decimals).replace(/\B(?=(?:[0-9]{3})+$)/gu, GROUP_SIGNS[form]);
+  const whole = digits.slice(0, digits.length - decimals);
   const fraction = decimals === 0 ? "" : `${DECIMAL_SIGNS[form]}${digits.slice(digits.length - decimals)}`;
-  const amount = `${negative ? MINUS : ""}${whole}${fraction}`;
-  return options.allSek === true && currency === "SEK" ? amount : `${amount} ${currency}`;
+  return `${negative ? MINUS : ""}${whole}`.split(/\B(?=(?:[0-9]{3})+$)/u).map((group, at, groups) => (at === groups.length - 1 ? `${group}${fraction}` : group));
+}
+
+/** What follows an amount: its currency's code, unless `options.allSek` leaves SEK out. */
+function codeAfter(currency: string, options: AmountOptions): string {
+  return options.allSek === true && currency === "SEK" ? "" : ` ${currency}`;
+}
+
+/** Writes `minor`, in `currency`'s minor unit, in `form`, with the currency's code after it unless `options.allSek` leaves SEK out. */
+export function formatAmount(minor: bigint, currency: string, form: NumberForm, options: AmountOptions = {}): string {
+  return `${groupsOf(minor, currency, form).join(GROUP_SIGNS[form])}${codeAfter(currency, options)}`;
+}
+
+/**
+ * The pieces of an amount on a screen, which draws a gap between them by
+ * layout, with no character there: in space-comma one for each group of
+ * three, the first with the minus, the last with the decimals and the
+ * currency's code. comma-point has no gap, so its amount is one piece.
+ */
+export function amountOnScreen(minor: bigint, currency: string, form: NumberForm, options: AmountOptions = {}): readonly string[] {
+  const groups = groupsOf(minor, currency, form);
+  const pieces = form === "space-comma" ? groups : [groups.join(GROUP_SIGNS[form])];
+  return pieces.map((piece, at) => (at === pieces.length - 1 ? `${piece}${codeAfter(currency, options)}` : piece));
+}
+
+/** What an amount field holds while it has focus: the digits with the decimal sign, no group sign and no code (D48). */
+export function editableAmount(minor: bigint, currency: string, form: NumberForm): string {
+  return groupsOf(minor, currency, form).join("");
 }
 
 /** Each form's text: a sign, the whole part ungrouped or in groups of three, then a decimal sign and digits. */
@@ -173,37 +199,47 @@ const PATTERNS: Readonly<Record<NumberForm, RegExp>> = {
 /** The other form. */
 const OTHER: Readonly<Record<NumberForm, NumberForm>> = { "space-comma": "comma-point", "comma-point": "space-comma" };
 
-/** What one form reads in a text: the amount, or why it reads none. */
-type Reading = { readonly ok: true; readonly minor: bigint } | { readonly ok: false; readonly error: AmountFormatError };
+/** Why a text is no amount: it does not read as one, it has more decimals than the currency, or the two forms read it as two. */
+export type AmountTextError = "bad-format" | "too-many-decimals" | "ambiguous";
 
-function read(text: string, currency: string, decimals: number, form: NumberForm): Reading {
+/** What a text reads as: the amount, or why it is none. */
+export type AmountReading = { readonly ok: true; readonly minor: bigint } | { readonly ok: false; readonly code: AmountTextError; readonly message: string };
+
+function read(text: string, currency: string, decimals: number, form: NumberForm): AmountReading {
   const match = PATTERNS[form].exec(text);
   if (match === null) {
-    return { ok: false, error: new AmountFormatError("bad-format", `"${text}" is not an amount in the form ${form}.`) };
+    return { ok: false, code: "bad-format", message: `"${text}" is not an amount in the form ${form}.` };
   }
   const [, sign, whole, fraction = ""] = match as unknown as [string, string, string, string | undefined];
   if (fraction.length > decimals) {
-    return { ok: false, error: new AmountFormatError("too-many-decimals", `An amount in ${currency} has at most ${String(decimals)} decimals.`) };
+    return { ok: false, code: "too-many-decimals", message: `An amount in ${currency} has at most ${String(decimals)} decimals.` };
   }
   const magnitude = BigInt(whole.replace(/[^0-9]/gu, "")) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, "0"));
   return { ok: true, minor: sign === "" ? magnitude : -magnitude };
 }
 
 /**
- * Reads `text` as an amount in `currency`'s minor unit, in `form` alone. A
- * text that the other form reads as another amount is refused as ambiguous.
+ * What `text` reads as in `currency`'s minor unit, in `form` alone, for a
+ * field that shows why a text is no amount. A text that the other form
+ * reads as another amount is refused as ambiguous.
  */
-export function parseAmount(text: string, currency: string, form: NumberForm): bigint {
+export function readAmount(text: string, currency: string, form: NumberForm): AmountReading {
   assertText(text);
   assertForm(form);
   const decimals = minorUnits(currency);
   const reading = read(text, currency, decimals, form);
-  if (!reading.ok) {
-    throw reading.error;
-  }
   const other = read(text, currency, decimals, OTHER[form]);
-  if (other.ok && other.minor !== reading.minor) {
-    throw new AmountFormatError("ambiguous", `The text "${text}" reads as two different amounts in the two number forms, so it is refused in both.`);
+  if (reading.ok && other.ok && other.minor !== reading.minor) {
+    return { ok: false, code: "ambiguous", message: `The text "${text}" reads as two different amounts in the two number forms, so it is refused in both.` };
+  }
+  return reading;
+}
+
+/** The amount that `readAmount` reads in `text`; throws the reason when it reads none. */
+export function parseAmount(text: string, currency: string, form: NumberForm): bigint {
+  const reading = readAmount(text, currency, form);
+  if (!reading.ok) {
+    throw new AmountFormatError(reading.code, reading.message);
   }
   return reading.minor;
 }

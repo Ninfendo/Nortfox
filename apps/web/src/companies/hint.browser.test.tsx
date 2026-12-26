@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded, textContrast } from "../../test/contrast.ts";
-import { COMPANY, MY_APPEARANCE, SESSION_IN_COMPANY, companiesPage, fakeClient, meIn } from "../../test/fake-client.ts";
+import { COMPANY, SYSTEM_APPEARANCE, SESSION_IN_COMPANY, companiesPage, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 
 const { t } = translator("sv", sv);
@@ -32,7 +32,7 @@ describe("the hint of an empty search", () => {
       fakeClient({
         getSession: () => Promise.resolve(SESSION_IN_COMPANY),
         getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
-        getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
+        getMyAppearance: () => Promise.resolve(SYSTEM_APPEARANCE),
         listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
         listRecentCompanies: () => Promise.resolve({ companies: [] }),
       }),

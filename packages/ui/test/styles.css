@@ -1,0 +1,9 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* The CSS that the browser tests of packages/ui run under: the theme, as a
+   build has it, and the classes that the tests themselves name, such as a
+   box's width around a component, which theme.css leaves out. In one sheet,
+   so each class stands where Tailwind sorts it. */
+@import "../src/theme/theme.css";
+
+@source "../src/**/*.test.{ts,tsx}";
