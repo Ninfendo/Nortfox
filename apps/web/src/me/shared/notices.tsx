@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What the pages of /me tell the person of a change that they made, such as
+// "Namnet är sparat." (docs/design/rules.md, section 8; plan G25; issue
+// #148): one polite status that stays on the page (profile-layout.tsx), so a
+// screen reader reads the text that comes into it, also when the same text
+// comes again. A notice goes when the next one comes, and when the person
+// moves to another section after it has shown. One that is said where the
+// page has no status, as on the way back from a provider, waits for the
+// section that shows next. It waits in the page's memory alone, never in the
+// history's state, and goes with the person and when they leave /me. The
+// language's own confirmation is LanguageLooks' (app/language-looks.tsx).
+
+import type { AnyTextKey, Message } from "@nortfox/i18n";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useMeTexts } from "../texts.ts";
+
+/** What was told last: its words, in no language yet, its number, and the section where it has shown. */
+interface Notice {
+  readonly words: Message<AnyTextKey>;
+  readonly number: number;
+  readonly at: string | undefined;
+}
+
+interface Notices {
+  readonly notice: Notice | undefined;
+  readonly say: (words: Message<AnyTextKey>) => void;
+  /** A section shows, with its status: a notice that another section has shown goes. */
+  readonly shownAt: (section: string) => void;
+}
+
+const NoticesContext = createContext<Notices | undefined>(undefined);
+
+function useAll(): Notices {
+  const notices = useContext(NoticesContext);
+  if (notices === undefined) {
+    throw new Error("useNotices needs a NoticesProvider.");
+  }
+  return notices;
+}
+
+/** Holds the notice of the pages that it stands around. */
+export function NoticesProvider({ children }: { readonly children: ReactNode }) {
+  const [notice, setNotice] = useState<Notice | undefined>(undefined);
+  const say = useCallback((words: Message<AnyTextKey>) => {
+    setNotice((before) => ({ words, number: (before?.number ?? 0) + 1, at: undefined }));
+  }, []);
+  const shownAt = useCallback((section: string) => {
+    setNotice((before) => (before === undefined || before.at === section ? before : before.at === undefined ? { ...before, at: section } : undefined));
+  }, []);
+  const notices = useMemo(() => ({ notice, say, shownAt }), [notice, say, shownAt]);
+  return <NoticesContext value={notices}>{children}</NoticesContext>;
+}
+
+/** Tells the person what a change did. */
+export function useNotices(): Pick<Notices, "say"> {
+  return useAll();
+}
+
+/** The one status of the page's notices, in the section that shows. */
+export function NoticeRegion({ section }: { readonly section: string }) {
+  const texts = useMeTexts();
+  const { notice, shownAt } = useAll();
+  // Before the page paints: a notice that another section has shown goes.
+  useLayoutEffect(() => {
+    shownAt(section);
+  }, [shownAt, section, notice]);
+  return (
+    <p role="status" className="text-sm empty:sr-only">
+      {notice !== undefined && (notice.at ?? section) === section && <span key={notice.number}>{texts.text(notice.words)}</span>}
+    </p>
+  );
+}

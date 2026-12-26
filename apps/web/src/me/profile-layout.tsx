@@ -17,9 +17,10 @@
 // and "Logga ut" keep their places. With a large font in the browser the
 // name has its own line in a wider window too, and "Logga ut" goes under the
 // link back where the two have no room beside each other. Below the top bar
-// stand the page's looks: the offline bar, a logout that failed, and what a
+// stand the page's looks: the offline bar, a logout that failed, what a
 // change of the language ended with, also one that the person started in the
-// frame (app/person-actions.tsx). Then the heading. The side menu lists the
+// frame (app/person-actions.tsx), and the notice of any other change
+// (shared/notices.tsx). Then the heading. The side menu lists the
 // sections that routes.tsx gives it, the current one marked. Under 768 px,
 // the frame's own breakpoint, the Select "Avsnitt" takes its place, and the
 // focus that the one had goes to the other. A chosen section's heading takes
@@ -56,6 +57,7 @@ import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
 import type { Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
+import { NoticeRegion } from "./shared/notices.tsx";
 import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
 
@@ -112,6 +114,7 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
             {!online && <OfflineBar text={t("me.page.offline")} />}
             <LogoutFailure logout={logout} disabledReason={reason} />
             <LanguageLooks language={language} place="profile" focusAfter={heading} />
+            <NoticeRegion section={section.path} />
             <h1 className="text-2xl font-semibold">{t("me.page.title")}</h1>
           </div>
         </header>

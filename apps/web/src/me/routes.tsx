@@ -20,6 +20,9 @@
 // that the sections share stays while an answer sends the person to
 // Personuppgifter, so that section's heading takes the focus, as at any
 // move between them.
+//
+// The notice of a change is kept here too, above the sections, so one that
+// is said on the way to a section shows there (shared/notices.tsx).
 
 import type { OperatorLinks, Session } from "@nortfox/client";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -35,6 +38,7 @@ import { PersonalPage } from "./personal/personal-page.tsx";
 import { PrivacyPage } from "./privacy/privacy-page.tsx";
 import { ProfileLayout } from "./profile-layout.tsx";
 import { SECTIONS, isSet, listedSections, type Section } from "./sections.ts";
+import { NoticesProvider } from "./shared/notices.tsx";
 import { useSessionQuery } from "./shared/session-query.ts";
 import { TermsPage } from "./terms/terms-page.tsx";
 
@@ -79,6 +83,15 @@ function useOperatorLinks(section: Section | undefined): UseQueryResult<Operator
 }
 
 export default function MeRoutes({ session }: { readonly session: Session }) {
+  return (
+    <NoticesProvider>
+      <Pages session={session} />
+    </NoticesProvider>
+  );
+}
+
+/** The section that the address names, in the page that the sections share. */
+function Pages({ session }: { readonly session: Session }) {
   const { pathname } = useLocation();
   const section = SECTIONS.find(({ path }) => matchPath(path, pathname) !== null);
   const links = useOperatorLinks(section);
