@@ -57,7 +57,7 @@ All four share one size and one weight: 40 px tall, full column width, 14/20 px 
 - **Logo files.** NortFox ships no brand's logo (the owner's choice of 2026-12-03). The person who runs an install adds the files that each brand lets them use, unchanged, and the install serves them from its own origin, under `/brand-logos/`: BankID's masterbrand v2 logo, Google's G from its sign-in assets, Microsoft's symbol (a file of 21 × 21, whose four squares are 19 px across together) and Apple's left-aligned logo artwork for custom buttons (black, sized to the button), each an SVG ([deploy/README.md](../../../deploy/README.md), Brand logos). A brand whose file the install lacks gets NortFox's own button: the brand's title, such as `Logga in med Google`, in the look of the row for any other provider above.
 - **A long name.** The install names its own providers, with up to 100 characters. A title that is wider than its button breaks onto more lines, clear of the icon at its left, and the button grows with it. The brands' titles fit on one line, so their buttons are always 40 px tall.
 - **No provider code.** No provider script, button-image service or font is loaded. Each button is NortFox's own, built to these rules.
-- **BankID.** The button shows only with a BankID provider, which plan slice 2f brings. Without the install's BankID file it is NortFox's own button with `Logga in med BankID`, as for the other brands.
+- **BankID.** The button shows only on an install with a BankID provider ([deploy/README.md](../../../deploy/README.md), BankID), and opens the view of [section 4](#4-bankid). Without the install's BankID file it is NortFox's own button with `Logga in med BankID`, as for the other brands.
 - **Where they show.** The login page (all four and other providers); the consent page's sign-in form (all but BankID); the linked accounts in [profile.md](profile.md) as logo tiles on white, inside the frame in the person's own style.
 
 ### QR codes
@@ -119,35 +119,61 @@ BankID's animated QR code and the authenticator app's QR code: black on white, a
 
 ## 4. BankID
 
-Built in plan slice 2f. `Logga in med BankID` replaces the card's content with the BankID view, heading `Logga in med BankID`.
+`Logga in med BankID`, with BankID's logo or without it, replaces the card's content with the BankID view: the heading `Logga in med BankID`, the view, and the page's last line, `Integritetsmeddelande`. The view loads then, with its words, as a file of its own, and a skeleton shows until the first QR code, after 300 ms. When the file does not load, the server-failed look says `Sidan kunde inte laddas.`, with `Försök igen`, and `Avbryt` under it.
 
-**Two ways.** On a computer (600 px and up) the QR code comes first, with the link `Öppna BankID på den här enheten`. On a phone, this device comes first, with the link `Använd BankID på en annan enhet`. The link switches way and starts a new order.
+**Two ways.** The BankID app is on another device, which scans the QR code, or on this one. For now the view shows the QR code on every device. This device comes with slice 2f's part 6: on a phone or tablet it then comes first, with the link `Använd BankID på en annan enhet`, and on a computer the QR code does, with the link `Öppna BankID på den här enheten`. The link switches way and starts a new order. The view for this device has a phone icon and the status line, and the page opens the BankID app.
 
-**The QR code** (section 2): 200 px, a button that opens it full screen (`QR-kod för BankID. Tryck för att visa den i helskärm.`); the full-screen view has `Stäng` and Esc. It changes every second. Under it the time left, `Tid kvar 0:45`, which is not read aloud. When 30 seconds remain, `Förläng tiden` appears, next in the Tab order after the QR code's button, and a polite live region of its own (apart from the status line) says once `30 sekunder kvar. Välj Förläng tiden för att få mer tid.` Focus does not move. The times are set in 2f. The same warning holds in the verification dialog of [profile.md](profile.md#the-verification-dialog) when 2f adds the countdown there.
+**The QR code** (section 2): 200 px, in a button named `QR-kod för BankID. Tryck för att visa den i helskärm.` The full-screen view, with `Stäng` and Esc, comes with part 6 too, and until then a press does nothing. The code changes every second and the button stays, so the focus on it stays, and a screen reader hears its name and nothing of the change.
 
-**On this device:** a phone icon and the status line; the page opens the BankID app.
+**The time.** The code shows for 5 minutes. Under it stands the time left, `Tid kvar 0:45`, which is not read aloud. When 30 seconds remain, `Förläng tiden` appears, next in the Tab order after the QR code's button. It cancels the order, starts a new one, gives 5 minutes again and puts the focus on the QR code's button, as often as the person wants. No key of the page extends the time, so Space keeps its one job. When the time has run out, the view says `Tiden för QR-koden har gått ut.` in the warning look. BankID gives up an order that nobody has scanned after half a minute: while time remains, a new order takes its place, and nothing tells of it.
 
-**The status line** (`role="status"`) changes only at key moments. The texts are BankID's recommended user messages, copied exactly:
+**After the scan** the QR code, the time and `Förläng tiden` give way to a phone icon and the status line, and the time stops.
 
-| Code | When | Text |
-|---|---|---|
-| RFA1 | QR code shown | `Starta BankID-appen.` |
-| RFA13 | this device, starting the app | `Försöker starta BankID-appen.` |
-| RFA15A | this device, a computer | `Söker efter BankID. Säkerställ att du har ett giltigt BankID på den här datorn. Om du har ett BankID på kort, sätt in kortet i kortläsaren.` |
-| RFA15B | this device, a phone or tablet | `Söker efter BankID. Säkerställ att du har ett giltigt BankID på den här enheten.` |
-| RFA9 | the person is in the app | `Skriv in din säkerhetskod i BankID-appen och välj Identifiera eller Skriv under.` |
-| RFA17A | the app did not start | `Du verkar inte ha BankID-appen/programmet. Installera den och skaffa ett BankID hos din bank.` |
-| RFA17B | the QR code was not read | `Misslyckades att läsa av QR-koden. Starta BankID-appen och läs av QR-koden.` |
-| RFA3 | cancelled | `Åtgärden avbröts. Försök igen.` |
-| RFA22 | another failure | `Något gick fel. Försök igen.` |
+**What a screen reader hears.** Two polite live regions stay in the page as long as the view does:
+- **The status line** (`role="status"`), under the QR code and its time, speaks only when its text changes. A new order behind the QR code, and a new code from BankID with the same text, change nothing in it.
+- **The time left,** which the screen does not show there, at 5, 4, 3, 2 and 1 minutes and at 50, 40, 30, 20 and 10 seconds: `4 minuter kvar.`, `50 sekunder kvar.`, and at 30 seconds `30 sekunder kvar. Välj Förläng tiden för att få mer tid.` The focus does not move. The same warning holds in the verification dialog of [profile.md](profile.md#the-verification-dialog) when 2f adds the countdown there.
 
-After RFA3, RFA17 and RFA22, and when the time has run out (`Tiden för QR-koden har gått ut.`), the view offers `Försök igen` (primary) and `Avbryt`.
+**The texts** are BankID's recommended user messages, by the hint code that BankID gives, copied exactly in Swedish and in English. An order that waits shows its text in the status line, and one that has failed as the view's message:
 
-**`Avbryt`** returns to the login page. The API has no cancel; the page only stops asking.
+| The order | BankID's hint code | Way | Text |
+|---|---|---|---|
+| waits | `outstandingTransaction`, or none yet | another device | RFA1: `Starta BankID-appen.` |
+| waits | the same | this device | RFA13: `Försöker starta BankID-appen.` |
+| waits | `noClient` | both | RFA1 |
+| waits | `started` | this device, a computer | RFA15A: `Söker efter BankID. Säkerställ att du har ett giltigt BankID på den här datorn. Om du har ett BankID på kort, sätt in kortet i kortläsaren.` |
+| waits | `started` | this device, a phone or tablet | RFA15B: `Söker efter BankID. Säkerställ att du har ett giltigt BankID på den här enheten.` |
+| waits | `userSign`: the code is scanned, and the person is in the app | both | RFA9: `Skriv in din säkerhetskod i BankID-appen och välj Identifiera eller Skriv under.` |
+| waits | `processing`, or a code that has no row here | both | RFA21: `En identifiering eller underskrift pågår.` |
+| failed | `expiredTransaction` | both | RFA8: `BankID-appen svarar inte. Kontrollera att den är startad och att du har internetanslutning. Försök sedan igen.` |
+| failed | `certificateErr` | both | RFA16: `Ditt BankID är för gammalt eller spärrat. Använd ett annat BankID eller skaffa ett nytt hos din bank.` |
+| failed | `userCancel` | both | RFA6: `Åtgärden avbröts.` |
+| failed | `cancelled` | both | RFA3: `Åtgärden avbröts. Försök igen.` |
+| failed | `startFailed`, after a scan or once the time has run out | another device | RFA17B: `Misslyckades att läsa av QR-koden. Starta BankID-appen och läs av QR-koden.` |
+| failed | `startFailed` | this device | RFA17A: `Du verkar inte ha BankID-appen/programmet. Installera den och skaffa ett BankID hos din bank.` |
+| failed | `notSupportedByUserApp` | both | NortFox's own: `Uppdatera BankID-appen till den senaste versionen och försök sedan igen.` |
+| failed | a code that has no row here | both | RFA22: `Något gick fel. Försök igen.` |
 
-**The first BankID login.** Until the NortFox ID has signed in with BankID once, a finished order gives no session. The card shows `Verifiera med lösenord`, the text `Verifiera aktiveringen av e-legitimation genom att ange ditt lösenord.`, `Lösenord`, `Verifiera` (primary) and the link `Avbryt`. A right password turns BankID on and signs the person in without the code step; a wrong one counts as a wrong password at sign-in. NortFox has no way past this step.
+An answer with no hint code leaves the status line as it was.
 
-**Refusals.** `bankid-unknown-person`: `Inget NortFox ID har det här personnumret. Logga in på annat sätt och lägg till personnumret under Hantera NortFox ID.` `bankid-not-configured`: the server's text. A failed order: BankID's text for its code.
+**When an order has ended,** its message takes the QR code's place, with `Försök igen` (primary), which starts a new order, and `Avbryt`. So it is when the order has failed, when the time has run out, and when a call is refused:
+- `bankid-unknown-person`: `Inget NortFox ID har det här personnumret. Logga in på annat sätt och lägg till personnumret under Hantera NortFox ID.`
+- `sign-in-failed`, for an order that is unknown, used, another browser's or past its 10 minutes, and an order that has failed with no hint code, as when another tab of the browser has started one: `Inloggningen misslyckades. Försök igen eller logga in på annat sätt.`, which names no cause.
+- `bankid-already-in-progress`: RFA4, `En identifiering eller underskrift pågår redan för ditt personnummer. Försök igen.`
+- 502 `bankid-failed`: RFA5, `Något gick fel. Försök igen.` So it is when three starts in a row have got 503 `bankid-unavailable`. The first two show nothing, and the page starts again after the answer's `Retry-After`.
+- Any other, such as `bankid-not-configured`: the server's text.
+
+**Failures in the middle of an order.**
+- The server failed, or gave no answer: the last QR code stays, and the page asks again the next second. After 30 seconds of this the server-failed look shows (section 1). When a start fails so, the look shows at once, since there is no code to keep.
+- 429 and 503 `server-busy`: the server's text shows over the QR code in the warning look, and the page asks again after the answer's `Retry-After`.
+- Offline: the bar shows, `Förläng tiden`, `Försök igen` and `Verifiera` are `aria-disabled` with their reason, and the page asks again once the browser is online. The time goes on meanwhile. `Avbryt` works.
+
+**`Avbryt`** is there in every state. It cancels the order at the server, and returns to the login page with the focus on `Logga in med BankID`. When the server had already signed the person in at that moment, the page goes on to the company picker.
+
+**The first BankID login.** Until the NortFox ID has signed in with BankID once, a finished order gives no session. The card shows the heading `Verifiera med lösenord`, the text `Verifiera aktiveringen av e-legitimation genom att ange ditt lösenord.`, `Lösenord`, `Verifiera` (primary) and the link `Avbryt`. A right password turns BankID on and signs the person in without the code step. A wrong one counts as a wrong password at sign-in, and shows the server's text as one message at the top; the person can try again. An empty field shows `Ange lösenord.` The step shows no countdown. After the order's 10 minutes it gives the same refusal as a wrong password, whose text names both, and the person starts again with `Avbryt`. NortFox has no way past this step.
+
+**Focus** goes to the main message of each state: the heading as the view opens, and when a new order follows one that has ended; the status line at the scan; the message of an order that has ended; `Lösenord` at the password step. Nothing else moves it but `Förläng tiden`. Esc does nothing, since the view is no dialog.
+
+**Keyboard path.** Skip link, the QR code's button, `Förläng tiden` when it shows, `Avbryt`, `Integritetsmeddelande`.
 
 **A BankID session** ends after 2 hours without activity, or after the company's idle logout if shorter. It cannot approve an AI client, make an API token or register a program (section 6, and [profile.md](profile.md)).
 
@@ -323,7 +349,7 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 | `getOperatorLinks` (`GET /v1/operator-links`) | login, invitation |
 | `loginWithPassword` (`POST /v1/auth/password`; optional `authorizationRequestId`), `verifyTotp` (`POST /v1/auth/totp`) | login, consent, invitation |
 | `startOidcLogin` (`GET /v1/auth/oidc/{provider}/start`, a navigation) | login, consent |
-| `startBankIdLogin`, `collectBankIdLogin` (once a second), `confirmBankIdLogin` | BankID (2f) |
+| `startBankIdLogin`, `collectBankIdLogin` (a second after each answer), `cancelBankIdLogin`, `confirmBankIdLogin` | login, its BankID view |
 | `listCompanies`, `listRecentCompanies` | company picker, consent of a client of the compatible API |
 | `selectCompany`, `leaveCompany` | company picker |
 | `logout` | company picker, consent, invitation, reset, recovery; every page with a session at the idle end |
@@ -352,4 +378,4 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 
 ## Provisional words
 
-Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Du är offline. Att välja ett företag kräver anslutning.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels but the 13 of the reference (section 6), `Avböj`, `Godkänn`, `Skickar dig tillbaka till programmet.`, `Välj ett företag.`, `Inbjudan`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Ange ditt förnamn.`, `Ange ditt efternamn.`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `30 sekunder kvar. Välj Förläng tiden för att få mer tid.`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, `Integritetsmeddelande` (as a link on the login page and the invitation page), `öppnas i en ny flik`, every notice and refusal text written here that is not the server's.
+Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `QR-kod för BankID. Tryck för att visa den i helskärm.`, `Förläng tiden`, `Tid kvar`, `4 minuter kvar.`, `50 sekunder kvar.`, `Tiden för QR-koden har gått ut.`, `Uppdatera BankID-appen till den senaste versionen och försök sedan igen.`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Du är offline. Att välja ett företag kräver anslutning.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels but the 13 of the reference (section 6), `Avböj`, `Godkänn`, `Skickar dig tillbaka till programmet.`, `Välj ett företag.`, `Inbjudan`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Ange ditt förnamn.`, `Ange ditt efternamn.`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `30 sekunder kvar. Välj Förläng tiden för att få mer tid.`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, `Integritetsmeddelande` (as a link on the login page and the invitation page), `öppnas i en ny flik`, every notice and refusal text written here that is not the server's.

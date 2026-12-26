@@ -28,13 +28,16 @@ export const sv = {
 
   // The pages outside the app (docs/design/screens/login.md, section 1): the
   // skip link, the offline bar and the reason of an action that needs the
-  // server, and the server-failed look, which says what did not happen.
+  // server, the server-failed look, which says what did not happen, and
+  // "Avbryt", which closes the BankID view (section 4), also when its file
+  // does not load. "Avbryt" is provisional.
   "outside.skip": "Hoppa till innehållet",
   "outside.offline": "Du är offline. Inloggning kräver anslutning.",
   "outside.needs-connection": "Kräver anslutning",
   "outside.server-failed": "Servern svarade inte som väntat. Du är inte inloggad.",
   "outside.timeout": "Servern svarade inte inom 30 sekunder. Du är inte inloggad.",
   "outside.retry": "Försök igen",
+  "outside.cancel": "Avbryt",
   "outside.copy-error-id": "Kopiera fel-ID",
 
   // The link to the operator's privacy notice, the last line of the login
@@ -312,7 +315,7 @@ export const sv = {
   "problem.answer-shown-once": "Det första svaret på den här idempotensnyckeln innehöll en hemlighet, som bara visas en gång. answer ger resten av svaret, till exempel id för det som skapades. Har hemligheten kommit bort, avsluta det som skapades och skicka begäran igen med en ny nyckel.",
   "problem.too-many-attempts": "För många misslyckade försök. Vänta så många sekunder som Retry-After anger innan nästa.",
   "problem.too-many-requests": "För många begäranden från den här adressen. Vänta så många sekunder som Retry-After anger innan nästa.",
-  "problem.too-many-requests.login-cookie": "För många begäranden för den här webbläsarens BankID-inloggning. Vänta så många sekunder som Retry-After anger innan nästa.",
+  "problem.too-many-requests.login-cookie": "För många begäranden för den här webbläsarens inloggning med BankID. Vänta så många sekunder som Retry-After anger innan nästa.",
   "problem.server-busy": "Servern kontrollerar så många lösenord som den kan på en gång. Skicka begäran igen efter så många sekunder som Retry-After anger.",
   "problem.internal-error": "Servern misslyckades. Svaret innehåller ingenting om felet. Servern har loggat det under felets id, errorId.",
   "problem.sign-in-failed": "Inloggningen misslyckades: e-postadressen, personnumret eller lösenordet är fel.",

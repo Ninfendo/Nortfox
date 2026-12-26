@@ -145,9 +145,25 @@ describe("the web app's build guard", () => {
     },
   );
 
+  it.each(['{"bankid-view.rfa1":"Starta BankID-appen."}', "{'bankid-view.extend':'Förläng tiden'}", "{\"app.name\":`NortFox`,\"bankid-view.time-out\":`Tiden för QR-koden har gått ut.`}"])(
+    "fails a first file that holds a text of the BankID view, which loads with it: %s",
+    (code) => {
+      const dist = clean();
+      dist.set("assets/bankid-view-Mm9Nn0Oo.js", bytes(code));
+      expect(problems(dist)).toEqual([]);
+      dist.set("assets/index-Ab12Cd34.js", bytes(code));
+      expect(problems(dist)).toEqual([
+        "assets/index-Ab12Cd34.js holds a text of the BankID view (a key that starts with bankid-view.): its catalogues load with that view (packages/i18n/src/bankid.ts), not with a file that index.html loads.",
+      ]);
+    },
+  );
+
   it("lets a first file hold a name that only looks like such a key", () => {
     const dist = clean();
     dist.set("assets/index-Ab12Cd34.js", bytes('fetch("me");x="name.me.title";y={me:{page:1}};z=`me.`;'));
+    expect(problems(dist)).toEqual([]);
+    // The view's own file, whose name the first file knows, and the texts that the server sends to BankID's app.
+    dist.set("assets/index-Ab12Cd34.js", bytes('import("./bankid-view-Mm9Nn0Oo.js");x={"bankid.app-text.login":`Logga in på NortFox`,"login.with-bankid":`Logga in med BankID`};'));
     expect(problems(dist)).toEqual([]);
   });
 

@@ -29,6 +29,7 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogH
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { failureAfter, type Failure } from "../api/call.ts";
 import { RowFailure } from "../companies/row-failure.tsx";
+import { clockOf } from "../shared/clock-of.ts";
 import { idleWait } from "./idle.tsx";
 import { OfflineBar } from "./offline-bar.tsx";
 import { useOnline } from "./online.ts";
@@ -43,11 +44,6 @@ export interface IdleDialogProps {
 
 /** How long the dialog stays after a press at the least, in milliseconds: the second half of a double-click comes within that time. */
 export const STAYS_MS = 500;
-
-/** The time left, as minutes and seconds: 1:05. */
-function clockOf(seconds: number): string {
-  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, "0")}`;
-}
 
 /** The control of the open list that `element` is in, such as a select's; null outside one. */
 function controlOf(element: Element | null): HTMLElement | null {

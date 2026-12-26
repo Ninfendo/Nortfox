@@ -142,6 +142,7 @@ describe("the files the guard reads", () => {
     ["packages/i18n/src/amount.ts", true],
     ["packages/i18n/src/catalogue/en.ts", true],
     ["packages/i18n/src/catalogue/meEn.ts", true],
+    ["packages/i18n/src/catalogue/bankidEn.ts", true],
     ["packages/i18n/src/amount.property.test.ts", false],
     ["apps/server/src/api/operation.test.ts", false],
     ["apps/server/src/later/page.test.tsx", true],
@@ -813,6 +814,9 @@ describe("the texts of the catalogues (#129)", () => {
   /** The words of Hantera NortFox ID, which load with its pages: each object has its file's own name. */
   const ME_EN = "packages/i18n/src/catalogue/meEn.ts";
   const ME_SV = "packages/i18n/src/catalogue/meSv.ts";
+  /** The words of the BankID view, which load with it. */
+  const BANKID_EN = "packages/i18n/src/catalogue/bankidEn.ts";
+  const BANKID_SV = "packages/i18n/src/catalogue/bankidSv.ts";
 
   /** A catalogue's object, as en.ts writes it, with `value` as the text of one key. */
   function catalogue(value: string): string[] {
@@ -821,7 +825,7 @@ describe("the texts of the catalogues (#129)", () => {
 
   it("names its reason, and takes the catalogues of the repository", () => {
     expect(CATALOGUE_TEXTS.why.length).toBeGreaterThan(40);
-    expect(tracked.filter((path) => CATALOGUE_TEXTS.files.test(path))).toEqual(expect.arrayContaining([EN, SV, ME_EN, ME_SV]));
+    expect(tracked.filter((path) => CATALOGUE_TEXTS.files.test(path))).toEqual(expect.arrayContaining([EN, SV, ME_EN, ME_SV, BANKID_EN, BANKID_SV]));
   });
 
   it.each([
@@ -843,9 +847,11 @@ describe("the texts of the catalogues (#129)", () => {
     expect(problemsWith(SV, 'export const sv = { "x.y": "Set up two-step sign-in" } as const;')).toEqual([]);
   });
 
-  it("reads the texts of Hantera NortFox ID's catalogues, each under its file's name", () => {
+  it("reads the texts of Hantera NortFox ID's catalogues and of the BankID view's, each under its file's name", () => {
     expect(problemsWith(ME_EN, 'export const meEn = { "me.x": "Set up two-step sign-in" } as const satisfies MeCatalogue;')).toEqual([]);
     expect(problemsWith(ME_SV, 'export const meSv = { "me.x": "Set up two-step sign-in" } as const;')).toEqual([]);
+    expect(problemsWith(BANKID_EN, 'export const bankidEn = { "bankid-view.x": "Set up two-step sign-in" } as const satisfies BankIdCatalogue;')).toEqual([]);
+    expect(problemsWith(BANKID_SV, 'export const bankidSv = { "bankid-view.x": "Set up two-step sign-in" } as const;')).toEqual([]);
   });
 
   it("keeps each line's number after a text over two lines", () => {

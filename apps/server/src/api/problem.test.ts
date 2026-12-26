@@ -478,7 +478,7 @@ describe("the language of a problem", () => {
       },
     });
     // The bucket of a BankID sign-in's login cookie (slice 2f, the owner's answer 8) names the browser's sign-in, not the address.
-    expect(tooManyRequests(1, "login-cookie").body.detail).toBe("För många begäranden för den här webbläsarens BankID-inloggning. Vänta så många sekunder som Retry-After anger innan nästa.");
+    expect(tooManyRequests(1, "login-cookie").body.detail).toBe("För många begäranden för den här webbläsarens inloggning med BankID. Vänta så många sekunder som Retry-After anger innan nästa.");
     expect(crossSiteRequest().body.detail).toBe(
       "Begärans Origin är inte installationens egen webbplats. En webbläsares skrivning med sessionscookien, och en inloggning, kommer bara därifrån.",
     );

@@ -81,7 +81,6 @@ export interface LoginFormProps {
   /**
    * The id of the client's authorization request, on the consent page:
    * each password attempt sends it as authorizationRequestId (plan D3).
-   * Slice 2f's BankID sign-in reads it too.
    */
   readonly requestId?: string | undefined;
   /** Whether the password step shows the links to the reset request and the recovery screen under "Logga in". */

@@ -31,7 +31,8 @@ async function partsOf(value: object): Promise<readonly unknown[]> {
     return [...(value as Set<unknown>)];
   }
   if (value instanceof Error) {
-    return [value.name, value.message, value.stack, value.cause];
+    // A failed call's error has fields of its own, such as the server's problem details (ApiError).
+    return [value.name, value.message, value.stack, value.cause, ...Object.entries(value as object as Record<string, unknown>).flat()];
   }
   if (value instanceof Blob) {
     return [value instanceof File ? value.name : "", await value.text()];
@@ -47,7 +48,7 @@ async function partsOf(value: object): Promise<readonly unknown[]> {
 }
 
 /** The text of a value and of everything in it, each object once, one line for each part. */
-async function textOf(value: unknown, seen = new Set<object>()): Promise<string> {
+export async function textOf(value: unknown, seen = new Set<object>()): Promise<string> {
   if (typeof value !== "object" || value === null) {
     return String(value);
   }
