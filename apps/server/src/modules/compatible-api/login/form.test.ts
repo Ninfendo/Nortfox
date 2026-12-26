@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The form of the token step and of the revoke endpoint (plan 2.14, D54; RFC
+// 6749, 3.2 and appendix B): application/x-www-form-urlencoded in UTF-8, read
+// from the bytes as they came, with each parameter once. The body is read
+// before anything else, up to 1 MiB. Any fault is told apart from a value,
+// since a value that nobody sent must never be looked up.
+
+import { describe, expect, it } from "vitest";
+import { formOf, readFormBody, type FormFault, type FormParameters } from "./form.ts";
+
+const FORM = "application/x-www-form-urlencoded";
+
+function request(body: string | ReadableStream<Uint8Array> | null, headers: Readonly<Record<string, string>> = {}): Request {
+  return new Request("https://nortfox.example/oauth-v1/token", { method: "POST", headers: { "content-type": FORM, ...headers }, body, duplex: "half" });
+}
+
+/** The parameters or the fault of a body, read as the endpoints read it. */
+function read(body: string | Uint8Array, contentType: string | null = FORM): FormFault | [string, string][] {
+  const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
+  const form = formOf(contentType, bytes);
+  return typeof form === "string" ? form : [...form];
+}
+
+describe("formOf", () => {
+  it("reads each parameter once, with + and %20 as a space", () => {
+    expect(read("grant_type=authorization_code&code=nfe_a&redirect_uri=https%3A%2F%2Fprogram.example.com%2Fcallback&scope=a+b%20c")).toEqual([
+      ["grant_type", "authorization_code"],
+      ["code", "nfe_a"],
+      ["redirect_uri", "https://program.example.com/callback"],
+      ["scope", "a b c"],
+    ]);
+  });
+
+  it("reads UTF-8, sent as its bytes or percent-encoded", () => {
+    expect(read("a=åä%C3%B6\u{1F98A}")).toEqual([["a", "åäö\u{1F98A}"]]);
+  });
+
+  it("takes a parameter without a value as one that was not sent, and an empty body as no parameter (RFC 6749, 3.2)", () => {
+    expect(read("grant_type=&code=a&scope")).toEqual([["code", "a"]]);
+    expect(read("")).toEqual([]);
+    expect(read("&&code=a&")).toEqual([["code", "a"]]);
+  });
+
+  it.each([
+    ["with a charset", `${FORM};charset=UTF-8`],
+    ["with a space before it", `${FORM} ; charset=utf-8`],
+    ["in capitals", FORM.toUpperCase()],
+  ])("takes the media type %s", (_form, contentType) => {
+    expect(read("code=a", contentType)).toEqual([["code", "a"]]);
+  });
+
+  it.each([
+    ["none", null],
+    ["JSON", "application/json"],
+    ["a form with files", "multipart/form-data; boundary=x"],
+    ["one that only begins as it", `${FORM}x`],
+    ["plain text", "text/plain"],
+  ])("refuses another media type: %s", (_form, contentType) => {
+    expect(read("code=a", contentType)).toBe("not-a-form");
+  });
+
+  it.each([
+    ["the same value twice", "code=a&code=a"],
+    ["two values", "grant_type=refresh_token&code=a&grant_type=authorization_code"],
+    ["an empty value beside another", "code=&code=a"],
+    ["one name written in two ways", "code=a&%63ode=b"],
+    ["one that the endpoint does not know", "x=1&x=2"],
+  ])("refuses a parameter that comes more than once: %s", (_form, body) => {
+    expect(read(body)).toBe("repeated");
+  });
+
+  it.each([
+    ["a byte that begins no character, percent-encoded", "code=%FF"],
+    ["a letter in Latin-1, percent-encoded", "code=%E5"],
+    ["U+0000", "code=a%00b"],
+    ["a name that is no text", "%FF=a&code=b"],
+    ["one in a parameter that the endpoint does not know", "code=a&x=%FF"],
+  ])("refuses a form that is no text: %s", (_form, body) => {
+    expect(read(body)).toBe("no-text");
+  });
+
+  it("refuses a form that is no text: a letter in Latin-1 as its byte", () => {
+    expect(read(Buffer.from("code=\u00e5", "latin1"))).toBe("no-text");
+  });
+
+  it("names a parameter by its exact letters, also one that an object has already", () => {
+    const form = formOf(FORM, new TextEncoder().encode("Code=a&__proto__=b")) as FormParameters;
+    expect(form.get("code")).toBeUndefined();
+    expect(form.get("Code")).toBe("a");
+    expect(form.get("__proto__")).toBe("b");
+    expect(form.get("constructor")).toBeUndefined();
+  });
+});
+
+describe("readFormBody", () => {
+  it("gives the body's bytes, and none for no body", async () => {
+    expect(await readFormBody(request("code=a"))).toEqual({ kind: "read", bytes: Buffer.from("code=a") });
+    expect(await readFormBody(request(null))).toEqual({ kind: "read", bytes: new Uint8Array() });
+  });
+
+  it("takes a body of 1 MiB, and refuses one byte more, with its length told or not", async () => {
+    const whole = await readFormBody(request("a".repeat(1024 * 1024)));
+    expect(whole.kind).toBe("read");
+    expect(await readFormBody(request("a".repeat(1024 * 1024 + 1)))).toEqual({ kind: "too-large" });
+    let pulled = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull: (controller) => {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(256 * 1024));
+      },
+    });
+    expect(await readFormBody(request(endless))).toEqual({ kind: "too-large" });
+    expect(pulled).toBeLessThan(10);
+  });
+
+  it("reads no byte of a body whose told length is past the limit", async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          pulled += 1;
+          controller.enqueue(new Uint8Array(1));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    expect(await readFormBody(request(body, { "content-length": String(1024 * 1024 + 1) }))).toEqual({ kind: "too-large" });
+    expect(pulled).toBe(0);
+  });
+
+  it("tells a body whose read fails, as one that ends early", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        controller.enqueue(new TextEncoder().encode("code=a"));
+        controller.error(new Error("aborted"));
+      },
+    });
+    expect(await readFormBody(request(body))).toEqual({ kind: "cut" });
+  });
+});

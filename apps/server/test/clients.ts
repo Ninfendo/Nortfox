@@ -39,6 +39,11 @@ export function secretHash(secret: string): Buffer {
   return createHash("sha256").update(secret, "utf8").digest();
 }
 
+/** The Authorization header of a program that proves its client with HTTP Basic (RFC 7617). */
+export function basicHeader(clientId: string, secret: string): string {
+  return `Basic ${Buffer.from(`${clientId}:${secret}`, "utf8").toString("base64")}`;
+}
+
 /** A made-up redirect URI of a program. */
 export const PROGRAM_REDIRECT_URI = "https://program.example.com/callback";
 
