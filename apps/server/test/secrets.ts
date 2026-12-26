@@ -264,12 +264,14 @@ export function tokensIn(value: unknown): string[] {
 /**
  * The columns that hold a value made at random, which the database holds to
  * 43 characters of base64url: an OIDC request's nonce, and the PKCE
- * challenge that an MCP client sent, in its request and in its code.
+ * challenge that a client sent, in its request and in its code.
  */
 const RANDOM_COLUMNS: Readonly<Partial<Record<string, readonly string[]>>> = {
   "access.oidc_requests": ["nonce"],
   "access.oauth_requests": ["code_challenge"],
   "access.oauth_codes": ["code_challenge"],
+  "access.compatible_requests": ["code_challenge"],
+  "access.compatible_codes": ["code_challenge"],
 };
 
 /**

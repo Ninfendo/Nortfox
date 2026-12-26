@@ -359,10 +359,12 @@ describe("the scan of a database row for tokens", () => {
   const BY_CHANCE = "Gq7XbLw2PzRnfs_Vt8kHy3MaJc6EoQ1uWd9iBx-Zr4F";
   const row = (fields: Record<string, unknown>): string => JSON.stringify({ id: "0d1a5c3e-1234-4567-8901-123456789012", ...fields });
 
-  it("takes an OIDC request's nonce and an MCP request's or code's PKCE challenge for no token, though it holds a token's pattern by chance", () => {
+  it("takes an OIDC request's nonce and the PKCE challenge of a request or a code, an MCP client's or a compatible one's, for no token, though it holds a token's pattern by chance", () => {
     expect(tokensAtRest("access.oidc_requests", row({ nonce: BY_CHANCE, provider: "google" }))).toEqual([]);
     expect(tokensAtRest("access.oauth_requests", row({ code_challenge: BY_CHANCE, state: "made-up-state" }))).toEqual([]);
     expect(tokensAtRest("access.oauth_codes", row({ code_challenge: BY_CHANCE }))).toEqual([]);
+    expect(tokensAtRest("access.compatible_requests", row({ code_challenge: BY_CHANCE, state: "made-up-state" }))).toEqual([]);
+    expect(tokensAtRest("access.compatible_codes", row({ code_challenge: BY_CHANCE }))).toEqual([]);
   });
 
   it("still finds the pattern in any other column and table, and a token in such a column that is not 43 characters of base64url", () => {
@@ -371,6 +373,7 @@ describe("the scan of a database row for tokens", () => {
     expect(tokensAtRest("access.oidc_requests", row({ nonce: BY_CHANCE, provider: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
     expect(tokensAtRest("access.oauth_requests", row({ code_challenge: BY_CHANCE, state: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
     expect(tokensAtRest("access.oauth_codes", row({ nonce: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
+    expect(tokensAtRest("access.compatible_requests", row({ code_challenge: BY_CHANCE, state: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
     expect(tokensAtRest("access.oidc_requests", row({ nonce: token }))).toEqual([token]);
     expect(tokensAtRest("access.oidc_requests", row({ nonce: `${BY_CHANCE}x` }))).toEqual([`${BY_CHANCE.slice(11)}x`]);
     expect(tokensAtRest("access.oauth_codes", row({ code_challenge: `x${token}` }))).toEqual([token]);

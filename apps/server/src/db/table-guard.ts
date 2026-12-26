@@ -386,6 +386,14 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
     "access.compatible_client_secrets",
     { class: "secret", why: "It holds the hashes of the compatible clients' secrets. Only the lookup functions read and write it." },
   ],
+  [
+    "access.compatible_requests",
+    {
+      class: "secret",
+      why: "It holds the hashes of the compatible clients' authorization requests and of the login cookies they are bound to. Only the lookup functions read and write it.",
+    },
+  ],
+  ["access.compatible_codes", { class: "secret", why: "It holds the hashes of the compatible API's codes. Only the lookup functions read and write it." }],
 ]);
 
 /** The owner's one policy on every install-wide table: every row, which the lookup functions read and write through. */

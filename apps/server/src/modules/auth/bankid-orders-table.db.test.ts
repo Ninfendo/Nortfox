@@ -1639,7 +1639,7 @@ describe("the two kinds of BankID order", () => {
         { signature: `access.confirm_bankid_login(uuid,bytea,text,${TIME})`, app: true },
         { signature: `access.fail_bankid_order(uuid,text,boolean,${TIME})`, app: true },
         { signature: `access.note_bankid_pending(uuid,text,boolean,${TIME},${TIME})`, app: true },
-        { signature: `access.open_bankid_login(bytea,bytea,uuid,text,bytea,bytea,text,text,bytea,${TIME},${TIME})`, app: true },
+        { signature: `access.open_bankid_login(bytea,bytea,uuid,text,bytea,bytea,text,text,bytea,${TIME},${TIME},uuid)`, app: true },
         { signature: `access.open_bankid_verification(bytea,bytea,text,bytea,bytea,text,bytea,text,text,bytea,${TIME},${TIME})`, app: true },
         { signature: `access.use_bankid_verification(bytea,bytea,text,bytea,${TIME})`, app: true },
         { signature: `access.use_signed_bankid_login(uuid,bytea,bytea,${TIME})`, app: true },
