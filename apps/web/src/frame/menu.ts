@@ -13,13 +13,14 @@
 // entry lists the keys that its page serves, which Kortkommandon shows and
 // which the frame lets work (D29): the frame's keys, ? and Esc, unless the
 // entry names its own; a page whose spec lists no ? leaves it out. In 2d
-// the menu holds Startsida; slice 2d's part 5 adds "Inställningar" with
-// "Mitt utseende", and each later slice its own entries. This module and
+// the menu holds Startsida, and "Inställningar" with "Mitt utseende"; each
+// later slice adds its own entries. This module and
 // api/navigate.ts are the only ones that read the operation map
 // (eslint.config.js).
 
 import { OPERATION_MAP, type OperationId } from "@nortfox/client/operation-map";
 import type { TextKey } from "@nortfox/i18n";
+import { APPEARANCE_PATH } from "../appearance/path.ts";
 
 /** A key that a page serves: ? shows Kortkommandon, and Esc closes a dialog, a panel or a menu (app-shell.md, Kortkommandon). */
 export type PageKey = "?" | "Esc";
@@ -51,8 +52,11 @@ export interface MenuGroup {
 
 export type MenuItem = MenuEntry | MenuGroup;
 
-/** The menu of slice 2d: Startsida, at /, for every signed-in person, with the frame's keys (app-shell.md). */
-export const MENU: readonly MenuItem[] = [{ id: "start", path: "/", label: "start.title", operation: null, keys: FRAME_KEYS }];
+/** The menu of slice 2d: Startsida, at /, for every signed-in person, and last Inställningar, with Mitt utseende, both with the frame's keys (app-shell.md). */
+export const MENU: readonly MenuItem[] = [
+  { id: "start", path: "/", label: "start.title", operation: null, keys: FRAME_KEYS },
+  { id: "settings", label: "menu.settings", entries: [{ id: "appearance", path: APPEARANCE_PATH, label: "appearance.page-title", operation: "getMyAppearance", keys: FRAME_KEYS }] },
+];
 
 /** The keys that an entry's page serves: its own, or the frame's; the frame's at an address that no entry has. */
 export function keysOf(entry: MenuEntry | undefined): readonly PageKey[] {

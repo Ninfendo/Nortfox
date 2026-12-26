@@ -94,6 +94,20 @@ describe("Menu", () => {
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
   });
 
+  it("is opaque, so its texts keep their contrast over the sidebar of every menu colour that it opens over (theming.md)", async () => {
+    await render(
+      <Menu>
+        <MenuTrigger>{OPEN}</MenuTrigger>
+        <MenuContent>
+          <MenuItem>{BOOK}</MenuItem>
+        </MenuContent>
+      </Menu>,
+    );
+    await page.getByRole("button", { name: OPEN }).click();
+    const style = getComputedStyle(page.getByRole("menu").element());
+    expect([style.backgroundColor, style.opacity]).toEqual(["oklch(1 0 0)", "1"]);
+  });
+
   it("shows the focus ring of every control on the item that the keys reach (plan 2.15)", async () => {
     await render(
       <Menu>

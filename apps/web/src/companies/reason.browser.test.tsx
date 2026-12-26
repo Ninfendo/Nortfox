@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded, textContrast } from "../../test/contrast.ts";
-import { COMPANY, MY_APPEARANCE, SESSION_IN_COMPANY, companiesPage, fakeClient, meIn } from "../../test/fake-client.ts";
+import { COMPANY, SYSTEM_APPEARANCE, SESSION_IN_COMPANY, companiesPage, fakeClient, meIn } from "../../test/fake-client.ts";
 import { goOffline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { openUserMenu } from "../../test/user-menu.ts";
@@ -27,7 +27,7 @@ async function offlineAt(path: "/" | "/companies", scheme: "light" | "dark"): Pr
     fakeClient({
       getSession: () => Promise.resolve(SESSION_IN_COMPANY),
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
-      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
+      getMyAppearance: () => Promise.resolve(SYSTEM_APPEARANCE),
       listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
     }),

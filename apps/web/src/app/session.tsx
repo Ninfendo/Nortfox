@@ -83,6 +83,12 @@ export interface SessionApi {
    * read once the choices have ended.
    */
   readonly userChanged: (user: User) => void;
+  /**
+   * Ends once no read of the session runs and the page has what the last
+   * one gave: the person, the company and its cache, whose reads have
+   * started. At once when no read runs.
+   */
+  readonly readsEnded: () => Promise<void>;
 }
 
 /** A choice of company that the tab has started. */
@@ -212,6 +218,11 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const reading = useRef(0);
   const choices = useRef(0);
   const again = useRef<Why | undefined>(undefined);
+  // Whether a read runs, or has ended and does not show yet; what waits for that (readsEnded); and a count of the reads
+  // that ended, whose effect comes once React has put on the page what they gave.
+  const unshown = useRef(false);
+  const waiting = useRef<(() => void)[]>([]);
+  const [readsDone, setReadsDone] = useState(0);
   // The leaves whose read has not yet found the session live or ended. A
   // read that finds it ended tells the other tabs, since the leave may have
   // ended it.
@@ -229,6 +240,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
      */
     const once = async (why: Why): Promise<void> => {
       reading.current += 1;
+      unshown.current = true;
       const at = { sets: sets.current, starts: starts.current, users: users.current, leaves: leaves.current };
       let next: SessionState | undefined;
       try {
@@ -238,6 +250,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         next = failure.kind === "signed-out" ? { status: "signed-out" } : why === "news" ? { status: "failed", failure } : undefined;
       }
       reading.current -= 1;
+      setReadsDone((count) => count + 1);
       // A choice started, or the person's data changed, while the read ran: the read is made again, as it was asked.
       if (sets.current === at.sets && (starts.current !== at.starts || users.current !== at.users)) {
         queue(why);
@@ -398,9 +411,28 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       cache.clear();
     };
   }, [key, cache]);
+  const readsEnded = useCallback(async () => {
+    if (unshown.current) {
+      await new Promise<void>((resolve) => {
+        waiting.current.push(resolve);
+      });
+    }
+  }, []);
+  // The effects of what stands inside have run before this one, so a new company's frame has started its reads.
+  useEffect(() => {
+    if (reading.current > 0) {
+      return;
+    }
+    unshown.current = false;
+    const ends = waiting.current;
+    waiting.current = [];
+    for (const end of ends) {
+      end();
+    }
+  }, [readsDone]);
   const api = useMemo(
-    () => ({ state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged }),
-    [state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged],
+    () => ({ state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, readsEnded }),
+    [state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, readsEnded],
   );
   return (
     <SessionContext value={api}>

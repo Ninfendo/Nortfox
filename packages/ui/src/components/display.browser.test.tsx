@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { addedElements } from "../../test/added-elements.ts";
-import "../theme/theme.css";
 import { Alert, AlertAction, AlertDescription, AlertTitle, Badge, ScrollArea, ScrollBar, Separator, Skeleton } from "./display.tsx";
 import { Initials, initialsOf } from "./initials.tsx";
 import { UiProvider } from "./provider.tsx";

@@ -46,6 +46,27 @@ describe("Combobox", () => {
     await expect.element(input).toHaveValue("Kilvant Bygg AB");
   });
 
+  it("has an opaque list, so its texts keep their contrast over the sidebar of every menu colour that it opens over (theming.md)", async () => {
+    await render(
+      <Combobox items={COMPANIES}>
+        <ComboboxInput aria-label={SEARCH} />
+        <ComboboxContent aria-label={ALL}>
+          <ComboboxList>
+            {(item: string) => (
+              <ComboboxItem key={item} value={item}>
+                {item}
+              </ComboboxItem>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>,
+    );
+    await userEvent.type(page.getByRole("combobox", { name: SEARCH }), "Kilvant");
+    const list = page.getByRole("option", { name: "Kilvant AB" }).element().closest("[data-slot=combobox-content]");
+    const style = list === null ? undefined : getComputedStyle(list);
+    expect([style?.backgroundColor, style?.opacity]).toEqual(["oklch(1 0 0)", "1"]);
+  });
+
   it("says when the search finds nothing", async () => {
     await render(
       <Combobox items={COMPANIES}>

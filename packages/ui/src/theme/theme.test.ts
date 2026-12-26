@@ -2,7 +2,7 @@
 
 // The colours that theme.css adds to shadcn's tokens for NortFox's screens
 // (plan 2.10). The sidebar's secondary text, such as the company's
-// organisation number in the switcher, is the sidebar's foreground at 68 %
+// organisation number in the switcher, is the sidebar's foreground at 80 %
 // over the sidebar (docs/design/app-shell.md): a CSS mix with transparent,
 // which the page paints over the sidebar as it is, a menu of glass too. The
 // engine checks that share's contrast in every shipped combination
