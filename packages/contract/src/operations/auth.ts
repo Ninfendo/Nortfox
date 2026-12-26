@@ -14,7 +14,7 @@ import { emailAddress, identityAddress } from "../address.ts";
 import { secret } from "../fields.ts";
 import { NoBody, Redirect, defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
-import { noNul, singleLine, wellFormed } from "../text.ts";
+import { noNul, personNamePart, wellFormed } from "../text.ts";
 import {
   BANKID_START_FIELDS,
   BankIdCollectBody,
@@ -66,13 +66,14 @@ export const completeSetup = defineOperation({
   tags: ["auth"],
   summary: "Make the first identity",
   description:
-    "Makes the install's first identity from its setup link, with a name, an e-mail address and a password of 12 to 1024 characters. " +
+    "Makes the install's first identity from its setup link, with a first name, a last name, an e-mail address and a password of 12 to 1024 characters. " +
     "The link works once, for 28 days, on an install with no identity, and a newer link stops it. " +
     "A link that the setup command made while the install's only identity never confirmed its TOTP secret replaces that identity instead. " +
     "The answer gives the new TOTP secret, and no answer gives it again. It sets no session: the person signs in next, with the password and a code.",
   params: z.strictObject({ token: token("u", "The setup link's token, which the install's setup command printed.") }),
   body: z.strictObject({
-    name: z.string().min(1).max(200).check(noNul(), wellFormed(), singleLine()).meta({ description: "The person's name, on one line." }),
+    firstName: personNamePart().meta({ description: "The person's first name, on one line, with no space first or last." }),
+    lastName: personNamePart().meta({ description: "The person's last name, on one line, with no space first or last." }),
     email: identityAddress().meta({
       description: "The person's personal e-mail address, one mailbox. No character of it has a case fold other than its lower case, such as ß, ς or ſ. Its local part may be in Unicode.",
     }),

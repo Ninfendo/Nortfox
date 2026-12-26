@@ -3,9 +3,10 @@
 // The page that every section of Hantera NortFox ID shares (issue #148, E3's
 // screen half and E4's half; docs/design/screens/profile.md, The page):
 // outside the company frame, a top bar with one link back, the greeting
-// with the person's whole name and "Logga ut", the heading, and the side
-// menu, whose links are the issue's sections that are built, in its order,
-// and which is the Select "Avsnitt" under 768 px. A name of any length
+// with the person's first name, or the whole name when no first name is
+// known (issue #243), and "Logga ut", the heading, and the side menu, whose
+// links are the issue's sections that are built, in its order, and which is
+// the Select "Avsnitt" under 768 px. A name of any length
 // leaves the link back and "Logga ut" their places, and with a large font
 // in the browser no section scrolls the page sideways, and the page's own
 // words show whole in the top bar and in "Avsnitt". A chosen section's
@@ -18,7 +19,7 @@ import type { Company, Operations, Profile, Session } from "@nortfox/client";
 import { meEn, meSv } from "@nortfox/i18n/me";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, NO_METHODS, SESSION, SESSION_IN_COMPANY, refusal } from "../../test/fake-client.ts";
+import { COMPANY, NO_METHODS, SESSION, SESSION_IN_COMPANY, WHOLE_NAME_ONLY, refusal } from "../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { held } from "../../test/held.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
@@ -83,7 +84,8 @@ const menu = () => page.getByRole("navigation", { name: t("me.page.section") });
 const select = () => page.getByRole("combobox", { name: t("me.page.section") });
 const back = (company = COMPANY.name) => page.getByRole("link", { name: t("me.page.back-to-company", { company }), exact: true });
 const logoutButton = () => page.getByRole("button", { name: t("me.page.logout"), exact: true });
-const greeting = (name = SESSION.user.name) => page.getByText(`Välkommen ${name}`, { exact: true });
+/** The top bar's greeting: with no name, that of the session's person, Elin. */
+const greeting = (name = "Elin") => page.getByText(`Välkommen ${name}`, { exact: true });
 const box = (part: { readonly element: () => Element }) => part.element().getBoundingClientRect();
 /** What Personuppgifter's row Språk says, the last of its rows. */
 const languageRow = () => [...document.querySelectorAll("#content dd")].at(-1)?.textContent;
@@ -104,13 +106,19 @@ afterEach(async () => {
 });
 
 describe("the page of Hantera NortFox ID", () => {
-  it("the greeting with the person's whole name, and the heading with nothing under it (E3)", async () => {
+  it("the greeting with the person's first name, and the heading with nothing under it (E3, issue #243)", async () => {
     // getMe never answers: the name is the session's, which a change updates at once.
     await renderApp(profileClient(SESSION, { getMe: () => new Promise(() => undefined) }), "/me");
     await expect.element(heading(1, "Hantera ditt NortFox ID")).toBeVisible();
     await expect.element(greeting()).toBeVisible();
     // The top bar's words in order, and then the heading: no name, address or other line under it.
-    expect(page.getByRole("banner").element().textContent).toBe(`Tillbaka till Välj företagVälkommen ${SESSION.user.name}Logga utHantera ditt NortFox ID`);
+    expect(page.getByRole("banner").element().textContent).toBe("Tillbaka till Välj företagVälkommen ElinLogga utHantera ditt NortFox ID");
+  });
+
+  it("the greeting with the whole name of a person whose first name is not known, as from before the two names (issue #243)", async () => {
+    await renderApp(profileClient({ ...SESSION, user: WHOLE_NAME_ONLY }), "/me");
+    await expect.element(greeting("Elin Sten Kilvant")).toBeVisible();
+    expect(greeting().elements()).toEqual([]);
   });
 
   it("the greeting stands beside Logga ut from 768 px, and on a line of its own under it below (issue, Where the pages sit 3)", async () => {
@@ -134,7 +142,7 @@ describe("the page of Hantera NortFox ID", () => {
     ]),
   )("a name of 200 characters, %s, breaks in its place, scrolls nothing sideways, and leaves the link back and Logga ut theirs: at %i px (X5's half)", async (_words, width, name) => {
     await page.viewport(width, 800);
-    const session: Session = { ...SESSION, company: LONG_COMPANY, user: { ...SESSION.user, name } };
+    const session: Session = { ...SESSION, company: LONG_COMPANY, user: { ...WHOLE_NAME_ONLY, name } };
     await renderApp(profileClient(session), "/me");
     await expect.element(greeting(name)).toBeVisible();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
@@ -386,7 +394,7 @@ describe("the page of Hantera NortFox ID", () => {
     await expect.element(heading(1, "Manage your NortFox ID")).toBeVisible();
     await expect.poll(() => document.querySelector("[aria-busy=true]")).toBeNull();
     expect(swedishTexts()).toEqual([]);
-    await expect.element(page.getByText(`Welcome ${SESSION.user.name}`, { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Welcome Elin", { exact: true })).toBeVisible();
     // The established English names of the sections that are built (issue #148, Words).
     expect(page.getByRole("navigation").getByRole("link").elements().map((link) => link.textContent)).toEqual(["Personal information", "Account activity", "About NortFox ID"]);
   });

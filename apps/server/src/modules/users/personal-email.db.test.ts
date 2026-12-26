@@ -235,7 +235,7 @@ describe("a new personal e-mail address", () => {
   it("is refused with mail-not-configured on an install with no mail, and nothing changes; Språk still changes", async () => {
     const mailless = signInApp(pool.database, { clock: testClock(), mail: "none" });
     const { person, session } = await signedIn(mailless);
-    const answer = await profile.updateMe(mailless, session, { email: "filip.ingen@example.com", name: "Filip Ny", ...verification(person.password) });
+    const answer = await profile.updateMe(mailless, session, { email: "filip.ingen@example.com", firstName: "Filip", lastName: "Ny", ...verification(person.password) });
     expect(await jsonOf(answer, 422)).toEqual({
       type: "about:blank",
       title: "Unprocessable Content",

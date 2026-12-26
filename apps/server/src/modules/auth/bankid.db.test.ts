@@ -608,7 +608,7 @@ describe("the BankID sign-in", () => {
         await startLogin(none, {}, { cookies: { login } }),
         await collectLogin(none, order, login),
         await confirmLogin(none, order, person.password, login),
-        await startVerification(none, session, "updateMe", { name: "Alva Ny" }),
+        await startVerification(none, session, "updateMe", { firstName: "Alva", lastName: "Ny" }),
         await collectVerification(none, session, order),
         await cancelLogin(none, order, login),
         await cancelVerification(none, session, order),
@@ -626,7 +626,7 @@ describe("the BankID sign-in", () => {
       const person = await bankIdPerson();
       const session = await bankIdSignIn(server, fake, person);
       const login = await startedLogin(server);
-      const verification = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { name: "Alva Ny" }), 201);
+      const verification = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { firstName: "Alva", lastName: "Ny" }), 201);
       fake.hint(login, "userSign");
       fake.hint(verification, "userSign");
       // The pace would let a collect ask, and a claim write.
@@ -637,7 +637,7 @@ describe("the BankID sign-in", () => {
         await startLogin(none, {}, { cookies: { login: login.login } }),
         await collectLogin(none, login.orderId, login.login),
         await confirmLogin(none, login.orderId, person.password, login.login),
-        await startVerification(none, session, "updateMe", { name: "Alva Ny" }),
+        await startVerification(none, session, "updateMe", { firstName: "Alva", lastName: "Ny" }),
         await collectVerification(none, session, verification.orderId),
         await cancelLogin(none, login.orderId, login.login),
         await cancelVerification(none, session, verification.orderId),
@@ -700,7 +700,7 @@ describe("the BankID sign-in", () => {
     const login = await postAsBrowser(server, "/v1/auth/bankid", { kind: "other-device" });
     expect(login.status).toBe(500);
     expect(setCookiesOf(login)).toEqual({});
-    const verification = await writeAs(server, session, "POST", "/v1/me/verifications/bankid", { operation: "updateMe", change: { name: "Alva Ny" }, kind: "other-device" });
+    const verification = await writeAs(server, session, "POST", "/v1/me/verifications/bankid", { operation: "updateMe", change: { firstName: "Alva", lastName: "Ny" }, kind: "other-device" });
     expect(verification.status).toBe(500);
     expect(fake.starts.length).toBe(starts);
     const noAddress = "A BankID order starts only with the address of the person's request, and this request has none.";

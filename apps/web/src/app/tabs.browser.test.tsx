@@ -27,7 +27,7 @@
 import type { Company, Session } from "@nortfox/client";
 import { useQuery } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
-import { ANOTHER_IN_COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, WHOLE_NAME_ONLY, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { useChoose } from "../companies/choose.tsx";
 import { useSession, type SessionApi } from "./session.tsx";
@@ -549,6 +549,19 @@ describe("the other tabs", () => {
     held[0]?.reject(refusal(500, "internal-error", "Made-up detail of internal-error."));
     await pause();
     expect(api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_B, user: ENGLISH } });
+  });
+
+  it.each([
+    ["with a first and a last name, where the tab has only the whole name", WHOLE_NAME_ONLY, SESSION.user],
+    ["with only the whole name, where the tab has a first and a last name", SESSION.user, WHOLE_NAME_ONLY],
+  ])("reads the session once more when a choice's answer holds the person %s, and takes the read's person (issue #243)", async (_how, before, after) => {
+    const { answer, held } = heldReads({ ...SESSION_IN_COMPANY, user: before });
+    const { getSession } = await renderTab(answer, () => Promise.resolve({ ...SESSION_IN_B, user: after }));
+    choose?.(COMPANY_B.id);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_B, user: before } });
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    held[0]?.resolve({ ...SESSION_IN_B, user: after });
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_B, user: after } });
   });
 
   it("takes the person of a choice's answer when it is another, who signed in meanwhile, with no second read", async () => {

@@ -10,7 +10,7 @@ import { bodySchema, querySchema } from "./operation.ts";
 import { completeSetup, loginWithPassword } from "./operations/auth.ts";
 import { createCompany, listCompanies, updateMyMembership } from "./operations/companies.ts";
 import { fieldIssues } from "./problem.ts";
-import { noNul, wellFormed } from "./text.ts";
+import { noNul, noOuterSpace, wellFormed } from "./text.ts";
 
 /** The field problems of a body, as code, pointer and text. */
 function problemsOf(schema: z.ZodType, body: unknown): string[][] {
@@ -35,16 +35,27 @@ describe("a stored text", () => {
     expect(problemsOf(text, { note: "Alva Berg \u0001 \uFFFD" })).toEqual([]);
   });
 
-  it("is the check of the sign-in's identifier and of the first person's name and e-mail address", () => {
+  it("has no space first or last, where a field asks for it: of Unicode's space separators, and no line break, which is another check's", () => {
+    const text = z.strictObject({ note: z.string().check(noOuterSpace()) });
+    for (const note of [" ", " a", "a ", "\u00A0a", "a\u2003", "\u3000", "a b "]) {
+      expect(problemsOf(text, { note }), JSON.stringify(note)).toEqual([["invalid-value", "/note", "outer-space"]]);
+    }
+    for (const note of ["", "a", "a b", "a  b", "\na", "a\n", "\ta", "a\u2028", "\u200Ba"]) {
+      expect(problemsOf(text, { note }), JSON.stringify(note)).toEqual([]);
+    }
+  });
+
+  it("is the check of the sign-in's identifier and of the first person's names and e-mail address", () => {
     expect(problemsOf(bodySchema(loginWithPassword) ?? z.never(), { identifier: "a\u0000@example.com", password: "lösenord" })).toEqual([
       ["invalid-value", "/identifier", "nul"],
     ]);
     expect(
-      problemsOf(bodySchema(completeSetup) ?? z.never(), { name: "Alva\u0000", email: "alva\u0000@example.com", password: "första-lösenordet-20" }).map(
+      problemsOf(bodySchema(completeSetup) ?? z.never(), { firstName: "Alva\u0000", lastName: "\u0000Berg", email: "alva\u0000@example.com", password: "första-lösenordet-20" }).map(
         ([code, pointer]) => [code, pointer],
       ),
     ).toEqual([
-      ["invalid-value", "/name"],
+      ["invalid-value", "/firstName"],
+      ["invalid-value", "/lastName"],
       // A control character is not in an address's form either (address.ts).
       ["bad-format", "/email"],
       ["invalid-value", "/email"],
@@ -83,11 +94,12 @@ describe("a stored text", () => {
     expect(problemsOf(bodySchema(updateMyMembership) ?? z.never(), { workEmail: `a${lone}@example.com` })).toEqual([loneSurrogate("/workEmail")]);
     expect(problemsOf(bodySchema(loginWithPassword) ?? z.never(), { identifier: `a${lone}@example.com`, password: "lösenord" })).toEqual([loneSurrogate("/identifier")]);
     expect(
-      problemsOf(bodySchema(completeSetup) ?? z.never(), { name: `Alva${lone}`, email: `alva${lone}@example.com`, password: "första-lösenordet-20" }).map(
+      problemsOf(bodySchema(completeSetup) ?? z.never(), { firstName: `Alva${lone}`, lastName: `${lone}Berg`, email: `alva${lone}@example.com`, password: "första-lösenordet-20" }).map(
         ([code, pointer]) => [code, pointer],
       ),
     ).toEqual([
-      ["invalid-value", "/name"],
+      ["invalid-value", "/firstName"],
+      ["invalid-value", "/lastName"],
       ["invalid-value", "/email"],
     ]);
   });

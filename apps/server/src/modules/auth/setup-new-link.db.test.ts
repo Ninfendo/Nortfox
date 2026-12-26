@@ -126,7 +126,7 @@ async function newLink(install: Install): Promise<{ readonly token: string; read
 }
 
 /** The person of these tests, as the setup link gets them. */
-const ALVA = { name: "Alva Berg", email: "alva.berg@example.com" } as const;
+const ALVA = { firstName: "Alva", lastName: "Berg", email: "alva.berg@example.com" } as const;
 const FIRST_PASSWORD = "första-lösenordet-20";
 const SECOND_PASSWORD = "andra-lösenordet-ett";
 const THIRD_PASSWORD = "tredje-lösenordet-19";
@@ -348,7 +348,7 @@ describe("a new setup link while the first identity never confirmed its TOTP sec
     const lostAgain = await enrolled(await complete(install.server, second.token, { password: SECOND_PASSWORD }), SECOND_PASSWORD);
     const third = await newLink(install);
     expect(third.replaces).toBe(true);
-    const person = await enrolled(await complete(install.server, third.token, { name: "Alva Bergström", email: "alva.b@example.org", password: THIRD_PASSWORD }), THIRD_PASSWORD);
+    const person = await enrolled(await complete(install.server, third.token, { firstName: "Alva", lastName: "Bergström", email: "alva.b@example.org", password: THIRD_PASSWORD }), THIRD_PASSWORD);
     expect((await identitiesOf(install)).map((row) => [row.id, row.email, row.status])).toEqual([
       [first.id, null, "deleted"],
       [lostAgain.id, null, "deleted"],

@@ -57,7 +57,7 @@ const WIDE_MAILBOXES = ["åsa@exämple.test", "pär.öberg@example.org", "δοκ
 
 /** The fields that take an address that NortFox may send mail to: an invitation's, and the work e-mail, which a disconnect invites. */
 const MAILED_FIELDS: readonly (readonly [string, (address: string) => string[][], string])[] = [
-  ["inviteUser", (email) => problemsOf(inviteUser, { name: "Karin Lund", email }), "/email"],
+  ["inviteUser", (email) => problemsOf(inviteUser, { firstName: "Karin", lastName: "Lund", email }), "/email"],
   ["updateUser", (workEmail) => problemsOf(updateUser, { workEmail }), "/workEmail"],
   ["updateMyMembership", (workEmail) => problemsOf(updateMyMembership, { workEmail }), "/workEmail"],
 ];
@@ -69,7 +69,7 @@ const MAILED_FIELDS: readonly (readonly [string, (address: string) => string[][]
  * when it has one (localPartInAscii).
  */
 function setupProblems(email: string): string[][] {
-  return problemsOf(completeSetup, { name: "Alva Berg", email, password: "första-lösenordet-20" });
+  return problemsOf(completeSetup, { firstName: "Alva", lastName: "Berg", email, password: "första-lösenordet-20" });
 }
 
 /**
@@ -258,22 +258,22 @@ describe("an e-mail address", () => {
 
   it("refuses an address that is not mailed as it is written with bad-format, in every field that takes one", () => {
     for (const address of NOT_AS_MAILED) {
-      expect(problemsOf(inviteUser, { name: "Karin Lund", email: address })).toEqual([["bad-format", "/email"]]);
+      expect(problemsOf(inviteUser, { firstName: "Karin", lastName: "Lund", email: address })).toEqual([["bad-format", "/email"]]);
       expect(problemsOf(updateUser, { workEmail: address })).toEqual([["bad-format", "/workEmail"]]);
       expect(problemsOf(updateMyMembership, { workEmail: address })).toEqual([["bad-format", "/workEmail"]]);
       expect(problemsOf(updateCompany, { email: address })).toEqual([["bad-format", "/email"]]);
-      expect(problemsOf(completeSetup, { name: "Alva Berg", email: address, password: "första-lösenordet-20" })).toEqual([["bad-format", "/email"]]);
+      expect(problemsOf(completeSetup, { firstName: "Alva", lastName: "Berg", email: address, password: "första-lösenordet-20" })).toEqual([["bad-format", "/email"]]);
     }
   });
 
   it.each(NOT_AS_STORED)("refuses %s, as its NFC form is checked, in every field that takes one", (_case, address, codes) => {
     expect(emailAddress().safeParse(address).success).toBe(false);
     const at = (pointer: string): string[][] => codes.map((code) => [code, pointer]);
-    expect(problemsOf(inviteUser, { name: "Karin Lund", email: address })).toEqual(at("/email"));
+    expect(problemsOf(inviteUser, { firstName: "Karin", lastName: "Lund", email: address })).toEqual(at("/email"));
     expect(problemsOf(updateUser, { workEmail: address })).toEqual(at("/workEmail"));
     expect(problemsOf(updateMyMembership, { workEmail: address })).toEqual(at("/workEmail"));
     expect(problemsOf(updateCompany, { email: address })).toEqual(at("/email"));
-    expect(problemsOf(completeSetup, { name: "Alva Berg", email: address, password: "första-lösenordet-20" })).toEqual(at("/email"));
+    expect(problemsOf(completeSetup, { firstName: "Alva", lastName: "Berg", email: address, password: "första-lösenordet-20" })).toEqual(at("/email"));
   });
 
   it("takes the longest address whose NFC form is as long", () => {
@@ -289,27 +289,27 @@ describe("an e-mail address", () => {
     expect(emailAddress().parse(decomposed)).toBe(composed);
     expect(identityAddress().parse(`åsa.berg@räkning.example.com`)).toBe(`åsa.berg@räkning.example.com`);
     expect(invitedAddress().parse(decomposed)).toBe(composed);
-    expect(parsed(inviteUser, { name: "Karin Lund", email: decomposed })).toEqual({ name: "Karin Lund", email: composed });
+    expect(parsed(inviteUser, { firstName: "Karin", lastName: "Lund", email: decomposed })).toEqual({ firstName: "Karin", lastName: "Lund", email: composed });
     expect(parsed(updateUser, { workEmail: decomposed })).toEqual({ workEmail: composed });
     expect(parsed(updateMyMembership, { workEmail: decomposed })).toEqual({ workEmail: composed });
     expect(parsed(updateCompany, { email: decomposed })).toEqual({ email: composed });
-    expect(parsed(completeSetup, { name: "Alva Berg", email: decomposed, password: "första-lösenordet-20" })).toMatchObject({ email: composed });
+    expect(parsed(completeSetup, { firstName: "Alva", lastName: "Berg", email: decomposed, password: "första-lösenordet-20" })).toMatchObject({ email: composed });
   });
 
   it("is the form of every address the API takes, refused with bad-format at its pointer", () => {
     for (const address of NOT_MAILBOXES) {
-      expect(problemsOf(inviteUser, { name: "Karin Lund", email: address })).toContainEqual(["bad-format", "/email"]);
+      expect(problemsOf(inviteUser, { firstName: "Karin", lastName: "Lund", email: address })).toContainEqual(["bad-format", "/email"]);
       expect(problemsOf(updateUser, { workEmail: address })).toContainEqual(["bad-format", "/workEmail"]);
       expect(problemsOf(updateMyMembership, { workEmail: address })).toContainEqual(["bad-format", "/workEmail"]);
       expect(problemsOf(updateCompany, { email: address })).toContainEqual(["bad-format", "/email"]);
-      expect(problemsOf(completeSetup, { name: "Alva Berg", email: address, password: "första-lösenordet-20" })).toContainEqual(["bad-format", "/email"]);
+      expect(problemsOf(completeSetup, { firstName: "Alva", lastName: "Berg", email: address, password: "första-lösenordet-20" })).toContainEqual(["bad-format", "/email"]);
     }
     for (const address of MAILBOXES) {
-      expect(problemsOf(inviteUser, { name: "Karin Lund", email: address })).toEqual([]);
+      expect(problemsOf(inviteUser, { firstName: "Karin", lastName: "Lund", email: address })).toEqual([]);
       expect(problemsOf(updateUser, { workEmail: address })).toEqual([]);
       expect(problemsOf(updateMyMembership, { workEmail: address })).toEqual([]);
       expect(problemsOf(updateCompany, { email: address })).toEqual([]);
-      expect(problemsOf(completeSetup, { name: "Alva Berg", email: address, password: "första-lösenordet-20" })).toEqual([]);
+      expect(problemsOf(completeSetup, { firstName: "Alva", lastName: "Berg", email: address, password: "första-lösenordet-20" })).toEqual([]);
     }
   });
 });
@@ -353,7 +353,7 @@ describe("the owner's rules for an address (2026-11-09)", () => {
       const result = invitedAddress().safeParse("anna.straße@straße.example");
       expect(result.success ? [] : fieldIssues(result.error.issues).map((issue) => issue.text)).toEqual(["email-local-ascii"]);
       // A lone surrogate: wellFormed's invalid-value alone.
-      expect(problemsOf(inviteUser, { name: "Karin Lund", email: "k\uD800@straße.example" })).toEqual([["invalid-value", "/email"]]);
+      expect(problemsOf(inviteUser, { firstName: "Karin", lastName: "Lund", email: "k\uD800@straße.example" })).toEqual([["invalid-value", "/email"]]);
     });
 
     it("checks the NFC form, which the server stores", () => {
@@ -463,16 +463,26 @@ describe("a name", () => {
   });
 
   it("is refused with invalid-value at its pointer in every field that takes a person's or a company's name", () => {
+    const both = (name: string): Record<string, string> => ({ firstName: name, lastName: name });
     for (const name of NOT_NAMES) {
-      expect(problemsOf(inviteUser, { name, email: "karin.lund@example.com" })).toEqual([["invalid-value", "/name"]]);
-      expect(problemsOf(acceptInvitation, { newIdentity: { name, password: "karins-lösenord" } })).toEqual([["invalid-value", "/newIdentity/name"]]);
-      expect(problemsOf(completeSetup, { name, email: "alva.berg@example.com", password: "första-lösenordet-20" })).toEqual([["invalid-value", "/name"]]);
+      expect(problemsOf(inviteUser, { ...both(name), email: "karin.lund@example.com" })).toEqual([
+        ["invalid-value", "/firstName"],
+        ["invalid-value", "/lastName"],
+      ]);
+      expect(problemsOf(acceptInvitation, { newIdentity: { ...both(name), password: "karins-lösenord" } })).toEqual([
+        ["invalid-value", "/newIdentity/firstName"],
+        ["invalid-value", "/newIdentity/lastName"],
+      ]);
+      expect(problemsOf(completeSetup, { ...both(name), email: "alva.berg@example.com", password: "första-lösenordet-20" })).toEqual([
+        ["invalid-value", "/firstName"],
+        ["invalid-value", "/lastName"],
+      ]);
       expect(problemsOf(createCompany, { name, organizationNumber: "556677-1234" })).toEqual([["invalid-value", "/name"]]);
       expect(problemsOf(updateCompany, { name })).toEqual([["invalid-value", "/name"]]);
     }
     for (const name of NAMES) {
-      expect(problemsOf(inviteUser, { name, email: "karin.lund@example.com" })).toEqual([]);
-      expect(problemsOf(acceptInvitation, { newIdentity: { name, password: "karins-lösenord" } })).toEqual([]);
+      expect(problemsOf(inviteUser, { ...both(name), email: "karin.lund@example.com" })).toEqual([]);
+      expect(problemsOf(acceptInvitation, { newIdentity: { ...both(name), password: "karins-lösenord" } })).toEqual([]);
       expect(problemsOf(updateCompany, { name })).toEqual([]);
     }
   });

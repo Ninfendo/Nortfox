@@ -7,8 +7,9 @@
 // menu to the section. The top bar, which does not stick, so it never
 // covers what has focus, has one link back, to the company's Startsida or,
 // with no company, to the company picker's page, the greeting with the
-// person's name, from the session, which a change of it updates at once, and
-// "Logga ut", the tab's one logout (app/logout.tsx). A company name that is
+// person's first name, or the whole name when no first name is known (issue
+// #243), from the session, which a change of it updates at once, and "Logga
+// ut", the tab's one logout (app/logout.tsx). A company name that is
 // wider than its place ends in an ellipsis, and a tip shows it whole then,
 // on hover and on focus. The words back to the picker, which are the page's
 // own, break onto more lines. A person's name shows whole: it breaks in at
@@ -100,7 +101,7 @@ export function ProfileLayout({ session, section, children }: ProfileLayoutProps
             <div className="min-w-0 flex-[1_1_8rem]">
               <BackLink company={company} />
             </div>
-            <p className="order-last basis-full wrap-anywhere min-[768px]:@2xl:order-none min-[768px]:@2xl:text-right">{t("me.page.welcome", { name: user.name })}</p>
+            <p className="order-last basis-full wrap-anywhere min-[768px]:@2xl:order-none min-[768px]:@2xl:text-right">{t("me.page.welcome", { name: user.firstName ?? user.name })}</p>
             <Button type="button" variant="outline" className="ms-auto" busy={logout.busy} disabledReason={reason} onClick={() => void logout.run()}>
               {t("me.page.logout")}
             </Button>

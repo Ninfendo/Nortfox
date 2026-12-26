@@ -48,14 +48,22 @@ import {
   type SignInApp,
 } from "../../../test/sign-in.ts";
 import { makeApiToken } from "../../../test/tokens.ts";
-import { acceptAs, apiCompany, calls, invite, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
+import { acceptAs, apiCompany, calls, invite, namesOf, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 import { base32Decode, totpCode } from "../../auth/totp.ts";
 import { invitationLink, invitationMail } from "../../mail/texts.ts";
 
 /** The answer of acceptInvitation. */
 interface Acceptance {
-  readonly user: { readonly id: string; readonly number: number; readonly name: string; readonly email: string; readonly language: string };
+  readonly user: {
+    readonly id: string;
+    readonly number: number;
+    readonly name: string;
+    readonly firstName?: string;
+    readonly lastName?: string;
+    readonly email: string;
+    readonly language: string;
+  };
   readonly membership: { readonly id: string; readonly companyId: string; readonly userId: string; readonly status: string; readonly workEmail: string };
   readonly totpEnrolment?: { readonly otpauthUri: string };
 }
@@ -145,37 +153,49 @@ describe("invitations", () => {
 
   /** A new identity's acceptance of `token`. */
   function asNew(token: string, name = "Olle Nyström", password = "olles-lösenord-1"): Promise<Response> {
-    return calls.acceptInvitation(server, token, { newIdentity: { name, password } });
+    return calls.acceptInvitation(server, token, { newIdentity: { ...namesOf(name), password } });
   }
 
   describe("inviteUser", () => {
-    it("needs a name and an e-mail", async () => {
+    it("needs a first name, a last name and an e-mail, and takes no whole name", async () => {
       const members = await superuser.query("SELECT id FROM access.memberships");
       const mails = server.mail.messages.length;
       expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { email: "karin.lund@example.com" }), 400)).toEqual(
-        invalid([{ code: "missing-field", detail: "Fältet /name saknas.", pointer: "/name", data: { expected: "string" } }]),
+        invalid([
+          { code: "missing-field", detail: "Fältet /firstName saknas.", pointer: "/firstName", data: { expected: "string" } },
+          { code: "missing-field", detail: "Fältet /lastName saknas.", pointer: "/lastName", data: { expected: "string" } },
+        ]),
       );
-      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Karin Lund" }), 400)).toEqual(
+      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "Karin", email: "karin.lund@example.com" }), 400)).toEqual(
+        invalid([{ code: "missing-field", detail: "Fältet /lastName saknas.", pointer: "/lastName", data: { expected: "string" } }]),
+      );
+      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { ...namesOf("Karin Lund"), name: "Karin Lund", email: "karin.lund@example.com" }), 400)).toEqual(
+        invalid([{ code: "unknown-field", detail: "Fältet /name hör inte till den här åtgärden.", pointer: "/name" }]),
+      );
+      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "Karin", lastName: "Lund" }), 400)).toEqual(
         invalid([{ code: "missing-field", detail: "Fältet /email saknas.", pointer: "/email", data: { expected: "string" } }]),
       );
-      const both = await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "", email: "karin.lund" }), 400);
+      const both = await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "", lastName: "L".repeat(101), email: "karin.lund" }), 400);
       expect(both.errors?.map((error) => [error.pointer, error.code])).toEqual([
-        ["/name", "too-short"],
+        ["/firstName", "too-short"],
+        ["/lastName", "too-long"],
         ["/email", "bad-format"],
       ]);
       expect((await superuser.query("SELECT id FROM access.memberships")).rows).toEqual(members.rows);
       expect(server.mail.messages).toHaveLength(mails);
     });
 
-    it("needs a name on one line and an address that is one mailbox, so the mail goes there and holds the lines it should", async () => {
+    it("needs each name on one line with no space first or last, and an address that is one mailbox, so the mail goes there and holds the lines it should", async () => {
       const members = await superuser.query("SELECT id FROM access.memberships");
       const mails = server.mail.messages.length;
-      for (const name of ["Karin\r\n\r\nAcceptera inbjudan:\nhttps://evil.example/x", "Karin\u2028Lund", "Karin\u202ELund"]) {
-        const problem = await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name, email: "karin.lund@example.com" }), 400);
-        expect(problem.errors?.map((error) => [error.code, error.pointer])).toEqual([["invalid-value", "/name"]]);
+      for (const field of ["firstName", "lastName"]) {
+        for (const name of ["Karin\r\n\r\nAcceptera inbjudan:\nhttps://evil.example/x", "Karin\u2028Lund", "Karin\u202ELund", " Karin", "Karin ", " "]) {
+          const problem = await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { ...namesOf("Karin Lund"), [field]: name, email: "karin.lund@example.com" }), 400);
+          expect(problem.errors?.map((error) => [error.code, error.pointer]), JSON.stringify(name)).toEqual([["invalid-value", `/${field}`]]);
+        }
       }
       for (const email of ["victim<x@evil.example>", "a,b@evil.example", "anna@example.org,", "(c)x@example.org", "g:x@example.org;", "x@example.org\u0085"]) {
-        const problem = await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Karin Lund", email }), 400);
+        const problem = await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "Karin", lastName: "Lund", email }), 400);
         expect(problem.errors?.map((error) => [error.code, error.pointer])).toEqual([["bad-format", "/email"]]);
       }
       expect((await superuser.query("SELECT id FROM access.memberships")).rows).toEqual(members.rows);
@@ -183,7 +203,7 @@ describe("invitations", () => {
     });
 
     it("makes an invited member and sends the invitation to its address", async () => {
-      const response = await calls.inviteUser(server, company.session, { name: "Karin Lund", email: "karin.lund@example.com" });
+      const response = await calls.inviteUser(server, company.session, { firstName: "Karin", lastName: "Lund", email: "karin.lund@example.com" });
       const member = await jsonOf<{ id: string }>(response, 201);
       expect(member).toEqual({
         id: member.id,
@@ -212,23 +232,23 @@ describe("invitations", () => {
       expect(await invitationsOf(member.id)).toEqual([
         { id: expect.any(String) as unknown, name: "Karin Lund", email: "karin.lund@example.com", invited_by: company.creator.id, days: 14, accepted: false, superseded: false },
       ]);
-      const history = await superuser.query<{ actor_id: string; name: string }>(
-        "SELECT actor_id, new_values->>'name' AS name FROM audit.history WHERE table_name = 'access.invitations' AND operation = 'INSERT' AND new_values->>'membership_id' = $1",
+      const history = await superuser.query<{ actor_id: string; name: string; first: string; last: string }>(
+        "SELECT actor_id, new_values->>'name' AS name, new_values->>'first_name' AS first, new_values->>'last_name' AS last FROM audit.history WHERE table_name = 'access.invitations' AND operation = 'INSERT' AND new_values->>'membership_id' = $1",
         [member.id],
       );
-      expect(history.rows).toEqual([{ actor_id: company.creator.id, name: "Karin Lund" }]);
+      expect(history.rows).toEqual([{ actor_id: company.creator.id, name: "Karin Lund", first: "Karin", last: "Lund" }]);
     });
 
     it("refuses an address that a member of the company or an open invitation has, in any letter case", async () => {
       const mails = server.mail.messages.length;
       const already = { type: "about:blank", title: "Unprocessable Content", status: 422, code: "already-member" };
-      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Alva Berg", email: company.creator.email.toUpperCase() }), 422)).toMatchObject({
+      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "Alva", lastName: "Berg", email: company.creator.email.toUpperCase() }), 422)).toMatchObject({
         ...already,
         pointer: "/email",
       });
       await invite(server, company.session, "lisa.open@example.com", "Lisa Öppen");
       const mailsAfterOne = server.mail.messages.length;
-      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Lisa Öppen", email: "Lisa.Open@example.com" }), 422)).toMatchObject(already);
+      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "Lisa", lastName: "Öppen", email: "Lisa.Open@example.com" }), 422)).toMatchObject(already);
       expect(server.mail.messages).toHaveLength(mailsAfterOne);
       expect(mailsAfterOne).toBe(mails + 1);
     });
@@ -246,7 +266,7 @@ describe("invitations", () => {
         `${local}@${domain.toUpperCase().replace(/[A-Z]/g, (letter) => String.fromCodePoint((letter.codePointAt(0) ?? 0) + 0xfee0))}`,
       ];
       for (const email of twins) {
-        const problem = await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Karin Tvilling", email }), 400);
+        const problem = await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "Karin", lastName: "Tvilling", email }), 400);
         expect(problem.errors?.map((error) => [error.code, error.pointer])).toEqual([["bad-format", "/email"]]);
       }
       expect((await superuser.query("SELECT id FROM access.memberships")).rows).toEqual(members.rows);
@@ -257,13 +277,13 @@ describe("invitations", () => {
       const member = await newMember(server, { app, owner }, company);
       expect((await calls.updateUser(server, company.session, member.id, { workEmail: "berit.arbete@example.com" })).status).toBe(200);
       const mails = server.mail.messages.length;
-      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Berit Arbete", email: "Berit.Arbete@Example.com" }), 422)).toMatchObject({
+      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "Berit", lastName: "Arbete", email: "Berit.Arbete@Example.com" }), 422)).toMatchObject({
         code: "already-member",
         pointer: "/email",
       });
       // Only the member's identity holds the address now: no work e-mail and no open invitation does.
       for (const email of [member.person.email, member.person.email.toUpperCase()]) {
-        expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Berit Arbete", email }), 422)).toMatchObject({
+        expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "Berit", lastName: "Arbete", email }), 422)).toMatchObject({
           code: "already-member",
           pointer: "/email",
         });
@@ -276,10 +296,10 @@ describe("invitations", () => {
       // The first holds the company's turn of its invitations, and has sent its mail, when it waits before its commit.
       const holding = holdingWrites(pool.database, () => true, "commit");
       const racer = signInApp(holding.database, { clock: server.clock });
-      const first = calls.inviteUser(racer, company.session, { name: "Cecilia Samtidig", email: "cecilia.samtidig@example.com" });
+      const first = calls.inviteUser(racer, company.session, { firstName: "Cecilia", lastName: "Samtidig", email: "cecilia.samtidig@example.com" });
       await holding.gate.reached;
       // The second waits for the turn, and then reads the first's invitation.
-      const second = calls.inviteUser(server, company.session, { name: "Cecilia Samtidig", email: "Cecilia.Samtidig@example.com" });
+      const second = calls.inviteUser(server, company.session, { firstName: "Cecilia", lastName: "Samtidig", email: "Cecilia.Samtidig@example.com" });
       try {
         await untilSomeoneWaitsForLock(superuser);
       } finally {
@@ -298,7 +318,7 @@ describe("invitations", () => {
       const ownerSession = await sessionIn(server, company.creator, company.id);
       // The invitation has locked what it locks, and waits for a slow mail server before its commit.
       const held = server.mail.holdNext();
-      const inviting = calls.inviteUser(server, company.session, { name: "Petra Långsam", email: "petra.langsam@example.com" });
+      const inviting = calls.inviteUser(server, company.session, { firstName: "Petra", lastName: "Långsam", email: "petra.langsam@example.com" });
       await held.reached;
       try {
         // A change of a membership, whose commit checks the company's last system administrator, and a change of the company.
@@ -317,10 +337,10 @@ describe("invitations", () => {
       const other = await apiCompany(server, { app, owner }, "Testbolaget Beta AB");
       // The first invitation holds the company's turn, and waits for a slow mail server before its commit.
       const held = server.mail.holdNext();
-      const first = calls.inviteUser(server, company.session, { name: "Petra Först", email: "petra.forst@example.com" });
+      const first = calls.inviteUser(server, company.session, { firstName: "Petra", lastName: "Först", email: "petra.forst@example.com" });
       await held.reached;
       // As many invitations of the company as the pool has connections wait for the turn.
-      const burst = Array.from({ length: POOL_SIZE }, (_, index) => calls.inviteUser(server, company.session, { name: "Bo Skur", email: `bo.skur.${String(index)}@example.com` }));
+      const burst = Array.from({ length: POOL_SIZE }, (_, index) => calls.inviteUser(server, company.session, { firstName: "Bo", lastName: "Skur", email: `bo.skur.${String(index)}@example.com` }));
       let read: Response | "no answer";
       try {
         await delay(500);
@@ -335,8 +355,8 @@ describe("invitations", () => {
 
     it("keeps its answer for a repeat with its key, and sends no second mail", async () => {
       const key = "invite-maja-once";
-      const first = await jsonOf<{ id: string }>(await calls.inviteUser(server, company.session, { name: "Maja Ek", email: "maja.ek@example.com" }, key), 201);
-      const again = await jsonOf<{ id: string }>(await calls.inviteUser(server, company.session, { name: "Maja Ek", email: "maja.ek@example.com" }, key), 201);
+      const first = await jsonOf<{ id: string }>(await calls.inviteUser(server, company.session, { firstName: "Maja", lastName: "Ek", email: "maja.ek@example.com" }, key), 201);
+      const again = await jsonOf<{ id: string }>(await calls.inviteUser(server, company.session, { firstName: "Maja", lastName: "Ek", email: "maja.ek@example.com" }, key), 201);
       expect(again).toEqual(first);
       expect(server.mail.to("maja.ek@example.com")).toHaveLength(1);
       // The answer holds the name, so its key is kept outside every company table.
@@ -348,7 +368,7 @@ describe("invitations", () => {
       const reused = { code: "idempotency-key-reused" };
       // The invitation's key is kept with the person, in the company; resendInvitation's and updateCompany's in the company's keys.
       const first = "one-key-two-writes";
-      const { id } = await jsonOf<{ id: string }>(await calls.inviteUser(server, company.session, { name: "Ines Nyckel", email: "ines.nyckel@example.com" }, first), 201);
+      const { id } = await jsonOf<{ id: string }>(await calls.inviteUser(server, company.session, { firstName: "Ines", lastName: "Nyckel", email: "ines.nyckel@example.com" }, first), 201);
       const mails = server.mail.messages.length;
       expect(await jsonOf<ProblemBody>(await calls.resendInvitation(server, company.session, id, first), 422)).toMatchObject(reused);
       expect(await jsonOf<ProblemBody>(await writeAs(server, company.session, "PATCH", "/v1/company", { city: "Lund" }, { key: first }), 422)).toMatchObject(reused);
@@ -358,7 +378,7 @@ describe("invitations", () => {
       // And the other way: a key of the company's keys, then an invitation with it.
       const second = "one-key-company-first";
       expect((await writeAs(server, company.session, "PATCH", "/v1/company", { city: "Malmö" }, { key: second })).status).toBe(200);
-      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Ivar Nyckel", email: "ivar.nyckel@example.com" }, second), 422)).toMatchObject(reused);
+      expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { firstName: "Ivar", lastName: "Nyckel", email: "ivar.nyckel@example.com" }, second), 422)).toMatchObject(reused);
       expect(await jsonOf<ProblemBody>(await calls.disconnectUserIdentity(server, company.session, id, second), 422)).toMatchObject(reused);
       await server.app.afterAnswer.idle();
       expect(server.mail.to("ivar.nyckel@example.com")).toEqual([]);
@@ -375,6 +395,8 @@ describe("invitations", () => {
       const [stored] = (await superuser.query<{ expires_at: Date }>("SELECT expires_at FROM access.invitations WHERE membership_id = $1", [id])).rows;
       expect(shown).toEqual({
         name: "Nils Ny",
+        firstName: "Nils",
+        lastName: "Ny",
         email: "nils.ny@example.com",
         expiresAt: stored?.expires_at.toISOString(),
         companyName: "Testbolaget Alfa AB",
@@ -401,12 +423,12 @@ describe("invitations", () => {
       expect((await calls.getInvitation(later, first.token)).status).toBe(200);
       later.clock.advance(1);
       expect(await jsonOf<ProblemBody>(await calls.getInvitation(later, first.token), 422)).toEqual(LINK_INVALID);
-      const late = await calls.acceptInvitation(later, first.token, { newIdentity: { name: "Oskar Sen", password: "oskars-lösenord" } });
+      const late = await calls.acceptInvitation(later, first.token, { newIdentity: { firstName: "Oskar", lastName: "Sen", password: "oskars-lösenord" } });
       expect(await jsonOf<ProblemBody>(late, 422)).toEqual(LINK_INVALID);
       expect((await membershipOf(first.id))?.status).toBe("invited");
       // An acceptance in the last millisecond works.
       later.clock.advance(secondEnd - later.clock.now().getTime() - 1);
-      const inTime = await calls.acceptInvitation(later, second.token, { newIdentity: { name: "Petra Sen", password: "petras-lösenord" } });
+      const inTime = await calls.acceptInvitation(later, second.token, { newIdentity: { firstName: "Petra", lastName: "Sen", password: "petras-lösenord" } });
       expect(inTime.status).toBe(200);
       expect((await membershipOf(second.id))?.status).toBe("active");
     });
@@ -450,7 +472,7 @@ describe("invitations", () => {
   });
 
   describe("resendInvitation", () => {
-    it("stops the old link, and the new one works", async () => {
+    it("stops the old link, and the new one works, with the first and the last name of the old", async () => {
       const { id, token: old } = await invite(server, company.session, "ulla.om@example.com", "Ulla Om");
       const oldEnd = Date.parse((await jsonOf<{ expiresAt: string }>(await calls.getInvitation(server, old))).expiresAt);
       server.clock.advance(MINUTE);
@@ -463,7 +485,7 @@ describe("invitations", () => {
       expect(await jsonOf<ProblemBody>(await calls.getInvitation(server, old), 422)).toEqual(LINK_INVALID);
       expect(await linkOf(old)).toEqual({ used: false, superseded: true });
       const shown = await jsonOf<{ name: string; email: string; expiresAt: string }>(await calls.getInvitation(server, renewed));
-      expect(shown).toMatchObject({ name: "Ulla Om", email: "ulla.om@example.com" });
+      expect(shown).toMatchObject({ name: "Ulla Om", firstName: "Ulla", lastName: "Om", email: "ulla.om@example.com" });
       expect(Date.parse(shown.expiresAt)).toBeGreaterThan(oldEnd);
       expect((await invitationsOf(id)).map((invitation) => [invitation.name, invitation.accepted, invitation.superseded])).toEqual([
         ["Ulla Om", false, true],
@@ -600,7 +622,7 @@ describe("invitations", () => {
       const response = await asNew(token, "Vera Nyberg", "veras-lösenord!");
       expect(setCookiesOf(response)).toEqual({});
       const accepted = await jsonOf<Acceptance>(response);
-      expect(accepted.user).toEqual({ id: accepted.user.id, number: expect.any(Number) as unknown, name: "Vera Nyberg", email: "vera.ny@example.com", language: "sv" });
+      expect(accepted.user).toEqual({ id: accepted.user.id, number: expect.any(Number) as unknown, name: "Vera Nyberg", firstName: "Vera", lastName: "Nyberg", email: "vera.ny@example.com", language: "sv" });
       expect(accepted.membership).toMatchObject({ id, companyId: company.id, userId: accepted.user.id, status: "active", workEmail: "vera.ny@example.com", roles: [] });
       const uri = new URL(accepted.totpEnrolment?.otpauthUri ?? "");
       expect([uri.protocol, uri.host, decodeURIComponent(uri.pathname)]).toEqual(["otpauth:", "totp", "/NortFox:vera.ny@example.com"]);
@@ -629,6 +651,21 @@ describe("invitations", () => {
       expect((await chooseCompany(server, session, company.id)).status).toBe(200);
       const me = await jsonOf<{ membership: { id: string; workEmail: string } }>(await getAs(server, session, "/v1/me"));
       expect(me.membership).toMatchObject({ id, workEmail: "vera.ny@example.com" });
+    });
+
+    it("needs both names for a new identity, each at its own field, and takes no whole name", async () => {
+      const { token } = await invite(server, company.session, "vilma.ny@example.com", "Vilma Ny");
+      const refused = async (names: Readonly<Record<string, string>>): Promise<unknown> => {
+        const problem = await jsonOf<ProblemBody>(await calls.acceptInvitation(server, token, { newIdentity: { ...names, password: "vilmas-lösenord" } }), 400);
+        return problem.errors?.map((error) => `${error.code} ${error.pointer}`);
+      };
+      expect(await refused({ firstName: "Vilma" })).toEqual(["missing-field /newIdentity/lastName"]);
+      expect(await refused({ lastName: "Ny" })).toEqual(["missing-field /newIdentity/firstName"]);
+      expect(await refused({ firstName: "", lastName: " Ny" })).toEqual(["too-short /newIdentity/firstName", "invalid-value /newIdentity/lastName"]);
+      expect(await refused({ ...namesOf("Vilma Ny"), name: "Vilma Ny" })).toEqual(["unknown-field /newIdentity/name"]);
+      // The refusals left the link as it was.
+      expect(await linkOf(token)).toEqual({ used: false, superseded: false });
+      expect((await asNew(token, "Vilma Ny", "vilmas-lösenord")).status).toBe(200);
     });
 
     it("refuses 11 characters and takes 12 for a new identity's password", async () => {

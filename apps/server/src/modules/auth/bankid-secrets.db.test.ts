@@ -174,9 +174,9 @@ describe("the BankID certificate's passphrase and key, and a provider's error (P
     people.push(person);
     // The first BankID login, with its password step.
     const session = await standInSignIn(bankId, { ...person, personalIdentityNumber });
-    const order = await standInVerifiedOrder(bankId, session, personalIdentityNumber, "updateMe", { name: "Alva Hemlig" });
+    const order = await standInVerifiedOrder(bankId, session, personalIdentityNumber, "updateMe", { firstName: "Alva", lastName: "Hemlig" });
     expect(order.collected).toEqual({ status: "complete" });
-    expect((await profile.updateMe(bankId.server, session, { name: "Alva Hemlig", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
+    expect((await profile.updateMe(bankId.server, session, { firstName: "Alva", lastName: "Hemlig", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
     await bankId.server.app.afterAnswer.idle();
     for (const body of bankId.server.bodies) {
       expectNoKeyIn(body, "an answer");
@@ -228,7 +228,7 @@ describe("the BankID certificate's passphrase and key, and a provider's error (P
     const person = await addSignInIdentity(owner, { personalIdentityNumber });
     people.push(person);
     const session = await standInSignIn(bankId, { ...person, personalIdentityNumber });
-    const start = (): Promise<Response> => startVerification(bankId.server, session, "updateMe", { name: "Alva Felsvar" });
+    const start = (): Promise<Response> => startVerification(bankId.server, session, "updateMe", { firstName: "Alva", lastName: "Felsvar" });
     return {
       start,
       started: async () => jsonOf<BankIdOrderAnswer>(await start(), 201),

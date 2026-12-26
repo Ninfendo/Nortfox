@@ -61,7 +61,7 @@ describe("the setup command's link", () => {
         "",
         `  ${link.url}`,
         "",
-        'Send it a POST with the JSON body {"name": "...", "email": "...", "password": "..."}, with a password of 12 to 1024 characters.',
+        'Send it a POST with the JSON body {"firstName": "...", "lastName": "...", "email": "...", "password": "..."}, with a password of 12 to 1024 characters.',
         "The answer holds the TOTP secret for an authenticator app. Then sign in with the e-mail address, the password and a code.",
       ].join("\n"),
     );
@@ -112,7 +112,7 @@ describe("the setup command's link while the first identity never confirmed its 
     expect(first.replaces).toBe(false);
     const token = first.url.split("/").at(-1) ?? "";
     await pool.database.write({ channel: "rest" }, async (tx) => {
-      await tx.query("SELECT access.complete_setup($1, $2, $3, 'Alva Berg', 'alva.berg@example.com', $4, $5, $6)", [
+      await tx.query("SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', 'alva.berg@example.com', $4, $5, $6)", [
         tokenHash(token),
         TEST_NOW,
         randomUUID(),
@@ -131,7 +131,7 @@ describe("the setup command's link while the first identity never confirmed its 
         `  ${link.url}`,
         "",
         "This install's only identity never confirmed its TOTP secret. Using this link replaces it: that identity is deleted, with its password and its TOTP secret, and the link makes a new one.",
-        'Send it a POST with the JSON body {"name": "...", "email": "...", "password": "..."}, with a password of 12 to 1024 characters.',
+        'Send it a POST with the JSON body {"firstName": "...", "lastName": "...", "email": "...", "password": "..."}, with a password of 12 to 1024 characters.',
         "The answer holds the TOTP secret for an authenticator app. Then sign in with the e-mail address, the password and a code.",
       ].join("\n"),
     );

@@ -32,7 +32,7 @@ describe("an invitation's link", () => {
       issue_invitation_link: [{ made: false }],
     });
     await expect(
-      addInvitation(tx, "5d1e7c3a-9b2f-4e8d-a6c4-1f0e2d3c4b5a", "4f3e2d1c-0b9a-4876-9543-210fedcba987", { name: "Karin Lund", email: "karin.lund@example.com" }, new Date()),
+      addInvitation(tx, "5d1e7c3a-9b2f-4e8d-a6c4-1f0e2d3c4b5a", "4f3e2d1c-0b9a-4876-9543-210fedcba987", { name: "Karin Lund", firstName: "Karin", lastName: "Lund", email: "karin.lund@example.com" }, new Date()),
     ).rejects.toThrow("The database made no link of the invitation that the request just made.");
   });
 });
