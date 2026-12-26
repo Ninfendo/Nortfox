@@ -313,11 +313,11 @@ describe("REGISTRY", () => {
       listApiTokens: "Lists the live API tokens of the company you work in: your own, or every one for a system administrator.",
       revokeApiToken: "Revokes an API token of the company you work in: your own, or any for a system administrator.",
       getAuthorizationRequest:
-        "Reads an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+        "Reads a client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
       approveAuthorizationRequest:
-        "Approves an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client can never approve its own consent.",
+        "Approves a client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client can never approve its own consent.",
       denyAuthorizationRequest:
-        "Denies an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+        "Denies a client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
       listConsents: "Lists the live consents of MCP clients and compatible clients in the company you work in: your own, or every one for a system administrator.",
       revokeConsent: "Revokes a consent of an MCP client or a compatible client in the company you work in: your own, or any for a system administrator.",
       createClient: "Registers a client of the compatible API. It needs a browser session, so this tool refuses a call that comes with a token.",
@@ -390,7 +390,7 @@ describe("REGISTRY", () => {
     expect(me.properties["permissions"]?.description).toContain("A token holds its person's there now, on every request.");
   });
 
-  it("tells, in the description, that a session from a BankID login makes no API token, registers no client, gives none a new secret and approves no MCP client (the owner's choices G and N)", () => {
+  it("tells, in the description, that a session from a BankID login makes no API token, registers no client, gives none a new secret and approves none (the owner's choices G and N)", () => {
     const descriptions = Object.fromEntries(REGISTRY.map((entry) => [entry.operationId, entry.description]));
     for (const id of ["createApiToken", "approveAuthorizationRequest", "createClient", "rotateClientSecret"]) {
       expect(descriptions[id], id).toContain("A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.");

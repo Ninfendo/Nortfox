@@ -30,12 +30,22 @@ import {
   oidcProvider,
 } from "./me.ts";
 
-/** A token's form: nf, its kind's letter, an underscore and 43 characters of base64url. */
-export function token(letter: string, description: string): z.ZodString {
+/** A text in a token's form: nf, a letter that `letters`, a part of a regular expression, takes, an underscore and 43 characters of base64url. */
+function tokenOf(letters: string, description: string): z.ZodString {
   return z
     .string()
-    .regex(new RegExp(`^nf${letter}_[A-Za-z0-9_-]{43}$`))
+    .regex(new RegExp(`^nf${letters}_[A-Za-z0-9_-]{43}$`))
     .meta({ description });
+}
+
+/** A token of one kind, by its letter. */
+export function token(letter: string, description: string): z.ZodString {
+  return tokenOf(letter, description);
+}
+
+/** An authorization request's id: an MCP client's, nfq_, or a compatible client's, nfw_. */
+export function authorizationRequestId(description: string): z.ZodString {
+  return tokenOf("[qw]", description);
 }
 
 /**

@@ -308,9 +308,11 @@ describe("the person's step of the MCP login", () => {
       return { id, name: row?.name ?? "", organizationNumber: row?.organization_number ?? "", databaseNumber: row?.database_number ?? 0 };
     };
     expect(read).toEqual({
+      kind: "mcp",
       clientName: "Kodassistenten",
       redirectHost: "klient.example",
       scopes: ["companyinformation", "profile"],
+      serviceAccount: false,
       companies: [await summary(company), await summary(beta.id)],
     });
     // Reading uses nothing.
@@ -553,7 +555,7 @@ describe("the person's step of the MCP login", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
+      detail: "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen klient. Logga in med lösenordet för att göra det.",
       code: "bankid-session-not-allowed",
     });
     const after = await superuser.query<{ rows: string }>(

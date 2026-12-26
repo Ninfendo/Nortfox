@@ -73,7 +73,7 @@
 // RequestGone (RequestGoneProps), the start-again text, and SentBack, the
 // page once the browser goes back to the client.
 
-import type { AuthorizationRequest, CompanySummary, LoginMethods, Scope, Session } from "@nortfox/client";
+import type { AuthorizationRequest, CompanySummary, ConsentScope, LoginMethods, Session } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";
 import { Button, Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -407,9 +407,9 @@ export function ScopeChoice({
   error,
   group,
 }: {
-  readonly scopes: readonly Scope[];
-  readonly kept: readonly Scope[];
-  readonly onKeptChange: (kept: readonly Scope[]) => void;
+  readonly scopes: readonly ConsentScope[];
+  readonly kept: readonly ConsentScope[];
+  readonly onKeptChange: (kept: readonly ConsentScope[]) => void;
   readonly error: Said | undefined;
   /** The choice's element: when it is refused or no scope is kept, focus goes to its first scope (focusScopeChoice). */
   readonly group?: RefObject<HTMLFieldSetElement | null> | undefined;
@@ -568,7 +568,7 @@ interface ChoiceErrors {
 /** What the person chose: the company, if any, and the scopes kept. */
 interface Choice {
   readonly companyId: string | undefined;
-  readonly scopes: readonly Scope[];
+  readonly scopes: readonly ConsentScope[];
 }
 
 /** An action's write: an approve with the choice that it sends, or a deny, which carries none. */

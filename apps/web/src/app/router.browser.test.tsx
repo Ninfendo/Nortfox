@@ -123,7 +123,8 @@ const REQUEST_ID = "nfq_MadeUpRequestIdOfTheRouterTest_000000000001";
 /** The operations that the pages of slice 2c's links read, for a browser with the session given or none. */
 const LINK_PAGES_READ = {
   getLoginMethods: () => Promise.resolve(NO_METHODS),
-  getAuthorizationRequest: () => Promise.resolve({ clientName: "Testklienten Kassaboken", redirectHost: "127.0.0.1", scopes: ["profile" as const], companies: [] }),
+  getAuthorizationRequest: () =>
+    Promise.resolve({ kind: "mcp" as const, clientName: "Testklienten Kassaboken", redirectHost: "127.0.0.1", scopes: ["profile" as const], serviceAccount: false, companies: [] }),
   getInvitation: () => Promise.resolve({ name: "Nora Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),
 };
 

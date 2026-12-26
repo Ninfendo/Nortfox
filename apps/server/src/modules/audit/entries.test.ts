@@ -7,7 +7,7 @@
 // it, and the outcome. sign-in-entries.db.test.ts writes them on PostgreSQL.
 
 import { describe, expect, it } from "vitest";
-import { ENTRY_WORDS, signInEntryDetails } from "./entries.ts";
+import { ENTRY_WORDS, applicationDetails, signInEntryDetails } from "./entries.ts";
 
 describe("signInEntryDetails", () => {
   it("gives every fact the sign-in has, in the order of the screen", () => {
@@ -49,6 +49,16 @@ describe("signInEntryDetails", () => {
         outcome: "succeeded",
       });
       expect(Object.keys(details)).toEqual(["method", "secondStep", "application", "clientId", "clientName", "ipAddress", "outcome"]);
+    }
+  });
+
+  it("names a compatible client's login apart from an MCP client's, compatible-client, with the client's id and name beside it", () => {
+    for (const clientName of ["Orderprogrammet", "web", "MCP-klient"]) {
+      const application = { kind: "compatible-client", clientId: "nfg_Ab3dE5gH", clientName } as const;
+      expect(applicationDetails(application)).toEqual({ application: "compatible-client", clientId: "nfg_Ab3dE5gH", clientName });
+      const details = signInEntryDetails({ method: "oidc", request: {}, outcome: "succeeded", application });
+      expect(details).toEqual({ method: "oidc", application: "compatible-client", clientId: "nfg_Ab3dE5gH", clientName, outcome: "succeeded" });
+      expect(Object.keys(details)).toEqual(["method", "application", "clientId", "clientName", "outcome"]);
     }
   });
 

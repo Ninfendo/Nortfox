@@ -362,21 +362,25 @@ export interface AppearanceValues {
 }
 
 /**
- * Where the browser goes back to the MCP client, with the answer to its authorization request.
+ * Where the browser goes back to the client, with the answer to its authorization request.
  */
 export interface AuthorizationRedirect {
   /**
-   * The client's redirect URI with the answer's parameters after its own query: code, state when the request gave one, and iss, the issuer; or error=access_denied, state and iss. Send the browser there. It is shown once: the code works once, for 10 minutes, and the state is the client's own value, which binds the answer to its request.
+   * The client's redirect URI with the answer's parameters after its own query: code, and state when the request gave one; or error=access_denied and state. An MCP client's names iss, the issuer, too, and a compatible client's gives error_description when NortFox refused what the person approved. Send the browser there. It is shown once: the code works once, for 10 minutes, and the state is the client's own value, which binds the answer to its request.
    */
   readonly redirectTo: string;
 }
 
 /**
- * An MCP client's authorization request, as the person's step shows it: the client, where the browser goes back to, the scopes asked, and the companies to choose from.
+ * A client's authorization request, as the person's step shows it: the client, where the browser goes back to, the scopes asked, and the companies to choose from.
  */
 export interface AuthorizationRequest {
   /**
-   * The MCP client's name, as it registered itself.
+   * mcp for an MCP client's request, and compatible for one of a client of the compatible API.
+   */
+  readonly kind: "mcp" | "compatible";
+  /**
+   * The client's name: an MCP client's as it registered itself, and a compatible client's as its company registered it.
    */
   readonly clientName: string;
   /**
@@ -384,9 +388,13 @@ export interface AuthorizationRequest {
    */
   readonly redirectHost: string;
   /**
-   * The scopes the client asks for, each once, in the order of the list of scopes: every scope when it named none.
+   * The scopes the client asks for, each once: an MCP client's in the order of the list of scopes, every scope when it named none; a compatible client's in the order it asked for them.
    */
-  readonly scopes: readonly Scope[];
+  readonly scopes: readonly ConsentScope[];
+  /**
+   * Whether a compatible client asks for its service account in the company, which acts as the client itself, and not for a consent that acts as the person. False for an MCP client.
+   */
+  readonly serviceAccount: boolean;
   /**
    * The companies where the person is an active member, by name: the approval takes one of them.
    */
@@ -3020,7 +3028,7 @@ export interface Operations {
   /**
    * Read an authorization request
    *
-   * Gives an MCP client's authorization request, in the browser that started it: the client's name, the host of its redirect URI, the scopes it asks for, and the companies where the signed-in person is an active member. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
+   * Gives the authorization request of an MCP client or a compatible client, in the browser that started it: the client's name, the host of its redirect URI, the scopes it asks for, and the companies where the signed-in person is an active member. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
    *
    * `GET /v1/oauth/requests/{requestId}`
    *
@@ -3033,7 +3041,7 @@ export interface Operations {
   getAuthorizationRequest(
     input: {
       /**
-       * The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.
+       * The authorization request's id, from the query of the web app's page /oauth/authorize: nfq_ and 43 characters for an MCP client's request, and nfw_ and 43 for a compatible client's.
        */
       readonly requestId: string;
     },
@@ -3043,7 +3051,7 @@ export interface Operations {
   /**
    * Approve an authorization request
    *
-   * Approves an MCP client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member, with the scopes given, which must be among those asked. The person's live consent for the same client and company is revoked, so its tokens are refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. Any other company, also one that does not exist, gets 422 company-not-available, and a scope that the request does not ask for 422 scope-not-requested. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
+   * Approves a client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member. An MCP client's gets the scopes given, which must be among those asked, or 422 scope-not-requested; a compatible client's gets the scopes as asked, so every one of them must be given, and no other, or 422 scopes-as-asked. The person's live consent for the same client and company is revoked: an MCP client's tokens are then refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. A compatible client that asks for a scope whose operations the person may call none of in the company gets no consent and no code: the redirect holds error=access_denied and error_description=Not licensed for requested scope, and the request is used. Any other company, also one that does not exist, gets 422 company-not-available. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
    *
    * `POST /v1/oauth/requests/{requestId}/approve`
    *
@@ -3058,7 +3066,7 @@ export interface Operations {
   approveAuthorizationRequest(
     input: {
       /**
-       * The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.
+       * The authorization request's id, from the query of the web app's page /oauth/authorize: nfq_ and 43 characters for an MCP client's request, and nfw_ and 43 for a compatible client's.
        */
       readonly requestId: string;
     } & {
@@ -3067,9 +3075,9 @@ export interface Operations {
        */
       readonly companyId: string;
       /**
-       * The scopes the person approves, one or more of those the request asks for. Each is kept once, in the order of the list of scopes.
+       * The scopes the person approves. For an MCP client: one or more of those the request asks for, each kept once, in the order of the list of scopes. For a compatible client: exactly those it asks for, each once, in any order; the consent keeps the order it asked in.
        */
-      readonly scopes: readonly Scope[];
+      readonly scopes: readonly ConsentScope[];
     },
     options: WriteOptions,
   ): Promise<AuthorizationRedirect>;
@@ -3077,7 +3085,7 @@ export interface Operations {
   /**
    * Deny an authorization request
    *
-   * Denies an MCP client's authorization request, in the browser that started it, once. The answer is the redirect back to the client with error=access_denied, which is shown once, since it holds the client's state. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
+   * Denies the authorization request of an MCP client or a compatible client, in the browser that started it, once. The answer is the redirect back to the client with error=access_denied, which is shown once, since it holds the client's state. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
    *
    * `POST /v1/oauth/requests/{requestId}/deny`
    *
@@ -3092,7 +3100,7 @@ export interface Operations {
   denyAuthorizationRequest(
     input: {
       /**
-       * The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.
+       * The authorization request's id, from the query of the web app's page /oauth/authorize: nfq_ and 43 characters for an MCP client's request, and nfw_ and 43 for a compatible client's.
        */
       readonly requestId: string;
     },

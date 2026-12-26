@@ -6,10 +6,11 @@
 // is nfg_ and 8 letters and digits, 12 in all, and the secret nfx_ and 28,
 // 32 in all, about 166 bits. Each character is drawn from the 62 letters
 // and digits without bias: a random byte of 248 or more is drawn again, so
-// each of the 62 is as likely as every other.
+// each of the 62 is as likely as every other. The code of its login is nfe_
+// and 36 hexadecimal digits, 40 in all, 18 random bytes.
 
 import { describe, expect, it } from "vitest";
-import { ALPHANUMERIC, drawAlphanumeric, newClientId, newClientSecret } from "./client-credentials.ts";
+import { ALPHANUMERIC, drawAlphanumeric, newClientId, newClientSecret, newCompatibleCode } from "./client-credentials.ts";
 import { tokenKind } from "./tokens.ts";
 
 describe("a compatible client's id and secret", () => {
@@ -21,6 +22,19 @@ describe("a compatible client's id and secret", () => {
       expect(secret).toMatch(/^nfx_[A-Za-z0-9]{28}$/);
       expect(tokenKind(id)).toBeUndefined();
       expect(tokenKind(secret)).toBeUndefined();
+    }
+  });
+
+  it("have a code of nfe_ and 36 hexadecimal digits in small letters, which no token's form takes, each random", () => {
+    const codes = Array.from({ length: 500 }, newCompatibleCode);
+    for (const code of codes) {
+      expect(code).toMatch(/^nfe_[0-9a-f]{36}$/);
+      expect(tokenKind(code)).toBeUndefined();
+    }
+    expect(new Set(codes).size).toBe(500);
+    // Each of the 36 places takes every digit over 500 codes: the chance that one of the 576 pairs never comes up is below 1 in 10^11.
+    for (let place = 4; place < 40; place += 1) {
+      expect(new Set(codes.map((code) => code.charAt(place))).size, String(place)).toBe(16);
     }
   });
 

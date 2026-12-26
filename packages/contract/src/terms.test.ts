@@ -61,10 +61,10 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   // Slice 2c, part 4: the API tokens.
   ApiToken: ["id", "name", "scopes", "userId", "createdAt"],
   NewApiToken: ["id", "name", "scopes", "userId", "createdAt", "token"],
-  // Slice 2c, part 5: the MCP login and its consents; slice 2e, part 3, widened them to the compatible clients.
+  // Slice 2c, part 5: the MCP login and its consents; slice 2e, parts 3 and 4a, widened them to the compatible clients.
   ConsentClient: ["clientId", "clientName"],
   Consent: ["id", "kind", "client", "scopes", "userId", "approvedAt"],
-  AuthorizationRequest: ["clientName", "redirectHost", "scopes", "companies"],
+  AuthorizationRequest: ["kind", "clientName", "redirectHost", "scopes", "serviceAccount", "companies"],
   AuthorizationRedirect: ["redirectTo"],
   // Slice 2c, part 6: the person's own login data.
   Profile: ["user", "personalIdentityNumber", "mobile", "twoStep", "emailChange"],
@@ -225,6 +225,8 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
     "warehousecustomdocument",
   ],
   "Consent.kind": ["mcp", "user", "serviceAccount"],
+  // Slice 2e, part 4a.
+  "AuthorizationRequest.kind": ["mcp", "compatible"],
 };
 
 /** The fields that hold a schema that a term names, as Schema.field, each with that schema. */
@@ -262,7 +264,7 @@ const LISTS: Readonly<Record<string, string>> = {
   "NewApiToken.scopes": "Scope",
   // Slice 2c, part 5.
   "Consent.scopes": "ConsentScope",
-  "AuthorizationRequest.scopes": "Scope",
+  "AuthorizationRequest.scopes": "ConsentScope",
   "AuthorizationRequest.companies": "CompanySummary",
   // Slice 2c, part 6.
   "AccountActivity.events": "AccountEvent",
@@ -408,8 +410,10 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
       "Consent.userId",
       "Consent.approvedAt",
       "AuthorizationRequest",
+      "AuthorizationRequest.kind",
       "AuthorizationRequest.clientName",
       "AuthorizationRequest.redirectHost",
+      "AuthorizationRequest.serviceAccount",
       "AuthorizationRequest.companies",
       "AuthorizationRedirect",
       "AuthorizationRedirect.redirectTo",

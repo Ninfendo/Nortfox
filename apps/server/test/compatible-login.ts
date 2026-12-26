@@ -136,3 +136,8 @@ export function openedStepOf(response: Response): OpenedOverHttp {
   }
   return { request, binding };
 }
+
+/** Opens a request of `clientId` through the authorization step, in a browser of its own: `extra` changes the query (compatibleQuery). */
+export async function openStep(server: SignInApp, clientId: string, extra: Readonly<Record<string, string | undefined>> = {}): Promise<OpenedOverHttp> {
+  return openedStepOf(await getAuthorizationStep(server, compatibleQuery(clientId, extra)));
+}
