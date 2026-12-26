@@ -410,6 +410,7 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await expect.element(page.getByText(t("invitation.password-hint"))).toBeVisible();
     // Tied to its field, so a screen reader reads it when the field takes focus (rules.md, section 3).
     await expect.element(passwordField()).toHaveAccessibleDescription(t("invitation.password-hint"));
+    await firstNameField().fill("  Nora ");
     await lastNameField().fill(" Vik Testsson  ");
     await passwordField().fill("noras nya lösenord i testet");
     await createButton().click();
