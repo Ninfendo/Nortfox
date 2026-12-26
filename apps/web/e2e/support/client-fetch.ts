@@ -12,7 +12,14 @@
 // as the install serves it, and takes a request from there alone. So a
 // fetch written anywhere else fails its test, in the client's own file and
 // with the client's own headers too, and so does one that no wrapper
-// marked, such as a worker's. No code of the app knows of this.
+// marked, such as a dedicated worker's. No code of the app knows of this.
+//
+// That holds for the requests that Chromium tells the suite of. It tells
+// nothing of a shared worker's requests, nor of one that a page sends as it
+// goes away, in pagehide or in the visibilitychange before it: a fetch, a
+// beacon, an image. The server gets such a request, and no test fails. There
+// lint alone holds the rule: nortfox/no-way-to-server (eslint.config.js)
+// refuses each of them in the source of apps/web and packages/ui.
 //
 // The build may one day write that place in another form. Then the fixture
 // finds none, and every test fails, never the other way round:

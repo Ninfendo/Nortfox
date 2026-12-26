@@ -16,6 +16,11 @@
 //   as the browser tells it, and a console message about the policy;
 // - an error of the page.
 //
+// It knows only the requests that the browser tells it of: not a shared
+// worker's, nor one that a page sends as it goes away, such as a fetch in
+// pagehide. Those only the lint rule nortfox/no-way-to-server refuses, in
+// the source of apps/web and packages/ui (client-fetch.ts says more).
+//
 // It watches every page of the browser context, so a window that a page
 // opens, by window.open or a link with a target, is held to the same rules.
 // A blocked style or font throws nothing, so the CSP's own events are the
