@@ -100,15 +100,16 @@ export function assertV1Routes(app: RoutedApp): void {
  * /3, which routes each established path to its row of the route table
  * (modules/compatible-api/request.ts), and the endpoints of /oauth-v1, which
  * come with the slice's login: the authorization step, a GET, whose path
- * also answers a POST with a bare 403 (modules/compatible-api/login). Each
- * is pinned here, by its exact method and path, so a new one is a change of
- * this list.
+ * also answers a POST with a bare 403, and the token step, a POST
+ * (modules/compatible-api/login). Each is pinned here, by its exact method
+ * and path, so a new one is a change of this list.
  */
 export const PINNED_COMPATIBLE_ROUTES: readonly Route[] = [
   { method: "ALL", path: "/3" },
   { method: "ALL", path: "/3/*" },
   { method: "GET", path: "/oauth-v1/auth" },
   { method: "POST", path: "/oauth-v1/auth" },
+  { method: "POST", path: "/oauth-v1/token" },
 ];
 
 /** The first segment of a route's path. */

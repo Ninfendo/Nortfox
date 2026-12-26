@@ -11,12 +11,12 @@
 // tokens run the resolver itself.
 
 import { describe, expect, it } from "vitest";
-import { TEST_INSTALL_KEY, untouchedDatabase } from "../test/api.ts";
+import { TEST_INSTALL_KEY, emptyLookups, untouchedDatabase } from "../test/api.ts";
 import { createApp } from "./app.ts";
 import { PRODUCTION_PASSWORD_COST } from "./auth/password.ts";
 import { newToken } from "./auth/tokens.ts";
 import type { ServerConfig } from "./config.ts";
-import type { Channel, Database, LookupQueryable, LookupWork } from "./db/database.ts";
+import type { Channel } from "./db/database.ts";
 import { smtpSettingsOf } from "./mail/smtp.ts";
 import type { BankIdProvider } from "./modules/auth/bankid/provider.ts";
 import { serverAppOptions } from "./server-options.ts";
@@ -33,27 +33,6 @@ const CONFIG: ServerConfig = {
   operatorLinks: {},
 };
 
-/** A database whose every lookup finds nothing. It records each lookup's channel and the queries asked in it, and fails the test on anything else. */
-function emptyLookups(): { readonly database: Database; readonly asked: readonly string[] } {
-  const asked: string[] = [];
-  const tx = {
-    query: (text: string) => {
-      asked.push(text);
-      return Promise.resolve({ rows: [] });
-    },
-    actAs: () => Promise.reject(new Error("The lookup found nothing, so it acts as nobody.")),
-    enter: () => Promise.reject(new Error("The lookup found nothing, so it enters no company.")),
-  } as unknown as LookupQueryable;
-  const database: Database = {
-    ...untouchedDatabase(),
-    lookup: async <T>(channel: Channel, work: LookupWork<T>): Promise<T> => {
-      asked.push(`lookup on ${channel}`);
-      return (await work(tx)).value;
-    },
-  };
-  return { database, asked };
-}
-
 /** A request to the path with these headers. */
 function requestTo(path: string, headers: Readonly<Record<string, string>>): Request {
   return new Request(`https://nortfox.example${path}`, { headers });
@@ -62,12 +41,15 @@ function requestTo(path: string, headers: Readonly<Record<string, string>>): Req
 const SESSION_COOKIE = { cookie: `__Host-nortfox-session=${newToken("session")}` };
 const API_TOKEN = { authorization: `Bearer ${newToken("apiToken")}` };
 const MCP_TOKEN = { authorization: `Bearer ${newToken("mcpAccess")}` };
+/** A token in the form of a compatible access token, a JWT, made up. */
+const COMPATIBLE_TOKEN = { authorization: "Bearer eyJhbGciOiJSUzI1NiJ9.eyJ0ZW5hbnRJZCI6MTAwMDAxfQ.c2lnbmF0dXJl" };
 
 describe("the options the server gives the app", () => {
   it.each<[string, string, Channel, Readonly<Record<string, string>>, string]>([
     ["the browser's session cookie on /v1", "/v1/company", "rest", SESSION_COOKIE, "access.session_by_token("],
     ["an API token on /v1", "/v1/company", "rest", API_TOKEN, "access.api_token_by_token("],
     ["an MCP client's access token on /mcp", "/mcp", "mcp", MCP_TOKEN, "access.oauth_access_token_by_token("],
+    ["a compatible access token on /3", "/3/companyinformation", "compatible", COMPATIBLE_TOKEN, "access.compatible_access_token_by_token("],
   ])("resolve %s through its lookup in the server's database", async (_what, path, surface, headers, lookupFunction) => {
     const { database, asked } = emptyLookups();
     expect(await serverAppOptions(CONFIG, database).resolve(requestTo(path, headers), surface)).toBeUndefined();
@@ -79,10 +61,22 @@ describe("the options the server gives the app", () => {
     ["the session cookie on /mcp", "/mcp", "mcp", SESSION_COOKIE],
     ["an API token on /mcp", "/mcp", "mcp", API_TOKEN],
     ["an MCP client's access token on /v1", "/v1/company", "rest", MCP_TOKEN],
+    ["a compatible access token on /v1", "/v1/company", "rest", COMPATIBLE_TOKEN],
+    ["a compatible access token on /mcp", "/mcp", "mcp", COMPATIBLE_TOKEN],
+    ["the session cookie on /3", "/3/companyinformation", "compatible", SESSION_COOKIE],
+    ["an API token on /3", "/3/companyinformation", "compatible", API_TOKEN],
+    ["an MCP client's access token on /3", "/3/companyinformation", "compatible", MCP_TOKEN],
   ])("name no actor for %s, and ask the database nothing", async (_what, path, surface, headers) => {
     const { database, asked } = emptyLookups();
     expect(await serverAppOptions(CONFIG, database).resolve(requestTo(path, headers), surface)).toBeUndefined();
     expect(asked).toEqual([]);
+  });
+
+  it("sign the compatible access tokens with a key made at start, so no request waits for it and each process has its own", () => {
+    const options = serverAppOptions(CONFIG, untouchedDatabase());
+    expect(options.accessTokenKey?.kid).toMatch(/^[A-Za-z0-9]{43}$/);
+    expect(options.accessTokenKey?.privateKey.asymmetricKeyDetails?.modulusLength).toBe(2048);
+    expect(serverAppOptions(CONFIG, untouchedDatabase()).accessTokenKey?.kid).not.toBe(options.accessTokenKey?.kid);
   });
 
   it("hash the passwords at the production cost", () => {

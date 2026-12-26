@@ -53,6 +53,7 @@ import type { Database } from "./db/database.ts";
 import type { InstallMail } from "./mail/mailer.ts";
 import { guardedBankId, type BankIdProvider } from "./modules/auth/bankid/provider.ts";
 import { OidcProviders } from "./modules/auth/oidc.ts";
+import { signingKeyOf, type SigningKey } from "./modules/compatible-api/login/jwt.ts";
 import { mountCompatible } from "./modules/compatible-api/mount.ts";
 import type { CompatibleRoute } from "./modules/compatible-api/route.ts";
 import { COMPATIBLE_ROUTES } from "./modules/compatible-api/routes.ts";
@@ -80,6 +81,13 @@ export interface AppOptions {
    * passes its own test-only routes (plan D44).
    */
   readonly compatibleRoutes?: readonly CompatibleRoute[];
+  /**
+   * The key that signs the compatible API's access tokens
+   * (modules/compatible-api/login/jwt.ts). By default the app makes its own
+   * when it signs its first token. The server makes one at its start, so no
+   * request waits for it (server-options.ts).
+   */
+  readonly accessTokenKey?: SigningKey;
   /** The permissions an operation may need besides "public". By default the contract's. */
   readonly permissions?: readonly string[];
   /** Told of every error that answers 500, with an error id: the one that /v1's 500 carries, or a new one for /3's 500, which carries none. Also told of work after an answer that fails. By default the safe report on console.error (api/report.ts). */
@@ -283,7 +291,7 @@ export function createApp(options: AppOptions): ServerApp {
   mountLinkForm(hono, callbacks);
   mountOAuth(hono, { database: options.database, now, publicOrigin: options.publicOrigin, trustProxy, limit: deps.limit });
   mountMcp(hono, handlers, { ...deps, version: options.version });
-  mountCompatible(hono, options.compatibleRoutes ?? COMPATIBLE_ROUTES, handlers, deps);
+  mountCompatible(hono, options.compatibleRoutes ?? COMPATIBLE_ROUTES, handlers, { ...deps, signingKey: signingKeyOf(options.accessTokenKey) });
   // The description is rendered once, at start.
   const description = JSON.stringify(openApiDocument(registry, options.version));
   hono.get("/openapi.json", () => new Response(description, { headers: { "Content-Type": "application/json" } }));

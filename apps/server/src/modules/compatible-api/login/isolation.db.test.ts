@@ -950,11 +950,12 @@ describe("the authorization requests and the codes of the compatible API", () =>
       const client = await aClient();
       const code = await aCode(client.id);
       const login = await aLogin((await aClient()).id);
-      for (const use of [
+      const uses: readonly (() => Promise<unknown>)[] = [
         () => redeemCompatibleCode(app, client.id, code, somePair(), { at: T0 }),
         () => reuseCompatibleCode(app, client.id, code, T0),
         () => redeemCompatibleRefresh(app, client.id, login.pair.refresh, somePair(), T0),
-      ]) {
+      ];
+      for (const use of uses) {
         await expectRefusal(inTransaction(app, { channel: "compatible", isolation }, use), "read_committed_only", { isolation });
       }
     });

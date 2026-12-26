@@ -11,11 +11,11 @@
 // which the tests move forwards only.
 
 import type { Client } from "pg";
-import { addCompatibleConsent } from "./clients.ts";
+import { addCompatibleConsent, basicHeader, makeClient, type MadeClient, type WantedClient } from "./clients.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
-import type { OpenedOverHttp } from "./oauth.ts";
+import { approveRequest, type OpenedOverHttp } from "./oauth.ts";
 import type { SignInApp } from "./sign-in.ts";
 
 /** How long a request, a code and the tokens of the compatible login live, in minutes. */
@@ -140,9 +140,9 @@ export function somePair(): TokenPair {
 
 /** What the token step sends with a code. No redirect URI and no challenge are ones that the program did not send. */
 export interface SentWithCode {
-  readonly redirectUri?: string | null;
-  readonly challenge?: string | null;
-  readonly at?: Date;
+  readonly redirectUri?: string | null | undefined;
+  readonly challenge?: string | null | undefined;
+  readonly at?: Date | undefined;
 }
 
 /** Redeems a code of `client` for `pair`, as the token step does, and gives the outcome: issued, reused, or null for a refusal. It runs in the connection's own transaction or a new one. */
@@ -294,4 +294,100 @@ export function openedStepOf(response: Response): OpenedOverHttp {
 /** Opens a request of `clientId` through the authorization step, in a browser of its own: `extra` changes the query (compatibleQuery). */
 export async function openStep(server: SignInApp, clientId: string, extra: Readonly<Record<string, string | undefined>> = {}): Promise<OpenedOverHttp> {
   return openedStepOf(await getAuthorizationStep(server, compatibleQuery(clientId, extra)));
+}
+
+// The login over HTTP, as a program written for the established system makes
+// it: the person approves its request in a browser, and the program sends the
+// code, and later each refresh token, to the token step with HTTP Basic.
+
+/** The established path of the token step. */
+export const TOKEN_PATH = "/oauth-v1/token";
+
+/** A program's client: its public id, and the secret it proves itself with. */
+export type ProgramClient = Pick<MadeClient, "clientId" | "clientSecret">;
+
+/** The scopes that a program of these helpers asks for. A person needs no permission in the company to give them. */
+const PROGRAM_SCOPES = ["companyinformation", "profile"] as const;
+
+/** Registers a program's client with createClient, by `session` (makeClient), with the scopes that the helpers ask for. */
+export function makeProgram(server: SignInApp, session: string, wanted: WantedClient = {}): Promise<MadeClient> {
+  return makeClient(server, session, { scopes: PROGRAM_SCOPES, ...wanted });
+}
+
+/** Posts a form to an endpoint of the login, as the program of `client` does with HTTP Basic, or as nobody. A body given as text is sent as it is. */
+export function postAsProgram(
+  server: SignInApp,
+  path: string,
+  client: ProgramClient | undefined,
+  form: Readonly<Record<string, string>> | string,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<Response> {
+  return server.send(path, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      ...(client === undefined ? {} : { authorization: basicHeader(client.clientId, client.clientSecret) }),
+      ...headers,
+    },
+    body: typeof form === "string" ? form : new URLSearchParams(form).toString(),
+  });
+}
+
+/** Sends a code to the token step, as `client`; `extra` adds a parameter, such as code_verifier. */
+export function exchangeProgramCode(server: SignInApp, client: ProgramClient, code: string, extra: Readonly<Record<string, string>> = {}): Promise<Response> {
+  return postAsProgram(server, TOKEN_PATH, client, { grant_type: "authorization_code", code, ...extra });
+}
+
+/** Sends a refresh token to the token step, as `client`. */
+export function refreshProgram(server: SignInApp, client: ProgramClient, refreshToken: string): Promise<Response> {
+  return postAsProgram(server, TOKEN_PATH, client, { grant_type: "refresh_token", refresh_token: refreshToken });
+}
+
+/** The token step's good answer. */
+export interface ProgramTokens {
+  readonly access_token: string;
+  readonly expires_in: number;
+  readonly token_type: string;
+  readonly scope: string;
+  readonly refresh_token: string;
+}
+
+/** The tokens of a good answer of the token step, after checking its status. */
+export async function programTokensOf(response: Response): Promise<ProgramTokens> {
+  const text = await response.text();
+  if (response.status !== 200) {
+    throw new Error(`The token step answered ${String(response.status)}: ${text}`);
+  }
+  return JSON.parse(text) as ProgramTokens;
+}
+
+/** Who approves a program's request over HTTP: a session, and the company it is for. */
+export interface ApprovingSession {
+  readonly session: string;
+  readonly id: string;
+}
+
+/** Opens a request of `client` at the authorization step and approves it as asked, in the approver's browser and company, and gives the code. `extra` changes the query (compatibleQuery). */
+export async function approveProgram(server: SignInApp, client: ProgramClient, approver: ApprovingSession, extra: Readonly<Record<string, string | undefined>> = {}): Promise<string> {
+  const scope = extra["scope"] ?? PROGRAM_SCOPES.join(" ");
+  const scopes = scope.split(" ");
+  const opened = await openStep(server, client.clientId, { ...extra, scope });
+  const answer = await approveRequest(server, approver.session, opened.request, { companyId: approver.id, scopes }, { login: opened.binding });
+  const text = await answer.text();
+  const redirectTo = answer.status === 200 ? (JSON.parse(text) as { redirectTo: string }).redirectTo : undefined;
+  const code = redirectTo === undefined ? null : new URL(redirectTo).searchParams.get("code");
+  if (code === null) {
+    throw new Error(`The approval answered ${String(answer.status)}: ${text}`);
+  }
+  return code;
+}
+
+/** A whole login of a program: the approval of its request, and the tokens of its code. */
+export async function logInProgram(server: SignInApp, client: ProgramClient, approver: ApprovingSession, extra: Readonly<Record<string, string | undefined>> = {}): Promise<ProgramTokens> {
+  return programTokensOf(await exchangeProgramCode(server, client, await approveProgram(server, client, approver, extra)));
+}
+
+/** Reads `path` on /3 with a bearer token, as a program does. */
+export function readAsProgram(server: SignInApp, token: string, path = "/3/companyinformation"): Promise<Response> {
+  return server.send(path, { method: "GET", headers: { authorization: `Bearer ${token}` } });
 }

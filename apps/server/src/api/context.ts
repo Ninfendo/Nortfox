@@ -19,9 +19,9 @@
 // compatible access token on /3, where it never reads the cookie. The
 // tests pass their own resolver. No setting turns on a fixed actor.
 //
-// A token, an API token or an MCP client's, is an integration in its one
-// company, within its scopes (api/operation.ts, authorize). A session is its
-// user, and no scope limits it.
+// A token, an API token, an MCP client's or a compatible client's, is an
+// integration in its one company, within its scopes (api/operation.ts,
+// authorize). A session is its user, and no scope limits it.
 //
 // The company in a principal comes only from the one membership function
 // (modules/memberships/resolve.ts): a CompanyAccess is made from a membership
@@ -84,8 +84,25 @@ export interface McpTokenCredential {
   readonly scopes: ReadonlySet<Scope>;
 }
 
+/**
+ * A compatible client's access token, from the Authorization header on /3
+ * (auth/compatible-token.ts). It acts as its consent's person, an
+ * integration through the client, in the consent's company, within the
+ * token's scopes.
+ */
+export interface CompatibleTokenCredential {
+  readonly kind: "compatible-token";
+  /** The access token's id: never the token itself. */
+  readonly tokenId: string;
+  /** The client's public id, nfg_. */
+  readonly clientId: string;
+  readonly clientName: string;
+  readonly consentId: string;
+  readonly scopes: ReadonlySet<Scope>;
+}
+
 /** What the request's credential is. */
-export type Credential = SessionCredential | ApiTokenCredential | McpTokenCredential;
+export type Credential = SessionCredential | ApiTokenCredential | McpTokenCredential | CompatibleTokenCredential;
 
 /** A credential that is not a browser session: a token, which its scopes limit. */
 export type TokenCredential = Exclude<Credential, SessionCredential>;
@@ -137,10 +154,10 @@ export interface Principal {
   readonly personId: string;
   readonly actorKind: PrincipalKind;
   /**
-   * The API token or the MCP client an integration acts through, which the
-   * behandlingshistorik records with the person (decision 2). An
-   * integration has one, and a user none: the database layer refuses a
-   * transaction otherwise.
+   * The API token, the MCP client or the compatible client an integration
+   * acts through, which the behandlingshistorik records with the person
+   * (decision 2). An integration has one, and a user none: the database
+   * layer refuses a transaction otherwise.
    */
   readonly via?: Via;
   readonly credential: Credential;

@@ -124,7 +124,7 @@ describe("docs/api.md's authorization step of the compatible API", () => {
 
   it("names exactly the endpoints under /oauth-v1 that the route guard pins, each with its method", () => {
     const pinned = PINNED_COMPATIBLE_ROUTES.map((route) => `${route.method} ${route.path}`).filter((route) => route.includes(" /oauth-v1/"));
-    expect(pinned).toEqual(["GET /oauth-v1/auth", "POST /oauth-v1/auth"]);
+    expect(pinned).toEqual(["GET /oauth-v1/auth", "POST /oauth-v1/auth", "POST /oauth-v1/token"]);
     const named = names(compatible).filter((name) => /^[A-Z]+ \/oauth-v1\//.test(name));
     expect(new Set(named)).toEqual(new Set(pinned));
   });

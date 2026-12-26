@@ -801,9 +801,46 @@ A request with a `code`, which belongs at the token step, gets 403 with no body 
 - `denyAuthorizationRequest` gives `error=access_denied` and `state`.
 - A session from a BankID login reads and denies a request, and may not approve one: 422 `bankid-session-not-allowed`, before anything else, and a sign-in with the password in the same browser still approves it.
 
-A program cannot exchange its code before part 4b brings the token step, and until then only the sign-in of such a login shows in Kontoaktivitet, not the consent. Nor does a removal, a leave or a disconnect end the member's compatible consents before part 4b: `listConsents` goes on listing them, though no program can act through one.
+**The token step.** `POST /oauth-v1/token` is where a program trades the code, and later each refresh token, for its tokens. It takes a form, `application/x-www-form-urlencoded` in UTF-8, of at most 1 MiB, and the client proves itself with HTTP Basic, its client id and its secret, and in no other way: a `client_secret` in the form counts for nothing. A parameter without a value counts as one that was not sent, one that the step does not know is ignored, and each may come once only.
 
-**The token.** The compatible API reads `Authorization: Bearer <token>` alone, and never the session cookie. A request without a bearer token gets 403 with `{"ErrorInformation":{"Error":1,"Message":"Kan inte logga in, access-token eller client-secret saknas.","Code":2000311}}`. A bearer token that names no live compatible access token gets 401 with `{"message":"unauthorized"}`, no code and no `WWW-Authenticate`: an API token of `/v1`, an MCP client's token and a session's token too. The compatible login comes with the slice's part 4b, so until then every bearer token gets the 401. A token without the endpoint's scope gets 400 with 2000663, and so does a call that the person's role may not make.
+| `grant_type` | Parameters | Rule |
+| --- | --- | --- |
+| `authorization_code` | `code` | The client's own, within its 10 minutes, not used before. |
+| | `redirect_uri` | Required when the authorization request sent one, and then the same, character for character. When it sent none it may be left out, and one that comes must be the client's registered one. |
+| | `code_verifier` | Required when the authorization request sent a `code_challenge`, and refused when it sent none (RFC 9700, 4.8.2). |
+| `refresh_token` | `refresh_token` | The client's own, within its 45 days, and either not used before or used first within the last 60 seconds. |
+
+The good answer is 200, `application/json`, with `access_token`, `expires_in` (3600), `token_type` (`bearer`), `scope` (the scopes of the consent, in the order asked) and `refresh_token`, in that order, for both grant types, whether or not the program asked for `access_type=offline`. Every answer of the step carries `Cache-Control: no-store`, and none has a CORS header or `WWW-Authenticate`. The step does not count in the limit of each address.
+
+- **The access token** is a JWT (RS256), as a program that reads its claims expects: its `tenantId` is the company's `DatabaseNumber`, and its `userId` the person's user number. It lasts an hour. The server reads nothing of it: it keeps the token's SHA-256 and looks that up on every request, so a changed or a home-made token names nobody, and no key is published. Each process signs with a key of its own, made at its start.
+- **The refresh token** is `nfh_` and 36 hexadecimal digits in small letters. It lasts 45 days from its own issue, and each refresh gives a new pair. A refresh token works once. For 60 seconds after its first use it is taken again, each time with a new pair, so a program whose answer was lost, or that refreshes twice at once, stays logged in. The access tokens given before a refresh last out their hour.
+- **A code that comes back** is refused, and every token that its login gave stops, those of its refreshes too, since a code used twice may be stolen. The person's consent stays, and so do the tokens of the program's other logins. This holds while the server keeps the used code: a purge deletes it when its 10 minutes are over, and from then on it is a code that names nothing, which stops nothing.
+- **A refusal is not a use.** A code refused for its redirect URI or its verifier, or because the member is not active in the company, works after it, while it lasts. So does a refresh token refused for the member's state.
+
+The checks run in the order of the list, and the first fault gives the answer. Each but the first is 400 with `{"error": ..., "error_description": ...}`; the two content types are the established ones:
+
+| What is wrong | `error` | The text | The type |
+| --- | --- | --- | --- |
+| A body past 1 MiB | 413, with no body | | |
+| A body that ended early | `invalid_request` | `The body ended before its end.` | plain |
+| No client id and secret in HTTP Basic, an unknown or a deleted client, or a wrong secret | `invalid_client` | `The client credentials are invalid` | HTML |
+| Another content type than a form's | `invalid_request` | `The body must be a form, application/x-www-form-urlencoded.` | plain |
+| A name or a value that is not UTF-8, or holds U+0000 | `invalid_request` | `The form must be text in UTF-8, without U+0000.` | plain |
+| A parameter sent twice | `invalid_request` | `A parameter is given more than once.` | plain |
+| No `grant_type` | `invalid_request` | `grant_type is required: authorization_code or refresh_token.` | plain |
+| Any other `grant_type` | `unsupported_grant_type` | `Grant type "<sent>" not supported` | plain |
+| No `code` | `invalid_request` | `code is required.` | plain |
+| A code that was used before | `invalid_grant` | `Authorization code doesn't exist or is invalid for the client` | HTML |
+| A `code_verifier` for a request that sent no `code_challenge` | `invalid_request` | `code_verifier was sent, but the authorization request had no code_challenge.` | plain |
+| Any other code that does not hold | `invalid_grant` | `Authorization code doesn't exist or is invalid for the client` | plain |
+| No `refresh_token` | `invalid_request` | `refresh_token is required.` | plain |
+| A refresh token that does not hold | `invalid_grant` | `Invalid refresh token` | HTML |
+
+`HTML` is `text/html; charset=UTF-8` and `plain` is `text/plain;charset=UTF-8`. The grant type of a service account comes with part 5 of the slice, and is not supported until then.
+
+Only the sign-in of such a login shows in Kontoaktivitet so far, not the consent, and a removal, a leave or a disconnect does not end the member's compatible consents yet: `listConsents` goes on listing them, though no program can act through one whose person is no active member.
+
+**The token.** The compatible API reads `Authorization: Bearer <token>` alone, and never the session cookie. A request without a bearer token gets 403 with `{"ErrorInformation":{"Error":1,"Message":"Kan inte logga in, access-token eller client-secret saknas.","Code":2000311}}`. A bearer token that names no live compatible access token gets 401 with `{"message":"unauthorized"}`, no code and no `WWW-Authenticate`: an API token of `/v1`, an MCP client's token and a session's token too. A compatible access token names its person in the one company of its consent, while the person is an active member there, and works nowhere but on `/3`. A token without the endpoint's scope gets 400 with 2000663, and so does a call that the person's role may not make.
 
 **The format.** The compatible API speaks JSON only. An `Accept` that allows no JSON gets 400 with 1000030: one whose most specific range that covers `application/json` has a weight of 0, or that has none, as `application/xml`. A request with a body whose `Content-Type` is not `application/json` gets 400 with 1000031, a GET too; a body with no `Content-Type` is read as JSON. A request has a body when its headers name one: `Transfer-Encoding`, or a `Content-Length` that is not 0. So an empty POST with `Content-Length: 0`, or a DELETE with neither header, is not refused for its `Content-Type`.
 
