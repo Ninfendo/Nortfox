@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What the caches of the app keep of a change (issue #148, O3): once the
+// dialog, or the code step of a new address, has closed, neither the cache
+// of the reads nor that of the writes holds a password or a code. Each
+// change of Personuppgifter is made here, and given up; the parts of slice
+// 2g that show a secret add theirs. The people are made up, with the test
+// values of scripts/fixtures/test-values.txt.
+
+import type { LoginMethods, Me } from "@nortfox/client";
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { NO_METHODS, SESSION } from "../../test/fake-client.ts";
+import { CODE, PASSWORD, button, dialog, field, notice, open, password, personServer, row, verify } from "../../test/personal-rows.ts";
+import { renderApp } from "../../test/render-app.tsx";
+
+const PIN = "19900101-2385";
+const BANKID: LoginMethods = { ...NO_METHODS, bankId: true };
+
+/** The person before the change, with a mobile number that can go. */
+const BEFORE: Partial<Me> = { mobile: "070-555 01 02" };
+
+/** What every cache that the app has made holds: of each read what it was asked for and its answer, and of each write all. */
+function cached(clients: readonly unknown[]): string {
+  const caches = new Set(clients.filter((one) => one instanceof QueryClient));
+  return JSON.stringify([...caches].map((one) => [one.getQueryCache().getAll().map(({ queryKey, state: { data, error } }) => [queryKey, data, error]), one.getMutationCache().getAll().map(({ state }) => state)]));
+}
+
+/** Opens a row and changes its one field, up to the dialog. */
+const changes = (name: string, label: string, to: string) => async () => {
+  await open(name);
+  await userEvent.fill(field(label), to);
+  await userEvent.keyboard("{Enter}");
+};
+
+const CHANGES = [
+  { what: "the name", asks: changes("Ändra namn", "Förnamn", "Elina"), said: "Namnet är sparat.", kept: "Elina" },
+  { what: "the mobile number", asks: changes("Ändra mobilnummer", "Mobilnummer", "070-555 03 04"), said: "Mobilnumret är sparat.", kept: "070-555 03 04" },
+  {
+    what: "the mobile number that goes",
+    asks: async () => {
+      await open("Ändra mobilnummer");
+      await userEvent.click(button("Ta bort mobilnummer"));
+    },
+    said: "Mobilnumret är borttaget.",
+    kept: SESSION.user.email,
+  },
+  { what: "the e-mail address, with its code", asks: changes("Ändra personlig e-post", "Personlig e-post", "elin.ny@example.org"), said: "Den personliga e-posten är ändrad.", kept: "elin.ny@example.org" },
+  {
+    what: "the personnummer",
+    asks: async () => {
+      await userEvent.click(button("Lägg till personnummer"));
+      await userEvent.fill(field("Personnummer"), PIN);
+      await userEvent.click(password());
+    },
+    said: "Personnumret är tillagt.",
+    kept: "19900101",
+  },
+];
+
+/** Shows Personuppgifter with a changeable person, and says what the caches hold. */
+async function shown() {
+  const mounted = vi.spyOn(QueryClient.prototype, "mount");
+  const { client } = personServer(undefined, BEFORE);
+  await renderApp(client({ getLoginMethods: () => Promise.resolve(BANKID) }), "/me");
+  await expect.poll(() => row("Namn")).toBeDefined();
+  await expect.element(button("Lägg till personnummer")).toBeVisible();
+  return () => cached(mounted.mock.contexts);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+it.each(CHANGES)("once $what is changed, the caches hold what the server answered, and no password and no code", async ({ asks, said, kept }) => {
+  const caches = await shown();
+  await asks();
+  await verify();
+  if (said === "Den personliga e-posten är ändrad.") {
+    await expect.element(field("Verifieringskod")).toHaveFocus();
+    expect(caches()).not.toContain(PASSWORD);
+    await userEvent.fill(field("Verifieringskod"), CODE);
+    await userEvent.keyboard("{Enter}");
+  }
+  await expect.element(notice(said)).toBeVisible();
+  expect(caches()).toContain(kept);
+  expect(caches()).not.toContain(PASSWORD);
+  expect(caches()).not.toContain(CODE);
+});
+
+it.each(CHANGES)("a dialog that closes with no change of $what leaves nothing of it in the caches", async ({ asks }) => {
+  const caches = await shown();
+  await asks();
+  await userEvent.fill(password(), PASSWORD);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog()).not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(caches()).toContain(SESSION.user.email);
+  expect(caches()).not.toContain(PASSWORD);
+  expect(caches()).not.toContain(PIN);
+});
