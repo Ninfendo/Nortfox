@@ -23,8 +23,8 @@ import { useCallback } from "react";
 import { Navigate, useNavigate } from "react-router";
 import { parseUrl } from "../url.ts";
 
-/** A path of the server, as Caddy passes it on (deploy/caddy/Caddyfile). scripts/guards/eslint-rules.test.ts holds it to the deploy guard's SERVER_PATHS. */
-export const SERVER_PATH = /^\/(v1|mcp|openapi\.json|\.well-known|3)(\/|$)/u;
+/** A path of the server, as Caddy passes it on (deploy/caddy/Caddyfile), and all of /oauth-v1. scripts/guards/eslint-rules.test.ts holds it to the deploy guard's SERVER_PATHS. */
+export const SERVER_PATH = /^\/(v1|mcp|openapi\.json|\.well-known|3|oauth-v1)(\/|$)/u;
 
 /** A pathname in its plain form: a slash, and segments between single slashes, with no backslash or control character. */
 const PLAIN_PATHNAME = /^\/$|^(?:\/[^/\\\p{Cc}]+)+\/?$/u;

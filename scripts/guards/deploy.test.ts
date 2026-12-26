@@ -516,6 +516,7 @@ describe("the Caddyfile", () => {
       "/.well-known/openid-configuration",
       "/3",
       "/3/*",
+      "/oauth-v1/auth",
     ]);
     expect(BROWSER_HEADERS).toEqual([
       ["Strict-Transport-Security", "max-age=31536000"],
@@ -532,7 +533,7 @@ describe("the Caddyfile", () => {
   it("matches the server's paths on the URI as it goes to the server, in their letter case and with no dot segment", () => {
     expect(SERVER_MATCHER).toBe(
       "expression `{http.request.uri}.matches(\"^(/v1|/v1/[^?]*|/mcp|/openapi[.]json|/[.]well-known/oauth-protected-resource|/[.]well-known/oauth-protected-resource/[^?]*|" +
-        "/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration|/3|/3/[^?]*)([?].*)?$\") && " +
+        "/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration|/3|/3/[^?]*|/oauth-v1/auth)([?].*)?$\") && " +
         "!{http.request.uri}.matches(\"^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)\")`",
     );
     expect(GLOBAL_OPTIONS).toEqual([
@@ -583,6 +584,17 @@ describe("the Caddyfile", () => {
     },
   );
 
+  it.each(["/oauth-v1/auth", "/oauth-v1/auth?", "/oauth-v1/auth?client_id=x&redirect_uri=https%3A%2F%2Fprogram.example%2Fback%2F..%2Fx"])("passes %s, the authorization step, to the server", (uri) => {
+    expect(reachesServer(uri)).toBe(true);
+  });
+
+  it.each(["/OAUTH-V1/auth", "/oauth-v1/AUTH", "/oauth-v1x", "/oauth-v1", "/oauth-v1/", "/oauth-v1/auth/", "/oauth-v1/auth/x", "/oauth-v1/authorize", "/oauth-v1/../v1/company", "/oauth-v1/./auth", "/oauth-v1%2Fauth"])(
+    "gives %s the web app's page: only the authorization step's own path reaches the server",
+    (uri) => {
+      expect(reachesServer(uri)).toBe(false);
+    },
+  );
+
   const MATCHER =
     `deploy/caddy/Caddyfile: @server must hold one line alone, ${SERVER_MATCHER}. It matches exactly the server's paths, ${SERVER_PATHS.join(", ")}, ` +
     "in their letter case, on the URI that Caddy passes to the server, and no path with a dot segment. Those reach the server, and every other path gets the web app's page. " +
@@ -621,9 +633,11 @@ describe("the Caddyfile", () => {
 
   it.each([
     ["a server path dropped", "|/[.]well-known/openid-configuration|", "|", MATCHER],
-    ["the compatible API's paths dropped", "|/3|/3/[^?]*)", ")", MATCHER],
-    ["the compatible API's paths below /3 alone", "|/3|/3/[^?]*)", "|/3/[^?]*)", MATCHER],
-    ["any path that starts with /3", "|/3|/3/[^?]*)", "|/3[^?]*)", MATCHER],
+    ["the compatible API's paths dropped", "|/3|/3/[^?]*|", "|", MATCHER],
+    ["the compatible API's paths below /3 alone", "|/3|/3/[^?]*|", "|/3/[^?]*|", MATCHER],
+    ["any path that starts with /3", "|/3|/3/[^?]*|", "|/3[^?]*|", MATCHER],
+    ["the authorization step's path dropped", "|/oauth-v1/auth)", ")", MATCHER],
+    ["the whole of /oauth-v1", "|/oauth-v1/auth)", "|/oauth-v1/[^?]*)", MATCHER],
     ["a path added", "|/mcp|", "|/mcp|/admin/[^?]*|", MATCHER],
     ["the whole of /.well-known", "|/[.]well-known/openid-configuration|", "|/[.]well-known/[^?]*|", MATCHER],
     ["a path in any letter case", "{http.request.uri}.matches(\"^(", "{http.request.uri}.matches(\"(?i)^(", MATCHER],
@@ -787,7 +801,7 @@ describe("the browser suite's fixture", () => {
 
   it("knows no path of the web app as the server's", () => {
     const pattern = serverPath();
-    for (const path of ["/", "/login", "/companies", "/30", "/v10", "/brand-logos/google.svg", "/assets/index.js"]) {
+    for (const path of ["/", "/login", "/companies", "/30", "/v10", "/oauth/authorize", "/oauth-v1x", "/brand-logos/google.svg", "/assets/index.js"]) {
       expect(pattern.test(path), path).toBe(false);
     }
   });
@@ -812,7 +826,7 @@ describe("the dev server's proxy", () => {
       expect(pattern.test(path), path).toBe(true);
       expect(pattern.test(`${path}?a=1`), `${path}?a=1`).toBe(true);
     }
-    for (const path of ["/", "/login", "/companies", "/30", "/3x", "/v10", "/v1x", "/mcpx", "/mcp/x", "/.well-known/x", "/brand-logos/google.svg", "/assets/index.js", "/@vite/client"]) {
+    for (const path of ["/", "/login", "/companies", "/30", "/3x", "/v10", "/v1x", "/mcpx", "/mcp/x", "/.well-known/x", "/oauth/authorize", "/oauth-v1/token", "/oauth-v1x", "/brand-logos/google.svg", "/assets/index.js", "/@vite/client"]) {
       expect(pattern.test(path), path).toBe(false);
     }
   });

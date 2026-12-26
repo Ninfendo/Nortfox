@@ -15,9 +15,10 @@
 # - the setup command prints the first identity's link in the running stack;
 # - compatible-login.ts, with Caddy's root certificate: the compatible API
 #   under /3 answers the server's JSON through Caddy, its 2000311 with no
-#   token and its 2000764 for a path in other letters, while /3x and a path
-#   under /3 with a dot segment get the web app's page, each answer with the
-#   five browser headers;
+#   token and its 2000764 for a path in other letters, and its authorization
+#   step answers the server's text, while /3x, a path under /3 with a dot
+#   segment and the step's path in other letters get the web app's page, each
+#   answer with the five browser headers;
 # - mcp-login.ts, with Caddy's root certificate: the OAuth discovery paths
 #   answer the server's JSON through Caddy, never the web app's page, every
 #   answer over HTTPS carries the five browser headers, and an MCP client

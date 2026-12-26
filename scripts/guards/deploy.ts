@@ -35,10 +35,10 @@ export const CADDY_IMAGE_FILE = "deploy/caddy/Dockerfile";
  * The paths that Caddy passes to the server (issue 12, Caddy; decision 8):
  * the API under /v1, the OAuth endpoints among them, MCP, the API's
  * description, the OAuth discovery paths under /.well-known/ with the forms
- * that carry a path after them, and the compatible API under /3 (slice 2e),
- * which answers each path there that it does not know itself. Every other
- * path gets the web app's page, so a client never gets the page in place of
- * the server's answer.
+ * that carry a path after them, the compatible API under /3 (slice 2e),
+ * which answers each path there that it does not know itself, and its
+ * authorization step. Every other path gets the web app's page, so a client
+ * never gets the page in place of the server's answer.
  */
 export const SERVER_PATHS: readonly string[] = [
   "/v1",
@@ -52,6 +52,7 @@ export const SERVER_PATHS: readonly string[] = [
   "/.well-known/openid-configuration",
   "/3",
   "/3/*",
+  "/oauth-v1/auth",
 ];
 
 /** A path of SERVER_PATHS as a pattern of RE2: its dots literal, and a last /* as the rest of a path, with no query. */

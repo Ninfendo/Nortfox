@@ -1234,10 +1234,10 @@ const attributeName = (name) => (name.type === "JSXNamespacedName" ? `${name.nam
 /**
  * A path of the server, as the URL parser gives an address its path: /v1,
  * /mcp, /openapi.json, /.well-known and the compatible API's /3, as Caddy
- * passes them on. eslint-rules.test.ts holds it to SERVER_PATHS of
- * scripts/guards/deploy.ts, which pins the Caddyfile.
+ * passes them on, and all of its /oauth-v1. eslint-rules.test.ts holds it to
+ * SERVER_PATHS of scripts/guards/deploy.ts, which pins the Caddyfile.
  */
-const SERVER_PATHNAME = /^\/(v1|mcp|openapi\.json|\.well-known|3)(\/|$)/u;
+const SERVER_PATHNAME = /^\/(v1|mcp|openapi\.json|\.well-known|3|oauth-v1)(\/|$)/u;
 
 /** Pages of the site at each depth, over HTTPS as an install serves it and over HTTP as the dev server does, from which a relative path is resolved. */
 const PAGES = ["https", "http"].flatMap((scheme) => ["page", "a/page", "a/b/page", "a/b/c/page", "a/b/c/d/page"].map((path) => new URL(`${scheme}://nortfox.example/${path}`)));
