@@ -26,7 +26,7 @@
 
 import type { OperatorLinks, Session } from "@nortfox/client";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { matchPath, useLocation } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
@@ -39,7 +39,7 @@ import { PrivacyPage } from "./privacy/privacy-page.tsx";
 import { ProfileLayout } from "./profile-layout.tsx";
 import { SECTIONS, isSet, listedSections, type Section } from "./sections.ts";
 import { NoticesProvider } from "./shared/notices.tsx";
-import { useSessionQuery } from "./shared/session-query.ts";
+import { useInstallQuery } from "./shared/session-query.ts";
 import { TermsPage } from "./terms/terms-page.tsx";
 
 /** What each section shows under its heading. */
@@ -51,25 +51,11 @@ const PAGES = {
   "/me/about": () => <AboutPage />,
 } as const satisfies Record<Section["path"], (session: Session, links: UseQueryResult<OperatorLinks>) => ReactNode>;
 
-/**
- * The operator's links, read once for the visit, and again at each move to
- * another section after the call failed. They are the same in every company,
- * so the cache of another one starts with what is known.
- */
+/** The operator's links, read once for the visit, and again at each move to another section after the call failed. */
 function useOperatorLinks(section: Section | undefined): UseQueryResult<OperatorLinks> {
   const client = useClient();
-  const [known, setKnown] = useState<OperatorLinks | undefined>(undefined);
-  const links = useSessionQuery<OperatorLinks>({
-    queryKey: ["operator-links"],
-    queryFn: ({ signal }) => call((options) => client.getOperatorLinks(options), { signal, counts: false }),
-    staleTime: Infinity,
-    initialData: () => known,
-  });
-  const { data, isError, refetch } = links;
-  // React renders again at once with the new state, before the children render.
-  if (data !== known) {
-    setKnown(data);
-  }
+  const links = useInstallQuery<OperatorLinks>({ queryKey: ["operator-links"], queryFn: ({ signal }) => call((options) => client.getOperatorLinks(options), { signal, counts: false }) });
+  const { isError, refetch } = links;
   const last = useRef(section);
   useEffect(() => {
     if (last.current !== section) {

@@ -12,7 +12,7 @@
 // own (keyOf).
 
 import { QueryObserver, notifyManager, useQueryClient, type QueryObserverOptions, type UseQueryResult } from "@tanstack/react-query";
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 
 /** The read of `options` in the cache that the session has now. The options say what is read, and are taken once for each cache. */
 export function useSessionQuery<T>(options: QueryObserverOptions<T>): UseQueryResult<T> {
@@ -20,4 +20,15 @@ export function useSessionQuery<T>(options: QueryObserverOptions<T>): UseQueryRe
   const observer = useMemo(() => new QueryObserver<T>(cache, options), [cache]);
   const subscribe = useCallback((changed: () => void) => observer.subscribe(notifyManager.batchCalls(changed)), [observer]);
   return useSyncExternalStore(subscribe, () => observer.getCurrentResult());
+}
+
+/** The read of what the install answers alike in every company, until its server starts again: the cache of another company begins with what is known, so nothing on the page waits for it a second time. */
+export function useInstallQuery<T>(options: Pick<QueryObserverOptions<T>, "queryKey" | "queryFn">): UseQueryResult<T> {
+  const [known, setKnown] = useState<{ readonly answer: T } | undefined>(undefined);
+  const read = useSessionQuery<T>({ ...options, staleTime: Infinity, initialData: () => known?.answer });
+  // React renders again at once with the new state, before the children render.
+  if (read.data !== undefined && read.data !== known?.answer) {
+    setKnown({ answer: read.data });
+  }
+  return read;
 }

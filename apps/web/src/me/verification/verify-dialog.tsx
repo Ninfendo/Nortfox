@@ -21,6 +21,8 @@
 //   (use-change.ts).
 // - A dialog that closes while its change runs sends no more, but the change
 //   may be made: the opener is then told of it still.
+// - A file of the app that fails while the dialog is open reloads the page
+//   only once it has closed (app/chunk-reload.tsx).
 // - The typed password lives in the form's state. The form goes as the
 //   dialog closes, also when the browser leaves the page
 //   (shared/secret-views.ts), and an empty one stands in its place while the
@@ -33,6 +35,7 @@
 import type { Operations, Problem, Session, Verification } from "@nortfox/client";
 import { Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@nortfox/ui";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { PasswordField } from "../../shared/fields.tsx";
 import { useSecretView } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
@@ -84,7 +87,10 @@ export interface VerifyDialogProps<B extends object, T> {
 export function VerifyDialog<B extends object, T>(props: VerifyDialogProps<B, T>) {
   const { open, onClose, finalFocus, fields } = props;
   const password = useRef<HTMLInputElement>(null);
-  useSecretView(open ? onClose : undefined);
+  // Set while the dialog is open.
+  const closes = open ? onClose : undefined;
+  useSecretView(closes);
+  useHoldsReload(closes !== undefined);
   // The key takes the form, with the password, from the document as the dialog closes, not when it has faded.
   return (
     // The dialog opens from the opener alone, so it asks for one change only: to close.

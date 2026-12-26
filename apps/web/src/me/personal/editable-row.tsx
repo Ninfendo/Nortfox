@@ -29,9 +29,10 @@
 import type { Operations, Profile, Session } from "@nortfox/client";
 import type { AnyTextKey, Message } from "@nortfox/i18n";
 import { Button, cn } from "@nortfox/ui";
-import { useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps, type FocusEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { useClient } from "../../api/client.ts";
+import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { useOnline } from "../../app/online.ts";
 import { TextField, type TextFieldProps } from "../../shared/fields.tsx";
 import { useMeTexts } from "../texts.ts";
@@ -50,6 +51,8 @@ export interface RowProps {
   readonly label: string;
   /** The id of the control that the label names, when the row's value is one. */
   readonly control?: string | undefined;
+  /** What holds the row's focus, for a row whose controls go (useRowFocus). */
+  readonly place?: Pick<ComponentProps<"div">, "ref" | "onFocus" | "onBlur"> | undefined;
   readonly children: ReactNode;
 }
 
@@ -59,9 +62,9 @@ export interface RowProps {
  * browser's font size, and the window does not, so with a large font the
  * window's width alone would leave the value no room.
  */
-export function Row({ label, control, children }: RowProps) {
+export function Row({ label, control, place, children }: RowProps) {
   return (
-    <div className={cn(PLACE, COLUMNS, WITH_VALUE)}>
+    <div ref={place?.ref} className={cn(PLACE, COLUMNS, WITH_VALUE)} onFocus={place?.onFocus} onBlur={place?.onBlur}>
       <dt className="text-muted-foreground">{control === undefined ? label : <label htmlFor={control}>{label}</label>}</dt>
       <dd>{children}</dd>
     </div>
@@ -136,12 +139,14 @@ export function EditableRow<F extends string>({ session, label, children, values
   const client = useClient();
   const { online } = useOnline();
   const takeProfile = useTakeProfile();
-  const { row, first, moveFocus, onFocus, onBlur } = useRowFocus();
+  const { row, first, moveFocus, onFocus, onBlur } = useRowFocus("input, button");
   const [draft, setDraft] = useState<Draft<F> | undefined>(undefined);
   // The values that the dialog asks the proof of, while it is open, and what opened it.
   const [asks, setAsks] = useState<Values<F> | undefined>(undefined);
   const opener = useRef<HTMLElement>(null);
   const changeName = useChangeName(label);
+  // A file that fails must not reload the page under what the person types.
+  useHoldsReload(draft !== undefined);
   const reason = online ? undefined : t("outside.needs-connection");
   const names = Object.keys(values) as F[];
   /** One thing for each field, as `of` gives it. */
@@ -309,14 +314,14 @@ function wrongField(row: RefObject<HTMLElement | null>): HTMLElement | null | un
   return row.current?.querySelector<HTMLElement>("[aria-invalid=true]");
 }
 
-/** The focus of a row, whose value and fields take each other's place. */
-function useRowFocus() {
+/** The focus of a row whose value and controls take each other's place; `takers` is the selector of what in it can take the focus. */
+export function useRowFocus(takers: string) {
   const row = useRef<HTMLDivElement>(null);
   // Whether the person has opened or closed the row, and whether the focus came last to the row. A control that goes tells no blur, and one keeps its focus while the window has none (app/gives-focus.tsx).
   const moves = useRef(false);
   const inside = useRef(false);
-  /** The control that stands first in the row: its first field while it is open, else "Ändra". */
-  const first = () => row.current?.querySelector<HTMLElement>("input, button") ?? null;
+  /** What stands first in the row: for one that opens, its first field while it is open, else "Ändra". */
+  const first = () => row.current?.querySelector<HTMLElement>(takers) ?? null;
   useLayoutEffect(() => {
     if (moves.current || (inside.current && document.activeElement === document.body)) {
       moves.current = false;

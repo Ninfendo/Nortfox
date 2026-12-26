@@ -45,6 +45,13 @@ export const meEn = {
   "me.personal.email-sent": "We have sent a six-digit code to {address}. It works for 20 minutes. The old address holds until the code is right.",
   "me.personal.email-waits": "We have sent a six-digit code to {address}. It works until {time}. The old address holds until the code is right.",
   "me.personal.email-ended": "The code no longer works, and the email address is not changed. Choose Change to start again.",
+  "me.personal.pin-add": "Add personal identity number",
+  "me.personal.pin-recommended": "We recommend that you enter a personal identity number. It makes it possible to sign in with e-identification.",
+  "me.personal.pin-intro": "The personal identity number cannot be changed afterwards. With it you can sign in with BankID, and a recovery code stops working.",
+  "me.personal.pin-hint": "YYYYMMDD-NNNN",
+  "me.personal.pin-malformed": "Enter the personal identity number with twelve digits, YYYYMMDD-NNNN.",
+  "me.personal.pin-save": "Add",
+  "me.personal.pin-added": "The next time you sign in with BankID, we ask for your password once.",
 
   // The verification dialog, and what a refused change says.
   "me.verify.title": "Verify your identity",
@@ -76,6 +83,7 @@ export const meEn = {
   "me.notice.mobile-saved": "The mobile number is saved.",
   "me.notice.mobile-removed": "The mobile number is removed.",
   "me.notice.email": "The personal email is changed.",
+  "me.notice.pin": "The personal identity number is added.",
 
   // The two-step choices, which the account activity names too.
   "me.security.two-step.new_device_90_days": "On new devices, and every 90 days on a known device",

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // What the tests of Personuppgifter's rows share (issue #148, U1 to U9): a
-// made-up server of one person, whose updateMe changes what getMe then
-// answers, as the real one does, and whose confirmPersonalEmail takes one
-// code; and the page's rows, buttons and dialog by the words that the person
-// reads. The people are made up, with the test values of
+// made-up server of one person, whose updateMe and addPersonalIdentityNumber
+// change what getMe then answers, as the real one's do, and whose
+// confirmPersonalEmail takes one code; and the page's rows, buttons and
+// dialog by the words that the person reads. The people are made up, with the test values of
 // scripts/fixtures/test-values.txt.
 
 import type { Me, Operations, Profile, Session } from "@nortfox/client";
@@ -72,17 +72,22 @@ export function personServer(session: Session = SESSION, more: Partial<Me> = {})
     me = changeEnded(me, "confirmed");
     return Promise.resolve(profileOf(me));
   });
+  const addPersonalIdentityNumber = vi.fn<Operations["addPersonalIdentityNumber"]>(({ personalIdentityNumber }) => {
+    me = { ...me, personalIdentityNumber };
+    return Promise.resolve(profileOf(me));
+  });
   return {
     getMe,
     getSession,
     updateMe,
     confirmPersonalEmail,
+    addPersonalIdentityNumber,
     me: () => me,
     /** The person's data change with no call of this page, as by another tab. */
     becomes: (next: Me) => {
       me = next;
     },
-    client: (others: Partial<Operations> = {}) => profileClient(session, { getMe, getSession, updateMe, confirmPersonalEmail, ...others }),
+    client: (others: Partial<Operations> = {}) => profileClient(session, { getMe, getSession, updateMe, confirmPersonalEmail, addPersonalIdentityNumber, ...others }),
   };
 }
 

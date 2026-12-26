@@ -64,6 +64,17 @@ export const meSv = {
   "me.personal.email-sent": "Vi har skickat en kod med sex siffror till {address}. Den gäller i 20 minuter. Den gamla adressen gäller tills koden är rätt.",
   "me.personal.email-waits": "Vi har skickat en kod med sex siffror till {address}. Den gäller till {time}. Den gamla adressen gäller tills koden är rätt.",
   "me.personal.email-ended": "Koden gäller inte längre, och e-postadressen är inte ändrad. Välj Ändra för att börja om.",
+  // A personnummer that is added: the recommendation is established, without
+  // its words about recovering the account. Provisional: the button, which
+  // is its dialog's title too, the dialog's text, the field's help text and
+  // its error, the dialog's button, and what the row says right after.
+  "me.personal.pin-add": "Lägg till personnummer",
+  "me.personal.pin-recommended": "Vi rekommenderar att du fyller i ett personnummer. Detta gör det möjligt att logga in via e-legitimation.",
+  "me.personal.pin-intro": "Personnumret kan inte ändras efteråt. Med personnummer kan du logga in med BankID, och en återställningskod slutar gälla.",
+  "me.personal.pin-hint": "ÅÅÅÅMMDD-NNNN",
+  "me.personal.pin-malformed": "Ange personnumret med tolv siffror, ÅÅÅÅMMDD-NNNN.",
+  "me.personal.pin-save": "Lägg till",
+  "me.personal.pin-added": "Nästa gång du loggar in med BankID ber vi om ditt lösenord en gång.",
 
   // The verification dialog, which asks for proof of one change: the title
   // is established, and so is "Avbryt", which the rows have too.
@@ -105,6 +116,7 @@ export const meSv = {
   "me.notice.mobile-saved": "Mobilnumret är sparat.",
   "me.notice.mobile-removed": "Mobilnumret är borttaget.",
   "me.notice.email": "Den personliga e-posten är ändrad.",
+  "me.notice.pin": "Personnumret är tillagt.",
 
   // Säkerhet's two-step choices, which Kontoaktivitet names too. Provisional.
   "me.security.two-step.new_device_90_days": "På nya enheter och var 90:e dag på en känd enhet",
