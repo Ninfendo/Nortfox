@@ -44,7 +44,7 @@ const PAGES = {
 /** The operator's links, read once for the visit, and again at each move to another section after the call failed. */
 function useOperatorLinks(section: Section | undefined): UseQueryResult<OperatorLinks> {
   const client = useClient();
-  const links = useQuery({ queryKey: ["operator-links"], queryFn: ({ signal }) => call((options) => client.getOperatorLinks(options), { signal }), staleTime: Infinity });
+  const links = useQuery({ queryKey: ["operator-links"], queryFn: ({ signal }) => call((options) => client.getOperatorLinks(options), { signal, counts: false }), staleTime: Infinity });
   const { isError, refetch } = links;
   const last = useRef(section);
   useEffect(() => {

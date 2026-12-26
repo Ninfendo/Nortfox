@@ -39,7 +39,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   // Slice 2c, part 1: the login identity.
   User: ["id", "name", "firstName", "lastName", "email", "number", "language"],
   Me: ["user", "personalIdentityNumber", "mobile", "twoStep", "emailChange", "oidcLinks", "company", "membership", "permissions"],
-  Session: ["user", "company", "method"],
+  Session: ["user", "company", "method", "idleTimeout"],
   // Slice 2c, part 2: the companies and the memberships.
   Membership: ["id", "companyId", "userId", "status", "adminLevel", "idleTimeout", "workEmail", "workPhone", "roles", "programs", "programsAdministered"],
   CompanyChoice: ["company", "adminLevel"],
@@ -102,6 +102,7 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
   SysAdmin: ["owner", "admin"],
   "Membership.status": ["invited", "active", "inactive", "removed", "left"],
   "Membership.idleTimeout": [15, 30, 60, 120, 480],
+  "Session.idleTimeout": [15, 30, 60, 120, 480],
   // Slice 2c, part 3.
   Program: ["bookkeeping", "approval-read", "read", "auditor"],
   Role: ["owner", "admin", "bookkeeper", "approver", "viewer", "auditor"],
@@ -345,7 +346,7 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
   ["(no screen word) / session", ["Session", "Session.user", "Session.company", "Session.method"]],
   ["Personnummer / personal identity number", ["Me.personalIdentityNumber"]],
   ["Systemadministratör / system administrator", ["SysAdmin", "Membership.adminLevel", "CompanyChoice.adminLevel"]],
-  ["Utloggning efter inaktivitet / idle logout", ["Membership.idleTimeout"]],
+  ["Utloggning efter inaktivitet / idle logout", ["Membership.idleTimeout", "Session.idleTimeout"]],
   ["(no screen word) / role", ["Role", "Membership.roles"]],
   ["Programadministratör / program administrator", ["ProgramAdmin", "ProgramAdmin.program", "Membership.programsAdministered"]],
   [

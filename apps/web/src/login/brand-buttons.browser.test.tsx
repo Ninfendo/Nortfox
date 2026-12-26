@@ -24,7 +24,9 @@ import { NO_LINKS, SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
 import { lacking } from "../../test/older-browser.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderInLanguage } from "../../test/texts.tsx";
+import { onCounted } from "../api/call.ts";
 import { leaving } from "../api/navigate.ts";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import { SignInButtons } from "./sign-in-buttons.tsx";
 
 const swedish = translator("sv", sv);
@@ -193,6 +195,32 @@ describe("the sign-in buttons", () => {
       expect(to).toHaveBeenLastCalledWith(`/v1/auth/oidc/${id}/start`);
     }
     expect(to).toHaveBeenCalledTimes(4);
+  });
+
+  it("tell the browser's other tabs that a sign-in leaves, before the browser goes, so the logout of an idle end there gives up (U1)", async () => {
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    const heard: unknown[] = [];
+    other.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+      heard.push(data);
+    });
+    const order: string[] = [];
+    onTestFinished(
+      onCounted(({ step, signsIn }) => {
+        order.push(`${step} ${String(signsIn)}`);
+      }),
+    );
+    vi.spyOn(leaving, "to").mockImplementation(() => {
+      order.push("the browser goes");
+    });
+    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(METHODS), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
+    await renderApp(client, "/login");
+    const google = page.getByRole("button", { name: t("login.with-google") });
+    await expect.element(google).toBeVisible();
+    order.length = 0;
+    await google.click();
+    expect(order).toEqual(["left true", "the browser goes"]);
+    await expect.poll(() => heard.at(-1)).toEqual({ at: expect.any(Number) as number, step: "left", signsIn: true });
+    other.close();
   });
 
   it("show no button for a kind that the answer does not give", async () => {

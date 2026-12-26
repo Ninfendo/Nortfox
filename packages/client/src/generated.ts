@@ -1306,7 +1306,7 @@ export interface RoleDefinition {
 export type Scope = "companyinformation" | "profile" | "companies" | "users" | "tokens" | "bookkeeping" | "settings" | "costcenter" | "project" | "currency" | "supplier" | "supplierinvoice" | "payment" | "connectfile" | "inbox" | "archive" | "deletevoucher" | "integrations";
 
 /**
- * The browser's session: the person it signed in, how, and the company it works in once one is chosen.
+ * The browser's session: the person it signed in, how, the company it works in once one is chosen, and its idle time.
  */
 export interface Session {
   readonly user: User;
@@ -1315,6 +1315,10 @@ export interface Session {
    * How the session signed in: password-email or password-personnummer, with the password and its second step; bankid, with BankID; or oidc, with an OIDC provider's account. Only a session whose method is bankid may give a BankID verification.
    */
   readonly method: "password-email" | "password-personnummer" | "bankid" | "oidc";
+  /**
+   * The idle time in force for the session, in whole minutes: the session ends after so long without a request. It is the membership's Utloggning efter inaktivitet while the session works in a company, and 120 while it works in none; a session from a BankID login has at most 120.
+   */
+  readonly idleTimeout: 15 | 30 | 60 | 120 | 480;
 }
 
 /**
@@ -3150,7 +3154,7 @@ export interface Operations {
   /**
    * Read the session
    *
-   * Gives the browser's session: the person it signed in, its sign-in method, and the company it works in once one is chosen.
+   * Gives the browser's session: the person it signed in, its sign-in method, the company it works in once one is chosen, and the idle time in force for it.
    *
    * `GET /v1/session`
    *

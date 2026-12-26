@@ -18,6 +18,7 @@ import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { held } from "../../test/held.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
+import { readsAgain } from "../../test/read-again.ts";
 import { renderApp } from "../../test/render-app.tsx";
 
 const { t } = translator("sv", sv);
@@ -171,7 +172,7 @@ describe("Försök igen in the lists of companies", () => {
       await expect.element(retry).not.toHaveAttribute("aria-busy");
       await expect.element(retry).toHaveFocus();
     }
-    // The data cache reads the lists again by itself once the browser is online.
+    // The data cache reads the failed lists again by itself once the browser is online.
     answer = deferred();
     goOnline();
     await expect.element(retry).toHaveAttribute("aria-busy", "true");
@@ -207,6 +208,7 @@ describe("the thin line of lists that are read again", () => {
   it.each(PLACES)("moves no row in %s when it comes and goes", async (place) => {
     let answer = deferred<ReturnType<typeof companiesPage>>();
     const listCompanies = vi.fn(() => answer.promise);
+    const readAgain = readsAgain();
     await openLists(place, { listCompanies });
     answer.resolve(companiesPage([COMPANY, COMPANY_B]));
     await expect.element(rowIn(place)).toBeVisible();
@@ -219,8 +221,7 @@ describe("the thin line of lists that are read again", () => {
     const top = () => rowIn(place).element().getBoundingClientRect().top;
     const before = top();
     answer = deferred();
-    goOffline();
-    goOnline();
+    readAgain();
     await expect.poll(line).not.toBeNull();
     expect(top()).toBe(before);
     // The line stands between the search and the rows, over neither.

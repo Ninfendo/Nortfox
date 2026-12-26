@@ -35,6 +35,7 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
 - **Secrets stay in page memory:** the token in a link's address, the login challenge, a recovery code, a TOTP secret, the address that sends the browser back to a program. Never stored, logged or put into `Kopiera fel-ID`. A reload of a token page starts again from the address.
 - **Nothing loads from another site.** Scripts, styles, fonts and images come from the install only; no `data:` or `blob:` images. Every logo is a file the install serves. A QR code is one SVG path the page draws.
 - **Keyboard.** `Hoppa till innehållet` is the first Tab stop. Tab order is the visual order. Enter in a field sends its form. Esc closes a dialog or popover and returns focus to its opener.
+- **The warning before the idle sign-out** shows on each of these pages while the person is signed in ([../app-shell.md](../app-shell.md#the-warning-before-the-idle-sign-out)). At the end the company picker gives way to the login page, the consent page shows its own sign-in, and a page of sections 7 to 9 stays, as when any call finds that the session has ended.
 
 ## 2. Brand buttons and QR codes
 
@@ -317,7 +318,7 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 | `startBankIdLogin`, `collectBankIdLogin` (once a second), `confirmBankIdLogin` | BankID (2f) |
 | `listCompanies`, `listRecentCompanies` | company picker, consent of a client of the compatible API |
 | `selectCompany`, `leaveCompany` | company picker |
-| `logout` | company picker, consent, invitation, reset, recovery |
+| `logout` | company picker, consent, invitation, reset, recovery; every page with a session at the idle end |
 | `getAuthorizationRequest`, `approveAuthorizationRequest`, `denyAuthorizationRequest` | consent |
 | `getInvitation`, `acceptInvitation` | invitation |
 | `requestPasswordReset`, `resetPassword` | reset |
