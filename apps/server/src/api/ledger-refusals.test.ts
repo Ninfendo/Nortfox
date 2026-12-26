@@ -93,6 +93,7 @@ describe("the ledger's refusals", () => {
             "api-token-not-found",
             "authorization-request-invalid",
             "scope-not-requested",
+            "scopes-as-asked",
             "consent-not-found",
             "personal-identity-number-taken",
             "verification-required",

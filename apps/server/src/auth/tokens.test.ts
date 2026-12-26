@@ -30,6 +30,7 @@ describe("a token", () => {
       bankidOrder: "b",
       oidcState: "f",
       bankidNonce: "n",
+      compatibleRequest: "w",
     });
     expect(new Set(Object.values(TOKEN_LETTERS)).size).toBe(KINDS.length);
   });

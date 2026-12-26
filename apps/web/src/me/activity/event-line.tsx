@@ -4,10 +4,10 @@
 // section 3; issue #148's table): what happened, and at its end the one
 // thing that the event is about, after " - ", as on the established page.
 // An event about nothing else, and one that lacks its thing, has the words
-// alone. An MCP client's name, which the client gave itself, stands in
-// quotes, so a client named "Webb" never reads as the page's own words, and
-// a double quote in the name shows as a single one, so no name ends its
-// quotes itself.
+// alone. A client's name, which an MCP client gave itself and a company gave
+// a client of the compatible API, stands in quotes, so a client named "Webb"
+// never reads as the page's own words, and a double quote in the name shows
+// as a single one, so no name ends its quotes itself.
 // What a person, a client or a provider's account is named is isolated, in
 // a box of its own, so no character in it reorders the text around it or
 // paints over it (shared/isolated.tsx).

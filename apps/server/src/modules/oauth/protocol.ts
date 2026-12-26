@@ -128,14 +128,29 @@ export function redirectUriMatches(registered: string, asked: string): boolean {
   return bare !== undefined && bare === withoutLoopbackPort(asked);
 }
 
-/**
- * A redirect URI with parameters added after its own query, which stays as
- * the client wrote it (RFC 6749, 3.1.2). A redirect URI holds no fragment.
- */
-export function withParams(uri: string, params: Readonly<Record<string, string>>): string {
-  const added = new URLSearchParams(params).toString();
+/** A redirect URI with a query added after its own, which stays as the client wrote it (RFC 6749, 3.1.2). A redirect URI holds no fragment. */
+function withQuery(uri: string, added: string): string {
   const separator = !uri.includes("?") ? "?" : uri.endsWith("?") || uri.endsWith("&") ? "" : "&";
   return `${uri}${separator}${added}`;
+}
+
+/** A redirect URI with parameters added after its own query, as a form writes them. */
+export function withParams(uri: string, params: Readonly<Record<string, string>>): string {
+  return withQuery(uri, new URLSearchParams(params).toString());
+}
+
+/**
+ * The same for a compatible client (slice 2e, D22): each value
+ * percent-encoded as UTF-8, a space as %20 and not +, so a program that
+ * decodes the percent signs alone reads its state byte for byte.
+ */
+export function withEncodedParams(uri: string, params: Readonly<Record<string, string>>): string {
+  return withQuery(
+    uri,
+    Object.entries(params)
+      .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
+      .join("&"),
+  );
 }
 
 /**

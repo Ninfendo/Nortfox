@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// H1's web and MCP halves (issue 12, Behandlingshistorik 1): a sign-in
+// H1's web and MCP halves, and a compatible client's (issue 12,
+// Behandlingshistorik 1; slice 2e, part 4a): a sign-in
 // writes an entry in the company it signs in to, when the web app chooses
 // the company (selectCompany, at each choice, also when switching: choice
-// 8), and when an MCP login's person approves its request in a company
-// (approveAuthorizationRequest): Program "Användare", Rubrik "Inloggning",
+// 8), and when the person of an MCP login or a compatible client's login
+// approves its request in a company (approveAuthorizationRequest): Program "Användare", Rubrik "Inloggning",
 // and in Händelse the method, the second step and the time of the
 // identification (when the session began, after its last step), the
 // personnummer when the method gives one, the application, "Webb" for the
-// web app and the MCP client's name for an MCP login, and the IP address.
+// web app and the client's name for a client's login, and the IP address.
 // The time of the identification tells a switch of company from a new
 // sign-in. The entry is one row of access.events, written by the person,
 // and its history row is the behandlingshistorik's entry. The server's table
@@ -29,7 +30,9 @@ import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership } from "../../../test/memberships.ts";
-import { approveThroughStep, authorizeOverHttp, denyRequest, expectNoTokensButIssuedFromSignInApps, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
+import { addCompatibleClient } from "../../../test/clients.ts";
+import { openStep } from "../../../test/compatible-login.ts";
+import { approveRequest, approveThroughStep, authorizeOverHttp, denyRequest, expectNoTokensButIssuedFromSignInApps, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import {
   MINUTE,
   TEST_ORIGIN,
@@ -141,7 +144,7 @@ describe("the behandlingshistorik of a sign-in", () => {
       clientName: "Applikation",
       ipAddress: "IP-adress",
     });
-    expect(ENTRY_WORDS.applications).toEqual({ web: "Webb", "mcp-client": "MCP-klient" });
+    expect(ENTRY_WORDS.applications).toEqual({ web: "Webb", "mcp-client": "MCP-klient", "compatible-client": "Integration" });
   });
 
   it("writes an IPv4 client's address as IPv4, also when the socket gives it in the IPv4-mapped IPv6 form", async () => {
@@ -323,6 +326,47 @@ describe("the behandlingshistorik of a sign-in", () => {
         outcome: "succeeded",
       },
     ]);
+  });
+
+  it("a compatible client's login writes the application compatible-client with the client's id and name, in the company the person approves it in", async () => {
+    const maker = await addSignInIdentity(owner);
+    const makers = await companyOf(maker, "Programbolaget Delta AB");
+    const { row: client } = await addCompatibleClient(app, makers, { actor: maker.id, kind: "user" }, { name: "Orderprogrammet", scopes: ["profile", "customer"] });
+    const person = await addSignInIdentity(owner);
+    const company = await companyOf(person);
+    server.clock.advance(MINUTE);
+    const { session } = await signIn(server, person, { ipAddress: SIGN_IN_ADDRESS });
+    const signedInAt = server.clock.now().toISOString();
+    server.clock.advance(MINUTE);
+    const request = await openStep(server, client.client_id, { scope: "customer profile" });
+    const answer = await approveRequest(server, session, request.request, { companyId: company, scopes: ["customer", "profile"] }, { login: request.binding, ipAddress: CHOICE_ADDRESS });
+    expect(answer.status).toBe(200);
+    const details = {
+      method: "password-email",
+      secondStep: "totp",
+      identifiedAt: signedInAt,
+      application: "compatible-client",
+      clientId: client.client_id,
+      clientName: "Orderprogrammet",
+      ipAddress: CHOICE_ADDRESS,
+      outcome: "succeeded",
+    };
+    expect((await entriesIn(company, person)).filter((entry) => entry.heading === "sign-in")).toEqual([
+      { company_id: company, program: "users", heading: "sign-in", subject_id: person.id, details, at: server.clock.now() },
+    ]);
+    // The entry's history row is by the person, a user, beside the consent's own entry; the registering company gets neither.
+    const history = await superuser.query<{ actor_id: string; actor_kind: string; heading: string }>(
+      `SELECT actor_id, actor_kind, new_values ->> 'heading' AS heading FROM audit.history
+       WHERE company_id = $1 AND table_name = 'access.events' ORDER BY id`,
+      [company],
+    );
+    expect(history.rows.filter((row) => row.heading === "sign-in")).toEqual([{ actor_id: person.id, actor_kind: "user", heading: "sign-in" }]);
+    expect(history.rows.map((row) => row.heading)).toContain("client-consent-given");
+    expect(await entriesIn(makers, person)).toEqual([]);
+    // A denial writes no sign-in.
+    const denied = await openStep(server, client.client_id, { scope: "profile" });
+    expect((await denyRequest(server, session, denied.request, { login: denied.binding })).status).toBe(200);
+    expect((await entriesIn(company, person)).filter((entry) => entry.heading === "sign-in")).toHaveLength(1);
   });
 
   // A client names itself at its registration, so its name never takes the

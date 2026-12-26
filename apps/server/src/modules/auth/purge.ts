@@ -7,13 +7,14 @@
 // end, ended sessions after 30 days, attempt counters after their window, a
 // person's idempotency keys after 24 hours, the account events past the 100
 // latest of each identity, the MCP login's requests, codes, access tokens
-// and refresh tokens at their end, used ones too, and an MCP client with no
-// consent, 24 hours after it registered when it has opened no authorization
-// request, and 30 days after its last request otherwise. It takes the setup
-// links' lock first, as the setup functions do, so it and a setup link's
-// use take turns. One run at a time, in a transaction of its own. A run that fails
-// goes to the reporter, and the next one still runs. The timer does not
-// keep the process alive, and stop() waits for a run that has begun.
+// and refresh tokens and the compatible login's requests and codes at their
+// end, used ones too, and an MCP client with no consent, 24 hours after it
+// registered when it has opened no authorization request, and 30 days after
+// its last request otherwise. It takes the setup links' lock first, as the
+// setup functions do, so it and a setup link's use take turns. One run at a
+// time, in a transaction of its own. A run that fails goes to the reporter,
+// and the next one still runs. The timer does not keep the process alive,
+// and stop() waits for a run that has begun.
 
 import { commit, type Database } from "../../db/database.ts";
 

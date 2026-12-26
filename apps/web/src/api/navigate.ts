@@ -8,9 +8,10 @@
 //   fetch, so it goes there itself, and the server sends it on. The path
 //   comes from the client's operation map, never from an answer, and the
 //   path's parameters and the query are encoded.
-// - leaveFor: back to an MCP client, at the address that the server gave
-//   once. Only https, or http to this machine, as 2c's client registration
-//   takes. Only the consent page uses it (apps/web/src/oauth/).
+// - leaveFor: back to an MCP client or a client of the compatible API, at
+//   the address that the server gave once. Only https, or http to this
+//   machine, as the registration of each kind takes. Only the consent page
+//   uses it (apps/web/src/oauth/).
 
 import { OPERATION_MAP, type OperationId } from "@nortfox/client/operation-map";
 import { parseUrl } from "../url.ts";
@@ -64,7 +65,7 @@ export function leaveAddress(address: string): string {
   throw new Error("The browser leaves only for an https address, or for http to this machine.");
 }
 
-/** Sends the browser back to an MCP client, at an address that leaveAddress takes. */
+/** Sends the browser back to the client whose request the person answered, at an address that leaveAddress takes. */
 export function leaveFor(address: string): void {
   leaving.to(leaveAddress(address));
 }

@@ -572,11 +572,14 @@ export const AccountEventDetails = z
     method: z.string().optional().meta({ description: "A sign-in's method: password-email, password-personnummer, bankid or oidc." }),
     secondStep: z.string().optional().meta({ description: "A sign-in's second step, when it got that far: totp or known-device." }),
     application: z
-      .enum(["web", "mcp-client"])
+      .enum(["web", "mcp-client", "compatible-client"])
       .optional()
-      .meta({ description: "The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it." }),
-    clientId: z.string().optional().meta({ description: "An MCP client's public id." }),
-    clientName: z.string().optional().meta({ description: "The name an MCP client gave itself when it registered." }),
+      .meta({
+        description:
+          "The application: web for the web app, mcp-client for an MCP client, or compatible-client for a client of the compatible API. A client's clientId and clientName stand beside it.",
+      }),
+    clientId: z.string().optional().meta({ description: "The client's public id, of an MCP client or of a compatible client." }),
+    clientName: z.string().optional().meta({ description: "The client's name: an MCP client's as it registered itself, and a compatible client's as its company registered it." }),
     ipAddress: z.string().optional().meta({ description: "The address the request came from, when the server knows it." }),
     outcome: z.enum(["succeeded", "failed"]).optional().meta({ description: "Whether a sign-in succeeded or failed." }),
     step: z.enum(["password", "totp"]).optional().meta({ description: "The sign-in step that a lock stopped." }),

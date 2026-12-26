@@ -29,6 +29,8 @@ const AT = "2026-11-28T10:02:00Z";
 const UNTIL = "2026-11-28T10:17:00Z";
 /** An MCP client, as it named itself. */
 const CLIENT = { application: "mcp-client", clientId: "nfk_AAAAAAAAAAAAAAAAAAAAAA", clientName: "Räkenskapsassistenten" } as const;
+/** A client of the compatible API, as its company registered it. */
+const PROGRAM = { application: "compatible-client", clientId: "nfg_Ab3dE5gH", clientName: "Orderprogrammet" } as const;
 const IDS = { tokenId: "0c0ffee0-0000-4000-8000-0000000000b1", consentId: "0c0ffee0-0000-4000-8000-0000000000b2" } as const;
 const GOOGLE: LoginMethods = { bankId: false, oidcProviders: [{ id: "google", name: "Google", kind: "google" }], logos: [] };
 
@@ -72,6 +74,7 @@ const KINDS: readonly (readonly [AccountEvent["kind"], AccountEventDetails, stri
   ["sign-in", { method: "password-personnummer", application: "web", ipAddress: ADDRESS, outcome: "failed" }, "Misslyckad inloggning via NortFox ID", "Failed sign-in with NortFox ID"],
   ["sign-in", { method: "bankid", ...CLIENT, ipAddress: ADDRESS, outcome: "succeeded" }, "Inloggning via NortFox ID - MCP-klient ”Räkenskapsassistenten”", "Sign-in with NortFox ID - MCP client “Räkenskapsassistenten”"],
   ["sign-in", { method: "password-email", ...CLIENT, ipAddress: ADDRESS, outcome: "failed" }, "Misslyckad inloggning via NortFox ID - MCP-klient ”Räkenskapsassistenten”", "Failed sign-in with NortFox ID - MCP client “Räkenskapsassistenten”"],
+  ["sign-in", { method: "password-email", ...PROGRAM, ipAddress: ADDRESS, outcome: "succeeded" }, "Inloggning via NortFox ID - Integration ”Orderprogrammet”", "Sign-in with NortFox ID - Integration “Orderprogrammet”"],
   ["sign-in-locked", { step: "totp", until: UNTIL }, "Inloggning spärrades", "Sign-in locked"],
   ["verification-locked", { until: UNTIL }, "Verifiering spärrades", "Verification locked"],
   ["recovery-locked", { until: UNTIL }, "Återställning spärrades", "Recovery locked"],

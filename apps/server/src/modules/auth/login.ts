@@ -41,14 +41,14 @@
 //    each company where it is an active member. An attempt that the
 //    identity's cap refused is no failed sign-in, and writes only a lock of
 //    its form.
-//    Its application is mcp-client, with the client's clientId and
-//    clientName beside it, when the sign-in passed the id of a live
-//    authorization request of the client that the browser's login cookie is
-//    bound to (authorizationRequestId), and web otherwise (servedRequest,
-//    account-events.ts), read in the first transaction. The kind stays apart
-//    from the name, which the client chose, so no client's name takes the web
-//    app's code. The login challenge keeps the request, so the TOTP step
-//    names the client the same way.
+//    Its application is mcp-client or compatible-client, with the client's
+//    clientId and clientName beside it, when the sign-in passed the id of a
+//    live authorization request of the client that the browser's login
+//    cookie is bound to (authorizationRequestId), and web otherwise
+//    (servedRequest, account-events.ts), read in the first transaction. The
+//    kind stays apart from the name, which the client or its company chose,
+//    so no client's name takes the web app's code. The login challenge keeps
+//    the request, so the TOTP step names the client the same way.
 // 5. A right password first holds the login it was checked against
 //    (access.hold_password_login): the identity, active, with the same
 //    two-step choice and the same password hash. A change of the password or
@@ -279,14 +279,15 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
       return commit({ session });
     }
     const challenge = newToken("challenge");
-    const made = await tx.query<{ id: string | null }>("SELECT access.open_challenge($1, $2, $3, $4, $5, $6, $7) AS id", [
+    const made = await tx.query<{ id: string | null }>("SELECT access.open_challenge($1, $2, $3, $4, $5, $6, $7, $8) AS id", [
       tokenHash(challenge),
       login.identityId,
       method,
       deviceHash ?? null,
       at,
       new Date(at.getTime() + CHALLENGE_LIFETIME_MS),
-      served.id,
+      served.oauth_request_id,
+      served.compatible_request_id,
     ]);
     // A SELECT of one function call gives one row: the challenge's id, or NULL.
     return (made.rows as [{ readonly id: string | null }])[0].id === null ? rollBack(undefined) : commit({ challenge });

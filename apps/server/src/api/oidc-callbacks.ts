@@ -100,8 +100,8 @@ function forward(target: (c: { readonly req: { param(name: string): string | und
   };
 }
 
-/** The headers of every answer of these routes: no cache keeps one. */
-const noStore: MiddlewareHandler<V1Env> = async (c, next) => {
+/** The headers of every answer of these routes, and of the compatible API's login (modules/compatible-api/mount.ts): no cache keeps one. */
+export const noStore: MiddlewareHandler<V1Env> = async (c, next) => {
   await next();
   c.res.headers.set("Cache-Control", NO_STORE["Cache-Control"]);
 };

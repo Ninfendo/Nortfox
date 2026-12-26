@@ -50,6 +50,7 @@ const SIGN_IN_WORDS = {
 /** Where a sign-in was made. One on the web says nothing of it (event-line.tsx). */
 export const APPLICATION_WORDS = {
   "mcp-client": message("me.activity.application.mcp-client"),
+  "compatible-client": message("me.activity.application.compatible-client"),
 } as const satisfies Words<Exclude<NonNullable<AccountEventDetails["application"]>, "web">>;
 
 /** The two-step choice, in Säkerhet's words. */

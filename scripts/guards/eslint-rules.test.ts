@@ -920,7 +920,7 @@ const RELOAD: Refusal = [WAY_RULE, "Only apps/web/src/app/chunk-reload.tsx reloa
 const CLIENT: Refusal = [WAY_RULE, "Only apps/web/src/api/client.ts makes the client"];
 const OPERATION_MAP: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map"];
 const OPENAPI: Refusal = [WAY_RULE, "No browser code imports openapi.json"];
-const LEAVE_FOR: Refusal = [WAY_RULE, "Only the consent page, apps/web/src/oauth/, sends the browser back to an MCP client"];
+const LEAVE_FOR: Refusal = [WAY_RULE, "Only the consent page, apps/web/src/oauth/, sends the browser back to the program that asked"];
 const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an element that loads a file"];
 const GO: Refusal = [WAY_RULE, "Only apps/web/src/app/go.tsx moves the app to another of its pages"];
 const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
@@ -1160,6 +1160,8 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["an element's src through Reflect.set", 'export const go = (image: HTMLImageElement, url: string) => { Reflect.set(image, "src", url); };', LINK],
     ["an element's href through Object.defineProperty", 'export const go = (anchor: HTMLAnchorElement, url: string) => { Object.defineProperty(anchor, "href", { value: url }); };', LINK],
     ["a JSX src of the compatible API", 'export const x = <img src="/3/companyinformation" alt="" />;', WAY],
+    ["a string that starts with /3/", 'export const path = "/3/companyinformation";', WAY],
+    ["a string that starts with /oauth-v1", 'export const path = "/oauth-v1/token";', WAY],
     ["a JSX xlinkHref", 'export const x = <image xlinkHref="/x.png" />;', WAY],
     ["a JSX xlink:href", 'export const x = <image xlink:href="/x.png" />;', WAY],
     ["a JSX background", 'export const x = <table background="/x.png" />;', WAY],
@@ -1364,7 +1366,7 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     for (const serverPath of SERVER_PATHS) {
       expect(pattern.test(serverPath.replace(/\*$/, "x")), serverPath).toBe(true);
     }
-    for (const appPath of ["/", "/login", "/login/forgot", "/companies", "/settings/appearance", "/invitations/x", "/30", "/v10", "/v1x", "/mcpx", "/3x"]) {
+    for (const appPath of ["/", "/login", "/login/forgot", "/companies", "/settings/appearance", "/invitations/x", "/oauth/authorize", "/30", "/v10", "/v1x", "/mcpx", "/3x", "/oauth-v1x"]) {
       expect(pattern.test(appPath), appPath).toBe(false);
     }
   });

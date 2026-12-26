@@ -3,9 +3,9 @@
 // The compatible API through the compose stack (issue #14, P13; slice 2e).
 // run.sh starts the install's compose file, with Caddy in front of the
 // server, and runs this script against Caddy's HTTPS port, with Caddy's own
-// root certificate in NODE_EXTRA_CA_CERTS. This is its first half, part 1
-// of the slice's: no compatible client and no login yet. It checks, in
-// order:
+// root certificate in NODE_EXTRA_CA_CERTS. This is its first half, of the
+// slice's parts 1 and 4a: no compatible client and no whole login yet. It
+// checks, in order:
 //
 // 1. /3/companyinformation with no token answers the server's 403 with
 //    2000311 as JSON through Caddy, never the web app's page, and a made-up
@@ -14,7 +14,9 @@
 //    server, which answers its own 2000764.
 // 3. /3x, and a path under /3 with a dot segment, /3/../v1/health, get the
 //    web app's page: Caddy passes neither to the server.
-// 4. Every answer carries the five browser headers.
+// 4. /oauth-v1/auth with no client id answers the server's 400 with its
+//    fixed text; the path in other letters, and /oauth-v1x, get the page.
+// 5. Every answer carries the five browser headers.
 //
 // Part 4b of the slice adds the login: a client made in a session, the
 // authorization step, the code, the token, the company read with it, a
@@ -89,11 +91,11 @@ function expectBrowserHeaders(path: string, answer: Answer): void {
   }
 }
 
-/** The server's own answer to `path`: its status, application/json and its body. */
-async function expectServer(path: string, headers: Readonly<Record<string, string>>, status: number, text: string): Promise<void> {
+/** The server's own answer to `path`: its status, its body, and its type, application/json but at the authorization step. */
+async function expectServer(path: string, headers: Readonly<Record<string, string>>, status: number, text: string, type = "application/json"): Promise<void> {
   const answer = await get(path, headers);
   check(answer.status === status, `${path} answered ${String(answer.status)}, not the server's ${String(status)}.`);
-  check(answer.type === "application/json", `${path} answered ${answer.type}, not the server's application/json.`);
+  check(answer.type === type, `${path} answered ${answer.type}, not the server's ${type}.`);
   check(answer.text === text, `${path} answered ${answer.text}, not the server's ${text}.`);
   check(answer.headers["cache-control"] === "no-store", `${path} answered without Cache-Control: no-store.`);
   expectBrowserHeaders(path, answer);
@@ -118,4 +120,7 @@ await expectServer("/3/companyinformation", { authorization: "Bearer a-made-up-t
 await expectServer("/3/CompanyInformation", {}, 400, String.raw`{"error":1,"message":"No such route.(method: GET, path: 3\/CompanyInformation)","code":2000764}`);
 await expectPage("/3x");
 await expectPage("/3/../v1/health");
+await expectServer("/oauth-v1/auth", {}, 400, "Invalid client: The client id supplied is invalid", "text/plain; charset=utf-8");
+await expectPage("/OAUTH-V1/auth");
+await expectPage("/oauth-v1x");
 passed("the compatible API answers through Caddy, and only on its own paths.");

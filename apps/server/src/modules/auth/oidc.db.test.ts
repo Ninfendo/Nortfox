@@ -22,10 +22,11 @@ import type { CustomFetch } from "openid-client";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_INSTALL_KEY, appPool, appPoolRewriting, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { CLIENT_KINDS } from "../../../test/client-kinds.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
 import { TestIdentityProvider, codeAndState, type IdpProvider } from "../../../test/identity-provider.ts";
-import { approveRequest, authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, redirectParams, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
+import { approveRequest, expectNoTokensButIssuedFromSignInApps, redirectParams } from "../../../test/oauth.ts";
 import {
   backAt,
   callbackOidc,
@@ -343,22 +344,25 @@ describe("the OIDC sign-in and links", () => {
         const before = await written();
         await expectRefusedTo((await oidcSignIn(broken, idp, "test-idp", id)).answer, "sign-in-failed");
         expect(await written()).toEqual(before);
-        // Begun at an MCP client's consent page, the refusal goes back to it. The request is in the same database, so the broken app finds it.
-        const request = await authorizeOverHttp(server, await registerOverHttp(server), someVerifier());
-        const beforeRequest = await written();
-        const { answer } = await oidcSignIn(broken, idp, "test-idp", id, { login: request.binding, authorizationRequestId: request.request });
-        await expectRefusedTo(answer, "sign-in-failed", request.request);
-        expect(await written()).toEqual(beforeRequest);
+        // Begun at a client's consent page, the refusal goes back to it. The request is in the same database, so the broken app finds it.
+        for (const { named, register, open } of CLIENT_KINDS) {
+          const request = await open(server, await register(server, app));
+          const beforeRequest = await written();
+          const { answer } = await oidcSignIn(broken, idp, "test-idp", id, { login: request.binding, authorizationRequestId: request.request });
+          await expectRefusedTo(answer, "sign-in-failed", request.request);
+          expect(await written(), named).toEqual(beforeRequest);
+        }
       } finally {
         await rewriting.pool.end();
       }
     });
   });
 
-  describe("an MCP client's authorization step (the owner's choice B)", () => {
-    /** A new MCP client's authorization request, opened in a browser: its id, nfq_, and the browser's login cookie. */
+  // For each kind of client: the clients of the compatible API came with slice 2e, part 4a.
+  describe.each(CLIENT_KINDS)("$named's authorization step (the owner's choice B)", ({ application, requests, column, redirectUri, code, register, open }) => {
+    /** A new client's authorization request, opened in a browser: its id, and the browser's login cookie. */
     async function opened() {
-      return authorizeOverHttp(server, await registerOverHttp(server), someVerifier());
+      return open(server, await register(server, app));
     }
 
     it("keeps the login cookie of a live request bound to it, names the client, and goes back to the request's consent page", async () => {
@@ -370,7 +374,7 @@ describe("the OIDC sign-in and links", () => {
       expect(answer.status).toBe(303);
       expect(answer.headers.get("location")).toBe(`${TEST_ORIGIN}/oauth/authorize?request=${request.request}`);
       const event = (await eventsOf(person.id)).at(-1);
-      expect(event?.details).toMatchObject({ method: "oidc", application: "mcp-client", provider: "test-idp" });
+      expect(event?.details).toMatchObject({ method: "oidc", application, provider: "test-idp" });
       expect(event?.details["clientName"]).toBeDefined();
       // The request's page still works in this browser.
       const session = String(setCookiesOf(answer)["__Host-nortfox-session"]?.value);
@@ -385,19 +389,24 @@ describe("the OIDC sign-in and links", () => {
       const { answer } = await oidcSignIn(server, idp, "test-idp", id, { login: request.binding, authorizationRequestId: request.request });
       const session = String(setCookiesOf(answer)["__Host-nortfox-session"]?.value);
       const approved = await jsonOf<{ redirectTo: string }>(await approveRequest(server, session, request.request, { companyId: company, scopes: ["profile"] }, { login: request.binding }));
-      expect(redirectParams(approved.redirectTo)["code"]).toMatch(/^nfa_[A-Za-z0-9_-]{43}$/);
+      expect(redirectParams(approved.redirectTo, redirectUri)["code"]).toMatch(code);
     });
 
-    it("keeps the request's id with the login request, the row id and the sealed nfq_ id", async () => {
+    it("keeps the request's id with the login request, the row id in its kind's column alone and the sealed id", async () => {
       await linked();
       const request = await opened();
       const started = await startOidc(server, "test-idp", { login: request.binding, authorizationRequestId: request.request });
       // The start sets the same login cookie again, for the 10 minutes of the login request.
       expect(setCookiesOf(started.response)["__Host-nortfox-login"]).toEqual({ value: request.binding, attributes: ["Path=/", "Max-Age=600", "Secure", "HttpOnly", "SameSite=Lax"] });
       const state = String(new URL(started.location).searchParams.get("state"));
-      const row = (await superuser.query<{ oauth_request_id: string | null; sealed: Buffer | null }>("SELECT oauth_request_id, oauth_request_token AS sealed FROM access.oidc_requests WHERE state_hash = $1", [tokenHash(state)])).rows[0];
-      const live = (await superuser.query<{ id: string }>("SELECT id FROM access.oauth_requests WHERE token_hash = $1", [tokenHash(request.request)])).rows[0];
-      expect(row?.oauth_request_id).toBe(live?.id);
+      const row = (
+        await superuser.query<{ oauth_request_id: string | null; compatible_request_id: string | null; sealed: Buffer | null }>(
+          "SELECT oauth_request_id, compatible_request_id, oauth_request_token AS sealed FROM access.oidc_requests WHERE state_hash = $1",
+          [tokenHash(state)],
+        )
+      ).rows[0];
+      const live = (await superuser.query<{ id: string }>(`SELECT id FROM ${requests} WHERE token_hash = $1`, [tokenHash(request.request)])).rows[0];
+      expect({ oauth_request_id: row?.oauth_request_id, compatible_request_id: row?.compatible_request_id }).toEqual({ oauth_request_id: null, compatible_request_id: null, [column]: live?.id });
       expect(row?.sealed?.length).toBe(77);
       expect(row?.sealed?.toString("latin1")).not.toContain(request.request);
     });

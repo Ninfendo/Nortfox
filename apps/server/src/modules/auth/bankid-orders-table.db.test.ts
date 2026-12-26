@@ -550,7 +550,7 @@ describe("the two kinds of BankID order", () => {
       expect(await orderRow(order.id)).toMatchObject({ status: "complete", used_at: later(T0, 2) });
     });
 
-    // A later migration that restates bankid_orders_verification_form, as 2e's part 4a will, must keep this clause.
+    // A later migration that restates bankid_orders_verification_form, as 2e's part 4a does, must keep this clause.
     it("refuses a verification row with no session binding, for every role", async () => {
       const person = await addIdentity(owner);
       for (const client of [owner, superuser]) {
@@ -1639,7 +1639,7 @@ describe("the two kinds of BankID order", () => {
         { signature: `access.confirm_bankid_login(uuid,bytea,text,${TIME})`, app: true },
         { signature: `access.fail_bankid_order(uuid,text,boolean,${TIME})`, app: true },
         { signature: `access.note_bankid_pending(uuid,text,boolean,${TIME},${TIME})`, app: true },
-        { signature: `access.open_bankid_login(bytea,bytea,uuid,text,bytea,bytea,text,text,bytea,${TIME},${TIME})`, app: true },
+        { signature: `access.open_bankid_login(bytea,bytea,uuid,text,bytea,bytea,text,text,bytea,${TIME},${TIME},uuid)`, app: true },
         { signature: `access.open_bankid_verification(bytea,bytea,text,bytea,bytea,text,bytea,text,text,bytea,${TIME},${TIME})`, app: true },
         { signature: `access.use_bankid_verification(bytea,bytea,text,bytea,${TIME})`, app: true },
         { signature: `access.use_signed_bankid_login(uuid,bytea,bytea,${TIME})`, app: true },

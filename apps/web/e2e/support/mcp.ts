@@ -2,14 +2,10 @@
 
 // An MCP client of the browser suite (slice 2d, part 6; plan 2.17): the MCP
 // SDK's client finds the login from /mcp, registers itself and gives the
-// authorization endpoint's address to its provider. The fixture fails a
-// document navigation to a path of the server that is no operation, and the
-// OAuth endpoints are none, so the address is opened outside the page: a
-// Jar asks the endpoint for it, as the person's browser would, and keeps the
-// 303's Location, the consent page's address, and its login cookie, which a
-// spec puts into the browser context. The client's redirect goes to this
-// machine, where nothing listens: a spec answers it with page.route and
-// hands its query to finishAuth. The server limits the login's requests, so
+// authorization endpoint's address to its provider, which is opened outside
+// the page (authorization.ts). The client's redirect goes to this machine,
+// where nothing listens: a spec answers it with page.route and hands its
+// query to finishAuth. The server limits the login's requests, so
 // each step waits for its room (pace.ts). Everything is made up.
 
 import { randomUUID } from "node:crypto";
@@ -21,16 +17,14 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
-import { expect, type BrowserContext } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { openRequest, type OpenedRequest } from "./authorization.ts";
 import { roomFor } from "./pace.ts";
-import { Jar, origin } from "./stack.ts";
+import { origin } from "./stack.ts";
 
 /** Where the client says the browser comes back: this machine, where a spec answers it. */
 export const CLIENT_ORIGIN = "http://127.0.0.1:33419";
 const REDIRECT_URI = `${CLIENT_ORIGIN}/callback`;
-
-/** The login cookie of an authorization request (slice 2c). */
-export const LOGIN_COOKIE = "__Host-nortfox-login";
 
 /** The MCP client's side of the login, kept in memory. */
 class SuiteClientProvider implements OAuthClientProvider {
@@ -87,12 +81,7 @@ function mcpClient(): McpClient {
 }
 
 /** An authorization request that an MCP client started, and the way to finish it. */
-export interface Authorization {
-  /** The consent page's address of the request, with its query. */
-  readonly address: string;
-  readonly requestId: string;
-  /** Puts the request's login cookie into the browser context, as the endpoint's 303 would have set it. */
-  readonly giveTo: (context: BrowserContext) => Promise<void>;
+export interface Authorization extends OpenedRequest {
   /** Hands the redirect's query to the client, which takes its tokens, and calls its tool getCompany: the company's id. */
   readonly finish: (back: URL) => Promise<unknown>;
 }
@@ -115,21 +104,8 @@ export async function startAuthorization(clientName: string): Promise<Authorizat
   if (authorization === undefined) {
     throw new Error("The MCP client sent the person's browser nowhere.");
   }
-  const jar = new Jar();
-  const opened = await jar.fetch(authorization.href, { method: "GET" });
-  expect(opened.status, "the authorization endpoint's answer").toBe(303);
-  const location = new URL(opened.headers.get("location") ?? "", origin());
-  const requestId = location.searchParams.get("request") ?? "";
-  const loginCookie = jar.cookies.get(LOGIN_COOKIE);
-  if (loginCookie === undefined) {
-    throw new Error("The authorization endpoint set no login cookie.");
-  }
   return {
-    address: `${location.pathname}${location.search}`,
-    requestId,
-    giveTo: async (context) => {
-      await context.addCookies([{ name: LOGIN_COOKIE, value: loginCookie, url: origin(), secure: true, httpOnly: true, sameSite: "Lax" }]);
-    },
+    ...(await openRequest(authorization.href)),
     finish: async (back) => {
       // The two metadata documents again, and the token.
       await roomFor(3);
