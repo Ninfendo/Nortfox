@@ -63,7 +63,7 @@ export interface PageMessageProps {
 }
 
 /** A refusal's or a warning's look: the tint, the icon and the text, an alert that can take focus. */
-function Look({ look, text, ref }: { readonly look: "refusal" | "warning"; readonly text: Said; readonly ref: Ref<HTMLDivElement> }) {
+export function Look({ look, text, ref }: { readonly look: "refusal" | "warning"; readonly text: Said; readonly ref?: Ref<HTMLDivElement> | undefined }) {
   const texts = useTexts();
   return (
     <div

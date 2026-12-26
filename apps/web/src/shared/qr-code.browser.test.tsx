@@ -99,6 +99,26 @@ describe("QrCode", () => {
     expect(svg.getBoundingClientRect().width).toBe(200);
   });
 
+  it("is hidden from a screen reader when it has no label, and fits in a button that has the name", async () => {
+    await render(
+      <button type="button" aria-label={t("invitation.qr-code")}>
+        <QrCode text={URI} />
+      </button>,
+    );
+    const button = page.getByRole("button", { name: t("invitation.qr-code") });
+    await expect.element(button).toBeVisible();
+    const svg = button.element().querySelector("svg");
+    expect(svg?.getAttribute("aria-hidden")).toBe("true");
+    expect(svg?.hasAttribute("role")).toBe(false);
+    expect(svg?.hasAttribute("aria-label")).toBe(false);
+    expect(svg?.getBoundingClientRect().width).toBe(200);
+    // HTML lets a button hold no div.
+    expect(button.element().querySelectorAll("div")).toHaveLength(0);
+    const tile = svg?.parentElement;
+    expect(tile === null || tile === undefined ? undefined : tile.getBoundingClientRect().width).toBe(200);
+    expect(tile === null || tile === undefined ? "" : getComputedStyle(tile).backgroundColor).toBe("rgb(255, 255, 255)");
+  });
+
   it("refuses a path with any part that is not a rectangle of one row", () => {
     expect(() => modulesOf("M0 0h49v49h-49zM4 4h7v1h-7z", 49)).toThrow();
     expect(() => modulesOf("M4 4h7v1h-6z", 49)).toThrow();
