@@ -19,7 +19,7 @@ import { z } from "zod";
 import { personal } from "../fields.ts";
 import { NoBody, defineListOperation, defineOperation } from "../operation.ts";
 import { invitedAddress } from "../address.ts";
-import { noNul, singleLine, wellFormed } from "../text.ts";
+import { personNamePart } from "../text.ts";
 import { IdleTimeout, Membership, ProgramAdmin, ProgramGrant, WorkEmail, WorkPhone } from "./companies.ts";
 import { PermissionKey } from "./permissions.ts";
 import { CATALOGUE_GROUPS, CATALOGUE_PERMISSIONS, PROGRAMS, type CataloguePermissionKey } from "../access/catalogue.ts";
@@ -256,10 +256,11 @@ export const inviteUser = defineOperation({
   tags: ["users"],
   summary: "Invite a user",
   description:
-    "Lägg till användare: makes an invited member of the company, with a name and an e-mail address, and sends the invitation to that address. " +
+    "Lägg till användare: makes an invited member of the company, with a first name, a last name and an e-mail address, and sends the invitation to that address. " +
     `${SENDS} An address that a member of the company has, or that an open invitation of the company goes to, gets 422 already-member.`,
   body: z.strictObject({
-    name: z.string().min(1).max(200).check(noNul(), wellFormed(), singleLine()).meta({ description: "Namn: the invited person's name, on one line." }),
+    firstName: personNamePart().meta({ description: "Förnamn: the invited person's first name, on one line, with no space first or last." }),
+    lastName: personNamePart().meta({ description: "Efternamn: the invited person's last name, on one line, with no space first or last." }),
     email: invitedAddress().meta({
       description:
         "E-postadress: where the invitation goes, one mailbox. A new identity that accepts takes it as its e-mail address, and the member takes it as the work e-mail address. " +
@@ -270,7 +271,7 @@ export const inviteUser = defineOperation({
   status: 201,
   permission: "users:admin",
   scope: "users",
-  tool: "Invites a person to the company you work in, with a name and an e-mail address: the invitation goes to that address by mail.",
+  tool: "Invites a person to the company you work in, with a first name, a last name and an e-mail address: the invitation goes to that address by mail.",
   writes: true,
 });
 

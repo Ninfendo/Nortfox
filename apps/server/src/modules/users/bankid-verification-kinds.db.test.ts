@@ -155,7 +155,7 @@ describe("the two kinds of BankID order for a verification", () => {
     kind: "other-device" | "this-device",
     ipAddress: string,
     operation = "updateMe",
-    change: Readonly<Record<string, unknown>> = { name: "Alva Bankid" },
+    change: Readonly<Record<string, unknown>> = { firstName: "Alva", lastName: "Bankid" },
   ): Promise<BankIdOrderAnswer> {
     return jsonOf<BankIdOrderAnswer>(await startVerification(target, session, operation, change, undefined, ipAddress, { kind }), 201);
   }
@@ -186,7 +186,7 @@ describe("the two kinds of BankID order for a verification", () => {
     it("an order for another device never gives the autoStartToken, and completes without a nonce", async () => {
       const { person, number, session } = await twoSessions();
       const bodies = standServer.bodies.length;
-      const order = await started(standServer, session, "other-device", "203.0.113.60", "updateMe", { name: "Alva Annan Enhet" });
+      const order = await started(standServer, session, "other-device", "203.0.113.60", "updateMe", { firstName: "Alva", lastName: "Annan Enhet" });
       expect(Object.keys(order).sort()).toEqual(["kind", "orderId", "qrData"]);
       standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId))).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
@@ -194,13 +194,13 @@ describe("the two kinds of BankID order for a verification", () => {
       standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId))).toEqual({ status: "complete" });
       expect(standServer.bodies.slice(bodies).filter((body) => body.includes("autoStartToken"))).toEqual([]);
-      expect((await profile.updateMe(standServer, session, { name: "Alva Annan Enhet", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
+      expect((await profile.updateMe(standServer, session, { firstName: "Alva", lastName: "Annan Enhet", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
       expect(await nameOf(person.id)).toBe("Alva Annan Enhet");
     });
 
     it("an order for this device is held with the person's own number until its nonce, answering pending with nothing more, and BankID is asked once (O2)", async () => {
       const { person, number, session } = await twoSessions();
-      const order = await started(standServer, session, "this-device", "203.0.113.61", "updateMe", { name: "Alva Den Här" });
+      const order = await started(standServer, session, "this-device", "203.0.113.61", "updateMe", { firstName: "Alva", lastName: "Den Här" });
       expect(Object.keys(order).sort()).toEqual(["autoStartToken", "kind", "orderId"]);
       const nonce = await standNonce(order.orderId);
       standServer.clock.advance(BANKID_PACE_MS);
@@ -212,11 +212,11 @@ describe("the two kinds of BankID order for a verification", () => {
       }
       expect(await orderRow(order.orderId)).toMatchObject({ status: "signed", identity_id: person.id, personal_identity_number: number });
       // A held order is no verification yet.
-      expect(await jsonOf(await profile.updateMe(standServer, session, { name: "Alva Den Här", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual(FAILED);
+      expect(await jsonOf(await profile.updateMe(standServer, session, { firstName: "Alva", lastName: "Den Här", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual(FAILED);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId, undefined, { nonce }))).toEqual({ status: "complete" });
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId, undefined, { nonce }))).toEqual({ status: "complete" });
       expect(await standCollects(order.orderId)).toBe(2);
-      expect((await profile.updateMe(standServer, session, { name: "Alva Den Här", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
+      expect((await profile.updateMe(standServer, session, { firstName: "Alva", lastName: "Den Här", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
       expect(await nameOf(person.id)).toBe("Alva Den Här");
       // The nonce is used once: its order is used, and so is known no more.
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId, undefined, { nonce }), 422)).toEqual(ORDER_UNKNOWN);
@@ -328,7 +328,7 @@ describe("the two kinds of BankID order for a verification", () => {
       readonly change: Readonly<Record<string, unknown>>;
       readonly status: number;
     }[] = [
-      { operation: "updateMe", change: { name: "Alva Egen Session" }, status: 200 },
+      { operation: "updateMe", change: { firstName: "Alva", lastName: "Egen Session" }, status: 200 },
       { operation: "unlinkOidc", change: { provider: "test-idp" }, status: 204 },
       { operation: "deleteMe", change: { confirmation: true }, status: 204 },
     ];

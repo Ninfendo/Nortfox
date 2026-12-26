@@ -50,7 +50,7 @@ import {
   type SignInApp,
   type TestIdentity,
 } from "../../../test/sign-in.ts";
-import { apiCompany, calls, invite, type ApiCompany } from "../../../test/users.ts";
+import { apiCompany, calls, invite, namesOf, type ApiCompany } from "../../../test/users.ts";
 import { open } from "../../auth/secret-box.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 import { base32Decode } from "../../auth/totp.ts";
@@ -130,7 +130,7 @@ describe("a lost answer of acceptInvitation", () => {
 
   /** A new identity's acceptance of `token`. */
   function asNew(token: string, name: string, password: string, on: SignInApp = server): Promise<Response> {
-    return calls.acceptInvitation(on, token, { newIdentity: { name, password } });
+    return calls.acceptInvitation(on, token, { newIdentity: { ...namesOf(name), password } });
   }
 
   /** A sign-in app on another database, such as one that holds a write at a gate, with the server's clock. */
@@ -238,7 +238,7 @@ describe("a lost answer of acceptInvitation", () => {
       // The way back: the system administrator disconnects the identity, which sends a new invitation to the member's work e-mail.
       const again = await disconnected(member, email);
       const accepted = await jsonOf<Acceptance>(await asNew(again, "Vera Nyberg", NEW_PASSWORD));
-      expect(accepted.user).toEqual({ id: accepted.user.id, number: expect.any(Number) as unknown, name: "Vera Nyberg", email, language: "sv" });
+      expect(accepted.user).toEqual({ id: accepted.user.id, number: expect.any(Number) as unknown, name: "Vera Nyberg", firstName: "Vera", lastName: "Nyberg", email, language: "sv" });
       expect(accepted.user.id).not.toBe(old.id);
       expect(accepted.membership).toMatchObject({ id: member, userId: accepted.user.id, status: "active", workEmail: email, adminLevel: "admin" });
       // The old identity is deleted, with no address, and its login is gone: its password, its secret, its challenges and its reset links.
@@ -279,7 +279,7 @@ describe("a lost answer of acceptInvitation", () => {
       // inviteUser keeps the letter case as typed, so the new link's address differs from the old identity's.
       const { id: invited, token } = await invite(server, company.session, capitals, "Ylva Case");
       const accepted = await jsonOf<Acceptance>(await asNew(token, "Ylva Case", NEW_PASSWORD));
-      expect(accepted.user).toEqual({ id: accepted.user.id, number: expect.any(Number) as unknown, name: "Ylva Case", email: capitals, language: "sv" });
+      expect(accepted.user).toEqual({ id: accepted.user.id, number: expect.any(Number) as unknown, name: "Ylva Case", firstName: "Ylva", lastName: "Case", email: capitals, language: "sv" });
       expect(accepted.membership).toMatchObject({ id: invited, userId: accepted.user.id, status: "active" });
       expect(await identityOf(old.id)).toEqual({ status: "deleted", email: null });
       expect(await loginRowsOf(old.id)).toEqual(NO_LOGIN_ROWS);

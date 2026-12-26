@@ -14,9 +14,10 @@
 // (BANKID_VERIFIABLE), though it changes only the language, which needs no
 // verification. The language beside a field changes nothing here.
 
-import type { VerifiedChange } from "@nortfox/contract";
+import type { VERIFIED_CHANGE_BODIES, VerifiedChange } from "@nortfox/contract";
 import { sv, translator, type Language, type Translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
+import type { z } from "zod";
 
 /** The texts of each language. */
 const TEXTS: Readonly<Record<Language, Translator>> = { sv: translator("sv", sv), en: translator("en", en) };
@@ -26,10 +27,13 @@ export function loginText(): string {
   return TEXTS.sv.t("bankid.app-text.login");
 }
 
-/** updateMe's text by its change: the name, the mobile number or its removal, or both, which is a change of the NortFox ID. */
+/** updateMe's change, as the contract types it: a field that gets another name there fails the type check here. */
+type UpdateMeChange = z.output<typeof VERIFIED_CHANGE_BODIES.updateMe>;
+
+/** updateMe's text by its change: the name, whose first and last name come together, the mobile number or its removal, or both, which is a change of the NortFox ID. */
 function updateText(change: object): "bankid.app-text.name" | "bankid.app-text.mobile" | "bankid.app-text.mobile-removed" | "bankid.app-text.login-data" {
-  const fields = change as { readonly name?: unknown; readonly mobile?: unknown };
-  const name = fields.name !== undefined;
+  const fields = change as UpdateMeChange;
+  const name = fields.firstName !== undefined;
   const mobile = fields.mobile !== undefined;
   if (name && !mobile) {
     return "bankid.app-text.name";

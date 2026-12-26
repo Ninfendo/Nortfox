@@ -6,8 +6,8 @@
 // So such a text refuses both before the server sees it: a field problem,
 // invalid-value, at its pointer, never a server failure. Every input field
 // that reaches the database as text takes both checks. A person's or a
-// company's name also takes singleLine, and an e-mail address takes
-// emailAddress (address.ts).
+// company's name also takes singleLine, a person's first and last name are
+// personNamePart, and an e-mail address takes emailAddress (address.ts).
 
 import { z } from "zod";
 
@@ -44,4 +44,26 @@ export function singleLine(): z.core.$ZodCheck<string> {
   return z.refine((text: string) => !NOT_IN_A_NAME.test(text.replaceAll(NUL, "")), {
     params: { text: "control-character", data: {} },
   });
+}
+
+/** A space first or last in a text: one of Unicode's space separators. A line break or a tab there is singleLine's, so it gets one problem. */
+const OUTER_SPACE = /^\p{Zs}|\p{Zs}$/u;
+
+/** The check of a text that is joined with a space to another, such as a first name: it has no space first or last. */
+export function noOuterSpace(): z.core.$ZodCheck<string> {
+  return z.refine((text: string) => !OUTER_SPACE.test(text), {
+    params: { text: "outer-space", data: {} },
+  });
+}
+
+/**
+ * A person's first or last name, as a body takes it: 1 to 100 characters on
+ * one line, with no space first or last. NortFox makes the whole name of the
+ * two, with one space between, so it has at most 201 characters. The API
+ * refuses a loose space and never takes it away: no schema changes what a
+ * caller sent. The database holds the lengths and the join
+ * (db/migrations/0023_two_names.sql).
+ */
+export function personNamePart(): z.ZodString {
+  return z.string().min(1).max(100).check(noNul(), wellFormed(), singleLine(), noOuterSpace());
 }

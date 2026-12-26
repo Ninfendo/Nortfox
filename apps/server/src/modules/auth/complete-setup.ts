@@ -50,11 +50,12 @@ export const completeSetupHandler = handleNone(completeSetup, async ({ database,
   const secret = newTotpSecret();
   const sealed = seal(services.installKey, "totp-secret v1", secret, [personId, secretId]);
   const user = await database.write(asPerson(personId, channel), async (tx) => {
-    const done = await tx.query<{ done: boolean }>("SELECT access.complete_setup($1, $2, $3, $4, $5, $6, $7, $8) AS done", [
+    const done = await tx.query<{ done: boolean }>("SELECT access.complete_setup($1, $2, $3, $4, $5, $6, $7, $8, $9) AS done", [
       tokenHash(params.token),
       at,
       personId,
-      body.name,
+      body.firstName,
+      body.lastName,
       body.email.normalize("NFC"),
       password.hash,
       secretId,

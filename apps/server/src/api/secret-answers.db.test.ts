@@ -198,7 +198,7 @@ describe("a write whose answer holds a secret", () => {
     await turnOnBankId(owner, person.id);
     const bankIdSession = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
     const first = await jsonOf<{ orderId: string; kind: string; qrData: string }>(
-      await startVerification(server, bankIdSession, "updateMe", { name: "Alva Ny" }, "start-once"),
+      await startVerification(server, bankIdSession, "updateMe", { firstName: "Alva", lastName: "Ny" }, "start-once"),
       201,
     );
     expect(first.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
@@ -207,7 +207,7 @@ describe("a write whose answer holds a secret", () => {
     // The key keeps the answer without its secrets: the order's kind alone, which is none (slice 2f).
     expect(await keptPersonAnswers("start-once")).toEqual([{ kind: "other-device" }]);
     const orders = server.bankId.orders.size;
-    const again = await jsonOf(await startVerification(server, bankIdSession, "updateMe", { name: "Alva Ny" }, "start-once"), 409);
+    const again = await jsonOf(await startVerification(server, bankIdSession, "updateMe", { firstName: "Alva", lastName: "Ny" }, "start-once"), 409);
     expect(again).toEqual(shownOnceWith({ kind: "other-device" }));
     expect(JSON.stringify(again)).not.toContain(started.autoStartToken);
     expect(JSON.stringify(again)).not.toContain(started.qrStartToken);
@@ -238,7 +238,7 @@ describe("a write whose answer holds a secret", () => {
       const bankIdSession = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[1] });
       const standServer = signInApp(pool.database, { clock: server.clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
       const first = await jsonOf<{ orderId: string; kind: string; qrData: string }>(
-        await startVerification(standServer, bankIdSession, "updateMe", { name: "Alva Stand" }, "stand-start-once"),
+        await startVerification(standServer, bankIdSession, "updateMe", { firstName: "Alva", lastName: "Stand" }, "stand-start-once"),
         201,
       );
       const [started] = standServer.providerStarts;

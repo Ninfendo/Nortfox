@@ -15,14 +15,17 @@ import { z } from "zod";
 import { personal } from "../fields.ts";
 import { defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
-import { noNul, singleLine, wellFormed } from "../text.ts";
+import { personNamePart } from "../text.ts";
 import { token } from "./auth.ts";
 import { Membership } from "./companies.ts";
 import { TotpEnrolment, User } from "./me.ts";
 
 export const Invitation = z
   .strictObject({
-    name: personal(z.string().meta({ description: "The name the invitation was sent to." })),
+    // Both there or both absent, as a User's.
+    name: personal(z.string().meta({ description: "The whole name the invitation was sent to: the first name, a space and the last name, when the two are known." })),
+    firstName: personal(z.string().meta({ description: "The first name the invitation was sent to. Absent, with lastName, when NortFox knows only the whole name." })).optional(),
+    lastName: personal(z.string().meta({ description: "The last name the invitation was sent to. Absent, with firstName, when NortFox knows only the whole name." })).optional(),
     email: personal(z.string().meta({ description: "The e-mail address the invitation was sent to. A new identity takes it as its e-mail address." })),
     expiresAt: z.iso.datetime().meta({ description: "When the link stops working: 14 days after the invitation was sent." }),
     companyName: z.string().meta({ description: "The name of the company the invitation is to, as it was when the invitation was sent." }),
@@ -89,13 +92,14 @@ export const acceptInvitation = defineOperation({
   body: z.strictObject({
     newIdentity: z
       .strictObject({
-        name: z.string().min(1).max(200).check(noNul(), wellFormed(), singleLine()).meta({ description: "The person's name, on one line." }),
+        firstName: personNamePart().meta({ description: "The person's first name, on one line, with no space first or last." }),
+        lastName: personNamePart().meta({ description: "The person's last name, on one line, with no space first or last." }),
         password: z.string().check(newPassword()).meta({ description: "The password: 12 to 1024 characters." }),
       })
       .optional()
       .meta({
         description:
-          "Skapa ett nytt NortFox ID: the new identity's name and password. It takes the invitation's e-mail address. Left out, Koppla ihop med befintligt NortFox ID: the signed-in person accepts.",
+          "Skapa ett nytt NortFox ID: the new identity's first name, last name and password. It takes the invitation's e-mail address. Left out, Koppla ihop med befintligt NortFox ID: the signed-in person accepts.",
       }),
   }),
   output: InvitationAcceptance,

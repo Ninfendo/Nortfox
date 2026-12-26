@@ -258,7 +258,20 @@ describe("the login identities", () => {
            AND pg_catalog.has_column_privilege('nortfox_app', a.attrelid, a.attnum, 'UPDATE')
          ORDER BY a.attnum`,
       );
-      expect(granted.rows.map((row) => row.name)).toEqual(["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"]);
+      expect(granted.rows.map((row) => row.name)).toEqual([
+        "id",
+        "name",
+        "email",
+        "personal_identity_number",
+        "mobile",
+        "language",
+        "two_step",
+        "status",
+        "created_at",
+        "deleted_at",
+        "first_name",
+        "last_name",
+      ]);
       const table = await owner.query<{ may: boolean }>("SELECT pg_catalog.has_table_privilege('nortfox_app', 'access.identities', 'UPDATE') AS may");
       expect(table.rows).toEqual([{ may: false }]);
     });
@@ -278,12 +291,12 @@ describe("the login identities", () => {
         const firstLink = tokenHash();
         await anonymously(installApp, "SELECT access.create_setup_token($1, $2, $3)", [firstLink, T0, end]);
         const unfinished = randomUUID();
-        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", [firstLink, T0, unfinished, someEmail(), phcString(), randomUUID(), sealedSecret()]);
+        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7)", [firstLink, T0, unfinished, someEmail(), phcString(), randomUUID(), sealedSecret()]);
         await installOwner.query("UPDATE access.identities SET personal_identity_number = $2 WHERE id = $1", [unfinished, THIRD_NUMBER]);
         await installOwner.query("UPDATE access.identities SET bankid_enabled_at = $2 WHERE id = $1", [unfinished, T0]);
         const secondLink = tokenHash();
         await anonymously(installApp, "SELECT access.create_setup_token($1, $2, $3)", [secondLink, later(T0, 1), end]);
-        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", [
+        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7)", [
           secondLink,
           later(T0, 2),
           randomUUID(),

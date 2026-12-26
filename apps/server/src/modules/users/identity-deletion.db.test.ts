@@ -696,7 +696,7 @@ describe("deleting an identity", () => {
         const firstLink = tokenHash();
         await anonymously(installApp, "SELECT access.create_setup_token($1, $2, $3)", [firstLink, T0, end]);
         const unfinished = randomUUID();
-        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", [
+        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7)", [
           firstLink,
           T0,
           unfinished,
@@ -715,7 +715,7 @@ describe("deleting an identity", () => {
         const secondLink = tokenHash();
         await anonymously(installApp, "SELECT access.create_setup_token($1, $2, $3)", [secondLink, later(T0, 1), end]);
         const replacing = randomUUID();
-        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", [
+        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7)", [
           secondLink,
           later(T0, 2),
           replacing,

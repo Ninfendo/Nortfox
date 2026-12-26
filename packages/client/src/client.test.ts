@@ -127,7 +127,7 @@ describe("createClient", () => {
         return Promise.resolve(answers.shift() ?? Response.json({}));
       },
     });
-    await expect(client.completeSetup({ token: "the-setup-token", name: "Alva Berg", email: "alva.berg@example.com", password: "tolv-tecken!" })).resolves.toMatchObject({ user });
+    await expect(client.completeSetup({ token: "the-setup-token", firstName: "Alva", lastName: "Berg", email: "alva.berg@example.com", password: "tolv-tecken!" })).resolves.toMatchObject({ user });
     await expect(client.loginWithPassword({ identifier: "alva.berg@example.com", password: "tolv-tecken!" })).resolves.toEqual({ outcome: "totp-required", challenge: "the-challenge" });
     await expect(client.verifyTotp({ challenge: "the-challenge", code: "123456" })).resolves.toBeUndefined();
     await expect(client.logout({ idempotencyKey: "logout-1" })).resolves.toBeUndefined();
@@ -135,7 +135,7 @@ describe("createClient", () => {
     await expect(client.getMe()).resolves.toEqual({ user, twoStep: "new_device_90_days" });
     const json = { accept: "application/json", "content-type": "application/json" };
     expect(calls).toEqual([
-      ["https://nortfox.example/v1/setup/the-setup-token", { method: "POST", headers: json, body: '{"name":"Alva Berg","email":"alva.berg@example.com","password":"tolv-tecken!"}' }],
+      ["https://nortfox.example/v1/setup/the-setup-token", { method: "POST", headers: json, body: '{"firstName":"Alva","lastName":"Berg","email":"alva.berg@example.com","password":"tolv-tecken!"}' }],
       ["https://nortfox.example/v1/auth/password", { method: "POST", headers: json, body: '{"identifier":"alva.berg@example.com","password":"tolv-tecken!"}' }],
       ["https://nortfox.example/v1/auth/totp", { method: "POST", headers: json, body: '{"challenge":"the-challenge","code":"123456"}' }],
       ["https://nortfox.example/v1/auth/logout", { method: "POST", headers: { accept: "application/json", "idempotency-key": "logout-1" } }],
@@ -259,20 +259,20 @@ describe("createClient", () => {
         return Promise.resolve(answers.shift() ?? Response.json({}));
       },
     });
-    await expect(client.inviteUser({ name: "Karin Lund", email: "karin.lund@example.com" }, { idempotencyKey: "invite-1" })).resolves.toEqual(member);
+    await expect(client.inviteUser({ firstName: "Karin", lastName: "Lund", email: "karin.lund@example.com" }, { idempotencyKey: "invite-1" })).resolves.toEqual(member);
     await expect(client.resendInvitation({ memberId: member.id }, { idempotencyKey: "resend-1" })).resolves.toBeUndefined();
     await expect(client.disconnectUserIdentity({ memberId: member.id }, { idempotencyKey: "disconnect-1" })).resolves.toEqual(member);
     await expect(client.getInvitation({ token })).resolves.toEqual(invitation);
-    await expect(client.acceptInvitation({ token, newIdentity: { name: "Karin Lund", password: "karins-lösenord" } })).resolves.toEqual(accepted);
+    await expect(client.acceptInvitation({ token, newIdentity: { firstName: "Karin", lastName: "Lund", password: "karins-lösenord" } })).resolves.toEqual(accepted);
     await expect(client.leaveCompany({ companyId: member.companyId }, { idempotencyKey: "leave-1" })).resolves.toBeUndefined();
     const json = { accept: "application/json", "content-type": "application/json" };
     const users = `https://nortfox.example/v1/users/${member.id}`;
     expect(calls).toEqual([
-      ["https://nortfox.example/v1/users", { method: "POST", headers: { ...json, "idempotency-key": "invite-1" }, body: '{"name":"Karin Lund","email":"karin.lund@example.com"}' }],
+      ["https://nortfox.example/v1/users", { method: "POST", headers: { ...json, "idempotency-key": "invite-1" }, body: '{"firstName":"Karin","lastName":"Lund","email":"karin.lund@example.com"}' }],
       [`${users}/invitation`, { method: "POST", headers: { accept: "application/json", "idempotency-key": "resend-1" } }],
       [`${users}/disconnect`, { method: "POST", headers: { accept: "application/json", "idempotency-key": "disconnect-1" } }],
       [`https://nortfox.example/v1/invitations/${token}`, { method: "GET", headers: { accept: "application/json" } }],
-      [`https://nortfox.example/v1/invitations/${token}/accept`, { method: "POST", headers: json, body: '{"newIdentity":{"name":"Karin Lund","password":"karins-lösenord"}}' }],
+      [`https://nortfox.example/v1/invitations/${token}/accept`, { method: "POST", headers: json, body: '{"newIdentity":{"firstName":"Karin","lastName":"Lund","password":"karins-lösenord"}}' }],
       [`https://nortfox.example/v1/me/companies/${member.companyId}/leave`, { method: "POST", headers: { accept: "application/json", "idempotency-key": "leave-1" } }],
     ]);
   });

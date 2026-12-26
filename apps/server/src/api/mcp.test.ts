@@ -82,11 +82,19 @@ const NO_INPUT = { type: "object", properties: {}, additionalProperties: false }
 
 const NO_OUTPUT = { type: "object", properties: {}, additionalProperties: false, description: "Nothing: REST answers with no body, MCP with an empty object." };
 
+/** The two names that a new NortFox ID takes, both required. */
+const NEW_IDENTITY_NAMES = {
+  firstName: { type: "string", minLength: 1, maxLength: 100, description: "The person's first name, on one line, with no space first or last." },
+  lastName: { type: "string", minLength: 1, maxLength: 100, description: "The person's last name, on one line, with no space first or last." },
+};
+
 const USER = {
   type: "object",
   properties: {
     id: { ...UUID, description: "The person's id. The person stays the actor of every entry they made." },
-    name: { type: "string", description: "The person's name." },
+    name: { type: "string", description: "The person's whole name: the first name, a space and the last name, when the two are known." },
+    firstName: { description: "The person's first name. Absent, with lastName, when NortFox knows only the whole name.", type: "string" },
+    lastName: { description: "The person's last name. Absent, with firstName, when NortFox knows only the whole name.", type: "string" },
     email: { type: "string", description: "The person's personal e-mail address. A password sign-in takes it as the identifier, in any letter case." },
     number: {
       type: "integer",
@@ -745,11 +753,12 @@ const INVITATION_TOOLS = [
   {
     name: "inviteUser",
     title: "Invite a user",
-    description: "Invites a person to the company you work in, with a name and an e-mail address: the invitation goes to that address by mail.",
+    description: "Invites a person to the company you work in, with a first name, a last name and an e-mail address: the invitation goes to that address by mail.",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", minLength: 1, maxLength: 200, description: "Namn: the invited person's name, on one line." },
+        firstName: { type: "string", minLength: 1, maxLength: 100, description: "Förnamn: the invited person's first name, on one line, with no space first or last." },
+        lastName: { type: "string", minLength: 1, maxLength: 100, description: "Efternamn: the invited person's last name, on one line, with no space first or last." },
         email: {
           ...INVITED_EMAIL,
           description:
@@ -758,7 +767,7 @@ const INVITATION_TOOLS = [
         },
         idempotencyKey: IDEMPOTENCY_KEY,
       },
-      required: ["name", "email", "idempotencyKey"],
+      required: ["firstName", "lastName", "email", "idempotencyKey"],
       additionalProperties: false,
     },
     outputSchema: MEMBER,
@@ -793,7 +802,9 @@ const INVITATION_TOOLS = [
     outputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "The name the invitation was sent to." },
+        name: { type: "string", description: "The whole name the invitation was sent to: the first name, a space and the last name, when the two are known." },
+        firstName: { description: "The first name the invitation was sent to. Absent, with lastName, when NortFox knows only the whole name.", type: "string" },
+        lastName: { description: "The last name the invitation was sent to. Absent, with firstName, when NortFox knows only the whole name.", type: "string" },
         email: { type: "string", description: "The e-mail address the invitation was sent to. A new identity takes it as its e-mail address." },
         expiresAt: { ...DATE_TIME, description: "When the link stops working: 14 days after the invitation was sent." },
         companyName: { type: "string", description: "The name of the company the invitation is to, as it was when the invitation was sent." },
@@ -815,13 +826,13 @@ const INVITATION_TOOLS = [
         token: { type: "string", pattern: "^nfi_[A-Za-z0-9_-]{43}$", description: "The invitation link's token, from the invitation's mail." },
         newIdentity: {
           description:
-            "Skapa ett nytt NortFox ID: the new identity's name and password. It takes the invitation's e-mail address. Left out, Koppla ihop med befintligt NortFox ID: the signed-in person accepts.",
+            "Skapa ett nytt NortFox ID: the new identity's first name, last name and password. It takes the invitation's e-mail address. Left out, Koppla ihop med befintligt NortFox ID: the signed-in person accepts.",
           type: "object",
           properties: {
-            name: { type: "string", minLength: 1, maxLength: 200, description: "The person's name, on one line." },
+            ...NEW_IDENTITY_NAMES,
             password: { type: "string", description: "The password: 12 to 1024 characters." },
           },
-          required: ["name", "password"],
+          required: ["firstName", "lastName", "password"],
           additionalProperties: false,
         },
       },
@@ -1412,14 +1423,14 @@ const SIGN_IN_TOOLS = [
       type: "object",
       properties: {
         token: { type: "string", pattern: "^nfu_[A-Za-z0-9_-]{43}$", description: "The setup link's token, which the install's setup command printed." },
-        name: { type: "string", minLength: 1, maxLength: 200, description: "The person's name, on one line." },
+        ...NEW_IDENTITY_NAMES,
         email: {
           ...EMAIL,
           description: "The person's personal e-mail address, one mailbox. No character of it has a case fold other than its lower case, such as ß, ς or ſ. Its local part may be in Unicode.",
         },
         password: { type: "string", description: "The password: 12 to 1024 characters." },
       },
-      required: ["token", "name", "email", "password"],
+      required: ["token", "firstName", "lastName", "email", "password"],
       additionalProperties: false,
     },
     outputSchema: {
@@ -1644,6 +1655,22 @@ const PROFILE = {
 /** What each tool of the person's own login data says of a call that comes with a token: every MCP call does. */
 const BROWSER_SESSION = "It needs a browser session, so this tool refuses a call that comes with a token.";
 
+/** The two names that updateMe takes together, also as a BankID order's change. */
+const BOTH_NAMES = {
+  firstName: {
+    description: "The person's first name, on one line, with no space first or last. It comes with lastName, or not at all.",
+    type: "string",
+    minLength: 1,
+    maxLength: 100,
+  },
+  lastName: {
+    description: "The person's last name, on one line, with no space first or last. It comes with firstName, or not at all.",
+    type: "string",
+    minLength: 1,
+    maxLength: 100,
+  },
+};
+
 /** The six digits of a code that the person types. */
 const SIX_DIGITS = (description: string) => ({ type: "string", pattern: "^[0-9]{6}$", description });
 
@@ -1656,7 +1683,7 @@ const PROFILE_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        name: { description: "The person's name, on one line.", type: "string", minLength: 1, maxLength: 200 },
+        ...BOTH_NAMES,
         email: {
           ...INVITED_EMAIL,
           description:
@@ -2154,7 +2181,7 @@ const BANKID_TOOLS = [
         change: {
           type: "object",
           properties: {
-            name: { description: "The person's name, on one line.", type: "string", minLength: 1, maxLength: 200 },
+            ...BOTH_NAMES,
             email: {
               ...INVITED_EMAIL,
               description:

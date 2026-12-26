@@ -23,7 +23,7 @@ describe("completeSetup's handler", () => {
       now: () => TEST_NOW,
       later: () => undefined,
     };
-    const input: Parameters<typeof completeSetupHandler.run>[1] = { params: { token: `nfu_${"A".repeat(43)}` }, query: {}, body: { name: "Signe Ek", email: "signe.ek@example.com", password: "elva-tecken" } };
+    const input: Parameters<typeof completeSetupHandler.run>[1] = { params: { token: `nfu_${"A".repeat(43)}` }, query: {}, body: { firstName: "Signe", lastName: "Ek", email: "signe.ek@example.com", password: "elva-tecken" } };
     expect(await completeSetupHandler.run(call, input)).toEqual({
       ok: false,
       refusal: {

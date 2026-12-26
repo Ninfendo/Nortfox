@@ -28,7 +28,7 @@ describe("acceptInvitation's handler", () => {
     const input: Parameters<typeof acceptInvitationHandler.run>[1] = {
       params: { token: `nfi_${"A".repeat(43)}` },
       query: {},
-      body: { newIdentity: { name: "Signe Ek", password: "elva-tecken" } },
+      body: { newIdentity: { firstName: "Signe", lastName: "Ek", password: "elva-tecken" } },
     };
     expect(await acceptInvitationHandler.run(call, input)).toEqual({
       ok: false,

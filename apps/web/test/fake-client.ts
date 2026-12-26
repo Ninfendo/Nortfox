@@ -7,7 +7,7 @@
 // refusal is the client's own ApiError with made-up problem details. The
 // people and companies are made up, with test values only.
 
-import { ApiError, type Company, type CompanyChoice, type LoginMethods, type Me, type MyAppearance, type Operations, type Problem, type Session, type SysAdmin } from "@nortfox/client";
+import { ApiError, type Company, type CompanyChoice, type LoginMethods, type Me, type MyAppearance, type Operations, type Problem, type Session, type SysAdmin, type User } from "@nortfox/client";
 import { DEFAULT_APPEARANCE } from "@nortfox/engine";
 
 /** The methods that the page called and the test's client lacks, since the last test ended. */
@@ -43,8 +43,11 @@ export const SIGNED_OUT = (): ApiError => refusal(401, "authentication-required"
 
 export const COMPANY: Company = { id: "4b1d7e2a-9c3f-4e8a-8b5d-6f0a1c2e3d4f", name: "Testbolaget Lambda AB", organizationNumber: "556000-0167", databaseNumber: 1 };
 
+/** The person of SESSION with only the whole name, as a person from before the first and the last name (issue #243). */
+export const WHOLE_NAME_ONLY: User = { id: "6a2c4e8f-1b3d-4f5a-9c7e-0d2b4f6a8c1e", number: 7, name: "Elin Sten Kilvant", email: "elin@example.com", language: "sv" };
+
 export const SESSION: Session = {
-  user: { id: "6a2c4e8f-1b3d-4f5a-9c7e-0d2b4f6a8c1e", number: 7, name: "Elin Sten Kilvant", email: "elin@example.com", language: "sv" },
+  user: { ...WHOLE_NAME_ONLY, firstName: "Elin", lastName: "Sten Kilvant" },
   method: "password-email",
   idleTimeout: 120,
 };
@@ -53,7 +56,7 @@ export const SESSION_IN_COMPANY: Session = { ...SESSION, company: COMPANY };
 
 /** Another made-up person, in the same company: a change of person with no change of company. */
 export const ANOTHER_IN_COMPANY: Session = {
-  user: { id: "3f5b7d9a-2c4e-4a6b-8d0f-1e3a5c7b9d2f", number: 8, name: "Måns Ek Fjällsta", email: "mans@example.com", language: "sv" },
+  user: { id: "3f5b7d9a-2c4e-4a6b-8d0f-1e3a5c7b9d2f", number: 8, name: "Måns Ek Fjällsta", firstName: "Måns", lastName: "Ek Fjällsta", email: "mans@example.com", language: "sv" },
   method: "password-email",
   idleTimeout: 120,
   company: COMPANY,

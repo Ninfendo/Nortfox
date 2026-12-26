@@ -37,7 +37,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
     "email",
   ],
   // Slice 2c, part 1: the login identity.
-  User: ["id", "name", "email", "number", "language"],
+  User: ["id", "name", "firstName", "lastName", "email", "number", "language"],
   Me: ["user", "personalIdentityNumber", "mobile", "twoStep", "emailChange", "oidcLinks", "company", "membership", "permissions"],
   Session: ["user", "company", "method", "idleTimeout"],
   // Slice 2c, part 2: the companies and the memberships.
@@ -56,7 +56,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   ProgramDefinition: ["key", "label", "lifetimeDays", "permissions"],
   RoleDefinition: ["key", "adminLevel", "program", "full"],
   PermissionCatalogue: ["roles", "programs", "groups", "permissions"],
-  Invitation: ["name", "email", "expiresAt", "companyName", "inviterName"],
+  Invitation: ["name", "firstName", "lastName", "email", "expiresAt", "companyName", "inviterName"],
   InvitationAcceptance: ["user", "membership", "totpEnrolment"],
   // Slice 2c, part 4: the API tokens.
   ApiToken: ["id", "name", "scopes", "userId", "createdAt"],
@@ -292,6 +292,8 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
       "User",
       "User.id",
       "User.name",
+      "User.firstName",
+      "User.lastName",
       "User.email",
       "User.language",
       "Membership",
@@ -309,6 +311,10 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
       "Member.name",
     ],
   ],
+  // A person's name in two fields (issue 243).
+  ["Förnamn / first name", ["User.firstName", "Invitation.firstName"]],
+  ["Efternamn / last name", ["User.lastName", "Invitation.lastName"]],
+  ["Namn / name", ["User.name", "Member.name", "Invitation.name"]],
   // Slice 2d, part 1: the language of the screens and of the server's texts.
   ["Språk / language", ["User.language"]],
   ["NortFox ID / login identity", ["User", "Me", "Me.emailChange", "Profile", "Profile.emailChange", "EmailChange", "EmailChange.email", "EmailChange.expiresAt"]],
@@ -351,7 +357,17 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
   ["Bokför (permission) / book (permission)", ["Permission.key"]],
   [
     "Inbjudan / invitation",
-    ["Invitation", "Invitation.name", "Invitation.email", "Invitation.expiresAt", "Invitation.companyName", "Invitation.inviterName", "InvitationAcceptance"],
+    [
+      "Invitation",
+      "Invitation.name",
+      "Invitation.firstName",
+      "Invitation.lastName",
+      "Invitation.email",
+      "Invitation.expiresAt",
+      "Invitation.companyName",
+      "Invitation.inviterName",
+      "InvitationAcceptance",
+    ],
   ],
   [
     "(no screen word) / API token",

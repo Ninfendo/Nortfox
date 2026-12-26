@@ -78,7 +78,7 @@ describe("BankID's QR data through the API", () => {
     const answer =
       way === "a sign-in"
         ? await startedLogin(server)
-        : await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { name: "Alva Kod" }), 201);
+        : await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { firstName: "Alva", lastName: "Kod" }), 201);
     const { started } = server.bankId.orderOf(answer);
     const collect = (): Promise<Response> =>
       way === "a sign-in" && "login" in answer ? collectLogin(server, answer.orderId, String(answer.login)) : collectVerification(server, session, answer.orderId);

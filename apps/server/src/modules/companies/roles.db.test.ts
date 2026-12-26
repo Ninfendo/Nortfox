@@ -98,7 +98,20 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** The columns of access.identities that the app may update: every one but bankid_enabled_at, which only the owner's function sets (migration 0013), and number, the user number, which no role changes (migration 0017). */
-const IDENTITY_UPDATE_COLUMNS = ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"];
+const IDENTITY_UPDATE_COLUMNS = [
+  "id",
+  "name",
+  "email",
+  "personal_identity_number",
+  "mobile",
+  "language",
+  "two_step",
+  "status",
+  "created_at",
+  "deleted_at",
+  "first_name",
+  "last_name",
+];
 
 /** A reader's privileges: SELECT on each company table, and nothing on an install-wide table. */
 const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {

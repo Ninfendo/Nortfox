@@ -93,7 +93,7 @@ describe("the address that a BankID order starts from", () => {
       {
         method: "POST",
         headers: { origin: ORIGIN, "content-type": "application/json", "idempotency-key": crypto.randomUUID(), ...cookieHeader({ session }), ...headers },
-        body: JSON.stringify({ operation: "updateMe", change: { name: "Alva Adress" }, kind }),
+        body: JSON.stringify({ operation: "updateMe", change: { firstName: "Alva", lastName: "Adress" }, kind }),
       },
       { incoming: { socket: { remoteAddress: socket } } },
     );

@@ -12,6 +12,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Company, Operations } from "@nortfox/client";
+import { namesOf } from "./names.ts";
 import { roomFor } from "./pace.ts";
 import { freshCode, remember, world, type Someone } from "./people.ts";
 import { DEVICE_COOKIE, Jar, mailedLink } from "./stack.ts";
@@ -42,7 +43,7 @@ export async function ownerClient(): Promise<Operations> {
 /** Invites a made-up person to the company, as the owner, and gives the link that the invitation's mail holds. */
 export async function invite(owner: Operations, company: Company, name: string, email: string): Promise<string> {
   await owner.selectCompany({ companyId: company.id }, key());
-  await owner.inviteUser({ name, email }, key());
+  await owner.inviteUser({ ...namesOf(name), email }, key());
   return mailedLink(email, "/invitations/");
 }
 
@@ -54,7 +55,7 @@ export function tokenOf(link: string): string {
 /** Accepts an invitation's link with a new NortFox ID through the client, as a person of the spec's own: the person, with its TOTP secret. */
 export async function joinWithNewIdentity(link: string, name: string, email: string, password: string): Promise<Someone> {
   await roomFor(1);
-  const accepted = await new Jar().client().acceptInvitation({ token: tokenOf(link), newIdentity: { name, password } });
+  const accepted = await new Jar().client().acceptInvitation({ token: tokenOf(link), newIdentity: { ...namesOf(name), password } });
   const uri = accepted.totpEnrolment?.otpauthUri;
   const secret = uri === undefined ? null : new URL(uri).searchParams.get("secret");
   if (secret === null) {
