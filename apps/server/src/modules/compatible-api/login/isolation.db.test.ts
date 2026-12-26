@@ -7,13 +7,16 @@
 // one row that its caller holds the hash of. The lookup by a client id gives
 // a live client of any company, which the app's own reading of the clients
 // does not. A request lives until it is used, its end, the deletion of its
-// client, or a change of its client's redirect URI, whichever comes first,
-// so a browser is never sent to an address that the client no longer has.
-// It works once, also for two calls at once, and a deletion of its client
-// waits for the approval. A code comes from a used request and a live
-// consent of the person at the call, in that company, to the same client,
-// of the kind and with the scopes that the request asked for. A request and
-// its code keep where the browser goes, and whether the program named it.
+// client, or a change of its client that a new request would be refused for,
+// whichever comes first: another redirect URI, so a browser is never sent to
+// an address that the client no longer has, a scope asked that is registered
+// no longer, PKCE required of a request without a challenge, and no service
+// accounts for a request of one. It works once, also for two calls at once,
+// and a deletion of its client waits for the approval. A code comes from a
+// used request and a live consent of the person at the call, in that
+// company, to the same client, of the kind and with the scopes that the
+// request asked for. A request and its code keep where the browser goes, and
+// whether the program named it.
 // The companies, the people and the programs are made up.
 
 import { randomUUID } from "node:crypto";
@@ -66,6 +69,15 @@ const CHALLENGE = "a-made_up-challenge-of-a-program-000000000A";
 
 /** Another address of the program, which it may change its redirect URI to. */
 const OTHER_URI = "https://program.example.com/annan";
+
+/** Each change of a client that ends a request opened before it: the change in words, what the request asked for, and the column's new value. */
+const ENDING_CHANGES: readonly [string, NewCompatibleRequest, string, unknown][] = [
+  ["its client is deleted", {}, "deleted_at", later(T0, 1)],
+  ["its client gets another redirect URI", { redirectUri: PROGRAM_REDIRECT_URI }, "redirect_uri", OTHER_URI],
+  ["its client loses a scope that it asks for", { scopes: ["bookkeeping", "companyinformation"] }, "scopes", ["companyinformation"]],
+  ["its client begins to require PKCE, and it has no challenge", { challenge: null }, "pkce_required", true],
+  ["its client allows service accounts no longer, and it asks for one", { accountType: "service" }, "service_accounts_allowed", false],
+];
 
 describe("the authorization requests and the codes of the compatible API", () => {
   let db: TestDatabase;
@@ -224,7 +236,7 @@ describe("the authorization requests and the codes of the compatible API", () =>
 
   describe("a request", () => {
     it("is opened for a live client, and found by its hash and its login cookie alone, with its client", async () => {
-      const client = await aClient({ name: "Lönesystemet" });
+      const client = await aClient({ name: "Lönesystemet", scopes: ["bookkeeping", "salary"] });
       const request = await openCompatibleRequest(app, client.id, { scopes: ["salary", "bookkeeping"], state: "abc 123", challenge: CHALLENGE });
       const live: CompatibleRequestRow = {
         request_id: request.id ?? "",
@@ -284,6 +296,15 @@ describe("the authorization requests and the codes of the compatible API", () =>
       expect((await openCompatibleRequest(app, client.id)).id).toBeNull();
     });
 
+    it("is not opened with a scope that the client is not registered for, without a challenge when it requires PKCE, or for a service account when it allows none", async () => {
+      const strict = await aClient({ scopes: ["bookkeeping", "salary"], pkceRequired: true, serviceAccountsAllowed: false });
+      const open = async (request: NewCompatibleRequest): Promise<string | null> => (await openCompatibleRequest(app, strict.id, { challenge: CHALLENGE, ...request })).id;
+      expect(await open({ scopes: ["salary", "bookkeeping"] })).toEqual(expect.any(String));
+      expect(await open({ scopes: ["bookkeeping", "companyinformation"] })).toBeNull();
+      expect(await open({ challenge: null })).toBeNull();
+      expect(await open({ accountType: "service" })).toBeNull();
+    });
+
     it("keeps any state that is text, of any length, byte for byte, and none that is empty", async () => {
       const client = await aClient();
       for (const state of ["x", "x".repeat(1001), "å".repeat(10_000), "a&b=c+d#e%f g\u00a0ä å ö", "rad\nbrytning", "\u{feff}märke", "\u{1f600}"]) {
@@ -306,22 +327,23 @@ describe("the authorization requests and the codes of the compatible API", () =>
       for (const challenge of ["", CHALLENGE.slice(1), `${CHALLENGE}A`, `${CHALLENGE.slice(1)}=`, `${CHALLENGE.slice(1)}+`]) {
         await expectError(open({ challenge }), CHECK_VIOLATION, /compatible_requests_code_challenge_form/);
       }
-      for (const scopes of [[], ["Bookkeeping"], ["book keeping"], ["bookkeeping", ""], ["åäö"]]) {
-        await expectError(open({ scopes }), CHECK_VIOLATION, /compatible_requests_scopes_form/);
-      }
+      await expectError(open({ scopes: [] }), CHECK_VIOLATION, /compatible_requests_scopes_form/);
       for (const accountType of ["", "user", "Service"]) {
         await expectError(open({ accountType }), CHECK_VIOLATION, /compatible_requests_account_type_known/);
       }
-      // A redirect URI of another form never comes from a client, so only a write past the function shows its check.
-      await expectError(
+      // A redirect URI and a scope of another form never come from a client, so only a write past the function shows their checks.
+      const insert = (redirectUri: string, scopes: readonly string[]): Promise<unknown> =>
         owner.query(
           `INSERT INTO access.compatible_requests (token_hash, compatible_client_id, redirect_uri, redirect_uri_sent, scopes, state, binding_hash, created_at, expires_at)
-           VALUES ($1, $2, 'https://program.example.com/callback#x', true, '{bookkeeping}', 'x', $3, $4, $4)`,
-          [tokenHash(), client.id, tokenHash(), T0],
-        ),
-        CHECK_VIOLATION,
-        /compatible_requests_redirect_uri_form/,
-      );
+           VALUES ($1, $2, $3, true, $4, 'x', $5, $6, $6)`,
+          [tokenHash(), client.id, redirectUri, scopes, tokenHash(), T0],
+        );
+      await expectError(insert("https://program.example.com/callback#x", ["bookkeeping"]), CHECK_VIOLATION, /compatible_requests_redirect_uri_form/);
+      for (const scopes of [["Bookkeeping"], ["book keeping"], ["bookkeeping", ""], ["åäö"]]) {
+        expect((await open({ scopes })).id).toBeNull();
+        await expectError(insert(PROGRAM_REDIRECT_URI, scopes), CHECK_VIOLATION, /compatible_requests_scopes_form/);
+      }
+      await insert(PROGRAM_REDIRECT_URI, ["bookkeeping"]);
     });
 
     it("works once, also from two calls at once, only with its login cookie and before its end", async () => {
@@ -374,33 +396,41 @@ describe("the authorization requests and the codes of the compatible API", () =>
       expect(await compatibleClientOf(app, request.id, request.binding, later(T0, 2))).toEqual([]);
     });
 
-    it.each([
-      ["its client is deleted", deleteClient],
-      ["its client's redirect URI changes", (id: string): Promise<void> => changeClient(id, "redirect_uri = $2", OTHER_URI)],
-    ])("is dead once %s: no read, no use and no sign-in finds it", async (_name, change) => {
+    it("lives on through a change of its client that leaves what it asks for as it was", async () => {
       const client = await aClient();
-      const request = await openCompatibleRequest(app, client.id, { redirectUri: PROGRAM_REDIRECT_URI });
-      // A client's other changes leave it alive.
-      await changeClient(client.id, "name = $2", "Lönesystemet 2");
-      expect(await compatibleRequestOf(app, request)).toMatchObject([{ client_name: "Lönesystemet 2" }]);
-      await change(client.id);
+      const request = await openCompatibleRequest(app, client.id, { scopes: ["bookkeeping"], challenge: CHALLENGE });
+      for (const [column, value] of [
+        ["name", "Lönesystemet 2"],
+        ["scopes", ["salary", "bookkeeping"]],
+        ["pkce_required", true],
+        ["service_accounts_allowed", false],
+      ] as const) {
+        await changeClient(client.id, `${column} = $2`, value);
+        expect(await compatibleRequestOf(app, request), column).toMatchObject([{ client_name: "Lönesystemet 2", scopes: ["bookkeeping"] }]);
+        expect(await compatibleClientOf(app, request.id, request.binding), column).toHaveLength(1);
+      }
+      expect(await useCompatibleRequest(app, request, later(T0, 1))).toHaveLength(1);
+    });
+
+    it.each(ENDING_CHANGES)("is dead once %s: no read, no use and no sign-in finds it", async (_name, asked, column, value) => {
+      const client = await aClient();
+      const request = await openCompatibleRequest(app, client.id, asked);
+      expect(await compatibleRequestOf(app, request)).toHaveLength(1);
+      await changeClient(client.id, `${column} = $2`, value);
       expect(await compatibleRequestOf(app, request)).toEqual([]);
       expect(await compatibleClientOf(app, request.id, request.binding)).toEqual([]);
       expect(await useCompatibleRequest(app, request)).toEqual([]);
       expect(await keptRequest(request.id)).toMatchObject({ used_at: null });
     });
 
-    it.each([
-      ["a deletion of its client", "deleted_at = $2", later(T0, 1)],
-      ["a change of its client's redirect URI", "redirect_uri = $2", OTHER_URI],
-    ])("is not used after %s that the use waited for", async (_name, set, value) => {
+    it.each(ENDING_CHANGES)("is not used when %s while the use waits for the change", async (_name, asked, column, value) => {
       const client = await aClient();
-      const request = await openCompatibleRequest(app, client.id);
+      const request = await openCompatibleRequest(app, client.id, asked);
       const [changing, using] = pair();
       const pid = await backendPid(using);
       await begin(changing, { company: alfa.id, ...alfa.asOwner, channel: "rest" });
       try {
-        await changing.query(`UPDATE access.compatible_clients SET ${set} WHERE id = $1`, [client.id, value]);
+        await changing.query(`UPDATE access.compatible_clients SET ${column} = $2 WHERE id = $1`, [client.id, value]);
         const waited = useCompatibleRequest(using, request, later(T0, 1));
         await untilWaitingForLock(app, pid);
         await changing.query("COMMIT");

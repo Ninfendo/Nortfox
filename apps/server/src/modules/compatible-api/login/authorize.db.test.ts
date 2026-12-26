@@ -308,6 +308,8 @@ describe("the authorization step of the compatible API", () => {
     it.each([
       ["deleted", "DELETE", undefined, 204],
       ["given another redirect URI", "PATCH", { redirectUri: "https://program.example.com/new" }, 200],
+      ["registered for fewer scopes", "PATCH", { scopes: ["companyinformation"] }, 200],
+      ["made to require PKCE", "PATCH", { pkceRequired: true }, 200],
     ] as const)("the id of a client that is %s while its request opens, as one that names no client", async (_name, method, body, status) => {
       const racing = await makeClient(server, alfa.session, { name: "Programmet i kapplöpningen" });
       const held = appPoolHolding(db, 2, /access\.open_compatible_request/);

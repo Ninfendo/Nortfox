@@ -144,6 +144,7 @@ describe("the compatible request that a sign-in serves", () => {
       ["is used", (request) => useCompatibleRequest(app, request, later(T0, 1)), later(T0, 2)],
       ["has lost its client", (_request, client) => changeClient(client.id, "deleted_at = $2", later(T0, 1)), later(T0, 2)],
       ["has a client with another redirect URI", (_request, client) => changeClient(client.id, "redirect_uri = $2", "https://program.example.com/annan"), later(T0, 2)],
+      ["has a client that lost a scope it asks for", (_request, client) => changeClient(client.id, "scopes = $2", ["companyinformation"]), later(T0, 2)],
     ])("gives none once the request %s", async (_name, change, at) => {
       const client = await aClient();
       const request = await openCompatibleRequest(app, client.id, { at: T0 });

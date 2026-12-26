@@ -16,7 +16,9 @@
 // that is approved or denied already or past its 10 minutes, and an id that
 // names no request get one answer, 422 authorization-request-invalid, so the
 // answer tells nothing of which. So does a compatible request whose client
-// was deleted, or got another redirect URI, after it was opened.
+// was deleted after it was opened, or changed so that a new request like it
+// would be refused: another redirect URI, a scope it asks for registered no
+// longer, or PKCE required and no challenge sent.
 //
 // - getAuthorizationRequest, in a read as the person in no company: the
 //   kind, the client's name, the host of its redirect URI, the scopes asked,

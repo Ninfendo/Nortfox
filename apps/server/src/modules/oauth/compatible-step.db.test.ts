@@ -304,18 +304,21 @@ describe("the person's step of a compatible client's request", () => {
     await refusedAt(late.request, late.binding);
   });
 
-  it("refuses a program that was deleted, or whose redirect URI changed, after the request was opened: at the read, the approval and the denial", async () => {
+  it.each([
+    ["was deleted", "DELETE", undefined, 204],
+    ["got another redirect URI", "PATCH", { redirectUri: "https://program.example.org/annat" }, 200],
+    ["lost a scope that the request asks for", "PATCH", { scopes: ASKED.slice(1) }, 200],
+    ["began to require PKCE, which the request has no challenge for", "PATCH", { pkceRequired: true }, 200],
+  ] as const)("refuses a program that %s after the request was opened: at the read, the approval and the denial", async (_name, method, body, status) => {
     const { company, session } = await signedIn();
-    const deleted = await opened();
-    expect((await writeAs(server, maker.session, "DELETE", `/v1/clients/${deleted.client.clientId}`, undefined)).status).toBe(204);
-    const moved = await opened();
-    expect((await writeAs(server, maker.session, "PATCH", `/v1/clients/${moved.client.clientId}`, { redirectUri: "https://program.example.org/annat" })).status).toBe(200);
-    for (const request of [deleted, moved]) {
-      expect(await jsonOf(await getRequest(server, session, request.request, request.binding), 422)).toEqual(REQUEST_INVALID);
-      expect(await jsonOf(await approveRequest(server, session, request.request, { companyId: company, scopes: ASKED }, { login: request.binding }), 422)).toEqual(REQUEST_INVALID);
-      expect(await jsonOf(await denyRequest(server, session, request.request, { login: request.binding }), 422)).toEqual(REQUEST_INVALID);
-      expect(await consentsOf(request.client.clientId)).toEqual([]);
-    }
+    const request = await opened();
+    expect((await getRequest(server, session, request.request, request.binding)).status).toBe(200);
+    expect((await writeAs(server, maker.session, method, `/v1/clients/${request.client.clientId}`, body)).status).toBe(status);
+    expect(await jsonOf(await getRequest(server, session, request.request, request.binding), 422)).toEqual(REQUEST_INVALID);
+    expect(await jsonOf(await approveRequest(server, session, request.request, { companyId: company, scopes: ASKED }, { login: request.binding }), 422)).toEqual(REQUEST_INVALID);
+    expect(await jsonOf(await denyRequest(server, session, request.request, { login: request.binding }), 422)).toEqual(REQUEST_INVALID);
+    expect(await consentsOf(request.client.clientId)).toEqual([]);
+    expect(await codesOf(request.client.clientId)).toEqual([]);
   });
 
   it("gives nothing for a program that is deleted while the approval runs", async () => {

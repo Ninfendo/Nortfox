@@ -82,12 +82,17 @@ SELECT meta.protect_install_table('access.compatible_codes');
 -- The functions of the step ----------------------------------------------------------
 
 -- Whether a request of the client lives at `at`: it is not used, it is
--- before its end, its client is not deleted, and its redirect URI is still
--- the client's registered one, so a browser is never sent to an address that
--- the client no longer has. The one rule of every function here that finds a
--- request. It takes the two rows, and not their ids, so a function that
--- locks them holds the rule against what the rows say after the locks. No
--- role but the owner may run it.
+-- before its end, its client is not deleted, and the client as it is now
+-- would still be given it. So its redirect URI is still the client's
+-- registered one, and a browser is never sent to an address that the client
+-- no longer has; each scope it asks for is still registered for the client,
+-- so no new consent holds another; it has a challenge when the client
+-- requires PKCE; and the client allows service accounts when it is for one.
+-- A consent given before a change of the client stays as it was given
+-- (0017). The one rule of every function here that finds a request. It takes
+-- the two rows, and not their ids, so a function that locks them holds the
+-- rule against what the rows say after the locks. No role but the owner may
+-- run it.
 CREATE FUNCTION access.compatible_request_lives(request access.compatible_requests, client access.compatible_clients, at timestamptz) RETURNS boolean
 LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, pg_temp
@@ -95,7 +100,10 @@ BEGIN ATOMIC
   SELECT (compatible_request_lives.request).used_at IS NULL
     AND (compatible_request_lives.request).expires_at > compatible_request_lives.at
     AND (compatible_request_lives.client).deleted_at IS NULL
-    AND (compatible_request_lives.client).redirect_uri = (compatible_request_lives.request).redirect_uri;
+    AND (compatible_request_lives.client).redirect_uri = (compatible_request_lives.request).redirect_uri
+    AND (compatible_request_lives.request).scopes <@ (compatible_request_lives.client).scopes
+    AND ((compatible_request_lives.request).code_challenge IS NOT NULL OR NOT (compatible_request_lives.client).pkce_required)
+    AND ((compatible_request_lives.request).account_type IS NULL OR (compatible_request_lives.client).service_accounts_allowed);
 END;
 
 -- A live client by its client id alone, for the authorization step, before
@@ -116,7 +124,9 @@ END;
 -- id. `redirect_uri` is the one that the program sent, which must be the
 -- client's registered one, character for character, or NULL when it sent
 -- none: the request then holds the registered one. NULL for a client that is
--- not there or is deleted, and for another redirect URI.
+-- not there or is deleted, and for a request that the client may not make:
+-- with another redirect URI, a scope it is not registered for, no challenge
+-- when it requires PKCE, or for a service account when it allows none.
 CREATE FUNCTION access.open_compatible_request(
   token_hash bytea, compatible_client uuid, redirect_uri text, scopes text[], state text, code_challenge text, account_type text,
   binding_hash bytea, at timestamptz, expires_at timestamptz
@@ -133,6 +143,9 @@ BEGIN ATOMIC
   FROM access.compatible_clients AS c
   WHERE c.id = open_compatible_request.compatible_client AND c.deleted_at IS NULL
     AND c.redirect_uri = COALESCE(open_compatible_request.redirect_uri, c.redirect_uri)
+    AND open_compatible_request.scopes <@ c.scopes
+    AND (open_compatible_request.code_challenge IS NOT NULL OR NOT c.pkce_required)
+    AND (open_compatible_request.account_type IS NULL OR c.service_accounts_allowed)
   RETURNING id;
 END;
 
@@ -155,11 +168,12 @@ END;
 -- access.compatible_request_by_token does; nothing when it is not live. It
 -- locks the request's row and its client's, FOR NO KEY UPDATE, and holds
 -- them against the rule after the locks: of two uses at once, the second
--- finds the request used; a use that waited for the client's deletion, or a
--- change of its redirect URI, finds the request dead; and a deletion that
--- comes later waits for the use's transaction, so the consent that the
--- approval gives finds its client live (0017). An approval locks the
--- person's membership before it calls this (plan D47).
+-- finds the request used; a use that waited for the client's deletion, or
+-- for a change that ends the request, finds it dead; and a deletion or a
+-- change that comes later waits for the use's transaction, so the consent
+-- that the approval gives finds its client live (0017) and as the rule read
+-- it. An approval locks the person's membership before it calls this (plan
+-- D47).
 CREATE FUNCTION access.use_compatible_request(token_hash bytea, binding_hash bytea, at timestamptz)
 RETURNS TABLE (
   request_id uuid, compatible_client_id uuid, client_id text, client_name text, redirect_uri text, scopes text[], state text, account_type text

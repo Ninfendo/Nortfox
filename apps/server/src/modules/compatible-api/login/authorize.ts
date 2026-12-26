@@ -245,7 +245,7 @@ export async function authorizeCompatible(deps: AuthorizationDeps, url: URL): Pr
       at,
       new Date(at.getTime() + LIFETIMES.requestMinutes * 60_000),
     ]);
-    // The client may have been deleted, or got another redirect URI, since it was read: then the database opens no request.
+    // The client may have been deleted, or changed so that it may not make this request, since it was read: then the database opens none.
     if (opened.rows[0]?.id === null) {
       return rollBack(unknownClient());
     }
