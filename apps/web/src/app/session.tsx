@@ -3,7 +3,9 @@
 // The browser's session (plan 2.1): the app reads it with getSession at
 // start, again after a sign-in, and when the person asks to try again. A
 // company choice gives the session in selectCompany's answer, which the page
-// takes as it is (plan 2.5). A 401 of any call ends it on the page (D32),
+// takes as it is (plan 2.5). The answer to a choice that is tried again may
+// be the first try's, from before a change such as another idle time, so
+// the session is read after it. A 401 of any call ends it on the page (D32),
 // and so does a logout. The data cache is TanStack Query's, one cache for
 // each person and company: a new person or company, or the end of the
 // session, drops the old cache, and nothing of it is kept anywhere else
@@ -40,9 +42,11 @@
 // read asks nothing else, and one that fails leaves the page as it is and
 // tells why. At the tab's return the warning goes first: past the page's
 // end the page logs out, and a read then would keep the session. For the
-// warning each read also tells the other tabs the session's idle time, and
-// a tab that hears another one than its own takes it, with no call: a tab
-// that no one sees would else end the session by the old one. And the cache
+// warning each read and each choice also tells the other tabs the session's
+// idle time, and a tab that hears another one than its own takes it, with no
+// call: a tab that no one sees would else end the session by the old one. It
+// takes it before it does anything else, since a tab that the browser froze
+// hears the channel, but renders nothing before its return. And the cache
 // reads nothing again by itself when the browser is online again, but for
 // what has failed or waited: the server would count such a read, and a
 // network that comes and goes would keep the session with no one there.
@@ -50,6 +54,7 @@
 import type { Session, User } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { call, failureOf, onSignedOut, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { openTabs, type Tabs } from "./tabs.ts";
@@ -73,9 +78,11 @@ export interface SessionApi {
   /**
    * A choice of company has started: a read's answer that comes meanwhile
    * is dropped, and the session is read again once the choice has ended, as
-   * it is after news that comes meanwhile.
+   * it is after news that comes meanwhile. `again` says whether the choice's
+   * key was sent before: then the server may give that try's answer, so the
+   * session is read once the page has taken it.
    */
-  readonly choosing: () => Choosing;
+  readonly choosing: (again: boolean) => Choosing;
   /** The person logged out, or chose to and the session had ended: the login page shows, and the other tabs hear of it. */
   readonly loggedOut: () => void;
   /**
@@ -117,12 +124,12 @@ export interface Choosing {
   readonly later: () => boolean;
   /**
    * Ends the choice, after chose() or a failure, or once its answer is
-   * dropped; `took` says whether the server took it, that is whether the
-   * call succeeded. When a later choice started meanwhile, the session is
-   * read once all the tab's choices have ended, and a choice that the
+   * dropped; `took` is the answer of the server that took it, or nothing
+   * when the call failed. When a later choice started meanwhile, the session
+   * is read once all the tab's choices have ended, and a choice that the
    * server took is told to the other tabs, though its answer is dropped.
    */
-  readonly done: (took: boolean) => void;
+  readonly done: (took?: Session) => void;
 }
 
 const SessionContext = createContext<SessionApi | undefined>(undefined);
@@ -346,7 +353,10 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         reads.run("news");
       },
       (idleTimeout) => {
-        setState((was) => (was.status === "signed-in" && was.session.idleTimeout !== idleTimeout ? { status: "signed-in", session: { ...was.session, idleTimeout } } : was));
+        // The idle warning has it at once: in a frozen tab the return comes before React's own render, and looks at the clock.
+        flushSync(() => {
+          setState((was) => (was.status === "signed-in" && was.session.idleTimeout !== idleTimeout ? { status: "signed-in", session: { ...was.session, idleTimeout } } : was));
+        });
       },
     );
     tabs.current = opened;
@@ -370,6 +380,11 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     await read();
     tabs.current?.tell("signed-in");
   }, [read]);
+  /** Tells the other tabs of a choice that the server took: the idle time there, which a frozen tab needs before it can read the session, and the news. */
+  const tellChoice = useCallback(({ idleTimeout }: Session) => {
+    tabs.current?.tellIdleTimeout(idleTimeout);
+    tabs.current?.tell("company");
+  }, []);
   const chose = useCallback(
     (session: Session) => {
       sets.current += 1;
@@ -378,38 +393,45 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       mine.current = user;
       setState({ status: "signed-in", session: { ...session, user } });
       takePermissionsAnew(shown.current, session);
-      tabs.current?.tell("company");
+      tellChoice(session);
       // The answer holds the person as they were before a change, or as another tab has changed them since: a read tells.
       if (!alike(user, session.user)) {
         reads.run("back");
       }
     },
-    [reads],
+    [reads, tellChoice],
   );
-  const choosing = useCallback((): Choosing => {
-    starts.current += 1;
-    choices.current += 1;
-    const at = { starts: starts.current, ends: ends.current };
-    const later = () => starts.current !== at.starts && ends.current === at.ends;
-    return {
-      current: () => starts.current === at.starts && ends.current === at.ends,
-      later,
-      done: (took) => {
-        choices.current -= 1;
-        // A later choice started while this one ran: the session is read
-        // once both have ended, since the server may have taken either last.
-        // When the server took this one, the other tabs hear of it, as of
-        // every choice that succeeds, and each reads the session.
-        if (later()) {
-          if (took) {
-            tabs.current?.tell("company");
+  const choosing = useCallback(
+    (again: boolean): Choosing => {
+      starts.current += 1;
+      choices.current += 1;
+      const at = { starts: starts.current, ends: ends.current };
+      const current = () => starts.current === at.starts && ends.current === at.ends;
+      const later = () => starts.current !== at.starts && ends.current === at.ends;
+      return {
+        current,
+        later,
+        done: (took) => {
+          choices.current -= 1;
+          // A later choice started while this one ran: the session is read
+          // once both have ended, since the server may have taken either last.
+          // When the server took this one, the other tabs hear of it, as of
+          // every choice that succeeds, and each reads the session.
+          if (later()) {
+            if (took !== undefined) {
+              tellChoice(took);
+            }
+            reads.queue("news");
+          } else if (again && took !== undefined && current()) {
+            // The answer may be the first try's, whose idle time has changed since: a read tells.
+            reads.queue("back");
           }
-          reads.queue("news");
-        }
-        reads.readAgain();
-      },
-    };
-  }, [reads]);
+          reads.readAgain();
+        },
+      };
+    },
+    [reads, tellChoice],
+  );
   const loggedOut = useCallback(() => {
     sets.current += 1;
     ends.current += 1;

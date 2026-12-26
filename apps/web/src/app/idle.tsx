@@ -22,9 +22,16 @@
 // lasts 30 seconds at the most, so one of a tab that was closed meanwhile
 // holds the end no longer than that. The logout of the end can be slow too,
 // and its answer clears the browser's cookie, whichever session it holds
-// then. So it gives up as a sign-in leaves, in any tab. After an end whose
-// logout failed or gave up, the server may hold the session for a moment
-// yet, so a return reads nothing until the page has a session again.
+// then. So it gives up as a sign-in leaves, in any tab, and once a tab has
+// read or chosen a session, such as the one that an OIDC sign-in made: a
+// tab tells the others the idle time of each.
+//
+// After an end whose logout failed or gave up, the server may hold the
+// session yet, for an idle time after that logout at the most, since it
+// counts one that it takes and then fails. A return that read it would bring
+// the company back with no sign-in. So a return reads nothing before then,
+// unless the browser has a session that lives: a sign-in has made one, or a
+// tab has read or chosen one.
 //
 // Timers stop while the computer sleeps, and run late in a tab that no one
 // sees. So the page looks at the clock every ten seconds, and when the tab
@@ -35,8 +42,9 @@
 //
 // The dialog is a file of its own, since a dialog in the first file would
 // take it over its budget. It loads ten seconds after the sign-in, when the
-// page has its own files, so it is there when the server is not; and again
-// when it is due, if it failed. Without it the end still comes.
+// page has its own files, so it is there when the server is not; and if it
+// failed, again when it is due, and each five seconds from then on. Without
+// it the end still comes.
 
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { CALL_TIMEOUT_MS, call, failureOf, onCounted, onSignedOut, type CountedCall } from "../api/call.ts";
@@ -54,6 +62,9 @@ const WARNS_BEFORE_MS = 2 * MINUTE_MS;
 /** How often the page looks at the clock until the dialog is due, and how long after the sign-in the dialog's file loads. */
 const LOOKS_EACH_MS = 10_000;
 
+/** How often the dialog's file is asked for while the dialog is due and the file is missing, in seconds. */
+const ASKS_EACH_S = 5;
+
 /** How long after it left a call holds the end at the most: a little longer than it lasts. */
 export const HOLDS_MS = CALL_TIMEOUT_MS + 1_000;
 
@@ -63,6 +74,8 @@ interface Calls {
   last: number;
   /** When each one left whose end the page has not heard of. */
   running: readonly number[];
+  /** After the page's end: when the server cannot hold the session any more, so a return may read it again. 0 once the server has ended it, or the browser has another. */
+  over: number;
   /** The clock as the page read it last. */
   now: number;
 }
@@ -72,6 +85,7 @@ function readClock(calls: Calls): number {
   const now = Date.now();
   const back = Math.max(calls.now - now, 0);
   calls.last -= back;
+  calls.over -= back;
   calls.running = calls.running.map((at) => at - back);
   calls.now = now;
   return now;
@@ -98,15 +112,12 @@ export function IdleWarning() {
   const signedIn = idleTimeout !== undefined;
   // The seconds left while the dialog is due.
   const [left, setLeft] = useState<number | undefined>(undefined);
-  const due = left !== undefined;
   const [file, setFile] = useState<{ readonly IdleDialog: ComponentType<IdleDialogProps> } | undefined>(undefined);
-  const calls = useRef<Calls>({ last: 0, running: [], now: 0 });
+  const calls = useRef<Calls>({ last: 0, running: [], over: 0, now: 0 });
   // Looks at the clock now, while there is a session.
   const look = useRef<(() => void) | undefined>(undefined);
   // The read of the tab's return, which waits for the look at the clock.
   const waiting = useRef<(() => void) | undefined>(undefined);
-  // The page has ended the session, and does not know that the server has.
-  const over = useRef(false);
   // The logout of the page's end, which may still run.
   const logout = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
@@ -126,10 +137,18 @@ export function IdleWarning() {
       if (step === "answered") {
         // A clock that was set back while the call ran: it left before now all the same.
         calls.current.last = Math.max(last, Math.min(at, now));
+        if (signsIn) {
+          calls.current.over = 0;
+        }
       }
       look.current?.();
     };
-    const others = openCountedCalls(heard);
+    /** A tab, this one too, has read or chosen a session: after the page's end, it is another one, or one that another tab has kept. */
+    const lives = () => {
+      calls.current.over = 0;
+      logout.current?.abort();
+    };
+    const others = openCountedCalls(heard, lives);
     const stops = [
       others.close,
       onCounted((counted) => {
@@ -144,7 +163,7 @@ export function IdleWarning() {
         if (look.current !== undefined) {
           waiting.current = read;
           look.current();
-        } else if (!over.current) {
+        } else if (readClock(calls.current) >= calls.current.over) {
           read();
         }
       }),
@@ -159,22 +178,23 @@ export function IdleWarning() {
     if (idleTimeout === undefined) {
       return undefined;
     }
-    over.current = false;
     let wait = 0;
     const again = (ms: number) => {
       wait = idleWait.start(() => look.current?.(), ms);
     };
     const end = () => {
       look.current = undefined;
-      over.current = true;
+      calls.current.over = Number.POSITIVE_INFINITY;
       logout.current = new AbortController();
       call((options) => client.logout({ ...options, idempotencyKey: crypto.randomUUID() }), { signal: logout.current.signal, ofLiveSession: () => false }).then(
         () => {
-          over.current = false;
+          calls.current.over = 0;
           loggedOut();
         },
         (error: unknown) => {
-          over.current &&= failureOf(error).kind !== "signed-out";
+          const until = failureOf(error).kind === "signed-out" ? 0 : readClock(calls.current) + idleTimeout * MINUTE_MS;
+          // 0 stays: the browser has another session already.
+          calls.current.over = Math.min(calls.current.over, until);
         },
       );
       ended();
@@ -208,19 +228,23 @@ export function IdleWarning() {
     };
   }, [idleTimeout, client, ended, loggedOut]);
   const missing = signedIn && file === undefined;
+  // Another number each time that the file is asked for while the dialog is due.
+  const ask = left === undefined ? undefined : Math.ceil(left / ASKS_EACH_S);
   useEffect(() => {
     if (!missing) {
       return undefined;
     }
     const wait = idleWait.start(
       () => {
-        void loadQuietly(() => idleDialogFile.load()).then(setFile);
+        void loadQuietly(() => idleDialogFile.load()).then((loaded) => {
+          setFile((had) => had ?? loaded);
+        });
       },
-      due ? 0 : LOOKS_EACH_MS,
+      ask === undefined ? LOOKS_EACH_MS : 0,
     );
     return () => {
       idleWait.stop(wait);
     };
-  }, [missing, due]);
+  }, [missing, ask]);
   return signedIn && file !== undefined ? <file.IdleDialog left={left} onKeep={keep} /> : null;
 }

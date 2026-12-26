@@ -41,7 +41,7 @@ export function ActivityPage() {
 /** The providers' names, from the login methods, else from the person's linked accounts, else none. */
 function useProviderNames(ids: readonly string[]): (id: string) => string {
   const client = useClient();
-  const methods = useQuery({ queryKey: ["login-methods"], queryFn: ({ signal }) => call((options) => client.getLoginMethods(options), { signal }), enabled: ids.length > 0 });
+  const methods = useQuery({ queryKey: ["login-methods"], queryFn: ({ signal }) => call((options) => client.getLoginMethods(options), { signal, counts: false }), enabled: ids.length > 0 });
   const offered = new Map(methods.data?.oidcProviders.map(({ id, name }) => [id, name]));
   const me = useQuery({
     queryKey: ME_QUERY_KEY,

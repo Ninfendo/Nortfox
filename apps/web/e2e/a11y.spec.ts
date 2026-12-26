@@ -7,10 +7,12 @@
 // with the user menu open, with Kortkommandon open, and with the company
 // switcher open, with its rows and with none, as when it opens first while
 // the browser is offline; and so is the server-failed look in the frame and
-// in Kortkommandon. The login page's run is login.spec.ts's, slice 2d's part
-// 5 runs the side panel and Mitt utseende, and part 6 its own pages. The
-// sections of Hantera NortFox ID are checked at 320 and at 1280 px, with
-// "Avsnitt" open too (issue #148, X7).
+// in Kortkommandon, and the warning before the idle sign-out in each of its
+// looks (U1), whose time comes as the spec moves the page's own clock on:
+// the server's stays as it is. The login page's run is login.spec.ts's,
+// slice 2d's part 5 runs the side panel and Mitt utseende, and part 6 its
+// own pages. The sections of Hantera NortFox ID are checked at 320 and at
+// 1280 px, with "Avsnitt" open too (issue #148, X7).
 
 import AxeBuilder from "@axe-core/playwright";
 import { sv, translator } from "@nortfox/i18n";
@@ -19,8 +21,9 @@ import { expect, test } from "./support/fixture.ts";
 import { chooseInUserMenu, startOf, userMenuButton } from "./support/frame.ts";
 import { motionEnded } from "./support/motion.ts";
 import { expectNoAxeViolations } from "./support/pages.ts";
-import { signIn, world } from "./support/people.ts";
+import { sessionOf, signIn, world } from "./support/people.ts";
 import { PROFILE_SECTIONS, sectionSelect, showsSection } from "./support/profile.ts";
+import { Jar, SESSION_COOKIE } from "./support/stack.ts";
 
 const { t } = translator("sv", sv);
 
@@ -113,6 +116,50 @@ for (const scheme of ["light", "dark"] as const) {
       const dialog = page.getByRole("dialog", { name: t("shortcuts.title") });
       await expect(dialog.getByRole("alert").getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
       expect(await violations(page)).toEqual([]);
+    });
+
+    test(`has no violation that axe finds in the warning before the idle sign-out, as it opens, when Fortsätt fails and while the browser is offline; Fortsätt then keeps the session (I35, U1, ${scheme})`, async ({ page, context }) => {
+      const { alfa } = world();
+      await page.clock.install();
+      await signIn(page, "owner");
+      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) }).click();
+      const start = page.getByRole("heading", { level: 1, name: t("start.title") });
+      await expect(start).toBeVisible();
+      await lookIn(page, scheme);
+      await page.waitForLoadState("networkidle");
+      // The page ends the session a minute before its idle time has passed, and warns two minutes before that.
+      const { idleTimeout } = await new Jar({ [SESSION_COOKIE]: await sessionOf(page) }).client().getSession();
+      await page.clock.fastForward((idleTimeout - 3) * 60_000);
+      const warning = page.getByRole("alertdialog", { name: t("idle.title") });
+      const goOn = warning.getByRole("button", { name: t("idle.continue") });
+      await expect(goOn).toBeFocused();
+      expect(await violations(page)).toEqual([]);
+      // getSession answers a 500 with an error id, and then a 503, whose look has no button.
+      const problems = [
+        { type: "about:blank", title: "Internal Server Error", status: 500, detail: "Made up.", code: "internal-error", errorId: "0c0ffee0-0000-4000-8000-0000000000e7" },
+        { type: "about:blank", title: "Service Unavailable", status: 503, detail: "Made up.", code: "server-busy" },
+      ];
+      const isSession = (url: URL) => url.pathname === "/v1/session";
+      await page.route(isSession, (route) => {
+        const problem = problems.shift();
+        return problem === undefined ? route.continue() : route.fulfill({ status: problem.status, contentType: "application/problem+json", body: JSON.stringify(problem) });
+      });
+      await page.keyboard.press("Enter");
+      await expect(warning.getByRole("alert").getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+      await warning.getByRole("button", { name: t("outside.retry") }).click();
+      await expect(warning.locator("[data-look=warning]")).toBeVisible();
+      await expect(goOn).toBeFocused();
+      expect(await violations(page)).toEqual([]);
+      await context.setOffline(true);
+      await expect(warning.getByText(t("idle.offline"))).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+      await context.setOffline(false);
+      await expect(warning.getByText(t("idle.offline"))).toBeHidden();
+      expect(problems).toEqual([]);
+      await page.keyboard.press("Enter");
+      await expect(warning).toBeHidden();
+      await expect(start).toBeVisible();
     });
   });
 }

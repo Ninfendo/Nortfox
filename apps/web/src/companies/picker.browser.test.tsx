@@ -787,7 +787,8 @@ describe("the company picker's page", () => {
   it("shows the server-failed look under the row when the choice fails, and Försök igen sends the same key", async () => {
     const keys: string[] = [];
     const client = fakeClient({
-      getSession: () => Promise.resolve(SESSION),
+      // The page reads the session after a choice that is tried again (session.tsx).
+      getSession: () => Promise.resolve(keys.length < 2 ? SESSION : SESSION_IN_COMPANY),
       listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
       selectCompany: (_input, { idempotencyKey }) => {

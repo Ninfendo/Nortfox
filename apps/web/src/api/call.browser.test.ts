@@ -10,7 +10,7 @@
 import { ApiError, type Problem } from "@nortfox/client";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { deferred } from "../../test/fake-client.ts";
-import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onCounted, onSignedOut, type CountedCall, type Failure } from "./call.ts";
+import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onCounted, onSignedOut, signInLeaves, type CountedCall, type Failure } from "./call.ts";
 
 /** A problem of the server's answer, made up. */
 function problem(status: number, code: string, extra: Partial<Problem> = {}): Problem {
@@ -176,13 +176,29 @@ describe("the calls that count for the session's idle time (U1)", () => {
     ]);
   });
 
-  it("tells of a call made with {signsIn: true} that its answer can set a new session's cookie", async () => {
+  it.each([true, false])("tells of a step of a sign-in, as it leaves, that its answer can set a new session's cookie, and with the answer whether it did: %s", async (made) => {
     const heard = counted();
-    await call(() => Promise.resolve(42), { signsIn: true });
+    await call(() => Promise.resolve({ made }), { signsIn: (answer) => answer.made });
     expect(heard.map(({ step, signsIn }) => [step, signsIn])).toEqual([
       ["left", true],
-      ["answered", true],
+      ["answered", made],
     ]);
+  });
+
+  it("tells of a step of a sign-in that failed that it made no session", async () => {
+    const heard = counted();
+    await call(() => Promise.reject(new TypeError("Failed to fetch")), { signsIn: () => true }).catch(() => undefined);
+    expect(heard.map(({ step, signsIn }) => [step, signsIn])).toEqual([
+      ["left", true],
+      ["failed", false],
+    ]);
+  });
+
+  it("tells of a sign-in that leaves by a navigation, which no call makes", () => {
+    vi.useFakeTimers({ now: 1_000 });
+    const heard = counted();
+    signInLeaves();
+    expect(heard).toEqual([{ at: 1_000, step: "left", signsIn: true }]);
   });
 
   it.each([

@@ -13,7 +13,9 @@
 // warning (app/idle.tsx) of each call, and a call of a public operation,
 // such as getLoginMethods, is made with {counts: false} (plan 2.9, D53). A
 // call whose answer can set a new session's cookie, each step of a sign-in,
-// is made with {signsIn: true}: the warning's logout gives up as it leaves.
+// is made with {signsIn}, which tells from its answer whether it did: the
+// warning's logout gives up as it leaves. A sign-in that leaves by a
+// navigation tells of itself with signInLeaves.
 
 import { ApiError, type Problem } from "@nortfox/client";
 
@@ -64,7 +66,7 @@ export interface CountedCall {
   /** When the call left, on Date.now()'s clock. */
   readonly at: number;
   readonly step: CountedStep;
-  /** Whether its answer can set a new session's cookie. */
+  /** As it leaves: whether its answer can set a new session's cookie. With the answer: whether it did. */
   readonly signsIn: boolean;
 }
 
@@ -79,6 +81,17 @@ export function onCounted(listener: CountedListener): () => void {
   return () => {
     countedListeners.delete(listener);
   };
+}
+
+function tellCounted(counted: CountedCall): void {
+  for (const listener of countedListeners) {
+    listener(counted);
+  }
+}
+
+/** Tells of a sign-in that leaves by a navigation, such as an OIDC provider's start, which no call() makes: call it before the browser goes. */
+export function signInLeaves(): void {
+  tellCounted({ at: Date.now(), step: "left", signsIn: true });
 }
 
 /** The failure of an ApiError, by its status and its problem details. */
@@ -101,12 +114,13 @@ function failureOfAnswer(error: ApiError): Failure {
  * says whether the call's session is the browser's still; without it, it is.
  * The 401 of a session that a new sign-in has replaced signs no one out.
  * `counts` is false for a call of a public operation, which the server does
- * not count for the session's idle time. `signsIn` is true for a step of a
- * sign-in, whose answer can set a new session's cookie.
+ * not count for the session's idle time. `signsIn` is given for a step of a
+ * sign-in, and says whether the answer set a new session's cookie: one that
+ * asks for a code did not.
  */
 export async function call<T>(
   send: (options: { readonly signal: AbortSignal }) => Promise<T>,
-  options: { readonly signal?: AbortSignal; readonly ofLiveSession?: (() => boolean) | undefined; readonly counts?: boolean; readonly signsIn?: boolean } = {},
+  options: { readonly signal?: AbortSignal; readonly ofLiveSession?: (() => boolean) | undefined; readonly counts?: boolean; readonly signsIn?: (answer: T) => boolean } = {},
 ): Promise<T> {
   const controller = new AbortController();
   // An object, so the check in catch reads what the timer wrote.
@@ -119,20 +133,20 @@ export async function call<T>(
     controller.abort(options.signal?.reason);
   };
   options.signal?.addEventListener("abort", stop);
-  const { counts = true, signsIn = false } = options;
+  const { counts = true, signsIn } = options;
   const at = Date.now();
-  const tell = (step: CountedStep) => {
+  const tell = (step: CountedStep, signs: boolean) => {
     if (counts) {
-      for (const listener of countedListeners) {
-        listener({ at, step, signsIn });
-      }
+      tellCounted({ at, step, signsIn: signs });
     }
   };
-  tell("left");
+  tell("left", signsIn !== undefined);
   let step: CountedStep = "failed";
+  let signedIn = false;
   try {
     const answer = await send({ signal: controller.signal });
     step = "answered";
+    signedIn = signsIn?.(answer) ?? false;
     return answer;
   } catch (error) {
     if (ended.byTimeout) {
@@ -152,7 +166,7 @@ export async function call<T>(
     }
     throw error;
   } finally {
-    tell(step);
+    tell(step, signedIn);
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", stop);
   }

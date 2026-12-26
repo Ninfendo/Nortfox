@@ -28,7 +28,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ANOTHER_IN_COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { isNews } from "../../test/tab-news.ts";
-import { useChoose } from "../companies/choose.tsx";
+import { useChoose, type Chooser } from "../companies/choose.tsx";
 import { useSession, type SessionApi } from "./session.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 
@@ -40,17 +40,22 @@ const SESSION_IN_C: Session = { ...SESSION, company: COMPANY_C };
 /** The person after a change of the language to English, as updateMe answers it. */
 const ENGLISH = { ...SESSION.user, language: "en" as const };
 
-/** Another tab of the same browser: its own end of the channel, with the news that it hears. */
+/** Another tab of the same browser: its own end of the channel, with the news that it hears, and the idle times. */
 function anotherTab() {
   const channel = new BroadcastChannel(TAB_CHANNEL);
   const heard: unknown[] = [];
-  channel.addEventListener("message", (event: MessageEvent<unknown>) => {
-    if (isNews(event.data)) {
-      heard.push(event.data);
+  const idleTimes: unknown[] = [];
+  channel.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+    if (isNews(data)) {
+      heard.push(data);
+    }
+    if (typeof data === "object" && data !== null && "idleTimeout" in data) {
+      idleTimes.push(data.idleTimeout);
     }
   });
   return {
     heard,
+    idleTimes,
     post: (data: unknown) => {
       channel.postMessage(data);
     },
@@ -61,7 +66,7 @@ function anotherTab() {
 }
 
 let api: SessionApi | undefined;
-let choose: ((companyId: string) => void) | undefined;
+let choose: Chooser["choose"] | undefined;
 
 /** Gives the test the session's API, and a choice of company as the picker and the switcher make it. */
 function Grab() {
@@ -299,12 +304,28 @@ describe("the other tabs", () => {
     expect(shownStatus()).toBe("signed-out");
   });
 
-  it.each(["logout", "end of the session"])("drops a choice's answer that comes after the tab's own %s, and tells no tab", async (how) => {
+  it.each([
+    ["logout", "a first try"],
+    ["end of the session", "a first try"],
+    ["logout", "one that is tried again"],
+    ["end of the session", "one that is tried again"],
+  ])("drops a choice's answer that comes after the tab's own %s, tells no tab, and reads no session: %s", async (how, which) => {
     const chosen = deferred<Session>();
-    const { getSession } = await renderTab(() => Promise.resolve(SESSION_IN_COMPANY), () => chosen.promise);
+    const failed = which === "a first try" ? [] : [refusal(500, "internal-error", "Made-up detail of internal-error.")];
+    const { getSession } = await renderTab(
+      () => Promise.resolve(SESSION_IN_COMPANY),
+      () => {
+        const failure = failed.shift();
+        return failure === undefined ? chosen.promise : Promise.reject(failure);
+      },
+    );
     const other = anotherTab();
     choose?.(COMPANY_B.id);
     await pause();
+    if (which !== "a first try") {
+      choose?.(COMPANY_B.id);
+      await pause();
+    }
     if (how === "logout") {
       api?.loggedOut();
     } else {
@@ -608,6 +629,66 @@ describe("the other tabs", () => {
     expect(shownStatus()).toBe("signed-out");
     expect(getSession).toHaveBeenCalledTimes(1);
     other.close();
+  });
+
+  it("tells the other tabs the idle time of the company that it chose, so one that the browser froze has it before it can read the session (U1)", async () => {
+    const { getSession } = await renderTab(() => Promise.resolve(SESSION_IN_COMPANY), () => Promise.resolve({ ...SESSION_IN_B, idleTimeout: 480 }));
+    const other = anotherTab();
+    choose?.(SESSION_IN_B.company?.id ?? "");
+    await expect.poll(() => other.heard).toEqual([{ news: "company" }]);
+    await expect.poll(() => other.idleTimes).toEqual([480]);
+    // The answer says it all: the tab reads no session after its first choice of a company.
+    await pause();
+    expect(getSession).toHaveBeenCalledTimes(1);
+    other.close();
+  });
+
+  it("tells them the idle time of an earlier choice too, whose answer it drops, and then that of the read once both have ended (U1)", async () => {
+    const [first, second] = [deferred<Session>(), deferred<Session>()];
+    const answers = [first, second];
+    let session = SESSION_IN_COMPANY;
+    await renderTab(
+      () => Promise.resolve(session),
+      () => (answers.shift() ?? first).promise,
+    );
+    const other = anotherTab();
+    const list = () => ({ chosen: () => undefined });
+    choose?.(COMPANY_B.id, list());
+    choose?.(COMPANY_C.id, list());
+    first.resolve({ ...SESSION_IN_B, idleTimeout: 480 });
+    await expect.poll(() => other.idleTimes).toEqual([480]);
+    expect(other.heard).toEqual([{ news: "company" }]);
+    session = { ...SESSION_IN_B, idleTimeout: 480 };
+    second.reject(refusal(422, "company-not-available", "Made-up detail."));
+    await expect.poll(() => other.idleTimes).toEqual([480, 480]);
+    other.close();
+  });
+
+  it("reads the session once more after a choice that is tried again and succeeds, since the answer may be the first try's; a failure of that read keeps the page (D18)", async () => {
+    let tries = 0;
+    let read = () => Promise.resolve(SESSION_IN_COMPANY);
+    const { getSession } = await renderTab(
+      () => read(),
+      () => {
+        tries += 1;
+        return tries < 3 ? Promise.reject(refusal(500, "internal-error", "Made-up detail of internal-error.")) : Promise.resolve(SESSION_IN_B);
+      },
+    );
+    choose?.(COMPANY_B.id);
+    await pause();
+    choose?.(COMPANY_B.id);
+    await pause();
+    // Two tries that failed gave no session to read again.
+    expect(getSession).toHaveBeenCalledTimes(1);
+    read = () => Promise.reject(refusal(500, "internal-error", "Made-up detail of internal-error."));
+    choose?.(COMPANY_B.id);
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    await pause();
+    expect(api?.state).toEqual({ status: "signed-in", session: SESSION_IN_B });
+    // The next choice of the company is a first try, with a key of its own.
+    choose?.(COMPANY_B.id);
+    await pause();
+    expect(getSession).toHaveBeenCalledTimes(2);
   });
 
   it("tells the other tabs of a sign-in, a choice and a logout, and never hears its own news", async () => {

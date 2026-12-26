@@ -16,10 +16,11 @@
 // One channel serves the tab both ways, so a tab never hears its own news.
 // The session's idle time is the browser's too (plan 2.9, D53). So a tab
 // also tells the others the idle time of each read of the session, which a
-// change of the rule can have raised or lowered, and each step of its calls
-// that the server counts for it: a call that left, and how it ended. The
-// idle warning (idle.tsx) tells and hears the calls on an end of its own.
-// Neither message makes a tab read anything.
+// change of the rule can have raised or lowered, and of each choice of a
+// company; and each step of its calls that the server counts for it: a call
+// that left, and how it ended. The idle warning (idle.tsx) tells and hears
+// the calls on an end of its own, which hears the tab's own reads and
+// choices too. Neither message makes a tab read anything.
 
 import type { Session } from "@nortfox/client";
 import type { CountedCall, CountedListener } from "../api/call.ts";
@@ -56,6 +57,11 @@ function openEnd(heard: (message: object) => void): End {
   };
 }
 
+/** The idle time of a session that a tab has read or chosen, when the message tells one. */
+function idleTimeoutOf(message: object): Session["idleTimeout"] | undefined {
+  return "idleTimeout" in message && Number.isInteger(message.idleTimeout) ? (message.idleTimeout as Session["idleTimeout"]) : undefined;
+}
+
 /** The tab's end of the channel for its session: it tells the other tabs, and hears them until it closes. */
 export interface Tabs {
   readonly tell: (news: TabNews) => void;
@@ -63,14 +69,15 @@ export interface Tabs {
   readonly close: () => void;
 }
 
-/** Opens the tab's end of the channel. `heard` gets each news of another tab, `heardIdleTimeout` the idle time of each read there, and neither anything else that comes on it. */
+/** Opens the tab's end of the channel. `heard` gets each news of another tab, `heardIdleTimeout` the idle time of each read and each choice there, and neither anything else that comes on it. */
 export function openTabs(heard: (news: TabNews) => void, heardIdleTimeout: (idleTimeout: Session["idleTimeout"]) => void): Tabs {
   const { tell, close } = openEnd((message) => {
     if ("news" in message && NEWS.includes(message.news)) {
       heard(message.news as TabNews);
     }
-    if ("idleTimeout" in message && Number.isInteger(message.idleTimeout)) {
-      heardIdleTimeout(message.idleTimeout as Session["idleTimeout"]);
+    const idleTimeout = idleTimeoutOf(message);
+    if (idleTimeout !== undefined) {
+      heardIdleTimeout(idleTimeout);
     }
   });
   return {
@@ -90,11 +97,18 @@ export interface CountedCalls {
   readonly close: () => void;
 }
 
-/** Opens the tab's end of the channel for the calls that count, each with its time on Date.now()'s clock, which the browser's tabs share. */
-export function openCountedCalls(heard: CountedListener): CountedCalls {
+/**
+ * Opens the tab's end of the channel for the calls that count, each with its
+ * time on Date.now()'s clock, which the browser's tabs share. `heardSession`
+ * runs when a tab, this one too, has read or chosen a session, which lives.
+ */
+export function openCountedCalls(heard: CountedListener, heardSession: () => void): CountedCalls {
   return openEnd((message) => {
     if ("at" in message && Number.isFinite(message.at)) {
       heard(message as CountedCall);
+    }
+    if (idleTimeoutOf(message) !== undefined) {
+      heardSession();
     }
   });
 }
