@@ -5,13 +5,16 @@
 // authorization request of a registered client through
 // access.open_compatible_request, as the authorization step does, reads and
 // uses it through the database's functions, and issues its code as the
-// person's approval will. The clients come from ./clients.ts. The times are
-// the server's clock, which the tests move forwards only.
+// person's approval will. An API test sends a browser to the step itself.
+// The clients come from ./clients.ts. The times are the server's clock,
+// which the tests move forwards only.
 
 import type { Client } from "pg";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
+import type { OpenedOverHttp } from "./oauth.ts";
+import type { SignInApp } from "./sign-in.ts";
 
 /** How long a request and a code of the compatible login live, in minutes. */
 export const COMPATIBLE_LIFETIMES = { request: 10, code: 10 } as const;
@@ -98,4 +101,38 @@ export function issueCompatibleCode(app: Client, company: string, who: Actor, re
     ]);
     return made.rows[0]?.id ?? null;
   });
+}
+
+/** The established path of the authorization step. */
+export const AUTHORIZATION_PATH = "/oauth-v1/auth";
+
+/** The query of a good request of `clientId`, without a redirect URI and a challenge. `extra` adds a parameter or gives it another value, and undefined takes it out. */
+export function compatibleQuery(clientId: string, extra: Readonly<Record<string, string | undefined>> = {}): string {
+  const given: Readonly<Record<string, string | undefined>> = {
+    client_id: clientId,
+    response_type: "code",
+    state: "made-up-state",
+    scope: "bookkeeping companyinformation",
+    access_type: "offline",
+    ...extra,
+  };
+  return Object.entries(given)
+    .flatMap(([name, value]) => (value === undefined ? [] : [`${encodeURIComponent(name)}=${encodeURIComponent(value)}`]))
+    .join("&");
+}
+
+/** Sends a browser to the authorization step with a query. */
+export function getAuthorizationStep(server: SignInApp, query: string): Promise<Response> {
+  return server.send(`${AUTHORIZATION_PATH}?${query}`, { method: "GET" });
+}
+
+/** The request's id and the login cookie of an answer of the authorization step, after checking that it sends the browser to the web app's page and nowhere else. */
+export function openedStepOf(response: Response): OpenedOverHttp {
+  const location = response.headers.get("location") ?? "";
+  const request = /^https:\/\/nortfox\.example\/oauth\/authorize\?request=(nfw_[A-Za-z0-9_-]{43})$/.exec(location)?.[1];
+  const binding = /^__Host-nortfox-login=(nfl_[A-Za-z0-9_-]{43});/.exec(response.headers.get("set-cookie") ?? "")?.[1];
+  if (response.status !== 303 || request === undefined || binding === undefined) {
+    throw new Error(`The authorization step answered ${String(response.status)} to ${location}, not the web app's page with a login cookie.`);
+  }
+  return { request, binding };
 }

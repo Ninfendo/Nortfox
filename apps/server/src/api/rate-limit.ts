@@ -3,7 +3,8 @@
 // The limit per address on the work that anyone may ask for before signing
 // in (plan 2.20, choice 23): every operation that runs before sign-in
 // (permission none), every OAuth endpoint and every metadata document of the
-// MCP login (api/oauth.ts). The rows that anyone can make, such as
+// MCP login (api/oauth.ts), and the compatible API's authorization step
+// (modules/compatible-api/mount.ts). The rows that anyone can make, such as
 // authorization requests, registered clients and login challenges, end and
 // are purged, and this limit bounds how fast they come. The limits of an
 // account's guessing are the database's (modules/auth/limits.ts).
