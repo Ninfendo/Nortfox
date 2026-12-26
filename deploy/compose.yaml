@@ -15,8 +15,10 @@
 # server and Caddy in this file, and refuses any other service.
 # deploy/backup-test/pitr.sh checks the backup settings on a running stack,
 # and deploy/compose-test/run.sh the server and Caddy. The guard reads the
-# file line by line, so it keeps to plain block YAML: one key per line, two
-# spaces a level, no anchor, alias or merge key.
+# file line by line, so it keeps to plain block YAML: one document, one key
+# per line with no quotes, two spaces a level, no anchor, alias or merge key.
+# It takes in no other compose file, neither by include nor by a service's
+# extends.
 
 name: nortfox
 

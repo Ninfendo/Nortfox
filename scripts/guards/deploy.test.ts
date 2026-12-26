@@ -105,6 +105,11 @@ describe("the repository", () => {
   });
 });
 
+/** The problem of a line of a compose file in a form that the guard cannot read. */
+const UNREAD = (path: string, line: number): string =>
+  `${path}:${String(line)} is neither an item of a list nor a plain key, indented with spaces. ` +
+  "The guard reads the file line by line, so the file holds one document, and each key in it stands on its own line with no quotes.";
+
 describe("the compose file", () => {
   it("passes as it is, also with Windows line ends", () => {
     expect(composeProblems(compose)).toEqual([]);
@@ -360,14 +365,50 @@ describe("the compose file", () => {
     ["at the end of the services", "\nnetworks:\n", `\n  mailpit:\n${SINK_BUILD}\nnetworks:\n`, "mailpit:"],
     ["before the first service", "\n  postgres:\n", `\n  mailpit:\n${SINK_BUILD}\n  postgres:\n`, "mailpit:"],
     ["behind a profile", "\nnetworks:\n", `\n  worker:\n    profiles: [extra]\n${SINK_BUILD}\nnetworks:\n`, "worker:"],
-    ["with its name in quotes", "\nnetworks:\n", `\n  "mailpit":\n${SINK_BUILD}\nnetworks:\n`, '"mailpit":'],
     ["written on one line", "\nnetworks:\n", "\n  mailpit: { build: ./mailpit }\n\nnetworks:\n", "mailpit: { build: ./mailpit }"],
-    ["with a key of its own line", "\nnetworks:\n", `\n  ? mailpit\n  :\n${SINK_BUILD}\nnetworks:\n`, "? mailpit"],
   ])("fails a fifth service that has only a build: %s", (_case, from, to, written) => {
     const text = changed(compose, from, to);
-    const problems = composeProblems(text);
-    expect(problems[0]).toBe(`deploy/compose.yaml:${String(lineOf(text, written))} adds the service ${written.replace(/:.*$/, "")}. ${ONLY_FOUR}`);
-    expect(problems.every((problem) => problem.endsWith(ONLY_FOUR))).toBe(true);
+    expect(composeProblems(text)).toEqual([`deploy/compose.yaml:${String(lineOf(text, written))} adds the service ${written.replace(/:.*$/, "")}. ${ONLY_FOUR}`]);
+  });
+
+  // YAML ends a line at each of these, so a comment ends there too.
+  it.each([
+    ["a carriage return alone", "\r"],
+    ["a next line", "\u0085"],
+    ["a line separator", "\u2028"],
+    ["a paragraph separator", "\u2029"],
+  ])("fails a fifth service that stands in a comment after %s", (_case, end) => {
+    const text = changed(compose, "\nnetworks:\n", `\n  # A note.${["", "  mailpit:", "    build: ../mailpit"].join(end)}\n\nnetworks:\n`);
+    expect(composeProblems(text)).toEqual([expect.stringMatching(/^deploy\/compose\.yaml:\d+ adds the service mailpit\. /)]);
+  });
+
+  // Docker Compose merges every document of a file, and reads each of these names. The guard cannot follow them, so it refuses the form.
+  it.each([
+    ["a name in quotes", '  "mailpit":', ['"mailpit":']],
+    ["a name with a tag", "  !!str mailpit:", ["!!str mailpit:"]],
+    ["a name with a space before its colon", "  mailpit :", ["mailpit :"]],
+    ["a name on a line of its own", "  ? mailpit\n  :", ["? mailpit", ":"]],
+  ])("fails a fifth service in a form of YAML that the guard cannot read: %s", (_case, name, written) => {
+    const text = changed(compose, "\nnetworks:\n", `\n${name}\n${SINK_BUILD}\nnetworks:\n`);
+    expect(composeProblems(text)).toEqual(written.map((line) => UNREAD(COMPOSE, lineOf(text, line))));
+  });
+
+  it.each([
+    ["a second document", "---\n  services:\n    mailpit:\n      build: ../mailpit\n", ["---"]],
+    ["a second document after the end of the first", "...\n---\n  services:\n    mailpit:\n      build: ../mailpit\n", ["...", "---"]],
+    ["a second document, its services in quotes", '---\n"services":\n  mailpit:\n    build: ../mailpit\n', ["---", '"services":']],
+    ["a second document, its services a key on a line of its own", "---\n? services\n: mailpit:\n    build: ../mailpit\n", ["---", "? services", ": mailpit:"]],
+    ["a second document on one line", "--- { services: { mailpit: { build: ../mailpit } } }\n", ["--- { services: { mailpit: { build: ../mailpit } } }"]],
+    ["a second document in one flow mapping", "---\n{ services: { mailpit: { build: ../mailpit } } }\n", ["---", "{ services: { mailpit: { build: ../mailpit } } }"]],
+    ["a second document that takes in a file", "---\n  include:\n    - mailpit.yaml\n", ["---"]],
+    ["an include in quotes", '"include":\n  - mailpit.yaml\n', ['"include":']],
+    ["an include with an escaped letter", '"\\x69nclude":\n  - mailpit.yaml\n', ['"\\x69nclude":']],
+    ["an include with a tag", "!!str include:\n  - mailpit.yaml\n", ["!!str include:"]],
+    ["an include on a line of its own", "? include\n: - mailpit.yaml\n", ["? include", ": - mailpit.yaml"]],
+    ["an include in a merge key on a line of its own", "? <<\n: { include: [mailpit.yaml] }\n", ["? <<", ": { include: [mailpit.yaml] }"]],
+  ])("fails a file that ends with a form of YAML that the guard cannot read: %s", (_case, rest, written) => {
+    const text = `${compose}${rest}`;
+    expect(composeProblems(text)).toEqual(expect.arrayContaining(written.map((line) => UNREAD(COMPOSE, lineOf(text, line)))));
   });
 
   it("names a fifth service once more for each port or network mode it sets", () => {
@@ -378,15 +419,29 @@ describe("the compose file", () => {
     ]);
   });
 
-  it.each([["include:", "\n  - mailpit.yaml\n"], ["include: [mailpit.yaml]", "\n"], ['"include":', "\n  - mailpit.yaml\n"]])(
-    "fails a compose file that takes in the services of another file: %s",
-    (include, rest) => {
-      const text = changed(compose, "\nname: nortfox\n", `\nname: nortfox\n${include}${rest}`);
-      expect(composeProblems(text)).toEqual([
-        `deploy/compose.yaml:${String(lineOf(text, include))} takes in another compose file, whose services the guard does not read. ${ONLY_FOUR}`,
-      ]);
-    },
-  );
+  it.each([
+    ["include:", "  - mailpit.yaml\n"],
+    ["include: [mailpit.yaml]", ""],
+    ["x-note:", "  mailpit: here\n"],
+  ])("fails a key of the file but name, services, networks, volumes and secrets: %s", (key, rest) => {
+    const text = changed(compose, "\nname: nortfox\n", `\nname: nortfox\n${key}\n${rest}`);
+    expect(composeProblems(text)).toEqual([
+      `deploy/compose.yaml:${String(lineOf(text, key))} sets ${key.replace(/:.*$/, "")}. The file sets name, services, networks, volumes and secrets alone, ` +
+        "and takes in no other compose file, which the guard would not read.",
+    ]);
+  });
+
+  // The guard would not see what the other service sets, such as a port.
+  it.each([
+    ["postgres", "    stop_grace_period: 2m\n", "    extends:\n      file: mailpit.yaml\n      service: base\n    stop_grace_period: 2m\n"],
+    ["migrate", '    restart: "no"\n', '    extends: { file: mailpit.yaml, service: base }\n    restart: "no"\n'],
+    ["server", "    restart: unless-stopped\n\n  # Caddy", "    extends:\n      file: mailpit.yaml\n      service: base\n    restart: unless-stopped\n\n  # Caddy"],
+    ["caddy", "    ports:\n", "    extends:\n      service: server\n    ports:\n"],
+  ])("fails a service that takes its settings from another one: %s", (service, from, to) => {
+    expect(composeProblems(changed(compose, from, to))).toEqual([
+      `deploy/compose.yaml: services.${service} sets extends, which takes in the settings of another service or file, such as a port. The guard reads each service's settings where it stands.`,
+    ]);
+  });
 });
 
 describe("the compose file's server and Caddy", () => {
@@ -911,10 +966,22 @@ describe("the dev server's proxy", () => {
 
 // deploy/README.md has an install put its brand logo files in deploy/brand-logos,
 // inside the checkout, beside the secrets. No brand logo enters the
-// repository (D51, logo policy A), so git ignores both folders.
+// repository (D51, logo policy A), so git ignores both folders. Docker
+// Compose reads deploy/.env and an override file by itself, beside
+// deploy/compose.yaml: one in the repository would change every install, and
+// no other guard reads it (issue #210).
 describe("the install's own files", () => {
-  it.each(["deploy/secrets/app-db-password", "deploy/brand-logos/google.svg"])("are ignored by git: %s", (path) => {
+  const OVERRIDES = ["compose.override.yaml", "compose.override.yml", "docker-compose.override.yaml", "docker-compose.override.yml"].map((name) => `deploy/${name}`);
+
+  it.each(["deploy/secrets/app-db-password", "deploy/brand-logos/google.svg", "deploy/.env", ...OVERRIDES])("are ignored by git: %s", (path) => {
     expect(() => execFileSync("git", ["check-ignore", "--quiet", "--no-index", path], { cwd: ROOT })).not.toThrow();
+  });
+
+  it("are not in the repository, neither deploy/.env nor an override of the compose file", () => {
+    const tracked = execFileSync("git", ["ls-files", "--", "deploy/.env", ...OVERRIDES], { cwd: ROOT, encoding: "utf8" });
+    expect(tracked).toBe("");
+    // The same question finds a file that is there.
+    expect(execFileSync("git", ["ls-files", "--", COMPOSE, ...OVERRIDES], { cwd: ROOT, encoding: "utf8" }).trim()).toBe(COMPOSE);
   });
 });
 
@@ -1112,6 +1179,14 @@ describe.each([
       `${path}:${String(line)} sets ${where}. On top of deploy/compose.yaml the test sets only its project name, ` +
         "its secrets' files, the off-site volume and, in the compose test, its logo folder and its mail sink, so it runs the install's own settings.",
     ]);
+  });
+
+  it.each([
+    ["a second document", "---\n  services:\n    migrate:\n      restart: always\n", "---"],
+    ["a key in quotes", '"networks":\n  default:\n', '"networks":'],
+  ])("fails a form of YAML that the guard cannot read: %s", (_case, rest, written) => {
+    const text = `${overlay}${rest}`;
+    expect(problemsOf(text, compose)).toEqual(expect.arrayContaining([UNREAD(path, lineOf(text, written))]));
   });
 
   it("fails a mount on Caddy but the compose test's own logo folder", () => {

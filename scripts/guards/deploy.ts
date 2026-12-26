@@ -6,18 +6,20 @@
 // pgBackRest's config, the three images (PostgreSQL's, the server's, and
 // Caddy's with the web app's build), the first start's script that takes
 // the first full backups, and the Caddyfile. It refuses any other service in
-// an install's compose file. The point-in-time restore test,
-// deploy/backup-test/pitr.sh, checks the backup settings on a running stack,
-// and the compose test, deploy/compose-test/run.sh, the server and Caddy. This
-// guard makes a changed copy of a file fail without one. It also keeps the two
-// tests' own compose files from changing a setting, so each test runs the
-// install's own settings, and keeps the install's secrets and env files out of
-// the images' build context.
+// an install's compose file, and any other compose file that it takes in. The
+// point-in-time restore test, deploy/backup-test/pitr.sh, checks the backup
+// settings on a running stack, and the compose test,
+// deploy/compose-test/run.sh, the server and Caddy. This guard makes a changed
+// copy of a file fail without one. It also keeps the two tests' own compose
+// files from changing a setting, so each test runs the install's own
+// settings, and keeps the install's secrets and env files out of the images'
+// build context.
 //
 // The guard reads the compose files and the Caddyfile line by line. So the
-// compose files keep to plain block YAML: one key to a line, and no anchor,
-// alias or merge key. The Caddyfile keeps one directive to a line, opens a
-// block at the end of its line and closes it on a line of its own.
+// compose files keep to plain block YAML, and the guard refuses another form:
+// one document, one key to a line with no quotes, and no anchor, alias or
+// merge key. The Caddyfile keeps one directive to a line, opens a block at
+// the end of its line and closes it on a line of its own.
 
 import { imagesIn, isPostgres } from "./images.ts";
 
@@ -183,10 +185,13 @@ function keyOf(text: string): { key: string; value: string } | undefined {
   return found?.[1] === undefined ? undefined : { key: found[1], value: (found[2] ?? "").trim() };
 }
 
+/** What ends a line for a reader of YAML 1.1, such as Docker Compose's: a comment ends there too. */
+const YAML_LINE_END = /\r\n|[\n\r\u0085\u2028\u2029]/;
+
 /** The lines that hold YAML: no blank line, no comment line, and no comment after a value. */
 function yamlLines(text: string): Line[] {
   return text
-    .split(/\r?\n/)
+    .split(YAML_LINE_END)
     .map((line, index) => ({ number: index + 1, text: line.replace(/\s+#.*$/, "").trimEnd() }))
     .filter((line) => line.text.trim() !== "" && !line.text.trimStart().startsWith("#"));
 }
@@ -239,13 +244,27 @@ function holdsInARow(lines: readonly string[], wanted: readonly string[]): boole
 const sameLines = (found: readonly string[], wanted: readonly string[]): boolean =>
   found.length === wanted.length && found.every((line, index) => line === wanted[index]);
 
-/** A key given twice under one parent, and an anchor, alias or merge key: what the guard cannot read. */
+/** A line that the guard reads: an item of a list, or one plain key, indented with spaces. */
+const PLAIN_LINE = /^ *(?:-|[A-Za-z0-9_.-]+:)(?: |$)/;
+
+/**
+ * What the guard cannot read: a key given twice under one parent, an anchor,
+ * alias or merge key, and any line that is no PLAIN_LINE, such as the start
+ * of a second document or a key in quotes. Compose reads those, and merges
+ * every document, so each could set what no check sees (issue #210).
+ */
 function yamlFormProblems(path: string, lines: readonly Line[]): string[] {
   const problems: string[] = [];
   const seen = new Set<string>();
   for (const [index, line] of lines.entries()) {
     if (/(?:^|\s)[&*][A-Za-z0-9_-]+|<<\s*:/.test(line.text)) {
       problems.push(`${path}:${String(line.number)} uses a YAML anchor, alias or merge key. The guard reads the file line by line, so the file holds none.`);
+    }
+    if (!PLAIN_LINE.test(line.text)) {
+      problems.push(
+        `${path}:${String(line.number)} is neither an item of a list nor a plain key, indented with spaces. ` +
+          "The guard reads the file line by line, so the file holds one document, and each key in it stands on its own line with no quotes.",
+      );
     }
     // The key of a list item belongs to that item; any other key to the nearest line above it that sits further out.
     const item = /^\s*-\s+(.*)$/.exec(line.text)?.[1];
@@ -417,29 +436,37 @@ function caddyServiceProblems(at: At): string[] {
   return [...problems, ...ownCommandProblems(at, "caddy")];
 }
 
+/** The keys of the file itself, and no other: an include takes in the services of another file, and so may a key that Compose gets later. */
+const TOP_LEVEL: readonly string[] = ["name", "services", "networks", "volumes", "secrets"];
+
 /** The services of an install, and no other. A slice that adds a service adds it here. */
 const SERVICES: readonly string[] = ["postgres", "migrate", "server", "caddy"];
+
+/** Names as a sentence has them: a, b and c. */
+const listed = (names: readonly string[]): string => `${names.slice(0, -1).join(", ")} and ${String(names.at(-1))}`;
 
 /**
  * Each service that is none of SERVICES, whatever it sets: one built from a
  * Dockerfile, with no image and no port, pins nothing that another check
- * reads (issue #210). It reads each line where a service's name stands, so a
- * name that keyOf cannot read, such as one in quotes, is refused too, and so
- * is an include, which takes in the services of another file.
+ * reads (issue #210). And each key of the file that is none of TOP_LEVEL. A
+ * name in a form that keyOf cannot read is yamlFormProblems' to refuse.
  */
 function otherServiceProblems(lines: readonly Line[]): string[] {
-  const onlyThese =
-    `An install runs ${SERVICES.slice(0, -1).join(", ")} and ${String(SERVICES.at(-1))} alone. ` +
-    "A slice that adds a service adds it to SERVICES in scripts/guards/deploy.ts.";
-  const services = entryAt(lines, ["services"])?.block ?? [];
-  const indent = indentOf(services[0]?.text ?? "");
   return [
-    ...lines
-      .filter((line) => /^["']?include["']?\s*:/.test(line.text))
-      .map((line) => `${COMPOSE}:${String(line.number)} takes in another compose file, whose services the guard does not read. ${onlyThese}`),
-    ...services
-      .filter((line) => indentOf(line.text) === indent && !SERVICES.includes(keyOf(line.text)?.key ?? ""))
-      .map((line) => `${COMPOSE}:${String(line.number)} adds the service ${line.text.trim().replace(/:.*$/, "")}. ${onlyThese}`),
+    ...[...keysIn(lines)]
+      .filter(([key]) => !TOP_LEVEL.includes(key))
+      .map(
+        ([key, entry]) =>
+          `${COMPOSE}:${String(entry.line)} sets ${key}. The file sets ${listed(TOP_LEVEL)} alone, ` +
+          "and takes in no other compose file, which the guard would not read.",
+      ),
+    ...[...keysIn(entryAt(lines, ["services"])?.block ?? [])]
+      .filter(([service]) => !SERVICES.includes(service))
+      .map(
+        ([service, entry]) =>
+          `${COMPOSE}:${String(entry.line)} adds the service ${service}. An install runs ${listed(SERVICES)} alone. ` +
+          "A slice that adds a service adds it to SERVICES in scripts/guards/deploy.ts.",
+      ),
   ];
 }
 
@@ -543,6 +570,10 @@ export function composeProblems(text: string): string[] {
   );
   problems.push(...serverServiceProblems(at), ...caddyServiceProblems(at), ...otherServiceProblems(lines));
   for (const [service, entry] of keysIn(at("services")?.block ?? [])) {
+    need(
+      entryIn(entry.block, "extends") === undefined,
+      `services.${service} sets extends, which takes in the settings of another service or file, such as a port. The guard reads each service's settings where it stands.`,
+    );
     for (const key of ["ports", "network_mode"]) {
       if (service !== "caddy" && entryIn(entry.block, key) !== undefined) {
         problems.push(
