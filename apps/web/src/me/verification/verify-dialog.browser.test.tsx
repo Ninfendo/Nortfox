@@ -275,6 +275,17 @@ describe("a password that the dialog does not take", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("verification-failed at /password, as a change that takes the password beside its fields gives it, shows on Lösenord too", async () => {
+    const { send, last } = write();
+    await openDialog({ send });
+    await userEvent.fill(password(), "another-made-up-password");
+    await userEvent.click(verify());
+    last().reject(refusal(422, "verification-failed", DETAIL, { pointer: "/password" }));
+    await expect.element(password()).toHaveAccessibleDescription("Lösenordet stämmer inte.");
+    await expect.element(password()).toHaveFocus();
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+  });
+
   // The server points each of these at the whole verification too, and none of them says that the password is wrong.
   it.each([
     ["verification-required", "Ändringen måste verifieras. Ange ditt lösenord."],
