@@ -31,13 +31,39 @@
 // reload then would take the page away for the browser's own error page: the
 // page stays, marks nothing, and loads the file again once the browser is
 // online. A file that the page can do without loads quietly (loadQuietly):
-// when it fails, the page goes on without it. A style's or a font's file,
-// which is no code-split one, is as gone after an upgrade: person-look.tsx
-// tells of it here (reloadsForLook), and the page reloads once for it too,
-// but no look takes the page's place. It is the one module that reloads the
-// page (eslint.config.js).
+// when it fails, the page goes on without it.
+// A failed file has one judge (judge). Vite's event names no file, but every
+// script of the app comes through loadChunk or loadQuietly, which gets
+// nothing right after its own event. So each claims its own failure, and
+// loadChunk's is judged at that moment, whatever else loads. A failure that
+// neither claims is a style sheet's. While a file loads quietly, the page
+// cannot tell the two apart: it keeps what it hears, with whether the
+// browser was online then, and judges what is left once no such file loads.
+// A page may hold what a reload would lose and nothing brings back, such as
+// a key that shows once (useHoldsReload, issue #236). Until it holds it no
+// more, nothing is judged: a script loads again then, and is judged if it
+// fails again, and a style sheet's failure is judged then.
+// A file can be wanted no more, as the English texts after that person's
+// logout: whoever asked for it says so with an AbortSignal (loadChunk). It
+// is then a file that the page can do without, and is not loaded again.
+// The page stays on the screen from the moment it asks for its reload until
+// the new page's HTML has come. It takes no input meanwhile, since the
+// answer to what a person would send is lost with the page. When the browser
+// goes back or forward meanwhile, it stops the reload, and the page asks for
+// it again: at once when that was in the page, and once the browser shows
+// the page again from its back-forward cache when it left the page. When the
+// person stops the reload, nothing tells the page: it takes input again
+// after a while (askForReload), and loads what failed once more, since what
+// waits for that file, such as a page, would else show nothing for good.
+// A style's or a font's file, which is no code-split one, is as gone after
+// an upgrade: person-look.tsx tells of it here (reloadsForLook), and the
+// page reloads once for it too, but no look takes the page's place. While
+// the page holds what a reload would lose, it goes on in the style that it
+// has, and asks for the file once more after that, as for a script.
+// It is the one module that reloads the page (eslint.config.js).
 
-import { lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { lazy, useEffect, useLayoutEffect, useState, type ComponentType, type ReactNode } from "react";
+import { CALL_TIMEOUT_MS } from "../api/call.ts";
 import { ServerFailed } from "./failure.tsx";
 import { useTexts } from "./texts.tsx";
 
@@ -70,6 +96,38 @@ export type MarkStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export const reloading: { reload: () => void } = {
   reload: location.reload.bind(location),
 };
+
+/** Lets the page take input again, once the reload that it asked for last should have come. */
+let inputAgain: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Asks for the reload. The page stays until the new one comes: it takes no
+ * input meanwhile, whose answer, such as a new NortFox ID's key, would be
+ * lost. A person may stop the reload, and nothing tells the page: it takes
+ * input again after the time that a call may take (D18), and loads once more
+ * what waits (waiting). A file that fails then too shows the look, since the
+ * mark of this reload holds.
+ */
+function askForReload(): void {
+  document.body.inert = true;
+  clearTimeout(inputAgain);
+  inputAgain = setTimeout(() => {
+    document.body.inert = false;
+    freed();
+  }, CALL_TIMEOUT_MS);
+  reloading.reload();
+}
+
+/**
+ * A test replaces the reload, so its page stays: the page of the next test
+ * waits for no reload, and loads no file of this one's. The app never calls
+ * it.
+ */
+export function forgetReload(): void {
+  clearTimeout(inputAgain);
+  document.body.inert = false;
+  waiting.length = 0;
+}
 
 /**
  * This page load: when the browser started it, and whether a chunk failed in
@@ -141,19 +199,22 @@ export function chunkFailed(storage: MarkStorage | null = sessionMarks()): "relo
   } catch {
     return "failed";
   }
-  reloading.reload();
+  askForReload();
   return "reloaded";
 }
 
 /**
  * A file of the look, a style's or a font's, did not load while the browser
  * is online: whether the page reloads for it, once, as for a failed chunk
- * (chunkFailed). When it does not, the page stays in use as it is, in the
- * style that it has. It takes no storage, so no caller can make the page
- * reload without end.
+ * (chunkFailed), or waits with that while it holds what a reload would lose
+ * (useHoldsReload). Then nothing is marked, and `again` is called once the
+ * page holds it no more, to ask for the file once more. So it is when the
+ * reload has not come after a while (askForReload). When it is false, the
+ * page stays in use as it is, in the style that it has. It takes no
+ * storage, so no caller can make the page reload without end.
  */
-export function reloadsForLook(): boolean {
-  return chunkFailed() === "reloaded";
+export function reloadsForLook(again: () => void): boolean {
+  return waitsForHold(again) || chunkFailed() === "reloaded";
 }
 
 /** Clears the mark, so the next failed chunk may reload again. */
@@ -165,16 +226,25 @@ function clearMark(storage: MarkStorage | null): void {
   }
 }
 
+/** What the page has heard and not judged: each failure, by whether the browser was online then. */
+let unjudged: boolean[] = [];
+
+/** How many files load quietly now, whose failures the unjudged ones may be. */
+let quiet = 0;
+
+/** How many parts of the page hold what a reload would lose. */
+let held = 0;
+
 /**
  * A file loaded well: the mark is cleared once it holds no more now
  * (markHolds), when the page has run MARK_HOLDS_FOR since the reload, and
- * unless a chunk failed in this page load. Such a mark counts for nothing in
+ * unless a chunk failed in this page load, judged or not. Such a mark counts for nothing in
  * a later page load, so sessionStorage keeps none for long, and a failure
  * after it in this page load reloads once again. Where the browser blocks
  * sessionStorage, there is no mark, and it does nothing.
  */
 export function chunksLoaded(storage: MarkStorage | null = sessionMarks()): void {
-  if (pageLoad.failed) {
+  if (pageLoad.failed || unjudged.includes(true)) {
     return;
   }
   let holds = false;
@@ -201,55 +271,160 @@ function onlineAgain(): Promise<void> {
   });
 }
 
+/** Shows the server-failed look: ChunkGuard's, while it is on the page. */
+let showLook: () => void = () => undefined;
+
+/** Judges a failed file: the page reloads, or shows the look. What else was heard goes with the page. */
+function judge(): void {
+  unjudged = [];
+  if (chunkFailed() === "failed") {
+    showLook();
+  }
+}
+
+/**
+ * Judges what no load has claimed, and says whether it did: not while a file
+ * loads quietly, nor while the page holds what a reload would lose. What
+ * failed offline goes, and what failed online waits until the browser is
+ * online, since a reload before would take the page away.
+ */
+function settle(): boolean {
+  if (quiet > 0 || held > 0) {
+    return false;
+  }
+  if (!unjudged.includes(true)) {
+    unjudged = [];
+    return false;
+  }
+  if (!navigator.onLine) {
+    void onlineAgain().then(settle);
+    return false;
+  }
+  judge();
+  return true;
+}
+
+/** The files that failed and wait: until no part of the page holds what a reload would lose, or until the reload that the page asked for has not come (askForReload). */
+const waiting: (() => void)[] = [];
+
+/** A file failed, and `again` loads it once more when its wait ends (waiting). Whether it waits since the page holds what a reload would lose: no good load clears the mark meanwhile. */
+function waitsForHold(again: () => void): boolean {
+  waiting.push(again);
+  if (held === 0) {
+    return false;
+  }
+  pageLoad.failed = true;
+  return true;
+}
+
+/** No part of the page may hold what a reload would lose any more, or the reload has not come: what waited goes on. */
+function freed(): void {
+  // When the page reloads, or shows the look, nothing needs its file again.
+  if (held === 0 && !settle()) {
+    for (const load of waiting.splice(0)) {
+      load();
+    }
+  }
+}
+
+/**
+ * While `holds`, the page holds what a reload would lose and nothing brings
+ * back: an acceptance that runs, what it answered, or a key that shows once.
+ * A file that fails meanwhile neither reloads the page nor shows the look,
+ * until `holds` is false or the part of the page has gone. When another part
+ * holds it from the same moment, the page holds on.
+ */
+export function useHoldsReload(holds: boolean): void {
+  useLayoutEffect(() => {
+    if (!holds) {
+      return undefined;
+    }
+    held += 1;
+    return () => {
+      held -= 1;
+      queueMicrotask(freed);
+    };
+  }, [holds]);
+}
+
+/** A file that loaded quietly has ended, well or not: its own failure is the last one heard, and goes, and what it kept waiting is judged. */
+function endedQuietly(loaded: unknown): void {
+  quiet -= 1;
+  if (loaded === undefined) {
+    unjudged.pop();
+  } else {
+    chunksLoaded();
+  }
+  settle();
+}
+
+/** Whether nobody waits for a file any more. */
+function dropped(wanted: AbortSignal | undefined): boolean {
+  return wanted?.aborted === true;
+}
+
+/** What waits on, for a page that goes or a file that nobody waits for. */
+function never(): Promise<never> {
+  return new Promise(() => undefined);
+}
+
 /**
  * A code-split file, loaded: a good load clears a mark that holds no more
  * (chunksLoaded). When the file fails, Vite tells the page with
  * vite:preloadError, which ChunkGuard hears and keeps from throwing, and the
  * import gives nothing, or the file's script when only a style sheet
- * failed. The page then reloads, or shows the server-failed look, and what
- * waits for the file waits on. While the browser is offline it does
- * neither: the file is loaded again once the browser is online.
+ * failed. The page then reloads, or shows the server-failed look, at once,
+ * and what waits for the file waits on. While the browser is offline it does
+ * neither: the file is loaded again once the browser is online. So it is
+ * once the page holds nothing that a reload would lose (useHoldsReload).
+ * `wanted` aborts when nobody waits for the file any more: a request that
+ * runs then goes on quietly, and the file is not loaded again.
  */
-export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
-  const loaded: T | undefined = await load();
-  if (loaded === undefined) {
-    if (navigator.onLine) {
-      return new Promise<never>(() => undefined);
-    }
-    await onlineAgain();
-    return loadChunk(load);
+export async function loadChunk<T>(load: () => Promise<T>, wanted?: AbortSignal): Promise<T> {
+  if (dropped(wanted)) {
+    return never();
   }
-  chunksLoaded();
-  return loaded;
+  let loads = true;
+  wanted?.addEventListener("abort", () => {
+    if (loads) {
+      quiet += 1;
+    }
+  });
+  const loaded: T | undefined = await load();
+  loads = false;
+  if (dropped(wanted)) {
+    endedQuietly(loaded);
+    return loaded ?? never();
+  }
+  if (loaded !== undefined) {
+    chunksLoaded();
+    return loaded;
+  }
+  // The file's own failure is the last one heard, unless it was judged as it came.
+  const own = unjudged.pop();
+  if (!(own ?? navigator.onLine)) {
+    await onlineAgain();
+    return loadChunk(load, wanted);
+  }
+  return new Promise((resolve) => {
+    const again = () => {
+      resolve(loadChunk(load, wanted));
+    };
+    if (!waitsForHold(again) && own === true) {
+      judge();
+    }
+  });
 }
-
-/** How many files load quietly now, and the failures that ChunkGuard has heard meanwhile, which may be theirs. */
-const quiet = { loading: 0, heard: 0 };
 
 /**
  * A code-split file that the page can do without, loaded; undefined when it
  * fails, and the page then neither reloads nor shows the look, and marks
- * nothing. Vite does not tell which file has failed, so ChunkGuard counts
- * the failures that it hears while such files load: when there are more
- * than the files that gave nothing, another file has failed too, and
- * ChunkGuard hears of it again once they have all ended.
+ * nothing.
  */
 export async function loadQuietly<T>(load: () => Promise<T>): Promise<T | undefined> {
-  quiet.loading += 1;
+  quiet += 1;
   const loaded: T | undefined = await load();
-  quiet.loading -= 1;
-  if (loaded === undefined) {
-    quiet.heard -= 1;
-  } else {
-    chunksLoaded();
-  }
-  if (quiet.loading === 0) {
-    const others = quiet.heard > 0;
-    quiet.heard = 0;
-    if (others) {
-      window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
-    }
-  }
+  endedQuietly(loaded);
   return loaded;
 }
 
@@ -268,29 +443,34 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
   const { t } = useTexts();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    showLook = () => {
+      setFailed(true);
+    };
     const heard = (event: Event) => {
       event.preventDefault();
-      // It may be of a file that loads quietly: loadQuietly tells once that one has ended.
-      if (quiet.loading > 0) {
-        quiet.heard += 1;
-        return;
-      }
-      // Offline, the file is loaded again once the browser is online (loadChunk).
-      if (navigator.onLine && chunkFailed() === "failed") {
-        setFailed(true);
+      unjudged.push(navigator.onLine);
+      settle();
+    };
+    // The browser went back or forward while the reload was on its way, which stops the reload.
+    const moved = () => {
+      if (document.body.inert) {
+        askForReload();
       }
     };
     const shown = (event: PageTransitionEvent) => {
       if (event.persisted) {
         pageLoad.startedAt = Date.now();
         pageLoad.failed = false;
+        moved();
       }
     };
-    window.addEventListener("vite:preloadError", heard);
-    window.addEventListener("pageshow", shown);
+    const gone = new AbortController();
+    const whileShown = { signal: gone.signal };
+    window.addEventListener("vite:preloadError", heard, whileShown);
+    window.addEventListener("pageshow", shown, whileShown);
+    window.addEventListener("popstate", moved, whileShown);
     return () => {
-      window.removeEventListener("vite:preloadError", heard);
-      window.removeEventListener("pageshow", shown);
+      gone.abort();
     };
   }, []);
   if (!failed) {

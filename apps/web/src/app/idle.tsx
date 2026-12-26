@@ -107,8 +107,7 @@ export const idleDialogFile: { load: () => Promise<{ readonly IdleDialog: Compon
 /** The page's idle clock, with its dialog and its sign-out: one for the page, above its routes. */
 export function IdleWarning() {
   const client = useClient();
-  const { state, keep, ended, loggedOut, beforeReturn } = useSession();
-  const idleTimeout = state.status === "signed-in" ? state.session.idleTimeout : undefined;
+  const { idleTimeout, keep, ended, loggedOut, beforeReturn } = useSession();
   const signedIn = idleTimeout !== undefined;
   // The seconds left while the dialog is due.
   const [left, setLeft] = useState<number | undefined>(undefined);
