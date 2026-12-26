@@ -1,19 +1,61 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The fixture's probes (issue #13, G1): each test makes one fault that the
-// fixture must find, so the test fails, and Playwright expects it to
-// (test.fail). A page with no fault passes. The other origin is made up,
-// and Playwright answers it itself, so no request leaves the machine.
+// The fixture's probes (issue #13, G1; issue #260): each test makes one
+// fault that the fixture must find, so the test fails, and Playwright
+// expects it to (test.fail). A page with no fault passes, and so does the
+// one navigation that the fixture lets through, to an operation that
+// answers 303. The other origin is made up, and Playwright answers it
+// itself, so no request leaves the machine.
 
+import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
+import { roomFor } from "./support/pace.ts";
+
+const { t } = translator("sv", sv);
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/login");
   await expect(page.locator("main")).toBeVisible();
 });
 
-test("passes a page with no fault", async ({ page }) => {
+test("passes a page with no fault, whose client asks the server", async ({ page }) => {
+  const asked = page.waitForRequest((request) => new URL(request.url()).pathname === "/v1/auth/methods" && request.resourceType() === "fetch");
+  await page.reload();
+  await asked;
   await page.waitForLoadState("networkidle");
+});
+
+test("passes a navigation to an operation that answers 303: a refused OIDC sign-in's start lands on the login page with its code", async ({ page }) => {
+  // The start is a sign-in's request, which the server limits.
+  await roomFor(1);
+  const start = page.waitForRequest((request) => request.isNavigationRequest() && new URL(request.url()).pathname === "/v1/auth/oidc/made-up/start");
+  // As the app goes there (apps/web/src/api/navigate.ts).
+  await page.evaluate(() => {
+    location.assign("/v1/auth/oidc/made-up/start");
+  });
+  expect((await (await start).response())?.status()).toBe(303);
+  await expect(page).toHaveURL(/\/login\?error=oidc-not-configured$/);
+  await expect(page.getByText(t("oidc-login-refusal.oidc-not-configured"))).toBeVisible();
+});
+
+test("fails a fetch of the server's path that is not the client's: one written by hand, with the client's own headers", async ({ page }) => {
+  test.fail();
+  const asked = page.waitForRequest((request) => request.url().endsWith("/v1/health"));
+  await page.evaluate(async () => {
+    await fetch("/v1/health", { method: "GET", headers: { accept: "application/json" } });
+  });
+  expect((await asked).resourceType()).toBe("fetch");
+});
+
+test("fails a fetch of the server's path that is written by hand in the app's own file, beside the client", async ({ page }) => {
+  test.fail();
+  await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, body: `${await answer.text()}\nfetch("/v1/health", { method: "GET", headers: { accept: "application/json" } });` });
+  });
+  const asked = page.waitForRequest((request) => request.url().endsWith("/v1/health"));
+  await page.reload();
+  expect((await asked).resourceType()).toBe("fetch");
 });
 
 test("fails a request to the server's path that is not the client's fetch: an image of /v1", async ({ page }) => {
