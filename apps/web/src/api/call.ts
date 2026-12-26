@@ -28,8 +28,8 @@ export type Failure =
   | { readonly kind: "signed-out" }
   /** 403: the person may not, with the problem that names what is missing. */
   | { readonly kind: "not-allowed"; readonly problem: Problem }
-  /** Any other refusal with problem details: a field, a rule, too many attempts, a busy server. */
-  | { readonly kind: "refused"; readonly status: number; readonly problem: Problem }
+  /** Any other refusal with problem details: a field, a rule, too many attempts, a busy server. A 429 and a 503 give how many seconds to wait, as their Retry-After says. */
+  | { readonly kind: "refused"; readonly status: number; readonly problem: Problem; readonly retryAfterSeconds?: number }
   /** A 500, or an answer without problem details, such as a proxy's 502; or the network, while the browser is online. */
   | { readonly kind: "server-failed"; readonly errorId?: string }
   /** No answer within 30 seconds. */
@@ -96,14 +96,14 @@ export function signInLeaves(): void {
 
 /** The failure of an ApiError, by its status and its problem details. */
 function failureOfAnswer(error: ApiError): Failure {
-  const { status, problem } = error;
+  const { status, problem, retryAfterSeconds } = error;
   if (status === 401) {
     return { kind: "signed-out" };
   }
   if (problem === undefined || status === 500) {
     return problem?.errorId === undefined ? { kind: "server-failed" } : { kind: "server-failed", errorId: problem.errorId };
   }
-  return status === 403 ? { kind: "not-allowed", problem } : { kind: "refused", status, problem };
+  return status === 403 ? { kind: "not-allowed", problem } : { kind: "refused", status, problem, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) };
 }
 
 /**

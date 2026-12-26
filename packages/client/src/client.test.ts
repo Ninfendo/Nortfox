@@ -109,6 +109,39 @@ describe("createClient", () => {
     }
   });
 
+  it("gives the seconds of a refusal's Retry-After on the ApiError, with problem details and without them", async () => {
+    const problem = { type: "about:blank", title: "Too Many Requests", status: 429, detail: "Made up.", code: "too-many-requests" };
+    const answers: [string, string][] = [
+      ["application/problem+json", JSON.stringify(problem)],
+      ["text/html", "<p>Too many</p>"],
+    ];
+    for (const [contentType, body] of answers) {
+      for (const [header, seconds] of [
+        ["7", 7],
+        ["0", 0],
+        ["120", 120],
+      ] as const) {
+        const fetch: FetchFunction = () => Promise.resolve(new Response(body, { status: 429, headers: { "content-type": contentType, "retry-after": header } }));
+        await expect(createClient({ baseUrl: "", fetch }).getCompany(), `${contentType} ${header}`).rejects.toMatchObject({ status: 429, retryAfterSeconds: seconds });
+      }
+    }
+  });
+
+  it("gives no seconds for a refusal with no Retry-After, or with one that is not a whole number of seconds, such as an HTTP date", async () => {
+    const problem = { type: "about:blank", title: "Service Unavailable", status: 503, detail: "Made up.", code: "server-busy" };
+    for (const body of [JSON.stringify(problem), "not json"]) {
+      for (const header of [undefined, "", "1.5", "-1", "+5", "5s", "5, 5", "0x10", "1e3", "Wed, 15 Mar 2090 10:00:00 GMT"]) {
+        const headers: Record<string, string> = { "content-type": "application/problem+json", ...(header === undefined ? {} : { "retry-after": header }) };
+        const fetch: FetchFunction = () => Promise.resolve(new Response(body, { status: 503, headers }));
+        const refused: unknown = await createClient({ baseUrl: "", fetch })
+          .getCompany()
+          .catch((error: unknown) => error);
+        expect(refused, String(header)).toBeInstanceOf(ApiError);
+        expect((refused as ApiError).retryAfterSeconds, String(header)).toBeUndefined();
+      }
+    }
+  });
+
   it("sends each operation of the browser's sign-in and of the person as its operation takes it", async () => {
     const user = { id: "8a9b0c1d-2e3f-4a5b-8c7d-6e5f4a3b2c1d", name: "Alva Berg", email: "alva.berg@example.com", language: "sv" };
     const answers: Response[] = [

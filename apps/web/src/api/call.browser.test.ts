@@ -9,7 +9,7 @@
 
 import { ApiError, type Problem } from "@nortfox/client";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { deferred } from "../../test/fake-client.ts";
+import { deferred, refusal } from "../../test/fake-client.ts";
 import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onCounted, onSignedOut, signInLeaves, type CountedCall, type Failure } from "./call.ts";
 
 /** A problem of the server's answer, made up. */
@@ -120,6 +120,19 @@ describe("call", () => {
       const refused = problem(status, code);
       await expect(failedWith(() => call(() => Promise.reject(new ApiError(status, "answered.", refused))))).resolves.toEqual({ kind: "refused", status, problem: refused });
     }
+  });
+
+  it("tells how many seconds a refusal's Retry-After gives, and nothing of it for one without (issue #153, section 9)", async () => {
+    const busy = problem(503, "server-busy");
+    await expect(failedWith(() => call(() => Promise.reject(refusal(503, "server-busy", busy.detail, {}, 5))))).resolves.toEqual({ kind: "refused", status: 503, problem: busy, retryAfterSeconds: 5 });
+    await expect(failedWith(() => call(() => Promise.reject(refusal(503, "server-busy", busy.detail, {}, 0))))).resolves.toEqual({ kind: "refused", status: 503, problem: busy, retryAfterSeconds: 0 });
+    await expect(failedWith(() => call(() => Promise.reject(refusal(503, "server-busy", busy.detail))))).resolves.toStrictEqual({ kind: "refused", status: 503, problem: busy });
+  });
+
+  it("tells no seconds for a failure of another kind, whatever its Retry-After: a proxy's 503 is the server-failed kind", async () => {
+    await expect(failedWith(() => call(() => Promise.reject(new ApiError(503, "answered 503.", undefined, 5))))).resolves.toStrictEqual({ kind: "server-failed" });
+    const refused = problem(403, "permission-missing");
+    await expect(failedWith(() => call(() => Promise.reject(new ApiError(403, "answered 403.", refused, 5))))).resolves.toStrictEqual({ kind: "not-allowed", problem: refused });
   });
 
   it("tells a 500 as the server-failed kind, with its error id when the answer gave one (S2)", async () => {
