@@ -23,7 +23,7 @@ import { renderSession, shownStatus } from "../../test/session-probe.tsx";
 import { CallFailed, onCounted, type CountedCall } from "../api/call.ts";
 import { useOnline } from "../app/online.ts";
 import { loginOrder } from "./login-order.ts";
-import { DISPLAY_MS, FAILS_FOR_MS, useOrder, type OrderControls, type OrderKind, type OrderState } from "./use-order.ts";
+import { DISPLAY_MS, FAILS_FOR_MS, orderWait, useOrder, type OrderControls, type OrderKind, type OrderState } from "./use-order.ts";
 
 /** When each test starts, on the page's clock. */
 const START = Date.UTC(2090, 2, 15, 9);
@@ -186,6 +186,8 @@ describe("asking", () => {
     await clock.pass(SECOND);
     expect(server.collects(1)).toBe(4);
     expect(order.code().hintCode).toBe("noClient");
+    // Such an answer has no code here either: the last one stays.
+    expect(order.code().qrData).toBe(qrCode(1, 3));
   });
 
   it("waits by the browser's own timers, when no test holds them", async () => {
@@ -571,6 +573,32 @@ describe("a failure in the middle of an order", () => {
     expect(server.newCalls()).toEqual(["collect 1"]);
   });
 
+  it("sends the collect that waited for the connection once, however often the browser comes back", async () => {
+    await keep();
+    goOffline();
+    await clock.pass(2 * SECOND);
+    server.newCalls();
+    goOnline();
+    await settle();
+    goOffline();
+    await settle();
+    goOnline();
+    await settle();
+    expect(server.newCalls()).toEqual(["collect 1"]);
+  });
+
+  it("sends nothing as the browser comes back after the time ran out", async () => {
+    const order = await keep();
+    goOffline();
+    await clock.pass(2 * SECOND);
+    await jumpTo(5 * MINUTE);
+    expect(order.ended().end).toEqual({ why: "time-out" });
+    server.newCalls();
+    goOnline();
+    await clock.pass(5 * SECOND);
+    expect(server.newCalls()).toEqual([]);
+  });
+
   it("takes a collect that fails as the browser goes offline for no failure of the server's", async () => {
     const order = await keep();
     server.collect = () => {
@@ -800,9 +828,12 @@ describe("Försök igen", () => {
     expect(order.code()).toMatchObject({ qrData: qrCode(2, 1), secondsLeft: 299 });
   });
 
-  it("cancels the order that it still holds after the server's failure, and starts a new one", async () => {
+  it.each([
+    ["the server's failure", GAVE_UP],
+    ["a 403, which says nothing of the order", () => refusal(403, "origin-refused", "Made up.")],
+  ])("cancels the order that it still holds after %s, and starts a new one", async (_what, failure) => {
     const order = await keep();
-    server.collect = () => Promise.reject(GAVE_UP());
+    server.collect = () => Promise.reject(failure());
     await clock.pass(SECOND);
     server.newCalls();
     await order.retry();
@@ -1122,6 +1153,18 @@ describe("a complete order", () => {
     expect(order.state().phase).toBe("completing");
   });
 
+  it("still signs the person in when the new order of Förläng tiden waits for its next collect, which never goes", async () => {
+    const order = await underWay();
+    await order.extend();
+    expect(order.code().qrData).toBe(qrCode(2, 0));
+    order.collected.resolve({ status: "complete" });
+    await settle();
+    server.newCalls();
+    await clock.pass(MINUTE);
+    expect(server.newCalls()).toEqual([]);
+    expect(order.state().phase).toBe("completing");
+  });
+
   it("still signs the person in after the time ran out", async () => {
     const order = await underWay();
     await jumpTo(5 * MINUTE);
@@ -1170,13 +1213,15 @@ describe("a change of the kind", () => {
 });
 
 describe("a page that goes", () => {
-  it("asks no more, and sends no cancel: the server cancels the order at the next start", async () => {
+  it("asks no more, counts no more seconds, and sends no cancel: the server cancels the order at the next start", async () => {
     const order = await keep();
     await clock.pass(SECOND);
     server.newCalls();
     await order.leave();
+    vi.mocked(orderWait.start).mockClear();
     await clock.pass(MINUTE);
     expect(server.newCalls()).toEqual([]);
+    expect(orderWait.start).not.toHaveBeenCalled();
   });
 
   it("does nothing with a start that answers after it", async () => {
