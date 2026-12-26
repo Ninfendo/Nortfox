@@ -266,6 +266,15 @@ export const sv = {
   "frame.offline": "Du är offline. Det du ser finns kvar, men det som kräver servern väntar tills anslutningen är tillbaka.",
   "companies.offline": "Du är offline. Att välja ett företag kräver anslutning.",
 
+  // The warning before the idle sign-out, on every page with a session
+  // (app-shell.md, The warning before the idle sign-out; plan 2.9 and D53).
+  // "Fortsätt" is the owner's word. The rest is NortFox's own, provisional.
+  "idle.title": "Du loggas snart ut",
+  "idle.left": "Du loggas ut om {time} om du inte fortsätter.",
+  "idle.continue": "Fortsätt",
+  "idle.failed": "Servern svarade inte som väntat. Din inloggning förlängdes inte.",
+  "idle.offline": "Du är offline. Att fortsätta kräver anslutning.",
+
   // The display forms of docs/design/rules.md, section 1.
   "form.date-range": "{from} till {to}",
 

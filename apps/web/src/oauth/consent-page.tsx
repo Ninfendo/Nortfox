@@ -215,7 +215,7 @@ function SignInForRequest({ requestId, refusal }: { readonly requestId: string; 
   const [methods, setMethods] = useState<LoginMethods | undefined>(undefined);
   useEffect(() => {
     const controller = new AbortController();
-    call((options) => client.getLoginMethods(options), { signal: controller.signal }).then(setMethods, () => undefined);
+    call((options) => client.getLoginMethods(options), { signal: controller.signal, counts: false }).then(setMethods, () => undefined);
     return () => {
       controller.abort();
     };

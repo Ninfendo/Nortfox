@@ -15,6 +15,7 @@ import { page } from "vitest/browser";
 import { MY_APPEARANCE, NO_LINKS, NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
+import { isNews } from "../../test/tab-news.ts";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
 import { LogoutButton } from "./logout.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
@@ -23,12 +24,14 @@ const { t } = translator("sv", sv);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** What another tab of the browser hears from this one, until the test ends. */
+/** The news that another tab of the browser hears from this one, until the test ends. */
 function anotherTab(): readonly unknown[] {
   const heard: unknown[] = [];
   const channel = new BroadcastChannel(TAB_CHANNEL);
   channel.addEventListener("message", (event: MessageEvent<unknown>) => {
-    heard.push(event.data);
+    if (isNews(event.data)) {
+      heard.push(event.data);
+    }
   });
   onTestFinished(() => {
     channel.close();

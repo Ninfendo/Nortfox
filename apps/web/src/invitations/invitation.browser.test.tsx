@@ -26,6 +26,7 @@ import { goOnline } from "../../test/online.ts";
 import { NO_ANSWER, drawn, expectLastLine, linksOut, noAnswerFirst, placesAbove } from "../../test/privacy-notice.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
+import { isNews } from "../../test/tab-news.ts";
 import { CallFailed } from "../api/call.ts";
 import { SKELETON_AFTER_MS } from "../app/loading.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
@@ -57,6 +58,7 @@ const INVITATION: Invitation = {
 const NORA: Session = {
   user: { id: "5d7f9b1c-3e5a-4c7e-9f1b-2d4f6a8c0e2b", number: 9, name: "Nora Vik", firstName: "Nora", lastName: "Vik", email: "nora.vik@example.org", language: "sv" },
   method: "password-email",
+  idleTimeout: 120,
 };
 
 /** acceptInvitation's answer: the new identity's TOTP secret, or none for an identity that signed in. */
@@ -1219,7 +1221,9 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     const heard: unknown[] = [];
     const other = new BroadcastChannel(TAB_CHANNEL);
     other.addEventListener("message", (event: MessageEvent<unknown>) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     });
     const app = await renderApp(client, address);
     await existingWay().click();
