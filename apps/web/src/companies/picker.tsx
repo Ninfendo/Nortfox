@@ -1,37 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The company picker without its page (plan 2.5; docs/design/screens/
-// login.md, sections 5 and 6): the search, "Senaste" and "Alla företag".
-// The picker's page (companies-page.tsx) shows it, where a pick calls
-// selectCompany and each row has a menu, and so does the consent page of a
-// client of the compatible API (oauth/compatible-consent.tsx), where a pick
-// only carries the company to the next step. What a pick does, what a row
-// carries beside its company, what the page says above the search, and what
-// stands there when the person has no company are the page's. Focus starts
-// in the search field; Down moves to the first row. Down during the search's
-// pause moves to no row of the last query: it sends the search at once, and
-// moves once its rows have come. A new query that takes away the row with focus gives focus back to the
-// search field. The rows are one Tab stop: Up and Down move between them,
-// Enter chooses, and each row's menu follows its row in the Tab order. The
-// stop stays on the row the person moved to when rows come before it, as
-// when Senaste comes after Alla företag or grows after a leave. "Senaste"
-// hides while a search runs. "Alla företag" loads more as the page scrolls,
-// and starts again from its first page, keeping its rows, when the server
-// refuses a cursor (lists.ts). Its heading row carries the count line while
-// the total is more than the rows shown (D30), in one status that stays
-// while a search loads, so a screen reader reads the new count. A leave
-// takes the row away, and the focus of its menu with it: focus goes to the
-// row now in its place in the same list, or the one before it, or to the
-// search field, or, after the last company, to the page's heading. A
-// failure of the lists stands in their place, and the search stays; a
-// failure of "Senaste" counts only while it shows. A person with no company
-// sees the page's own empty state, and focus that the search field had goes
-// to the page's heading. After a leave during a search with no match left,
-// the whole list's total decides between the empty state and the search's
-// "Inget företag matchar". While the lists load, a skeleton shows after 300
-// ms, and a thin line above them while they are read again. While the
-// browser is offline, the rows say "Kräver anslutning" and pick nothing,
-// and a read that the network dropped keeps the rows (list-failure.tsx).
+// The company picker without its page (plan 2.5;
+// docs/design/screens/login.md, sections 5 and 6): the search, "Senaste" and
+// "Alla företag". The picker's page (companies-page.tsx) shows it, where a
+// pick calls selectCompany and each row has a menu, and so does the consent
+// page of a client of the compatible API (oauth/compatible-consent.tsx),
+// where a pick only carries the company to the next step. What a pick does,
+// what a row carries beside its company, what the page says above the search,
+// and what stands there when the person has no company are the page's. Focus
+// starts in the search field; Down moves to the first row. Down during the
+// search's pause moves to no row of the last query: it sends the search at
+// once, and moves once its rows have come. A new query that takes away the
+// row with focus gives focus back to the search field. The rows are one Tab
+// stop: Up and Down move between them, Enter chooses, and each row's menu
+// follows its row in the Tab order. The stop stays on the row the person
+// moved to when rows come before it, as when Senaste comes after Alla företag
+// or grows after a leave. "Senaste" hides while a search runs. "Alla företag"
+// loads more as the page scrolls, and starts again from its first page,
+// keeping its rows, when the server refuses a cursor (lists.ts). Its heading
+// row carries the count line while the total is more than the rows shown
+// (D30), in one status that stays while a search loads, so a screen reader
+// reads the new count. A leave takes the row away, and the focus of its menu
+// with it: focus goes to the row now in its place in the same list, or the
+// one before it, or to the search field, or, after the last company, to the
+// page's heading. A failure of the lists stands in their place, and the
+// search stays; a failure of "Senaste" counts only while it shows. A person
+// with no company sees the page's own empty state, and focus that the search
+// field had goes to the page's heading, unless that state takes it. After a
+// leave during a search with no match left, the whole list's total decides
+// between the empty state and the search's "Inget företag matchar". While the
+// lists load, a skeleton shows after 300 ms, and a thin line above them while
+// they are read again. While the browser is offline, the rows say "Kräver
+// anslutning" and pick nothing, and a read that the network dropped keeps the
+// rows (list-failure.tsx).
 
 import type { CompanyChoice, CompanySummary } from "@nortfox/client";
 import { FieldError, Input, Spinner } from "@nortfox/ui";

@@ -83,16 +83,15 @@ SELECT meta.protect_install_table('access.compatible_codes');
 
 -- Whether a request of the client lives at `at`: it is not used, it is
 -- before its end, its client is not deleted, and the client as it is now
--- would still be given it. So its redirect URI is still the client's
--- registered one, and a browser is never sent to an address that the client
--- no longer has; each scope it asks for is still registered for the client,
--- so no new consent holds another; it has a challenge when the client
--- requires PKCE; and the client allows service accounts when it is for one.
--- A consent given before a change of the client stays as it was given
--- (0017). The one rule of every function here that finds a request. It takes
--- the two rows, and not their ids, so a function that locks them holds the
--- rule against what the rows say after the locks. No role but the owner may
--- run it.
+-- may still make it. So its redirect URI is still the client's registered
+-- one, and a browser is never sent to an address that the client no longer
+-- has; each scope it asks for is still registered for the client, so no new
+-- consent holds another; it has a challenge when the client requires PKCE;
+-- and the client allows service accounts when it is for one. A consent given
+-- before a change of the client stays as it was given (0017). It is the one
+-- rule of every function here that finds a request. It takes the two rows,
+-- and not their ids, so a function that locks them holds the rule against
+-- what the rows say after the locks. No role but the owner may run it.
 CREATE FUNCTION access.compatible_request_lives(request access.compatible_requests, client access.compatible_clients, at timestamptz) RETURNS boolean
 LANGUAGE sql IMMUTABLE
 SET search_path = pg_catalog, pg_temp
