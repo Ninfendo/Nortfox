@@ -23,6 +23,7 @@ const CODE = t("login.code");
 const EMAIL = t("recovery.email");
 const MOBILE = t("recovery.new-mobile");
 const HINT = t("recovery.intro");
+const WRITTEN = t("recovery.email-missing");
 
 /** The field that a test shows, with its value kept as a form keeps it, beside a text area that the test copies from. */
 function Kept({ children }: { readonly children: (value: string, onChange: (value: string) => void) => ReactNode }) {
@@ -137,15 +138,20 @@ describe("the text fields", () => {
   });
 
   it("an error takes the hint's place, as the field's description, with aria-invalid", async () => {
-    const field = (error?: Said) => <TextField label={TEXT} value="" onChange={() => undefined} hint={HINT} error={error} />;
+    const field = (error?: Said | string) => <TextField label={TEXT} value="" onChange={() => undefined} hint={HINT} error={error} />;
     const shown = await renderInLanguage("sv", field());
     await expect.element(input(TEXT)).toHaveAccessibleDescription(HINT);
     await expect.element(input(TEXT)).toHaveAttribute("aria-invalid", "false");
     await shown.unmount();
-    await renderInLanguage("sv", field(message("login.password-missing")));
+    const missing = await renderInLanguage("sv", field(message("login.password-missing")));
     await expect.element(input(TEXT)).toHaveAccessibleDescription(t("login.password-missing"));
     await expect.element(input(TEXT)).toHaveAttribute("aria-invalid", "true");
     expect(page.getByText(HINT).elements()).toEqual([]);
+    // A page under /me writes it itself, since its words are not the first file's.
+    await missing.unmount();
+    await renderInLanguage("sv", field(WRITTEN));
+    await expect.element(input(TEXT)).toHaveAccessibleDescription(WRITTEN);
+    await expect.element(page.getByRole("alert")).toHaveTextContent(WRITTEN);
   });
 });
 

@@ -39,8 +39,8 @@ export interface TextFieldProps {
   readonly autoCapitalize?: "none" | undefined;
   /** The help text under the field, which an error takes the place of. */
   readonly hint?: string | undefined;
-  /** What is wrong with it, in no language yet (said.ts). */
-  readonly error?: Said | undefined;
+  /** What is wrong with it: in no language yet (said.ts), or as a page under /me writes it, whose words are not the first file's (me/texts.ts). */
+  readonly error?: Said | string | undefined;
   readonly inputRef?: Ref<HTMLInputElement> | undefined;
   readonly className?: string | undefined;
   /** What stands inside the field at its right end, such as the password's toggle. */
@@ -76,7 +76,7 @@ export function TextField({ label, name, value, onChange, onBlur, type = "text",
         />
         {after}
       </div>
-      {error !== undefined ? <FieldError id={`${id}-below`}>{wordsOf(error, texts)}</FieldError> : hint !== undefined && <FieldDescription id={`${id}-below`}>{hint}</FieldDescription>}
+      {error !== undefined ? <FieldError id={`${id}-below`}>{typeof error === "string" ? error : wordsOf(error, texts)}</FieldError> : hint !== undefined && <FieldDescription id={`${id}-below`}>{hint}</FieldDescription>}
     </Field>
   );
 }

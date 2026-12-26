@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The verification dialog (docs/design/screens/profile.md, The verification
+// dialog; plan 2.7; issue #148, The verification): one change of the
+// person's NortFox ID, and the proof given for that change alone. The opener
+// gives it the change and its call, and the dialog asks for "Lösenord",
+// sends the two together and gives the answer back. The rows of
+// Personuppgifter open it from their "Spara", and the changes of the other
+// sections do from their own buttons. A change with a field or a title of
+// its own, such as "Lägg till personnummer", has them in the same dialog,
+// since dialogs never stack.
+//
+// - The focus starts in "Lösenord", or in the change's own field, and Tab
+//   stays inside. Esc, "Avbryt" and a press outside close the dialog, and
+//   the focus goes to what the opener says: the control that opened it, or
+//   the one that stands there once the change is saved.
+// - An empty password sends nothing. A wrong one shows on the field, and a
+//   refusal with no field at the top (change-failure.tsx). A field of the
+//   opener's page, such as a name's, shows its own: the dialog closes.
+// - "Försök igen" and a new password send the same change with the same key
+//   (use-change.ts).
+// - A dialog that closes while its change runs sends no more, but the change
+//   may be made: the opener is then told of it still.
+// - The typed password lives in the form's state. The form goes as the
+//   dialog closes, also when the browser leaves the page
+//   (shared/secret-views.ts), and an empty one stands in its place while the
+//   dialog fades.
+//
+// BankID verifies a change too in a session from a BankID login, when the
+// change says so (`bankId`). The choice is not built yet: the dialog asks
+// for the password, and only the help text knows the difference.
+
+import type { Operations, Problem, Session, Verification } from "@nortfox/client";
+import { Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@nortfox/ui";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { PasswordField } from "../../shared/fields.tsx";
+import { useSecretView } from "../shared/secret-views.ts";
+import { useMeTexts } from "../texts.ts";
+import { ChangeFailure } from "./change-failure.tsx";
+import { fieldText } from "./refusal-texts.ts";
+import { useChange, useClosed, type ChangeOptions } from "./use-change.ts";
+
+/** The operation of a change that a BankID order can verify, as startBankIdVerification names it. */
+export type BankIdOperation = Parameters<Operations["startBankIdVerification"]>[0]["operation"];
+
+/** The fields of a change that has them in its dialog. What they hold is the opener's, which drops it when the dialog closes. */
+export interface OwnFields {
+  /** Draws them, before "Lösenord"; `refused` is the refusal that one of them shows. */
+  readonly draw: (refused: Problem | undefined) => ReactNode;
+  /** The first of them, which has the focus when the dialog opens, and when one of them is wrong. */
+  readonly first: RefObject<HTMLInputElement | null>;
+  /** Whether they hold what they must, as the person sends the change; one that does not says so itself. */
+  readonly check: () => boolean;
+  /** Whether one of them shows this refusal. */
+  readonly takes: (problem: Problem) => boolean;
+}
+
+export interface VerifyDialogProps<B extends object, T> {
+  readonly session: Session;
+  readonly open: boolean;
+  /** What the change sends, without its verification. */
+  readonly change: B;
+  /** Sends the change with its verification, in the field that its operation takes it in. */
+  readonly send: (change: B, verification: Verification, options: ChangeOptions) => Promise<T>;
+  /** The change's operation, when BankID may verify it too; without one only the password may. */
+  readonly bankId?: BankIdOperation | undefined;
+  /** The change is made. The dialog has closed, or closed before the answer came. */
+  readonly onDone: (answer: T) => void;
+  /** Whether the opener shows this refusal itself, on a field of its page. The dialog then closes. */
+  readonly onRefused?: ((problem: Problem) => boolean) | undefined;
+  /** Closes the dialog. */
+  readonly onClose: () => void;
+  /** What takes the focus when the dialog has closed, asked then; null for what had it before. */
+  readonly finalFocus: () => HTMLElement | null;
+  /** The dialog's title, text and primary button, when the change has its own. */
+  readonly title?: string | undefined;
+  readonly text?: string | undefined;
+  readonly primary?: { readonly label: string; readonly destructive?: boolean } | undefined;
+  /** What did not happen when the server failed; "Ändringen är inte sparad." by default. */
+  readonly notDone?: string | undefined;
+  readonly fields?: OwnFields | undefined;
+}
+
+export function VerifyDialog<B extends object, T>(props: VerifyDialogProps<B, T>) {
+  const { open, onClose, finalFocus, fields } = props;
+  const password = useRef<HTMLInputElement>(null);
+  useSecretView(open ? onClose : undefined);
+  return (
+    // The dialog opens from the opener alone, so it asks for one change only: to close.
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent
+        showCloseButton={false}
+        initialFocus={fields?.first ?? password}
+        finalFocus={finalFocus}
+        className="w-[440px] max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
+      >
+        <VerifyForm key={open ? "open" : "closed"} dialog={props} passwordField={password} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface VerifyFormProps<B extends object, T> {
+  readonly dialog: VerifyDialogProps<B, T>;
+  readonly passwordField: RefObject<HTMLInputElement | null>;
+}
+
+/** What the dialog holds while it is open, with the password in its state. */
+function VerifyForm<B extends object, T>({ dialog, passwordField }: VerifyFormProps<B, T>) {
+  const { session, change, send, bankId, onDone, onRefused, onClose, title, text, primary, notDone, fields } = dialog;
+  const texts = useMeTexts();
+  const { t } = texts;
+  const [password, setPassword] = useState("");
+  const [missing, setMissing] = useState(false);
+  const { run, busy, waits, failure, online, clear } = useChange((input: { readonly change: B; readonly password: string }, options) => send(input.change, { password: input.password }, options));
+  const closed = useClosed();
+
+  /** What a refusal says of "Lösenord", in the change's verification or beside its fields. */
+  const ofPassword = (problem: Problem) => fieldText(problem, "/verification/password") ?? fieldText(problem, "/password");
+
+  const submit = async (again: boolean) => {
+    const wrongField = fields !== undefined && !fields.check() ? fields.first : undefined;
+    setMissing(password === "");
+    const first = wrongField ?? (password === "" ? passwordField : undefined);
+    if (first !== undefined) {
+      clear();
+      first.current?.focus();
+      return;
+    }
+    const outcome = await run({ change, password }, again);
+    if (outcome.done) {
+      if (!closed()) {
+        onClose();
+      }
+      onDone(outcome.answer);
+    } else if (outcome.failure?.kind === "refused") {
+      const { problem } = outcome.failure;
+      if (onRefused?.(problem) === true) {
+        onClose();
+      } else if (fields?.takes(problem) === true) {
+        fields.first.current?.focus();
+      } else if (ofPassword(problem) !== undefined) {
+        passwordField.current?.focus();
+      }
+    }
+  };
+
+  const problem = failure?.kind === "refused" ? failure.problem : undefined;
+  const refused = problem !== undefined && fields?.takes(problem) === true ? problem : undefined;
+  const wrong = problem === undefined ? undefined : ofPassword(problem);
+  return (
+    <form
+      noValidate
+      className="flex flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        // React brings the event of a form in a portal to the form that the dialog stands in, too.
+        event.stopPropagation();
+        void submit(false);
+      }}
+    >
+      <DialogHeader>
+        <DialogTitle>{title ?? t("me.verify.title")}</DialogTitle>
+        <DialogDescription>{text ?? t("me.verify.intro")}</DialogDescription>
+      </DialogHeader>
+      <ChangeFailure
+        failure={refused === undefined && wrong === undefined ? failure : undefined}
+        notDone={notDone ?? t("me.verify.not-saved")}
+        busy={busy}
+        onRetry={() => {
+          void submit(true);
+        }}
+      />
+      {fields?.draw(refused)}
+      <PasswordField
+        label={t("login.password")}
+        autoComplete="current-password"
+        inputRef={passwordField}
+        value={password}
+        onChange={setPassword}
+        hint={session.method === "bankid" && bankId === undefined ? t("me.verify.password-only") : undefined}
+        error={missing ? t("me.verify.password-missing") : wrong === undefined ? undefined : texts.text(wrong)}
+      />
+      <p role="status" className="text-sm empty:sr-only">
+        {waits && t("me.refusal.idempotency-key-in-use")}
+      </p>
+      <DialogFooter>
+        <DialogClose render={<Button type="button" variant="outline" />}>{t("me.verify.cancel")}</DialogClose>
+        <Button type="submit" variant={primary?.destructive === true ? "destructive" : "default"} busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")}>
+          {primary?.label ?? t("recovery.verify")}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
