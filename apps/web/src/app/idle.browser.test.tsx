@@ -196,6 +196,11 @@ async function expectClosed(): Promise<void> {
   await expect.poll(anyDialog, { timeout: 10_000 }).toBeNull();
 }
 
+/** A half of a click on `element`: the pointer goes down there, or up. */
+function pointer(step: "down" | "up", element: Element): void {
+  element.dispatchEvent(new PointerEvent(`pointer${step}`, { bubbles: true, cancelable: true }));
+}
+
 /** The dialog closes after a press on "Fortsätt" or Esc that kept the session, once the time that it stays after a press has passed. */
 async function expectKept(): Promise<void> {
   clock.to(Date.now() + STAYS_MS);
@@ -657,6 +662,83 @@ describe("Fortsätt calls getSession only", () => {
     expect(document.elementFromPoint(x, y)?.closest("button")?.textContent).toMatch(/Testbolaget Nummer/u);
   });
 
+  it("stays half a second from when the pointer goes down, so a double-click in a window without focus, whose return reads the session before the click, does not choose the company behind Fortsätt", async () => {
+    await page.viewport(1280, 800);
+    const app = browserWith(QUARTER, { listCompanies: () => Promise.resolve(companiesPage(madeUpCompanies(32))) });
+    const { location } = await renderApp(app.client, "/companies");
+    await expect.element(page.getByRole("button", { name: /^Testbolaget Nummer 32 AB/u })).toBeVisible();
+    await settle();
+    app.calls.length = 0;
+    to(12, 30);
+    await expect.element(continueButton()).toHaveFocus();
+    const { left, top, width, height } = continueButton().element().getBoundingClientRect();
+    const [x, y] = [left + width / 2, top + height / 2];
+    const button = document.elementFromPoint(x, y) as HTMLElement;
+    // The browser gives the window focus as the pointer goes down, a moment before it tells the page of the pointer.
+    window.dispatchEvent(new Event("focus"));
+    pointer("down", button);
+    await expect.poll(app.names).toEqual(["getSession"]);
+    await settle();
+    // The answer has come, and the button is let go: the first click.
+    pointer("up", button);
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await userEvent.click(document.documentElement, { position: { x, y }, force: true });
+    await settle();
+    expect(app.names()).toEqual(["getSession"]);
+    expect(location()).toBe("/companies");
+    await expect.element(continueButton()).toHaveAttribute("aria-busy", "true");
+    await expectKept();
+    expect(app.names()).toEqual(["getSession"]);
+    expect(location()).toBe("/companies");
+    // The place of the press is a company's now.
+    expect(document.elementFromPoint(x, y)?.closest("button")?.textContent).toMatch(/Testbolaget Nummer/u);
+  });
+
+  it("stays half a second from when the pointer goes down on Försök igen too, and from when it goes up, once the answer has come between the two", async () => {
+    let fails = false;
+    const { calls, names } = await inFrame(QUARTER, { getSession: () => (fails ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(QUARTER)) });
+    fails = true;
+    to(12, 30);
+    await continueButton().click();
+    const again = dialog().getByRole("button", { name: t("outside.retry") });
+    await expect.element(again).toBeVisible();
+    fails = false;
+    calls.length = 0;
+    to(12, 40);
+    window.dispatchEvent(new Event("focus"));
+    const button = again.element();
+    pointer("down", button);
+    await expect.poll(names).toContain("getSession");
+    to(12, 40, STAYS_MS - 1);
+    await settle();
+    await expect.element(again).toHaveAttribute("aria-busy", "true");
+    expect(document.querySelector("[role=alertdialog][data-open]")).not.toBeNull();
+    pointer("up", button);
+    to(12, 40, 2 * STAYS_MS - 2);
+    await settle();
+    expect(document.querySelector("[role=alertdialog][data-open]")).not.toBeNull();
+    to(12, 40, 2 * STAYS_MS - 1);
+    await expectClosed();
+    expect(names().filter((name) => name === "getSession")).toHaveLength(1);
+  });
+
+  it("keeps the time of the press while it stays and while it closes", async () => {
+    const { names } = await warned();
+    const popup = dialog().element();
+    const time = t("idle.left", { time: "1:30" });
+    await expect.element(timeLeft("1:30")).toBeVisible();
+    await continueButton().click();
+    await expect.poll(names).toEqual(["getSession"]);
+    await settle();
+    expect(popup.hasAttribute("data-open")).toBe(true);
+    expect(popup.textContent).toContain(time);
+    to(12, 30, STAYS_MS);
+    await expect.poll(() => popup.hasAttribute("data-closed"), { interval: 5 }).toBe(true);
+    expect(popup.textContent).toContain(time);
+    await expectClosed();
+  });
+
   it("stays half a second after Esc too, so a second Esc does not close what is behind it, and counts it from the last press", async () => {
     await page.viewport(1280, 800);
     let fails = false;
@@ -691,6 +773,8 @@ describe("Fortsätt calls getSession only", () => {
     await settle();
     to(12, 30, STAYS_MS);
     await expect.poll(() => popup.hasAttribute("data-closed"), { interval: 5 }).toBe(true);
+    pointer("down", button);
+    pointer("up", button);
     button.click();
     await expectClosed();
     expect(names()).toEqual(["getSession"]);
@@ -850,6 +934,26 @@ describe("Fortsätt calls getSession only", () => {
     await userEvent.keyboard("{Escape}");
     await expectKept();
     expect(app.names()).toEqual(["getSession"]);
+  });
+
+  it("hides the reason over Fortsätt with Esc while the browser is offline, sends nothing, and leaves Kortkommandon open behind it", async () => {
+    await page.viewport(1280, 800);
+    const { names } = await inFrame();
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await expect.element(page.getByRole("dialog").getByRole("button", { name: t("dialog.close") })).toHaveFocus();
+    to(12, 30);
+    await expect.element(continueButton()).toHaveFocus();
+    const reason = () => document.querySelector("[data-slot=reason-tip]")?.textContent;
+    expect(reason()).toBeUndefined();
+    goOffline();
+    await expect.poll(reason).toBe(t("outside.needs-connection"));
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(reason).toBeUndefined();
+    await settle();
+    expect(document.querySelector("[role=alertdialog][data-open]")).not.toBeNull();
+    expect(document.querySelector("[role=dialog][data-open]")).not.toBeNull();
+    expect(document.activeElement).toBe(continueButton().element());
+    expect(names()).toEqual([]);
   });
 
   it("keeps the dialog with the offline text when the browser went offline as it ran, and the page still ends at 14:00", async () => {
@@ -1424,6 +1528,32 @@ describe("no answer logs out", () => {
     expect(names()).toEqual(["getSession"]);
   });
 
+  it("starts a new sign-in on the same page without the old session's warning", async () => {
+    const { browser } = await inFrame(QUARTER, {
+      loginWithPassword: () => {
+        browser.session = QUARTER;
+        return Promise.resolve({ outcome: "signed-in" as const });
+      },
+    });
+    to(14);
+    await expect.element(loginShown()).toBeVisible();
+    await expectNoDialog();
+    let seen = false;
+    const observer = new MutationObserver(() => {
+      seen ||= anyDialog() !== null;
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    onTestFinished(() => {
+      observer.disconnect();
+    });
+    await page.getByLabelText(t("login.identifier")).fill("elin@example.com");
+    await page.getByLabelText(t("login.password"), { exact: true }).fill("elins lösenord i testet");
+    await loginShown().click();
+    await expect.element(startShown()).toBeVisible();
+    await settle();
+    expect(seen).toBe(false);
+  });
+
   it("reads the session again on the tab's return after a logout that succeeded, as after any other", async () => {
     const { names, calls } = await inFrame();
     to(14);
@@ -1669,6 +1799,22 @@ describe("no answer logs out", () => {
     await settle();
     expect(names()).toEqual([]);
     late.resolve(undefined);
+    await expectClosed();
+    expect(names()).toEqual([]);
+  });
+
+  it("waits for the other of two calls that left in the same millisecond, once one of them has failed", async () => {
+    const [one, other] = [deferred<undefined>(), deferred<undefined>()];
+    const { names } = await inFrame();
+    to(13, 59);
+    const failing = call(() => one.promise);
+    void call(() => other.promise);
+    one.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await failing.catch(() => undefined);
+    to(14, 1);
+    await settle();
+    expect(names()).toEqual([]);
+    other.resolve(undefined);
     await expectClosed();
     expect(names()).toEqual([]);
   });

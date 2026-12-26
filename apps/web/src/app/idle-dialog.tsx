@@ -12,14 +12,18 @@
 // look, and the time goes on. When that look's button goes with the focus on
 // it, as when "Försök igen" gets a 503, whose look has none, focus goes to
 // "Fortsätt". While the browser is offline the bar says what needs the
-// connection, and "Fortsätt" is aria-disabled with the reason.
+// connection, and "Fortsätt" is aria-disabled with the reason, which Esc
+// hides, as it does on any button.
 //
 // "Fortsätt" can lie over a control of the page, such as a company of the
 // picker. So the dialog stays half a second after a press, busy, also when
 // the answer comes sooner: it takes the second half of a double-click, or a
-// second Esc. As it closes, focus goes back to where it was. A click closes
-// the open list of a select behind the dialog, and an option that had focus
-// goes with it, so focus goes to the select then.
+// second Esc. A press starts as the pointer goes down: in a window without
+// focus that is the tab's return too, which reads the session, and the
+// answer can come before the click. As the dialog closes, focus goes back to
+// where it was. A click closes the open list of a select behind the dialog,
+// and an option that had focus goes with it, so focus goes to the select
+// then.
 
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@nortfox/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -89,7 +93,7 @@ function Warning({ left, open, kept, onPress, onKeep, popup, button }: WarningPr
     if (!open) {
       return undefined;
     }
-    // Before any other listener of the page, the dialogs' own behind this one among them.
+    // On the way down to the key's target, so before the page's own listeners and those of the dialogs behind this one. On the document, as the reason's tooltip (reason-tip.tsx), which so hears Esc too.
     const pressed = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
@@ -99,9 +103,9 @@ function Warning({ left, open, kept, onPress, onKeep, popup, button }: WarningPr
         button.current?.focus();
       }
     };
-    window.addEventListener("keydown", pressed, { capture: true });
+    document.addEventListener("keydown", pressed, { capture: true });
     return () => {
-      window.removeEventListener("keydown", pressed, { capture: true });
+      document.removeEventListener("keydown", pressed, { capture: true });
     };
   }, [open, press, popup, button]);
   return (
@@ -136,6 +140,12 @@ export function IdleDialog({ left, onKeep }: IdleDialogProps) {
   }, []);
   const due = left !== undefined;
   const open = due || stays;
+  // Half a press with the pointer, also on a button that is busy already. Not while the dialog closes: it would come back.
+  const touched = () => {
+    if (open) {
+      pressed();
+    }
+  };
   // The control of the list that focus was in as the dialog opened.
   const [control, setControl] = useState<HTMLElement | null>(null);
   // The time that the dialog keeps while it closes.
@@ -155,6 +165,8 @@ export function IdleDialog({ left, onKeep }: IdleDialogProps) {
         }}
         finalFocus={control === null ? undefined : () => control.getAttribute("aria-expanded") === "true" || control}
         className="w-[420px] max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
+        onPointerDown={touched}
+        onPointerUp={touched}
         onKeyDown={(event) => {
           // Base UI stops Esc alone: any other key would go on to the page's own listeners, such as ?'s of Kortkommandon.
           event.stopPropagation();
