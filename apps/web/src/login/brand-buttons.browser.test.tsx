@@ -20,7 +20,7 @@ import { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
+import { NO_LINKS, SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
 import { lacking } from "../../test/older-browser.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderInLanguage } from "../../test/texts.tsx";
@@ -144,7 +144,7 @@ describe("the sign-in buttons", () => {
     [360, 640],
   ])("come before the password form on the login page, each in view without scrolling at %i by %i", async (width, height) => {
     await page.viewport(width, height);
-    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve({ ...METHODS, bankId: true }) });
+    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve({ ...METHODS, bankId: true }), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
     await renderApp(client, "/login");
     await expect.element(page.getByRole("button", { name: t("login.with-bankid") })).toBeVisible();
     const form = page.getByRole("button", { name: t("login.submit") }).element().closest("form");
@@ -160,7 +160,7 @@ describe("the sign-in buttons", () => {
   it("show the long name of a provider of the install's own whole at 360 px, on more lines and clear of its icon, so the page never scrolls sideways (login.md, sections 1 and 2)", async () => {
     await page.viewport(360, 640);
     const name = "Made Up Name ".repeat(8).slice(0, 100).trim();
-    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve({ ...METHODS, oidcProviders: [{ ...OWN, name }] }) });
+    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve({ ...METHODS, oidcProviders: [{ ...OWN, name }] }), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
     await renderApp(client, "/login");
     const button = page.getByRole("button", { name: t("login.with-provider", { name }), exact: true });
     await expect.element(button).toBeVisible();

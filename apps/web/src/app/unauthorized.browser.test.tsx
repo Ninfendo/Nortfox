@@ -9,7 +9,7 @@ import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { MY_APPEARANCE, NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, meIn } from "../../test/fake-client.ts";
+import { MY_APPEARANCE, NO_LINKS, NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { call } from "../api/call.ts";
@@ -49,6 +49,7 @@ describe("a 401 during use", () => {
     const client = fakeClient({
       getSession: () => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT())),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       getMe,
       getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     });

@@ -15,6 +15,9 @@
 // e-mail becomes the invitation's address either way. A bearer token links
 // nothing, also beside the session cookie, which a request with one never
 // reads.
+//
+// When the operator has set a privacy notice, the mail of inviteUser and of
+// resendInvitation ends with its address (issue 245).
 
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "pg";
@@ -613,6 +616,62 @@ describe("invitations", () => {
         code: "user-not-found",
         pointer: "/memberId",
       });
+    });
+  });
+
+  describe("the operator's privacy notice in the mail (issue 245)", () => {
+    const NOTICE = "https://operator.example/integritet";
+    const TERMS = "https://operator.example/villkor";
+    /** The lines that a notice adds after today's last line. */
+    const NOTICE_LINES = ["", "Integritetsmeddelande:", NOTICE];
+
+    /** The lines of the mail that invites Karin Lund, as they are with no notice. */
+    function linesOf(token: string): string[] {
+      return [
+        "Hej Karin Lund!",
+        "",
+        "Alva Berg har bjudit in dig som användare i Testbolaget Alfa AB i NortFox.",
+        "",
+        "Acceptera inbjudan:",
+        `https://nortfox.example/invitations/${token}`,
+        "",
+        "Inbjudan gäller i 14 dagar, och länken fungerar en gång. På sidan som öppnas väljer du Skapa ett nytt NortFox ID eller Koppla ihop med befintligt NortFox ID.",
+        "",
+        "Väntade du dig inte den här inbjudan kan du bortse från den.",
+      ];
+    }
+
+    it.each([
+      ["neither set", "karin.ingen@example.com", {}, []],
+      ["the notice set", "karin.notis@example.com", { privacyNotice: NOTICE }, NOTICE_LINES],
+      ["the terms alone set", "karin.villkor@example.com", { terms: TERMS }, []],
+      ["both set", "karin.bada@example.com", { privacyNotice: NOTICE, terms: TERMS }, NOTICE_LINES],
+    ])("with %s, the first mail and the one that is sent again end as they should, and hold no address of the terms", async (_what, email, operatorLinks, last) => {
+      const install = signInApp(pool.database, { clock: server.clock, options: { operatorLinks } });
+      const { id, token } = await invite(install, company.session, email, "Karin Lund");
+      expect(install.mail.lastTo(email).text.split("\n")).toEqual([...linesOf(token), ...last]);
+      server.clock.advance(MINUTE);
+      expect((await calls.resendInvitation(install, company.session, id)).status).toBe(204);
+      await install.app.afterAnswer.idle();
+      expect(install.mail.to(email)).toHaveLength(2);
+      const again = install.mail.lastTo(email);
+      expect(invitationTokenIn(again)).not.toBe(token);
+      expect(again.text.split("\n")).toEqual([...linesOf(invitationTokenIn(again)), ...last]);
+      for (const mail of install.mail.messages) {
+        expect(mail.text).not.toContain(TERMS);
+      }
+    });
+
+    it("has the address that is set when the mail goes out, so a resend after a change holds the new one", async () => {
+      const email = "karin.flyttad@example.com";
+      const before = signInApp(pool.database, { clock: server.clock, options: { operatorLinks: { privacyNotice: NOTICE } } });
+      const { id } = await invite(before, company.session, email, "Karin Lund");
+      server.clock.advance(MINUTE);
+      const after = signInApp(pool.database, { clock: server.clock, options: { operatorLinks: { privacyNotice: "https://operator.example/ny-notis" } } });
+      expect((await calls.resendInvitation(after, company.session, id)).status).toBe(204);
+      await after.app.afterAnswer.idle();
+      expect(before.mail.lastTo(email).text.split("\n").at(-1)).toBe(NOTICE);
+      expect(after.mail.lastTo(email).text.split("\n").slice(-2)).toEqual(["Integritetsmeddelande:", "https://operator.example/ny-notis"]);
     });
   });
 

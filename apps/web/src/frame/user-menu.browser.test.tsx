@@ -32,7 +32,7 @@ import { en } from "@nortfox/i18n/en";
 import { initialsOf } from "@nortfox/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_LINKS, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
@@ -144,7 +144,7 @@ describe("the user menu", () => {
     [360, "a click"],
   ] as const)("Hantera NortFox ID is the first entry, with its icon, and opens /me: at %i px, with %s (slice 2g, E1)", async (width, how) => {
     await page.viewport(width, 740);
-    const app = await renderApp(frameClient(), "/");
+    const app = await renderApp(frameClient(undefined, { getOperatorLinks: () => Promise.resolve(NO_LINKS) }), "/");
     await openUserMenu();
     const first = page.getByRole("menu").getByRole("menuitem").first();
     expect(first.element().textContent).toBe("Hantera NortFox ID");
@@ -340,7 +340,7 @@ describe("the user menu", () => {
     await page.viewport(1280, 800);
     const updateMe = vi.fn(() => Promise.resolve(profileIn("en")));
     const logout = vi.fn(() => Promise.resolve());
-    await renderApp(frameClient(undefined, { updateMe, logout, getLoginMethods: () => Promise.resolve(NO_METHODS) }), "/");
+    await renderApp(frameClient(undefined, { updateMe, logout, getLoginMethods: () => Promise.resolve(NO_METHODS), getOperatorLinks: () => Promise.resolve(NO_LINKS) }), "/");
     await expect.element(userMenuButton()).toBeVisible();
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     window.dispatchEvent(new Event("offline"));
@@ -396,6 +396,7 @@ describe("the user menu", () => {
       frameClient(undefined, {
         getSession: () => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(refusal(401, "authentication-required", t("problem.authentication-required")))),
         getLoginMethods: () => Promise.resolve(NO_METHODS),
+        getOperatorLinks: () => Promise.resolve(NO_LINKS),
         updateMe: () => answer.promise,
         logout: () => {
           signedIn = false;
@@ -528,6 +529,7 @@ describe("a change of the language while another change, another tab or a move c
         return Promise.resolve(sessionIn(session, language));
       },
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       ...more,
     });
     return {

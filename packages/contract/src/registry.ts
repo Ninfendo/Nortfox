@@ -43,7 +43,7 @@ import {
 import { approveAuthorizationRequest, denyAuthorizationRequest, getAuthorizationRequest } from "./operations/oauth.ts";
 import { listPermissions } from "./operations/permissions.ts";
 import { getSession, selectCompany } from "./operations/session.ts";
-import { getHealth } from "./operations/status.ts";
+import { getHealth, getOperatorLinks } from "./operations/status.ts";
 import { createApiToken, listApiTokens, revokeApiToken } from "./operations/tokens.ts";
 import {
   assignProgram,
@@ -137,4 +137,5 @@ export const REGISTRY = [
   resetMyAppearance,
   getAppearanceCatalogue,
   getLoginMethods,
+  getOperatorLinks,
 ] as const;

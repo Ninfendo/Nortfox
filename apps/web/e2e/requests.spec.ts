@@ -52,7 +52,7 @@ test("makes every request of the picker and the frame to the install's own origi
   expect(requests.length).toBeGreaterThan(picker);
   expect(requests.filter((url) => new URL(url).origin !== site)).toEqual([]);
   // The page itself, as Caddy serves it at each address.
-  for (const path of ["/companies", "/", APPEARANCE_PATH, "/me", "/me/activity", "/me/about"]) {
+  for (const path of ["/companies", "/", APPEARANCE_PATH, "/me", "/me/activity", "/me/privacy", "/me/terms", "/me/about"]) {
     const answer = await page.request.get(path);
     expect(answer.headers()["content-security-policy"], path).toBe(CSP);
   }

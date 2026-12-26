@@ -8,7 +8,11 @@
 // issue's words: the invitation names the company and its sender, says that
 // its link works for 14 days and once, and its link is "Acceptera
 // inbjudan". The page it opens (slice 2d) offers "Skapa ett nytt NortFox
-// ID" and "Koppla ihop med befintligt NortFox ID". The code mail of a new
+// ID" and "Koppla ihop med befintligt NortFox ID". When the operator has
+// set a privacy notice (issue 245), its address comes last, after the word
+// Integritetsmeddelande: the invitation is the first message that a person
+// gets, so it tells them how their data is handled (GDPR art. 14.3 b), and
+// its link to the invitation stays the first. The code mail of a new
 // personal e-mail address names the person, gives the code on a line of its
 // own, and says that it works for 20 minutes (issue 12, The login identity
 // 8); it goes to the new address alone. The reset mail of "Glömt ditt
@@ -54,6 +58,8 @@ export interface InvitationMail {
   readonly inviterName: string;
   /** The link: the page of the invitation on the install's own origin. */
   readonly link: string;
+  /** The address of the operator's privacy notice, when the install has one: whole, in visible ASCII, so it adds no line of its own (modules/status/operator-links.ts). */
+  readonly privacyNotice?: string | undefined;
 }
 
 /** The link of an invitation's page, on the install's own origin. */
@@ -89,6 +95,7 @@ export function invitationMail(mail: InvitationMail): MailMessage {
       t("mail.invitation.terms", { days: INVITATION_DAYS }),
       "",
       t("mail.invitation.unexpected"),
+      ...(mail.privacyNotice === undefined ? [] : ["", `${t("mail.invitation.privacy-notice")}:`, mail.privacyNotice]),
     ].join("\n"),
   };
 }

@@ -10,8 +10,11 @@
 // provider (#132). After the sign-in, the page reads the session, and the
 // app shows the company picker's page. Under the form, "Glömt ditt
 // lösenord?" opens the reset request and "Använd återställningskod" the
-// recovery screen (login.md, section 3). After a reset or a recovery, the
-// notice that the router gives the page shows above the form.
+// recovery screen (login.md, section 3). The last line, in both steps, is
+// the link to the operator's privacy notice, when one is set (issue #245;
+// shared/privacy-notice.tsx). It stands here and not in the form, which the
+// invitation page and the consent page show too. After a reset or a
+// recovery, the notice that the router gives the page shows above the form.
 
 import type { LoginMethods } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";
@@ -25,6 +28,7 @@ import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
+import { PrivacyNotice } from "../shared/privacy-notice.tsx";
 import { LoginForm } from "./login-form.tsx";
 import { SignInButtons, hasSignInButtons } from "./sign-in-buttons.tsx";
 
@@ -83,6 +87,7 @@ export function LoginPage({ notice }: LoginPageProps) {
         </>
       )}
       <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={signedIn} onOffline={recheck} links />
+      <PrivacyNotice />
     </OutsidePage>
   );
 }

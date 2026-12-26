@@ -69,6 +69,10 @@
 // form's own message, with the server's text; a field problem of the new
 // identity shows on its field. The token, the challenge and the URI stay in
 // memory, in no storage, history state or log.
+//
+// The last line of an invitation that shows, under both ways to join, is the
+// link to the operator's privacy notice, when one is set (issue #245;
+// shared/privacy-notice.tsx).
 
 import type { Invitation, Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
@@ -86,6 +90,7 @@ import type { FormMessage } from "../login/login-form.tsx";
 import { PasswordField, TextField } from "../shared/fields.tsx";
 import { FocusedHeading } from "../shared/focused-heading.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
+import { PrivacyNotice } from "../shared/privacy-notice.tsx";
 import { QrCode } from "../shared/qr-code.tsx";
 import { fieldSaid, type Said } from "../shared/said.ts";
 import { SignInAgain } from "../shared/sign-in-again.tsx";
@@ -286,6 +291,7 @@ function Invited({
           <ExistingIdentity joining={joining} creating={creating} online={online} onOffline={recheck} />
         </div>
       )}
+      <PrivacyNotice />
     </OutsidePage>
   );
 }

@@ -3,8 +3,9 @@
 // What the tests of Hantera NortFox ID, the pages of /me, share (issue
 // #148): the texts that those pages show, the first file's and their own
 // (@nortfox/i18n/me), and a made-up client of the person on them. A test
-// gives the calls that its page makes beyond getSession and getMe, and any
-// other fails it. The pages load in a file of their own, and this module
+// gives the calls that its page makes beyond getSession, getMe and
+// getOperatorLinks, which every page of /me makes and which answers that
+// the install has set no address, and any other fails it. The pages load in a file of their own, and this module
 // imports that file, so it is there before the first test, and no test's
 // wait holds the load.
 
@@ -13,14 +14,14 @@ import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { withMeTexts } from "@nortfox/i18n/me";
 import "../src/me/routes.tsx";
-import { MY_APPEARANCE, SESSION, companiesPage, fakeClient, meIn } from "./fake-client.ts";
+import { MY_APPEARANCE, NO_LINKS, SESSION, companiesPage, fakeClient, meIn } from "./fake-client.ts";
 
 /** The texts of the pages of /me, by the language. */
 export const ME_TEXTS = { sv: withMeTexts(translator("sv", sv)), en: withMeTexts(translator("en", en)) } as const;
 
-/** A client of the person of `session` on the pages of /me: getSession, getMe, and what the test gives. */
+/** A client of the person of `session` on the pages of /me: getSession, getMe, getOperatorLinks with nothing set, and what the test gives. */
 export function profileClient(session: Session = SESSION, more: Partial<Operations> = {}): Operations {
-  return fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, [])), ...more });
+  return fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, [])), getOperatorLinks: () => Promise.resolve(NO_LINKS), ...more });
 }
 
 /** What the frame and the company picker's page read, for a test that comes from one of them or goes to it. */
