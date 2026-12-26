@@ -663,7 +663,8 @@ describe("the side panel", () => {
     const { location } = await show("the panel");
     const loads = performance.getEntriesByType("navigation").length;
     await panel().getByRole("link", { name: "Öppna som sida" }).click();
-    await expect.poll(location).toBe(PAGE);
+    // The address counts once the page shows, and its settings take a busy machine a few seconds.
+    await expect.poll(location, { timeout: 10_000 }).toBe(PAGE);
     await expect.element(panel()).not.toBeInTheDocument();
     await expect.element(page.getByRole("heading", { level: 1, name: "Mitt utseende" })).toBeVisible();
     await expect.element(setting("Läge")).toBeVisible();

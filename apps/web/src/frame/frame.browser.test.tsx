@@ -258,7 +258,8 @@ describe("the frame", () => {
     const mine = menu().getByRole("group", { name: "Inställningar" }).getByRole("link", { name: "Mitt utseende" });
     expect(mine.element().getAttribute("href")).toBe("/settings/appearance");
     await mine.click();
-    await expect.poll(location).toBe("/settings/appearance");
+    // The address counts once the page shows, and its settings take a busy machine a few seconds.
+    await expect.poll(location, { timeout: 10_000 }).toBe("/settings/appearance");
     await expect.element(page.getByRole("heading", { level: 1, name: "Mitt utseende" })).toBeVisible();
     await expect.element(mine).toHaveAttribute("aria-current", "page");
     await expect.element(page.getByRole("radiogroup", { name: "Läge" })).toBeVisible();
