@@ -21,6 +21,11 @@
       "@nortfox/source": "./src/me.ts",
       "types": "./dist/me.d.ts",
       "default": "./dist/me.js"
+    },
+    "./bankid": {
+      "@nortfox/source": "./src/bankid.ts",
+      "types": "./dist/bankid.d.ts",
+      "default": "./dist/bankid.js"
     }
   },
   "scripts": {

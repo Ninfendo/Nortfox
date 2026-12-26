@@ -12,8 +12,9 @@
 // - the first JavaScript and CSS files that index.html loads stay within
 //   their size budgets, which slice 2d's part 3b measures and sets;
 // - no first file holds a text of Hantera NortFox ID, whose catalogues load
-//   with the pages of /me (slice 2g), so its many words cost the first load
-//   nothing.
+//   with the pages of /me (slice 2g), nor one of the BankID view, whose
+//   catalogues load with that view (slice 2f), so their many words cost the
+//   first load nothing.
 //
 // Part 3b runs it in CI after the build.
 
@@ -87,8 +88,19 @@ const CSS_RULES: readonly { readonly pattern: RegExp; readonly why: string }[] =
   { pattern: /@import\s+(?:url\(\s*)?["']?\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/i, why: "imports a stylesheet from another site" },
 ];
 
-/** A key of a text of Hantera NortFox ID, as a built file writes it: me., an area and a name, as a string. */
-const ME_KEY = /["'`]me\.[a-z-]+\.[a-z]/;
+/** The texts that load with their own screens: how a built file writes a key of them, as a string, and what is wrong with a first file that holds one. */
+const LATER_TEXTS: readonly { readonly key: RegExp; readonly why: string }[] = [
+  {
+    // me., an area and a name.
+    key: /["'`]me\.[a-z-]+\.[a-z]/,
+    why: "holds a text of Hantera NortFox ID (a key that starts with me.): its catalogues load with the pages of /me (packages/i18n/src/me.ts), not with a file that index.html loads.",
+  },
+  {
+    // bankid-view. and a name: the first file's own keys that start with bankid. are the server's texts for BankID's app.
+    key: /["'`]bankid-view\.[a-z]/,
+    why: "holds a text of the BankID view (a key that starts with bankid-view.): its catalogues load with that view (packages/i18n/src/bankid.ts), not with a file that index.html loads.",
+  },
+];
 
 /** The files that index.html loads itself: its scripts, stylesheets and preloads. */
 function initialFiles(html: string): string[] {
@@ -120,10 +132,9 @@ export function webDistProblems(dist: Dist, pins: FontPins, budgets: Budgets): s
   for (const path of initialFiles(html === undefined ? "" : new TextDecoder().decode(html))) {
     const file = dist.get(path);
     const size = file?.length ?? 0;
-    if (path.endsWith(".js") && ME_KEY.test(new TextDecoder().decode(file))) {
-      problems.push(
-        `${path} holds a text of Hantera NortFox ID (a key that starts with me.): its catalogues load with the pages of /me (packages/i18n/src/me.ts), not with a file that index.html loads.`,
-      );
+    if (path.endsWith(".js")) {
+      const text = new TextDecoder().decode(file);
+      problems.push(...LATER_TEXTS.filter(({ key }) => key.test(text)).map(({ why }) => `${path} ${why}`));
     }
     const budget = path.endsWith(".js") ? budgets.initialJs : path.endsWith(".css") ? budgets.initialCss : Number.POSITIVE_INFINITY;
     if (size > budget) {
