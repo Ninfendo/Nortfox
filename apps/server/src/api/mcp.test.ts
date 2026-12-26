@@ -111,12 +111,12 @@ const USER = {
 
 const CHALLENGE_PATTERN = "^nfc_[A-Za-z0-9_-]{43}$";
 
-/** The id of an MCP client's authorization request, which a sign-in at its step passes. */
+/** The id of a client's authorization request, which a sign-in at its step passes. */
 const AUTHORIZATION_REQUEST_ID = {
   type: "string",
-  pattern: "^nfq_[A-Za-z0-9_-]{43}$",
+  pattern: "^nf[qw]_[A-Za-z0-9_-]{43}$",
   description:
-    "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.",
+    "At a client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.",
 };
 
 const IDEMPOTENCY_KEY = {
@@ -1937,11 +1937,11 @@ const ACCOUNT_EVENT = {
         method: FACT({ type: "string" }, "A sign-in's method: password-email, password-personnummer, bankid or oidc."),
         secondStep: FACT({ type: "string" }, "A sign-in's second step, when it got that far: totp or known-device."),
         application: FACT(
-          { type: "string", enum: ["web", "mcp-client"] },
-          "The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it.",
+          { type: "string", enum: ["web", "mcp-client", "compatible-client"] },
+          "The application: web for the web app, mcp-client for an MCP client, or compatible-client for a client of the compatible API. A client's clientId and clientName stand beside it.",
         ),
-        clientId: FACT({ type: "string" }, "An MCP client's public id."),
-        clientName: FACT({ type: "string" }, "The name an MCP client gave itself when it registered."),
+        clientId: FACT({ type: "string" }, "The client's public id, of an MCP client or of a compatible client."),
+        clientName: FACT({ type: "string" }, "The client's name: an MCP client's as it registered itself, and a compatible client's as its company registered it."),
         ipAddress: FACT({ type: "string" }, "The address the request came from, when the server knows it."),
         outcome: FACT({ type: "string", enum: ["succeeded", "failed"] }, "Whether a sign-in succeeded or failed."),
         step: FACT({ type: "string", enum: ["password", "totp"] }, "The sign-in step that a lock stopped."),

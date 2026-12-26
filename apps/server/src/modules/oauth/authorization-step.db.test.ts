@@ -13,8 +13,10 @@
 // issuer (RFC 9207), on success and on error. A session from a BankID login
 // approves no request (T16, the owner's choice G of 2026-12-01). A sign-in
 // names the client as its application only when it passes the id of a live
-// request that the same browser started (H4, the owner's choice B). The
-// people, the companies and the clients are made up.
+// request that the same browser started (H4, the owner's choice B): an MCP
+// client's or, since slice 2e, a compatible client's, whose own step is
+// compatible-step.db.test.ts's. The people, the companies and the clients
+// are made up.
 
 import { randomUUID } from "node:crypto";
 import { SCOPES } from "@nortfox/contract";
@@ -22,6 +24,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, appPoolRewriting, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { BANKID_PACE_MS, bankIdSignIn, collectLogin, confirmLogin, freeNumber, startedLogin, turnOnBankId } from "../../../test/bankid.ts";
+import { CLIENT_KINDS } from "../../../test/client-kinds.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
@@ -65,6 +68,7 @@ import {
 } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany } from "../../../test/users.ts";
+import { tokenHash } from "../../auth/tokens.ts";
 
 /** The one answer of a request that does not work, whatever the reason. */
 const REQUEST_INVALID: ProblemBody = {
@@ -426,7 +430,8 @@ describe("the person's step of the MCP login", () => {
   // H4 (the owner's choice B of 2026-12-01): a sign-in names an MCP client as
   // its application only when it passes the id of a live request of that
   // client that the same browser started. The login cookie alone names none.
-  describe("the application of a sign-in at the authorization step", () => {
+  // For each kind of client: the clients of the compatible API came with slice 2e, part 4a.
+  describe.each(CLIENT_KINDS)("the application of a sign-in at the authorization step of $named", ({ application, requests, column, register, open }) => {
     /** The details of the person's sign-in events in Kontoaktivitet, oldest first. */
     async function signInsOf(person: TestIdentity): Promise<Record<string, unknown>[]> {
       const found = await superuser.query<{ details: Record<string, unknown> }>(
@@ -451,14 +456,14 @@ describe("the person's step of the MCP login", () => {
 
     it("a password sign-in names the client only with the id of a live request of the same browser", async () => {
       const person = await addSignInIdentity(owner, { twoStep: "every_login" });
-      const clientId = await registerOverHttp(server, { client_name: "Kodassistenten" });
-      const request = await authorizeOverHttp(server, clientId, someVerifier());
-      const client = { application: "mcp-client", clientId, clientName: "Kodassistenten" };
+      const clientId = await register(server, app, "Kodassistenten");
+      const request = await open(server, clientId);
+      const client = { application, clientId, clientName: "Kodassistenten" };
       await passwordSignIn(person, request.binding, request.request);
       // The login cookie alone, with no id, names no client.
       await passwordSignIn(person, request.binding);
       // Another browser's request: its id, with this browser's cookie.
-      const other = await authorizeOverHttp(server, clientId, someVerifier());
+      const other = await open(server, clientId);
       await passwordSignIn(person, request.binding, other.request);
       // The id with no login cookie.
       await passwordSignIn(person, undefined, request.request);
@@ -466,32 +471,52 @@ describe("the person's step of the MCP login", () => {
       const company = await companyOf(person);
       server.clock.advance(MINUTE);
       const { session } = await signIn(server, person);
-      const used = await authorizeOverHttp(server, clientId, someVerifier());
+      const used = await open(server, clientId);
       expect((await approveRequest(server, session, used.request, { companyId: company, scopes: ["profile"] }, { login: used.binding })).status).toBe(200);
       await passwordSignIn(person, used.binding, used.request);
-      const late = await authorizeOverHttp(server, clientId, someVerifier());
+      const late = await open(server, clientId);
       server.clock.advance(10 * MINUTE);
       await passwordSignIn(person, late.binding, late.request);
       expect((await signInsOf(person)).map(applicationOf)).toEqual([client, { application: "web" }, { application: "web" }, { application: "web" }, { application: "web" }, { application: "web" }, { application: "web" }]);
     });
 
+    it("the login challenge and the BankID order keep the request's row id, each in its kind's column alone, and only for the browser of the request", async () => {
+      const person = await addSignInIdentity(owner, { twoStep: "every_login" });
+      const clientId = await register(server, app);
+      const request = await open(server, clientId);
+      const live = (await superuser.query<{ id: string }>(`SELECT id FROM ${requests} WHERE token_hash = $1`, [tokenHash(request.request)])).rows[0]?.id;
+      const none = { oauth_request_id: null, compatible_request_id: null };
+      const kept = async (table: "access.login_challenges" | "access.bankid_orders", token: string) =>
+        (await superuser.query<typeof none>(`SELECT oauth_request_id, compatible_request_id FROM ${table} WHERE token_hash = $1`, [tokenHash(token)])).rows[0];
+      const challengeWith = async (login: string | undefined) => {
+        server.clock.advance(MINUTE);
+        return challengeOf(await passwordStep(server, person.email, person.password, login === undefined ? {} : { cookies: { login } }, request.request));
+      };
+      expect(await kept("access.login_challenges", await challengeWith(request.binding))).toEqual({ ...none, [column]: live });
+      expect(await kept("access.login_challenges", await challengeWith(undefined))).toEqual(none);
+      const order = await startedLogin(server, { authorizationRequestId: request.request }, { cookies: { login: request.binding } });
+      expect(await kept("access.bankid_orders", order.orderId)).toEqual({ ...none, [column]: live });
+      const elsewhere = await startedLogin(server, { authorizationRequestId: request.request });
+      expect(await kept("access.bankid_orders", elsewhere.orderId)).toEqual(none);
+    });
+
     it("a failed password step names the client the same way, and an unknown identifier counts as a known one", async () => {
       const person = await addSignInIdentity(owner, { twoStep: "every_login" });
-      const clientId = await registerOverHttp(server, { client_name: "Felsökaren" });
-      const request = await authorizeOverHttp(server, clientId, someVerifier());
+      const clientId = await register(server, app, "Felsökaren");
+      const request = await open(server, clientId);
       const browser = { cookies: { login: request.binding } };
       expect((await passwordStep(server, person.email, "fel-lösenord-i-steget", browser, request.request)).status).toBe(422);
       expect((await passwordStep(server, person.email, "fel-lösenord-utan-id", browser)).status).toBe(422);
       // An identifier that names no identity gets the same answer, with the id.
       expect((await passwordStep(server, "ingen.alls@example.com", "fel-lösenord", browser, request.request)).status).toBe(422);
       await server.app.afterAnswer.idle();
-      expect((await signInsOf(person)).map(applicationOf)).toEqual([{ application: "mcp-client", clientId, clientName: "Felsökaren" }, { application: "web" }]);
+      expect((await signInsOf(person)).map(applicationOf)).toEqual([{ application, clientId, clientName: "Felsökaren" }, { application: "web" }]);
     });
 
     it("a BankID sign-in names the client with the id of a live request of the same browser, at the collect and at the first login's password step", async () => {
-      const clientId = await registerOverHttp(server, { client_name: "Bankassistenten" });
-      const request = await authorizeOverHttp(server, clientId, someVerifier());
-      const client = { application: "mcp-client", clientId, clientName: "Bankassistenten" };
+      const clientId = await register(server, app, "Bankassistenten");
+      const request = await open(server, clientId);
+      const client = { application, clientId, clientName: "Bankassistenten" };
       const browser = { cookies: { login: request.binding } };
       // A person whose BankID is on: the session at the collect.
       const number = await freeNumber(owner);

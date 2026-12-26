@@ -530,7 +530,7 @@ describe("createClient", () => {
   it("sends each operation of OIDC as its operation takes it: the sign-in's as a GET that does not follow its 303, the link's with a key", async () => {
     const provider = "google";
     const state = `nff_${"F".repeat(43)}`;
-    const requestId = `nfq_${"Q".repeat(43)}`;
+    const requestId = `nfw_${"Q".repeat(43)}`;
     const authorize = "https://idp.example.com/authorize?client_id=made-up";
     const back = "https://nortfox.example/";
     const answers: Response[] = [

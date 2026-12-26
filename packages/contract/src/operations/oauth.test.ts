@@ -4,12 +4,15 @@
 // OAuth for MCP clients 3; slice 2e, part 4a, plan 2.12 and D19). Its three
 // operations take an MCP client's request, nfq_, and a compatible client's,
 // nfw_, and no other token. A compatible client asks for scopes of
-// CLIENT_SCOPES, in an order of its own, which the request keeps.
+// CLIENT_SCOPES, in an order of its own, which the request keeps. The three
+// sign-ins that a consent page starts take either id too, so the sign-in
+// names the client as its application.
 
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
-import { bodySchema, outputSchema, paramsSchema } from "../operation.ts";
+import { bodySchema, outputSchema, paramsSchema, querySchema } from "../operation.ts";
 import { CLIENT_SCOPES, CONSENT_SCOPES, SCOPES } from "../scopes.ts";
+import { loginWithPassword, startBankIdLogin, startOidcLogin } from "./auth.ts";
 import { AuthorizationRequest, approveAuthorizationRequest, denyAuthorizationRequest, getAuthorizationRequest } from "./oauth.ts";
 
 const KEY = "A".repeat(43);
@@ -45,6 +48,20 @@ describe("the person's step of an authorization request", () => {
       }
     },
   );
+
+  it.each([
+    ["loginWithPassword", bodySchema(loginWithPassword), { identifier: "alva.berg@example.com", password: "mitt-lösenord-här" }],
+    ["startBankIdLogin", bodySchema(startBankIdLogin), { kind: "other-device" }],
+    ["startOidcLogin", querySchema(startOidcLogin), {}],
+  ] as const)("%s takes the id of either kind of request, or none, and no other token", (_id, schema, given) => {
+    expect(takes(schema, given)).toBe(true);
+    for (const authorizationRequestId of [`nfq_${KEY}`, `nfw_${KEY}`]) {
+      expect(takes(schema, { ...given, authorizationRequestId }), authorizationRequestId).toBe(true);
+    }
+    for (const authorizationRequestId of [`nfa_${KEY}`, `nfl_${KEY}`, `nfqw_${KEY}`, `nfw_${KEY}A`, `NFW_${KEY}`, ""]) {
+      expect(takes(schema, { ...given, authorizationRequestId }), authorizationRequestId).toBe(false);
+    }
+  });
 
   it("gives a request its kind, and whether it is for the client's service account", () => {
     expect(outputSchema(getAuthorizationRequest)).toBe(AuthorizationRequest);

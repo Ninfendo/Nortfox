@@ -73,6 +73,7 @@ export const meEn = {
   "me.activity.kind.company-left": "Left a company",
 
   "me.activity.application.mcp-client": "MCP client",
+  "me.activity.application.compatible-client": "Integration",
   "me.activity.client-name": "“{name}”",
   "me.activity.account": "{provider}, {label}",
 

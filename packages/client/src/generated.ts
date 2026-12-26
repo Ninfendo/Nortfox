@@ -43,15 +43,15 @@ export interface AccountEventDetails {
    */
   readonly secondStep?: string;
   /**
-   * The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it.
+   * The application: web for the web app, mcp-client for an MCP client, or compatible-client for a client of the compatible API. A client's clientId and clientName stand beside it.
    */
-  readonly application?: "web" | "mcp-client";
+  readonly application?: "web" | "mcp-client" | "compatible-client";
   /**
-   * An MCP client's public id.
+   * The client's public id, of an MCP client or of a compatible client.
    */
   readonly clientId?: string;
   /**
-   * The name an MCP client gave itself when it registered.
+   * The client's name: an MCP client's as it registered itself, and a compatible client's as its company registered it.
    */
   readonly clientName?: string;
   /**
@@ -1560,7 +1560,7 @@ export interface Operations {
   startBankIdLogin(
     input: {
       /**
-       * At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
+       * At a client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
        */
       readonly authorizationRequestId?: string;
       /**
@@ -1681,7 +1681,7 @@ export interface Operations {
   /**
    * End a sign-in with an OIDC provider
    *
-   * Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, or back to the MCP client's consent page while the request whose id the start took lives. A refusal by a rule sends the browser with 303 to a page that shows it, with the refusal's code alone in error: the consent page, <origin>/oauth/authorize?request=<id>&error=<code>, while the request whose id the start took lives; the login page, <origin>/login?error=<code>, otherwise. An account that no NortFox ID has linked gets oidc-account-not-linked. No login cookie, a state that is unknown, used, past its 10 minutes, of another provider or of another browser, an error of the provider in place of a code, a code that the provider refuses and an ID token that fails a check get sign-in-failed. A provider that the install does not set up gets oidc-not-configured, on the login page. The answer of a refusal sets no cookie. The query's other parameters, which a provider may add, are ignored. A field problem of the query, such as no state, a state of another form or a parameter given twice, gets 400 problem details, since no rule refused it, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.
+   * Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, or back to the client's consent page while the request whose id the start took lives. A refusal by a rule sends the browser with 303 to a page that shows it, with the refusal's code alone in error: the consent page, <origin>/oauth/authorize?request=<id>&error=<code>, while the request whose id the start took lives; the login page, <origin>/login?error=<code>, otherwise. An account that no NortFox ID has linked gets oidc-account-not-linked. No login cookie, a state that is unknown, used, past its 10 minutes, of another provider or of another browser, an error of the provider in place of a code, a code that the provider refuses and an ID token that fails a check get sign-in-failed. A provider that the install does not set up gets oidc-not-configured, on the login page. The answer of a refusal sets no cookie. The query's other parameters, which a provider may add, are ignored. A field problem of the query, such as no state, a state of another form or a parameter given twice, gets 400 problem details, since no rule refused it, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.
    *
    * `GET /v1/auth/oidc/{provider}/callback`
    *
@@ -1720,7 +1720,7 @@ export interface Operations {
   /**
    * Start a sign-in with an OIDC provider
    *
-   * Sends the browser to the OIDC provider to sign in, with 303: the authorization code flow with PKCE (S256), a state and a nonce. The request is bound to the browser's login cookie, which the answer sets for 10 minutes, and the provider brings the browser back to completeOidcLogin within them. At an MCP client's authorization step the page passes the id of its request: while that request lives and this browser started it, the sign-in keeps its login cookie, names the client, and goes back to its consent page. A provider that the install does not set up sends the browser with 303 to the login page, <origin>/login?error=oidc-not-configured, sets no cookie and keeps no request. Only a refusal by a rule goes to the login page. A field problem, such as a query parameter that the operation does not declare, gets 400 problem details, as on every other operation, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.
+   * Sends the browser to the OIDC provider to sign in, with 303: the authorization code flow with PKCE (S256), a state and a nonce. The request is bound to the browser's login cookie, which the answer sets for 10 minutes, and the provider brings the browser back to completeOidcLogin within them. At a client's authorization step the page passes the id of its request: while that request lives and this browser started it, the sign-in keeps its login cookie, names the client, and goes back to its consent page. A provider that the install does not set up sends the browser with 303 to the login page, <origin>/login?error=oidc-not-configured, sets no cookie and keeps no request. Only a refusal by a rule goes to the login page. A field problem, such as a query parameter that the operation does not declare, gets 400 problem details, as on every other operation, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.
    *
    * `GET /v1/auth/oidc/{provider}/start`
    *
@@ -1737,7 +1737,7 @@ export interface Operations {
        */
       readonly provider: string;
       /**
-       * At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
+       * At a client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
        */
       readonly authorizationRequestId?: string;
     },
@@ -1768,7 +1768,7 @@ export interface Operations {
        */
       readonly password: string;
       /**
-       * At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
+       * At a client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
        */
       readonly authorizationRequestId?: string;
     },

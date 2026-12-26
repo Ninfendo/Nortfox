@@ -289,9 +289,15 @@ describe("the scan of an OIDC start's address", () => {
     }).not.toThrow();
   });
 
-  it("lets the request id through in the consent page's address", () => {
-    const answer = JSON.stringify({ location: `https://nortfox.example/oauth/authorize?request=${newToken("oauthRequest")}` });
-    expect(isOidcLocationAnswer(answer)).toBe(true);
+  it("lets the request id through in the consent page's address, an MCP client's and a compatible client's, and no other token there", () => {
+    const answer = (request: string): string => JSON.stringify({ location: `https://nortfox.example/oauth/authorize?request=${request}` });
+    for (const kind of ["oauthRequest", "compatibleRequest"] as const) {
+      expect(isOidcLocationAnswer(answer(newToken(kind))), kind).toBe(true);
+      expect(isOidcLocationAnswer(answer(`${newToken(kind)}x`)), kind).toBe(false);
+    }
+    for (const kind of ["session", "oauthCode", "oidcState", "login"] as const) {
+      expect(isOidcLocationAnswer(answer(newToken(kind))), kind).toBe(false);
+    }
   });
 
   it("fails on a token anywhere else in the address, also glued to other characters", () => {

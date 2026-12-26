@@ -13,9 +13,10 @@
 //
 // - sign-in: method (password-email, password-personnummer, bankid or oidc),
 //   secondStep (totp or known-device, when a password sign-in got that far),
-//   application (web for a sign-in through /v1, and mcp-client with the
-//   client's clientId and clientName for one at the authorization step of
-//   its request, whose id the sign-in passed: signInApplication), ipAddress
+//   application (web for a sign-in through /v1, and mcp-client or
+//   compatible-client with the client's clientId and clientName for one at
+//   the authorization step of its request, whose id the sign-in passed:
+//   signInApplication), ipAddress
 //   when the server knows it, outcome (succeeded or failed), and for an OIDC
 //   sign-in provider, the provider's id, and accountLabel, the link's label.
 //   A wrong password, a wrong TOTP code and a wrong password at the first
@@ -73,7 +74,7 @@
 import type { AccountEventKind } from "@nortfox/contract";
 import type { Later, RequestFacts } from "../../api/operation.ts";
 import type { SignInMethod } from "../../api/context.ts";
-import { tokenHash } from "../../auth/tokens.ts";
+import { tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, type Channel, type Database, type Queryable } from "../../db/database.ts";
 import { WEB, addFailedSignInEntries, applicationDetails, type SignInApplication } from "../audit/entries.ts";
 
@@ -95,55 +96,77 @@ export async function addAccountEvent(tx: Queryable, identityId: string, event: 
   await tx.query("INSERT INTO access.account_events (identity_id, kind, details) VALUES ($1, $2, $3)", [identityId, event.kind, event.details]);
 }
 
-/** The application of a client, as a lookup gives its public id and its name, or the web app when it gives none. */
-function applicationOf(client: { readonly client_id: string; readonly client_name: string } | undefined): SignInApplication {
-  return client === undefined ? WEB : { kind: "mcp-client", clientId: client.client_id, clientName: client.client_name };
+/** The lookups of a client by its live authorization request, by the request's own id and by its row id, for each kind of client. */
+const CLIENT_LOOKUPS = {
+  "mcp-client": {
+    byToken: "SELECT request_id, client_id, client_name FROM access.oauth_request_by_token($1, $2, $3)",
+    byRow: "SELECT client_id, client_name FROM access.oauth_client_of_request($1, $2, $3)",
+  },
+  "compatible-client": {
+    byToken: "SELECT request_id, client_id, client_name FROM access.compatible_request_by_token($1, $2, $3)",
+    byRow: "SELECT client_id, client_name FROM access.compatible_client_of_request($1, $2, $3)",
+  },
+} as const;
+
+/** The authorization request that a sign-in serves, by its row id: an MCP client's or a compatible client's, each in its own column of the login challenge, the BankID order or the OIDC request that keeps it, and never both. */
+export interface ServedRow {
+  readonly oauth_request_id: string | null;
+  readonly compatible_request_id: string | null;
 }
 
-/** The authorization request that a sign-in serves, by its row id, and the application the sign-in names. */
-export interface ServedRequest {
-  readonly id: string | null;
+/** The authorization request that a sign-in's first step serves, and the application the sign-in names. */
+export interface ServedRequest extends ServedRow {
   readonly application: SignInApplication;
 }
 
+/** A sign-in that serves no authorization request: the web app's own. */
+export const NONE_SERVED: ServedRequest = { oauth_request_id: null, compatible_request_id: null, application: WEB };
+
 /**
- * The authorization request whose id, nfq_, a sign-in's first step passed
- * (the owner's choice B of 2026-12-01): its row id, which the login
- * challenge or the BankID order keeps for the steps after, and its client as
- * the application, while it lives and the browser's login cookie is bound to
- * it. Without the id or the cookie, or for any other request, none, and the
- * web app. One lookup whenever both are given, for a known and an unknown
- * identifier alike.
+ * The authorization request whose id a sign-in's first step passed (the
+ * owner's choice B of 2026-12-01; slice 2e, part 4a): its row id, which the
+ * login challenge, the BankID order or the OIDC request keeps for the steps
+ * after, and its client as the application, while it lives and the browser's
+ * login cookie is bound to it. The id's prefix tells whose it is: nfq_ is an
+ * MCP client's, and nfw_ a compatible client's. Without the id or the cookie,
+ * or for any other request, none, and the web app. One lookup whenever both
+ * are given, for a known and an unknown identifier alike.
  */
 export async function servedRequest(tx: Queryable, request: RequestFacts, authorizationRequestId: string | undefined, at: Date): Promise<ServedRequest> {
   if (request.login === undefined || authorizationRequestId === undefined) {
-    return { id: null, application: WEB };
+    return NONE_SERVED;
   }
-  const found = await tx.query<{ request_id: string; client_id: string; client_name: string }>(
-    "SELECT request_id, client_id, client_name FROM access.oauth_request_by_token($1, $2, $3)",
-    [tokenHash(authorizationRequestId), tokenHash(request.login), at],
-  );
+  const kind = tokenKind(authorizationRequestId) === "compatibleRequest" ? "compatible-client" : "mcp-client";
+  const found = await tx.query<{ request_id: string; client_id: string; client_name: string }>(CLIENT_LOOKUPS[kind].byToken, [
+    tokenHash(authorizationRequestId),
+    tokenHash(request.login),
+    at,
+  ]);
   const [served] = found.rows;
-  return { id: served?.request_id ?? null, application: applicationOf(served) };
+  if (served === undefined) {
+    return NONE_SERVED;
+  }
+  const application: SignInApplication = { kind, clientId: served.client_id, clientName: served.client_name };
+  return kind === "mcp-client"
+    ? { oauth_request_id: served.request_id, compatible_request_id: null, application }
+    : { oauth_request_id: null, compatible_request_id: served.request_id, application };
 }
 
 /**
  * The application of a sign-in's later step (plan 2.10; the owner's choice
- * B): the MCP client of the authorization request that its login challenge
- * or BankID order keeps, `oauthRequest`, while that request lives and the
- * browser's login cookie is bound to it; the web app otherwise. The login
- * cookie alone names no client.
+ * B): the client of the authorization request that its login challenge, its
+ * BankID order or its OIDC request keeps, `served`, while that request lives
+ * and the browser's login cookie is bound to it; the web app otherwise. The
+ * login cookie alone names no client.
  */
-export async function signInApplication(tx: Queryable, request: RequestFacts, oauthRequest: string | null, at: Date): Promise<SignInApplication> {
-  if (request.login === undefined || oauthRequest === null) {
+export async function signInApplication(tx: Queryable, request: RequestFacts, served: ServedRow, at: Date): Promise<SignInApplication> {
+  const [kind, row] = served.compatible_request_id === null ? (["mcp-client", served.oauth_request_id] as const) : (["compatible-client", served.compatible_request_id] as const);
+  if (request.login === undefined || row === null) {
     return WEB;
   }
-  const found = await tx.query<{ client_id: string; client_name: string }>("SELECT client_id, client_name FROM access.oauth_client_of_request($1, $2, $3)", [
-    oauthRequest,
-    tokenHash(request.login),
-    at,
-  ]);
-  return applicationOf(found.rows[0]);
+  const found = await tx.query<{ client_id: string; client_name: string }>(CLIENT_LOOKUPS[kind].byRow, [row, tokenHash(request.login), at]);
+  const [client] = found.rows;
+  return client === undefined ? WEB : { kind, clientId: client.client_id, clientName: client.client_name };
 }
 
 /** The details of a sign-in, or of a failed one, through /v1, at the application that servedRequest or signInApplication gives. */
