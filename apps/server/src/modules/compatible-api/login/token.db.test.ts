@@ -15,15 +15,22 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool, type ProblemBody } from "../../../../test/api.ts";
 import { PROGRAM_REDIRECT_URI, basicHeader, someCompatibleSecret, type MadeClient } from "../../../../test/clients.ts";
 import {
+  PROGRAM_HTML,
+  PROGRAM_PLAIN,
+  PROGRAM_REFUSALS,
   TOKEN_PATH,
   approveProgram,
   exchangeProgramCode,
+  expectNamesNobody,
+  expectProgramRefused,
+  invalidProgramRequest,
   logInProgram,
   makeProgram,
   postAsProgram,
   programTokensOf,
   readAsProgram,
   refreshProgram,
+  type ProgramRefusal,
 } from "../../../../test/compatible-login.ts";
 import { freshDatabase, type TestDatabase } from "../../../../test/database.ts";
 import { challengeOf, expectNoTokensButIssuedFromSignInApps, someVerifier } from "../../../../test/oauth.ts";
@@ -31,40 +38,10 @@ import { MINUTE, SECOND, expectNoSecretsAtRestFromSignInApps, jsonOf, signInApp,
 import { apiCompany, calls, newMember, sessionIn, type ApiCompany } from "../../../../test/users.ts";
 import { newCompatibleCode, newCompatibleRefreshToken } from "../../../auth/client-credentials.ts";
 
-const HTML = "text/html; charset=UTF-8";
-const PLAIN = "text/plain;charset=UTF-8";
+const { client: INVALID_CLIENT, code: CODE_REFUSED, usedCode: CODE_USED, refreshToken: REFRESH_REFUSED } = PROGRAM_REFUSALS;
 
-/** A refusal as the program gets it: its content type and its body, byte for byte. */
-interface Refusal {
-  readonly type: string;
-  readonly body: string;
-}
-
-const INVALID_CLIENT: Refusal = { type: HTML, body: '{"error":"invalid_client","error_description":"The client credentials are invalid"}' };
-const CODE_TEXT = '{"error":"invalid_grant","error_description":"Authorization code doesn\'t exist or is invalid for the client"}';
-const CODE_REFUSED: Refusal = { type: PLAIN, body: CODE_TEXT };
-/** A used code gets the same text as a page's type, as seen. */
-const CODE_USED: Refusal = { type: HTML, body: CODE_TEXT };
-const REFRESH_REFUSED: Refusal = { type: HTML, body: '{"error":"invalid_grant","error_description":"Invalid refresh token"}' };
-
-/** A refusal with a text of NortFox's own. */
-function invalidRequest(text: string): Refusal {
-  // The body is written as every other answer of the compatible API: a slash is escaped.
-  return { type: PLAIN, body: JSON.stringify({ error: "invalid_request", error_description: text }).replaceAll("/", "\\/") };
-}
-
-function unsupported(grant: string): Refusal {
-  return { type: PLAIN, body: `{"error":"unsupported_grant_type","error_description":"Grant type \\"${grant}\\" not supported"}` };
-}
-
-/** Expects a refusal: 400 with its body and its content type, kept by no cache, and nothing else in its head. */
-async function expectRefused(response: Response, refusal: Refusal): Promise<void> {
-  expect(await response.text()).toBe(refusal.body);
-  expect(response.status).toBe(400);
-  expect([...response.headers]).toEqual([
-    ["cache-control", "no-store"],
-    ["content-type", refusal.type],
-  ]);
+function unsupported(grant: string): ProgramRefusal {
+  return { type: PROGRAM_PLAIN, body: `{"error":"unsupported_grant_type","error_description":"Grant type \\"${grant}\\" not supported"}` };
 }
 
 describe("the token step of the compatible API", () => {
@@ -111,13 +88,6 @@ describe("the token step of the compatible API", () => {
   /** The status that /3 gives an access token. */
   async function statusOf(accessToken: string): Promise<number> {
     return (await readAsProgram(server, accessToken)).status;
-  }
-
-  /** Expects that `accessToken` names no actor on /3. */
-  async function expectStopped(accessToken: string): Promise<void> {
-    const answer = await readAsProgram(server, accessToken);
-    expect(answer.status).toBe(401);
-    expect(await answer.text()).toBe('{"message":"unauthorized"}');
   }
 
   describe("a good answer", () => {
@@ -176,7 +146,7 @@ describe("the token step of the compatible API", () => {
       const code = await approveProgram(server, program, alfa, { redirect_uri: PROGRAM_REDIRECT_URI });
       const before = await tokenCount();
       for (const extra of [{}, { redirect_uri: `${PROGRAM_REDIRECT_URI}/` }, { redirect_uri: "https://elsewhere.example.com/callback" }]) {
-        await expectRefused(await exchangeProgramCode(server, program, code, extra), CODE_REFUSED);
+        await expectProgramRefused(await exchangeProgramCode(server, program, code, extra), CODE_REFUSED);
       }
       expect(await tokenCount()).toBe(before);
       await programTokensOf(await exchangeProgramCode(server, program, code, { redirect_uri: PROGRAM_REDIRECT_URI }));
@@ -185,7 +155,7 @@ describe("the token step of the compatible API", () => {
     it("needs no redirect URI when its request named none, and then takes the client's own, and no other", async () => {
       await programTokensOf(await exchangeProgramCode(server, program, await approveProgram(server, program, alfa)));
       const code = await approveProgram(server, program, alfa);
-      await expectRefused(await exchangeProgramCode(server, program, code, { redirect_uri: "https://elsewhere.example.com/callback" }), CODE_REFUSED);
+      await expectProgramRefused(await exchangeProgramCode(server, program, code, { redirect_uri: "https://elsewhere.example.com/callback" }), CODE_REFUSED);
       await programTokensOf(await exchangeProgramCode(server, program, code, { redirect_uri: PROGRAM_REDIRECT_URI }));
     });
 
@@ -193,24 +163,24 @@ describe("the token step of the compatible API", () => {
       const verifier = someVerifier();
       const code = await approveProgram(server, strict, alfa, { code_challenge: challengeOf(verifier), code_challenge_method: "S256" });
       for (const extra of [{}, { code_verifier: "" }, { code_verifier: someVerifier() }, { code_verifier: "too-short" }]) {
-        await expectRefused(await exchangeProgramCode(server, strict, code, extra), CODE_REFUSED);
+        await expectProgramRefused(await exchangeProgramCode(server, strict, code, extra), CODE_REFUSED);
       }
       await programTokensOf(await exchangeProgramCode(server, strict, code, { code_verifier: verifier }));
     });
 
     it("takes no verifier when its request sent no challenge, so a request whose challenge was taken out on the way is found (RFC 9700, 4.8.2)", async () => {
       const code = await approveProgram(server, program, alfa);
-      await expectRefused(
+      await expectProgramRefused(
         await exchangeProgramCode(server, program, code, { code_verifier: someVerifier() }),
-        invalidRequest("code_verifier was sent, but the authorization request had no code_challenge."),
+        invalidProgramRequest("code_verifier was sent, but the authorization request had no code_challenge."),
       );
       await programTokensOf(await exchangeProgramCode(server, program, code));
     });
 
     it("tells a verifier nothing of a code that names nothing, or that is another client's", async () => {
       const code = await approveProgram(server, program, alfa);
-      await expectRefused(await exchangeProgramCode(server, program, newCompatibleCode(), { code_verifier: someVerifier() }), CODE_REFUSED);
-      await expectRefused(await exchangeProgramCode(server, other, code, { code_verifier: someVerifier() }), CODE_REFUSED);
+      await expectProgramRefused(await exchangeProgramCode(server, program, newCompatibleCode(), { code_verifier: someVerifier() }), CODE_REFUSED);
+      await expectProgramRefused(await exchangeProgramCode(server, other, code, { code_verifier: someVerifier() }), CODE_REFUSED);
     });
 
     it("works for ten minutes, and not after", async () => {
@@ -219,15 +189,15 @@ describe("the token step of the compatible API", () => {
       await programTokensOf(await exchangeProgramCode(server, program, inTime));
       const late = await approveProgram(server, program, alfa);
       server.clock.advance(10 * MINUTE);
-      await expectRefused(await exchangeProgramCode(server, program, late), CODE_REFUSED);
+      await expectProgramRefused(await exchangeProgramCode(server, program, late), CODE_REFUSED);
     });
 
     it("that names nothing, or is no code by its form, is refused, and so is another client's, which its own client can still use", async () => {
       for (const code of [newCompatibleCode(), "made-up", "nfe_"]) {
-        await expectRefused(await exchangeProgramCode(server, program, code), CODE_REFUSED);
+        await expectProgramRefused(await exchangeProgramCode(server, program, code), CODE_REFUSED);
       }
       const code = await approveProgram(server, program, alfa);
-      await expectRefused(await exchangeProgramCode(server, other, code), CODE_REFUSED);
+      await expectProgramRefused(await exchangeProgramCode(server, other, code), CODE_REFUSED);
       await programTokensOf(await exchangeProgramCode(server, program, code));
     });
 
@@ -238,10 +208,10 @@ describe("the token step of the compatible API", () => {
       const again = await programTokensOf(await refreshProgram(server, program, first.refresh_token));
       const elsewhere = await logInProgram(server, other, alfa);
       expect(await Promise.all([first, rotated, again].map((tokens) => statusOf(tokens.access_token)))).toEqual([200, 200, 200]);
-      await expectRefused(await exchangeProgramCode(server, program, code), CODE_USED);
+      await expectProgramRefused(await exchangeProgramCode(server, program, code), CODE_USED);
       for (const tokens of [first, rotated, again]) {
-        await expectStopped(tokens.access_token);
-        await expectRefused(await refreshProgram(server, program, tokens.refresh_token), REFRESH_REFUSED);
+        await expectNamesNobody(server, tokens.access_token);
+        await expectProgramRefused(await refreshProgram(server, program, tokens.refresh_token), REFRESH_REFUSED);
       }
       expect(await statusOf(elsewhere.access_token)).toBe(200);
       // The consent stays: the person withdrew nothing.
@@ -253,24 +223,24 @@ describe("the token step of the compatible API", () => {
       expect(consents.rows).toEqual([{ revoked: false }]);
       // It is refused the same way each time, also with a redirect URI and a verifier that are not its own, and after its ten minutes.
       server.clock.advance(11 * MINUTE);
-      await expectRefused(await exchangeProgramCode(server, program, code, { redirect_uri: "https://elsewhere.example.com/callback", code_verifier: someVerifier() }), CODE_USED);
+      await expectProgramRefused(await exchangeProgramCode(server, program, code, { redirect_uri: "https://elsewhere.example.com/callback", code_verifier: someVerifier() }), CODE_USED);
       // For another client it names nothing.
-      await expectRefused(await exchangeProgramCode(server, other, code), CODE_REFUSED);
+      await expectProgramRefused(await exchangeProgramCode(server, other, code), CODE_REFUSED);
     });
   });
 
   describe("a refresh token", () => {
     it("that names nothing, or is none by its form, is refused", async () => {
       for (const token of [newCompatibleRefreshToken(), "made-up", newCompatibleCode()]) {
-        await expectRefused(await refreshProgram(server, program, token), REFRESH_REFUSED);
+        await expectProgramRefused(await refreshProgram(server, program, token), REFRESH_REFUSED);
       }
     });
 
     it("works for its own client only, also within the time it is taken again, and stays as it was for that client", async () => {
       const { refresh_token: refreshToken } = await logInProgram(server, program, alfa);
-      await expectRefused(await refreshProgram(server, other, refreshToken), REFRESH_REFUSED);
+      await expectProgramRefused(await refreshProgram(server, other, refreshToken), REFRESH_REFUSED);
       await programTokensOf(await refreshProgram(server, program, refreshToken));
-      await expectRefused(await refreshProgram(server, other, refreshToken), REFRESH_REFUSED);
+      await expectProgramRefused(await refreshProgram(server, other, refreshToken), REFRESH_REFUSED);
       await programTokensOf(await refreshProgram(server, program, refreshToken));
     });
   });
@@ -282,8 +252,8 @@ describe("the token step of the compatible API", () => {
     const code = await approveProgram(server, program, approver);
     await jsonOf(await calls.updateUser(server, alfa.session, member.id, { active: false }));
     const before = await tokenCount();
-    await expectRefused(await exchangeProgramCode(server, program, code), CODE_REFUSED);
-    await expectRefused(await refreshProgram(server, other, refreshToken), REFRESH_REFUSED);
+    await expectProgramRefused(await exchangeProgramCode(server, program, code), CODE_REFUSED);
+    await expectProgramRefused(await refreshProgram(server, other, refreshToken), REFRESH_REFUSED);
     expect(await tokenCount()).toBe(before);
     await jsonOf(await calls.updateUser(server, alfa.session, member.id, { active: true }));
     const tokens = await programTokensOf(await exchangeProgramCode(server, program, code));
@@ -291,14 +261,14 @@ describe("the token step of the compatible API", () => {
     await programTokensOf(await refreshProgram(server, other, refreshToken));
     // A used code that comes back stops its tokens whatever the member's state.
     await jsonOf(await calls.updateUser(server, alfa.session, member.id, { active: false }));
-    await expectRefused(await exchangeProgramCode(server, program, code), CODE_USED);
+    await expectProgramRefused(await exchangeProgramCode(server, program, code), CODE_USED);
     await jsonOf(await calls.updateUser(server, alfa.session, member.id, { active: true }));
-    await expectStopped(tokens.access_token);
+    await expectNamesNobody(server, tokens.access_token);
   });
 
   describe("the grant type", () => {
     it.each(["foo", "client_credentials", "password", "Authorization_Code"])("%s is not supported, and the text names it", async (grant) => {
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: grant }), unsupported(grant));
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: grant }), unsupported(grant));
     });
 
     it("that holds markup comes back in plain text only, never as a page (D20, L24)", async () => {
@@ -306,15 +276,15 @@ describe("the token step of the compatible API", () => {
       const response = await postAsProgram(server, TOKEN_PATH, program, { grant_type: grant });
       const text = await response.clone().text();
       expect((JSON.parse(text) as { error_description: string }).error_description).toBe(`Grant type "${grant}" not supported`);
-      expect(response.headers.get("content-type")).toBe(PLAIN);
-      await expectRefused(response, unsupported(grant.replaceAll("/", "\\/")));
+      expect(response.headers.get("content-type")).toBe(PROGRAM_PLAIN);
+      await expectProgramRefused(response, unsupported(grant.replaceAll("/", "\\/")));
     });
 
     it("is required, as the code and the refresh token are", async () => {
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, program, {}), invalidRequest("grant_type is required: authorization_code or refresh_token."));
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "" }), invalidRequest("grant_type is required: authorization_code or refresh_token."));
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "authorization_code" }), invalidRequest("code is required."));
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "refresh_token", refresh_token: "" }), invalidRequest("refresh_token is required."));
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, {}), invalidProgramRequest("grant_type is required: authorization_code or refresh_token."));
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "" }), invalidProgramRequest("grant_type is required: authorization_code or refresh_token."));
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "authorization_code" }), invalidProgramRequest("code is required."));
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "refresh_token", refresh_token: "" }), invalidProgramRequest("refresh_token is required."));
     });
   });
 
@@ -329,7 +299,7 @@ describe("the token step of the compatible API", () => {
       await postAsProgram(server, TOKEN_PATH, { clientId: "nfg_AbCd1234", clientSecret: marker }, { grant_type: marker, ...sent }),
     ];
     for (const page of pages) {
-      expect(page.headers.get("content-type")).toBe(HTML);
+      expect(page.headers.get("content-type")).toBe(PROGRAM_HTML);
       const text = await page.text();
       expect(text).not.toContain(marker);
       expect(text).not.toContain(used);
@@ -342,20 +312,20 @@ describe("the token step of the compatible API", () => {
 
     it("proves itself with HTTP Basic alone: any other way, a wrong secret and an unknown client get one answer, with no challenge (D36, L20)", async () => {
       const wrong = { clientId: program.clientId, clientSecret: someCompatibleSecret() };
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, undefined, FORM), INVALID_CLIENT);
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, undefined, { ...FORM, client_id: program.clientId, client_secret: program.clientSecret }), INVALID_CLIENT);
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, wrong, FORM), INVALID_CLIENT);
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, { clientId: "nfg_AbCd1234", clientSecret: program.clientSecret }, FORM), INVALID_CLIENT);
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, { clientId: program.clientId, clientSecret: other.clientSecret }, FORM), INVALID_CLIENT);
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, undefined, FORM, { authorization: "Bearer x" }), INVALID_CLIENT);
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, undefined, FORM, { authorization: basicHeader(program.clientId, program.clientSecret).toLowerCase() }), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, undefined, FORM), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, undefined, { ...FORM, client_id: program.clientId, client_secret: program.clientSecret }), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, wrong, FORM), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, { clientId: "nfg_AbCd1234", clientSecret: program.clientSecret }, FORM), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, { clientId: program.clientId, clientSecret: other.clientSecret }, FORM), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, undefined, FORM, { authorization: "Bearer x" }), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, undefined, FORM, { authorization: basicHeader(program.clientId, program.clientSecret).toLowerCase() }), INVALID_CLIENT);
     });
 
     it("comes before the grant and the form: a wrong secret is told first", async () => {
       const wrong = { clientId: program.clientId, clientSecret: someCompatibleSecret() };
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, wrong, { grant_type: "foo" }), INVALID_CLIENT);
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, wrong, "grant_type=foo&grant_type=foo"), INVALID_CLIENT);
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, wrong, "{}", { "content-type": "application/json" }), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, wrong, { grant_type: "foo" }), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, wrong, "grant_type=foo&grant_type=foo"), INVALID_CLIENT);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, wrong, "{}", { "content-type": "application/json" }), INVALID_CLIENT);
     });
 
     it("that is deleted no longer proves itself, and its code, its refresh token and its access token name nothing (L20)", async () => {
@@ -363,9 +333,9 @@ describe("the token step of the compatible API", () => {
       const tokens = await logInProgram(server, gone, alfa);
       const code = await approveProgram(server, gone, alfa);
       expect((await writeAs(server, alfa.session, "DELETE", `/v1/clients/${gone.clientId}`, undefined)).status).toBe(204);
-      await expectRefused(await exchangeProgramCode(server, gone, code), INVALID_CLIENT);
-      await expectRefused(await refreshProgram(server, gone, tokens.refresh_token), INVALID_CLIENT);
-      await expectStopped(tokens.access_token);
+      await expectProgramRefused(await exchangeProgramCode(server, gone, code), INVALID_CLIENT);
+      await expectProgramRefused(await refreshProgram(server, gone, tokens.refresh_token), INVALID_CLIENT);
+      await expectNamesNobody(server, tokens.access_token);
     });
 
     it("may prove itself in any letter case of the scheme", async () => {
@@ -383,7 +353,7 @@ describe("the token step of the compatible API", () => {
       ["bytes that are no UTF-8", "grant_type=refresh_token&refresh_token=%FF", {}, "The form must be text in UTF-8, without U+0000."],
       ["U+0000", "grant_type=refresh_token&refresh_token=a%00", {}, "The form must be text in UTF-8, without U+0000."],
     ])("with %s is refused with a text of NortFox's own", async (_what, body, headers, text) => {
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, program, body, headers), invalidRequest(text));
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, body, headers), invalidProgramRequest(text));
     });
 
     it("past 1 MiB gets 413 with no body, whoever sends it, and is not read further (D54)", async () => {
@@ -394,7 +364,7 @@ describe("the token step of the compatible API", () => {
         expect([...response.headers]).toEqual([["cache-control", "no-store"]]);
       }
       const whole = `grant_type=foo&x=`.padEnd(1024 * 1024, "a");
-      await expectRefused(await postAsProgram(server, TOKEN_PATH, program, whole), unsupported("foo"));
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, whole), unsupported("foo"));
     });
   });
 
@@ -443,8 +413,8 @@ describe("the token step of the compatible API", () => {
     const before = await counts();
     const tokens = await programTokensOf(await exchangeProgramCode(server, program, code));
     await programTokensOf(await refreshProgram(server, program, tokens.refresh_token));
-    await expectRefused(await exchangeProgramCode(server, program, code), CODE_USED);
-    await expectRefused(await refreshProgram(server, program, tokens.refresh_token), REFRESH_REFUSED);
+    await expectProgramRefused(await exchangeProgramCode(server, program, code), CODE_USED);
+    await expectProgramRefused(await refreshProgram(server, program, tokens.refresh_token), REFRESH_REFUSED);
     expect(await counts()).toEqual(before);
   });
 

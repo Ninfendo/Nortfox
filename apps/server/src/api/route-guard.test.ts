@@ -201,13 +201,14 @@ describe("assertV1Routes", () => {
 
 
 describe("compatibleRouteProblems (plan 2.3)", () => {
-  it("pins only the catch-all of /3, the authorization step's two methods and the token step: no other endpoint of /oauth-v1 is served yet", () => {
+  it("pins only the catch-all of /3, the authorization step's two methods, the token step and the revoke endpoint: /oauth-v1 has no other endpoint", () => {
     expect(PINNED_COMPATIBLE_ROUTES).toEqual([
       { method: "ALL", path: "/3" },
       { method: "ALL", path: "/3/*" },
       { method: "GET", path: "/oauth-v1/auth" },
       { method: "POST", path: "/oauth-v1/auth" },
       { method: "POST", path: "/oauth-v1/token" },
+      { method: "POST", path: "/oauth-v1/revoke" },
     ]);
   });
 
@@ -232,7 +233,8 @@ describe("compatibleRouteProblems (plan 2.3)", () => {
     ["GET", "/oauth-v1/:endpoint"],
     ["GET", "/oauth-v1/token"],
     ["ALL", "/oauth-v1/token"],
-    ["POST", "/oauth-v1/revoke"],
+    ["GET", "/oauth-v1/revoke"],
+    ["ALL", "/oauth-v1/revoke"],
     ["ALL", "/oauth-v1/*"],
     ["GET", "/oauth-v1"],
   ])("names %s %s, a route under /oauth-v1 that the guard does not pin", (method, path) => {

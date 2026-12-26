@@ -11,6 +11,7 @@
 // which the tests move forwards only.
 
 import type { Client } from "pg";
+import { expect } from "vitest";
 import { addCompatibleConsent, basicHeader, makeClient, type MadeClient, type WantedClient } from "./clients.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
@@ -303,6 +304,44 @@ export async function openStep(server: SignInApp, clientId: string, extra: Reado
 /** The established path of the token step. */
 export const TOKEN_PATH = "/oauth-v1/token";
 
+/** The established path of the revoke endpoint. */
+export const REVOKE_PATH = "/oauth-v1/revoke";
+
+/** The content types of the two endpoints' answers, byte for byte: one that a browser would show as a page, and plain text. */
+export const PROGRAM_HTML = "text/html; charset=UTF-8";
+export const PROGRAM_PLAIN = "text/plain;charset=UTF-8";
+
+/** A refusal of the token step or the revoke endpoint, as the program gets it: its content type and its body, byte for byte. */
+export interface ProgramRefusal {
+  readonly type: string;
+  readonly body: string;
+}
+
+const CODE_TEXT = '{"error":"invalid_grant","error_description":"Authorization code doesn\'t exist or is invalid for the client"}';
+
+/** The established refusals. A used code gets the text of any other code that does not hold, as a page's type. */
+export const PROGRAM_REFUSALS = {
+  client: { type: PROGRAM_HTML, body: '{"error":"invalid_client","error_description":"The client credentials are invalid"}' },
+  code: { type: PROGRAM_PLAIN, body: CODE_TEXT },
+  usedCode: { type: PROGRAM_HTML, body: CODE_TEXT },
+  refreshToken: { type: PROGRAM_HTML, body: '{"error":"invalid_grant","error_description":"Invalid refresh token"}' },
+} as const satisfies Readonly<Record<string, ProgramRefusal>>;
+
+/** The refusal of a request that is not well formed, with a text of NortFox's own. The body is written as every other of the compatible API: a slash is escaped. */
+export function invalidProgramRequest(text: string): ProgramRefusal {
+  return { type: PROGRAM_PLAIN, body: JSON.stringify({ error: "invalid_request", error_description: text }).replaceAll("/", "\\/") };
+}
+
+/** Expects a refusal: 400 with its body and its content type, kept by no cache, and nothing else in its head. */
+export async function expectProgramRefused(response: Response, refusal: ProgramRefusal): Promise<void> {
+  expect(await response.text()).toBe(refusal.body);
+  expect(response.status).toBe(400);
+  expect([...response.headers]).toEqual([
+    ["cache-control", "no-store"],
+    ["content-type", refusal.type],
+  ]);
+}
+
 /** A program's client: its public id, and the secret it proves itself with. */
 export type ProgramClient = Pick<MadeClient, "clientId" | "clientSecret">;
 
@@ -387,7 +426,33 @@ export async function logInProgram(server: SignInApp, client: ProgramClient, app
   return programTokensOf(await exchangeProgramCode(server, client, await approveProgram(server, client, approver, extra)));
 }
 
+/** Sends a refresh token to the revoke endpoint, as `client` and as an established program sends it. */
+export function revokeAsProgram(server: SignInApp, client: ProgramClient, refreshToken: string): Promise<Response> {
+  return postAsProgram(server, REVOKE_PATH, client, { token_type_hint: "refresh_token", token: refreshToken });
+}
+
+/** Expects the revoke endpoint's one good answer, byte for byte, with nothing else in its head. */
+export async function expectRevokeAnswer(response: Response): Promise<void> {
+  expect(await response.text()).toBe('{"revoked":true}');
+  expect(response.status).toBe(200);
+  expect([...response.headers]).toEqual([
+    ["cache-control", "no-store"],
+    ["content-type", PROGRAM_HTML],
+  ]);
+}
+
 /** Reads `path` on /3 with a bearer token, as a program does. */
 export function readAsProgram(server: SignInApp, token: string, path = "/3/companyinformation"): Promise<Response> {
   return server.send(path, { method: "GET", headers: { authorization: `Bearer ${token}` } });
+}
+
+/** Expects that an access token names an actor on /3: it reads the company's information. */
+export async function expectReads(server: SignInApp, accessToken: string): Promise<void> {
+  expect((await readAsProgram(server, accessToken)).status).toBe(200);
+}
+
+/** Expects that an access token names no actor on /3: the 401 of a token that is wrong, old or stopped. */
+export async function expectNamesNobody(server: SignInApp, accessToken: string): Promise<void> {
+  const answer = await readAsProgram(server, accessToken);
+  expect({ status: answer.status, text: await answer.text() }).toEqual({ status: 401, text: '{"message":"unauthorized"}' });
 }

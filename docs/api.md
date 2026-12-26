@@ -433,8 +433,8 @@ Kontoaktivitet holds the person's own events across companies. `listMyActivity` 
 | `oidc-unlinked` | `unlinkOidc` unlinks one. | `provider`, `accountLabel` and `ipAddress` |
 | `api-token-created` | An API token of the person's is made. | `companyId`, `tokenId`, `name` and `scopes` |
 | `api-token-revoked` | An API token of the person's is revoked: by the person, by a system administrator, or by a removal, a leave or a disconnect of the person's membership. | `companyId`, `tokenId`, `name` and `scopes` |
-| `consent-given` | The person gives an MCP client a consent, with `approveAuthorizationRequest`. | `companyId`, `consentId`, `scopes`, `application`, `clientId` and `clientName` |
-| `consent-revoked` | A consent of the person's is revoked: by the person, by a system administrator, by a removal, a leave or a disconnect, or by a new consent of the same client in the same company, which takes its place. | `companyId`, `consentId`, `scopes`, `application`, `clientId` and `clientName` |
+| `consent-given` | The person gives an MCP client or a client of the compatible API a consent, with `approveAuthorizationRequest`. | `companyId`, `consentId`, `scopes`, `application`, `clientId` and `clientName` |
+| `consent-revoked` | A consent of the person's, for either kind of client, is revoked: by the person, by a system administrator, by a removal, a leave or a disconnect, or by a new consent of the same client in the same company, which takes its place. | `companyId`, `consentId`, `scopes`, `application`, `clientId` and `clientName` |
 | `mcp-token-revoked` | An MCP client revokes a live token of the person's consent at the revocation endpoint, whatever the state of the person's membership (OAuth for MCP clients, below). | `companyId`, `consentId`, `application`, `clientId`, `clientName`, `token` and `ipAddress` |
 | `refresh-token-reused` | An MCP client's refresh token comes back after its use, or after its family was revoked, and its family is revoked (OAuth for MCP clients, below). | `clientId`, `clientName` and `ipAddress` |
 | `company-created` | `createCompany`. | `companyId` and `name` |
@@ -838,7 +838,21 @@ The checks run in the order of the list, and the first fault gives the answer. E
 
 `HTML` is `text/html; charset=UTF-8` and `plain` is `text/plain;charset=UTF-8`. The grant type of a service account comes with part 5 of the slice, and is not supported until then.
 
-Only the sign-in of such a login shows in Kontoaktivitet so far, not the consent, and a removal, a leave or a disconnect does not end the member's compatible consents yet: `listConsents` goes on listing them, though no program can act through one whose person is no active member.
+**The revoke endpoint.** `POST /oauth-v1/revoke` is where a program gives a refresh token back, as when its user logs out. The client proves itself as at the token step, and the form, of at most 1 MiB, holds `token`, the refresh token, and `token_type_hint`, which is not needed and changes nothing. A refresh token of the client's own that was not used before is refused from then on. The access tokens it gave last out their hour.
+
+- The answer is always 200 `{"revoked":true}`, as `text/html; charset=UTF-8` with `Cache-Control: no-store`, also when nothing was revoked: for a token that names nothing, an access token, one that was used, revoked or is too old, another client's, and a form without a `token`. So it tells nothing of a token. A used refresh token is still taken again for the rest of its 60 seconds.
+- The refusals are the token step's, in its order: a body past 1 MiB, one that ended early, a client that does not prove itself, and a form that cannot be read.
+- It counts in no limit of each address, writes nothing in the behandlingshistorik or in Kontoaktivitet, and leaves the consent as it is.
+
+**What stops the tokens.** A person's consent, and every token under it, lives until one of these:
+
+| What happens | The refresh tokens, and a code not used yet | The access tokens |
+| --- | --- | --- |
+| The consent is revoked with `revokeConsent`, the client is deleted, or the person is removed, leaves the company, is disconnected from it or deletes the NortFox ID | refused from the next request on | refused from the next request on |
+| The person approves the same client again in the same company, whatever scopes it asks: the new consent takes the old one's place | refused from the next request on | last out their hour, unless the new consent, or one that took its place, is stopped by the row above |
+| The person is inactive in the company | refused, and work again once the person is active, while they last | refused, and work again once the person is active, while they last |
+
+A removal, a leave, a disconnect and a deletion of the NortFox ID revoke the person's consents in the company, so they come back with nothing when the person does: the program logs in again. A consent of a deleted client ended with the client, and gets no entry of its own. A service account's consent is the company's, and none of a member's changes ends it.
 
 **The token.** The compatible API reads `Authorization: Bearer <token>` alone, and never the session cookie. A request without a bearer token gets 403 with `{"ErrorInformation":{"Error":1,"Message":"Kan inte logga in, access-token eller client-secret saknas.","Code":2000311}}`. A bearer token that names no live compatible access token gets 401 with `{"message":"unauthorized"}`, no code and no `WWW-Authenticate`: an API token of `/v1`, an MCP client's token and a session's token too. A compatible access token names its person in the one company of its consent, while the person is an active member there, and works nowhere but on `/3`. A token without the endpoint's scope gets 400 with 2000663, and so does a call that the person's role may not make.
 

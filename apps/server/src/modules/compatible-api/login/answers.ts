@@ -94,3 +94,8 @@ export function tokensAnswer(given: GivenTokens): Response {
   };
   return new Response(wireText(body), { status: 200, headers: { "Content-Type": "application/json", Pragma: "no-cache" } });
 }
+
+/** The one good answer of the revoke endpoint (D37), whatever the token was: a fixed text, so it may be a page. */
+export function revokedAnswer(): Response {
+  return new Response(wireText({ revoked: true }), { status: 200, headers: { "Content-Type": HTML } });
+}

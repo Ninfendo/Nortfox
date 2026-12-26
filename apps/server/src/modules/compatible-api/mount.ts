@@ -12,17 +12,19 @@
 // that names nothing; and one to a list that names no paging variant, or
 // whose handler takes no offset.
 //
-// Beside it, the login's two steps. The authorization step, GET /oauth-v1/auth
-// (login/authorize.ts; plan 2.13), is a page of the browser's way, so it
-// has no CORS headers. Each of its answers, the limit's too, carries
-// Cache-Control: no-store, and each request counts in the limit of its
-// address for work before sign-in (api/rate-limit.ts; D35). A POST there
+// Beside it, the login's three endpoints. The authorization step, GET
+// /oauth-v1/auth (login/authorize.ts; plan 2.13), is a page of the browser's
+// way, so it has no CORS headers. Each of its answers, the limit's too,
+// carries Cache-Control: no-store, and each request counts in the limit of
+// its address for work before sign-in (api/rate-limit.ts; D35). A POST there
 // gets a bare 403, whatever it holds. Hono answers a HEAD as the GET, with
 // no body, and any other method gets the app's 404. The token step, POST
-// /oauth-v1/token (login/token.ts; plan 2.14), is called by programs alone,
-// so it has no CORS headers either. It counts in no limit, since a program
-// that serves many companies asks for all of them from one address (D35),
-// and it reads its own body, up to 1 MiB, before it asks for the client.
+// /oauth-v1/token (login/token.ts; plan 2.14), and the revoke endpoint, POST
+// /oauth-v1/revoke (login/revoke.ts; plan 2.16), are called by programs
+// alone, so they have no CORS headers either. They count in no limit, since a
+// program that serves many companies asks for all of them from one address
+// (D35), and each reads its own body, up to 1 MiB, before it asks for the
+// client.
 
 import type { Hono } from "hono";
 import type { Handler } from "../../api/operation.ts";
@@ -33,6 +35,7 @@ import type { V1Deps, V1Env } from "../../api/v1.ts";
 import { CATALOGUE } from "./errors/catalogue.ts";
 import { AUTHORIZATION_PATH, authorizeCompatible, bareForbidden } from "./login/authorize.ts";
 import type { SigningKey } from "./login/jwt.ts";
+import { REVOKE_PATH, revokeRefreshToken } from "./login/revoke.ts";
 import { TOKEN_PATH, giveTokens } from "./login/token.ts";
 import { serveCompatible, type Segment, type ServedRoute } from "./request.ts";
 import type { CompatibleRoute } from "./route.ts";
@@ -58,7 +61,7 @@ export interface CompatibleDeps extends V1Deps {
   readonly signingKey: () => SigningKey;
 }
 
-/** Mounts `routes` under /3, each with the handler of its operation, and the login's steps. Throws on a table with a problem. */
+/** Mounts `routes` under /3, each with the handler of its operation, and the login's endpoints. Throws on a table with a problem. */
 export function mountCompatible(app: Hono<V1Env>, routes: readonly CompatibleRoute[], handlers: readonly Handler[], deps: CompatibleDeps): void {
   const problems = [
     ...compatibleTableProblems(
@@ -85,4 +88,5 @@ export function mountCompatible(app: Hono<V1Env>, routes: readonly CompatibleRou
   app.get(AUTHORIZATION_PATH, noStore, limit, (c) => authorizeCompatible(login, new URL(c.req.url)));
   app.post(AUTHORIZATION_PATH, noStore, limit, bareForbidden);
   app.post(TOKEN_PATH, noStore, (c) => giveTokens(login, c.req.raw));
+  app.post(REVOKE_PATH, noStore, (c) => revokeRefreshToken(login, c.req.raw));
 }
