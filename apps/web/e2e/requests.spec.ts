@@ -14,6 +14,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
 import { chooseInUserMenu, startOf } from "./support/frame.ts";
 import { signIn, world } from "./support/people.ts";
+import { OPENINGS, offerBankId } from "./support/personal.ts";
 import { PROFILE_SECTIONS, showsSection, sideMenu } from "./support/profile.ts";
 import { APPEARANCE_PATH, panel, setting } from "./support/switcher.ts";
 
@@ -74,6 +75,13 @@ test("every profile page asks only the install (X8)", async ({ page, baseURL }) 
     await showsSection(page, section);
     await page.waitForLoadState("networkidle");
     expect(requests.length, section.path).toBeGreaterThan(before + 3);
+  }
+  // The rows of Personuppgifter open, and its dialogs, load nothing from anywhere else either.
+  await offerBankId(page);
+  for (const { open } of OPENINGS) {
+    await page.goto("/me");
+    await open(page);
+    await page.waitForLoadState("networkidle");
   }
   expect(requests.filter((url) => new URL(url).origin !== site)).toEqual([]);
 });

@@ -6,7 +6,8 @@
 // "Lösenord", and nothing begins. Six digits then go to the new address, and
 // the person signs in with the old one until they are right, and with the
 // new one alone after. A new load shows the waiting address and its code
-// step again. The page has the new address at once, on the company picker's
+// step again, which scroll nothing sideways at 320 px, and where axe finds
+// nothing. The page has the new address at once, on the company picker's
 // page too: the user menu shows no address (D54). Each test has a person of
 // its own, at example.org. The texts come from the catalogues.
 
@@ -16,6 +17,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { newAddress } from "./support/invite.ts";
 import { roomFor } from "./support/pace.ts";
+import { expectNoAxeViolations } from "./support/pages.ts";
 import {
   WRONG_PASSWORD,
   changeOf,
@@ -35,6 +37,7 @@ import {
   writesOf,
 } from "./support/personal.ts";
 import { meTexts } from "./support/profile.ts";
+import { sidewaysScrollers } from "./support/sideways.ts";
 import { Jar, mailedCode } from "./support/stack.ts";
 
 const { t } = meTexts;
@@ -131,6 +134,10 @@ test("after a reload the waiting address and its code step show, and after the c
   await expect(rowOf(page, EMAIL).getByText(t("me.personal.email-waits", { address, time }), { exact: true })).toBeVisible();
   await expect(codeOf(page)).toHaveValue("");
   await expect(changeOf(page, EMAIL)).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 800 });
+  expect(await sidewaysScrollers(page)).toEqual([]);
+  await expectNoAxeViolations(page);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   let loads = 0;
   page.on("load", () => {

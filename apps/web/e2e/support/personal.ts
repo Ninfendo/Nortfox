@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Personuppgifter as the specs of its changes use it (issue #148, U1 to U5
+// Personuppgifter as the specs of its changes use it (issue #148, U1 to U6
 // and V1; docs/design/screens/profile.md, section 1): a person of the spec's
 // own, signed in, since each spec changes a person; the page's rows, their
-// "Ändra" and "Spara"; the verification dialog; and what the page writes to
-// the server. A person of the global setup's is never changed here, since
-// the other specs sign them in by these details.
+// "Ändra" and "Spara"; the verification dialog and "Lägg till
+// personnummer"; and what the page writes to the server. A person of the
+// global setup's is never changed here, since the other specs sign them in
+// by these details. The specs that every page passes through (layout,
+// keyboard, a11y and requests) open the rows and the dialogs with OPENINGS,
+// which writes nothing, so they may do it as such a person.
 
 import { randomUUID } from "node:crypto";
-import type { Operations } from "@nortfox/client";
+import type { LoginMethods, Operations } from "@nortfox/client";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { startOf } from "./frame.ts";
 import { invite, joinWithNewIdentity, newAddress, ownerClient } from "./invite.ts";
@@ -75,8 +78,8 @@ export const saveOf = (page: Page, label: string): Locator => rowOf(page, label)
 /** The verification dialog, "Verifiera din identitet". */
 export const verification = (page: Page): Locator => page.getByRole("dialog", { name: t("me.verify.title"), exact: true });
 
-/** The dialog's "Lösenord". */
-export const passwordOf = (page: Page): Locator => verification(page).getByLabel(t("login.password"), { exact: true });
+/** The "Lösenord" of the dialog that is open: dialogs never stack. */
+export const passwordOf = (page: Page): Locator => page.getByRole("dialog").getByLabel(t("login.password"), { exact: true });
 
 /** Gives the open verification dialog a password, and sends the change. */
 export async function verifyWith(page: Page, password: string): Promise<void> {
@@ -84,10 +87,36 @@ export async function verifyWith(page: Page, password: string): Promise<void> {
   await verification(page).getByRole("button", { name: t("recovery.verify"), exact: true }).click();
 }
 
-/** Gives the open dialog a wrong password: "Lösenord" says so and has the focus, and the server holds what it held. */
-export async function refusesWrongPassword(page: Page, client: Operations): Promise<void> {
+/** Answers the login methods alone as an install does that offers BankID, from the page's next read of them: the stack has no BankID provider. Every other call reaches the server. */
+export async function offerBankId(page: Page): Promise<void> {
+  await page.route(
+    ({ pathname }) => pathname === "/v1/auth/methods",
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...((await response.json()) as LoginMethods), bankId: true } });
+    },
+  );
+}
+
+/** The row's button "Lägg till personnummer". */
+export const addPinOf = (page: Page): Locator => rowOf(page, t("me.personal.pin")).getByRole("button", { name: t("me.personal.pin-add"), exact: true });
+
+/** The dialog "Lägg till personnummer". */
+export const pinDialog = (page: Page): Locator => page.getByRole("dialog", { name: t("me.personal.pin-add"), exact: true });
+
+/** The dialog's "Personnummer". */
+export const pinOf = (page: Page): Locator => pinDialog(page).getByRole("textbox", { name: t("me.personal.pin"), exact: true });
+
+/** Gives the open dialog "Lägg till personnummer" a password, and sends its number. */
+export async function addWith(page: Page, password: string): Promise<void> {
+  await passwordOf(page).fill(password);
+  await pinDialog(page).getByRole("button", { name: t("me.personal.pin-save"), exact: true }).click();
+}
+
+/** Gives the open dialog a wrong password with `send`: "Lösenord" says so and has the focus, and the server holds what it held. */
+export async function refusesWrongPassword(page: Page, client: Operations, send = verifyWith): Promise<void> {
   const before = await client.getMe();
-  await verifyWith(page, WRONG_PASSWORD);
+  await send(page, WRONG_PASSWORD);
   await expect(passwordOf(page)).toHaveAccessibleDescription(t("me.verify.password-wrong"));
   await expect(passwordOf(page)).toBeFocused();
   expect(await client.getMe()).toEqual(before);
@@ -116,3 +145,56 @@ export function writesOf(page: Page): Write[] {
   });
   return writes;
 }
+
+/** One thing that Personuppgifter opens over the page or in it, with what it says of fields that hold nothing. */
+export interface Opening {
+  readonly what: string;
+  /** Opens it, from the section as it loads. It writes nothing to the server. */
+  readonly open: (page: Page) => Promise<void>;
+  /** The dialog, when it is one. */
+  readonly dialog?: (page: Page) => Locator;
+}
+
+/** The open rows, the verification dialog and "Lägg till personnummer", which shows with offerBankId alone. */
+export const OPENINGS: readonly Opening[] = [
+  {
+    what: "the open rows",
+    open: async (page) => {
+      const [name, email, mobile] = [t("me.personal.name"), t("me.personal.email"), t("me.personal.mobile")];
+      await changeOf(page, name).click();
+      for (const label of [t("invitation.first-name"), t("invitation.last-name")]) {
+        await fieldOf(page, name, label).fill("");
+      }
+      await saveOf(page, name).click();
+      await expect(fieldOf(page, name, t("invitation.first-name"))).toHaveAccessibleDescription(t("invitation.first-name-missing"));
+      await changeOf(page, email).click();
+      await fieldOf(page, email, email).fill("");
+      await saveOf(page, email).click();
+      await expect(fieldOf(page, email, email)).toHaveAccessibleDescription(t("recovery.new-email-missing"));
+      await changeOf(page, mobile).click();
+      await expect(fieldOf(page, mobile, mobile)).toBeFocused();
+    },
+  },
+  {
+    what: "the verification dialog",
+    open: async (page) => {
+      const mobile = t("me.personal.mobile");
+      await changeOf(page, mobile).click();
+      await fieldOf(page, mobile, mobile).fill(MOBILE);
+      await saveOf(page, mobile).click();
+      await verifyWith(page, "");
+      await expect(passwordOf(page)).toHaveAccessibleDescription(t("me.verify.password-missing"));
+    },
+    dialog: verification,
+  },
+  {
+    what: "Lägg till personnummer",
+    open: async (page) => {
+      await addPinOf(page).click();
+      await addWith(page, "");
+      await expect(pinOf(page)).toHaveAccessibleDescription(t("me.personal.pin-malformed"));
+      await expect(passwordOf(page)).toHaveAccessibleDescription(t("me.verify.password-missing"));
+    },
+    dialog: pinDialog,
+  },
+];

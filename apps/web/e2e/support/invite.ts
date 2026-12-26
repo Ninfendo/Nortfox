@@ -64,13 +64,8 @@ export async function joinWithNewIdentity(link: string, name: string, email: str
   return { name, email, password, totpSecret: secret, totpStepUsed: 0 };
 }
 
-/**
- * The person, a member of one company, once they have left it through the
- * client: a NortFox ID with no company. The helper signs the person in with
- * the password and a TOTP code, in a browser of its own, so the spec's own
- * sign-in takes a later code than the step that comes back.
- */
-export async function withoutCompany(someone: Someone): Promise<Someone> {
+/** The client of a person who signs in for the first time, with the password and a TOTP code, in a browser of its own, so a later sign-in of the spec's takes a later code than the step that comes back. */
+export async function clientOfNew(someone: Someone): Promise<{ readonly client: Operations; readonly step: number }> {
   const client = new Jar().client();
   await roomFor(1);
   const { challenge } = await client.loginWithPassword({ identifier: someone.email, password: someone.password });
@@ -80,11 +75,17 @@ export async function withoutCompany(someone: Someone): Promise<Someone> {
   await roomFor(1);
   const fresh = await freshCode(someone);
   await client.verifyTotp({ challenge, code: fresh.code });
+  return { client, step: fresh.step };
+}
+
+/** The person, a member of one company, once they have left it through the client (clientOfNew): a NortFox ID with no company. */
+export async function withoutCompany(someone: Someone): Promise<Someone> {
+  const { client, step } = await clientOfNew(someone);
   const { items } = await client.listCompanies();
   const [only] = items;
   if (only === undefined || items.length > 1) {
     throw new Error(`${someone.email} is a member of ${String(items.length)} companies, not of one.`);
   }
   await client.leaveCompany({ companyId: only.company.id }, key());
-  return { ...someone, totpStepUsed: fresh.step };
+  return { ...someone, totpStepUsed: step };
 }
