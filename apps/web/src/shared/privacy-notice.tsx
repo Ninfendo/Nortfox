@@ -23,7 +23,7 @@ export function PrivacyNotice() {
   const [links, setLinks] = useState<OperatorLinks>({});
   useEffect(() => {
     const controller = new AbortController();
-    call((options) => client.getOperatorLinks(options), { signal: controller.signal }).then(setLinks, () => undefined);
+    call((options) => client.getOperatorLinks(options), { signal: controller.signal, counts: false }).then(setLinks, () => undefined);
     return () => {
       controller.abort();
     };

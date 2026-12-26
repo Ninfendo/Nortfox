@@ -44,8 +44,10 @@
 // button then moves no focus, so it waits for another sign: the known limit
 // of login.md, section 6. The gated buttons stand in
 // an element with data-gated, and have no id, so another site that opened
-// the page cannot move the focus to them by the address's fragment. A page
-// moves no focus to them itself.
+// the page cannot move the focus to them by the address's fragment. The page
+// moves no focus to them itself, but for the warning before the idle
+// sign-out (app/idle-dialog.tsx): as it closes, it gives the focus back to
+// the one that had it.
 //
 // The page's clock is a seam, gateClock, which a test replaces.
 

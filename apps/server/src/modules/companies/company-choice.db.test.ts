@@ -185,7 +185,7 @@ describe("the company choice", () => {
   });
 
   it("works in no company before a choice", async () => {
-    expect(await jsonOf(await getAs(server, session, "/v1/session"))).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email" });
+    expect(await jsonOf(await getAs(server, session, "/v1/session"))).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email", idleTimeout: 120 });
     const me = await jsonOf(await getAs(server, session, "/v1/me"));
     expect(me["company"]).toBeUndefined();
     expect(me["membership"]).toBeUndefined();
@@ -197,7 +197,7 @@ describe("the company choice", () => {
     const before = await sessionsOf(person.id);
     const chose = await chooseCompany(server, session, alfa.id);
     expect(chose.headers.getSetCookie()).toEqual([]);
-    expect(await jsonOf(chose)).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email", company: await companyOf(alfa.id) });
+    expect(await jsonOf(chose)).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email", company: await companyOf(alfa.id), idleTimeout: 120 });
     expect(await jsonOf(await getAs(server, session, "/v1/company"))).toEqual(await companyOf(alfa.id));
     expect((await jsonOf(await getAs(server, session, "/v1/session")))["company"]).toEqual(await companyOf(alfa.id));
     // Then Beta, in the same session.

@@ -5,10 +5,19 @@
 // wrong into one of the kinds that docs/design/rules.md section 5 tells
 // apart. A 401 means the session has ended: the page signs out (D32), but
 // for a call that began before a person signed in on a page of the tab,
-// whose session that sign-in replaced (signedInOnPage). A
-// write that takes an idempotency key gets one key, made once, so "Försök
+// whose session that sign-in replaced (signedInOnPage), and for the logout
+// of the page's idle end, whose page has signed out already (ofLiveSession).
+// A write that takes an idempotency key gets one key, made once, so "Försök
 // igen" sends the same key (keyedWrite). The writes before sign-in take no
-// key, so their "Försök igen" is a new call.
+// key, so their "Försök igen" is a new call. The server counts each request
+// that carries the session's cookie for the session's idle time, but one of a
+// public operation, which never reads the cookie. So call() tells the idle
+// warning (app/idle.tsx) of each call, and a call of a public operation,
+// such as getLoginMethods, is made with {counts: false} (plan 2.9, D53). A
+// call whose answer can set a new session's cookie, each step of a sign-in,
+// is made with {signsIn}, which tells from its answer whether it did: the
+// warning's logout gives up as it leaves. A sign-in that leaves by a
+// navigation tells of itself with signInLeaves.
 
 import { ApiError, type Problem } from "@nortfox/client";
 
@@ -67,12 +76,48 @@ export function sessionOfNow(): () => boolean {
 
 const signedOutListeners = new Set<() => void>();
 
-/** Hears each 401 of any call but one whose session a sign-in on a page has replaced, until the function it gives back is called. */
+/** Hears each 401 of a call whose session is the browser's still (call), until the function it gives back is called. */
 export function onSignedOut(listener: () => void): () => void {
   signedOutListeners.add(listener);
   return () => {
     signedOutListeners.delete(listener);
   };
+}
+
+/** What a call that the server counts for the session's idle time did: it left, the server answered it with success, or it gave no answer. */
+export type CountedStep = "left" | "answered" | "failed";
+
+/** A step of a call that the server counts for the session's idle time. */
+export interface CountedCall {
+  /** When the call left, on Date.now()'s clock. */
+  readonly at: number;
+  readonly step: CountedStep;
+  /** As it leaves: whether its answer can set a new session's cookie. With the answer: whether it did. */
+  readonly signsIn: boolean;
+}
+
+/** Hears a counted call, at each of its steps. */
+export type CountedListener = (counted: CountedCall) => void;
+
+const countedListeners = new Set<CountedListener>();
+
+/** Hears each call that the server counts for the session's idle time, as it leaves and as it ends, until the function it gives back is called. */
+export function onCounted(listener: CountedListener): () => void {
+  countedListeners.add(listener);
+  return () => {
+    countedListeners.delete(listener);
+  };
+}
+
+function tellCounted(counted: CountedCall): void {
+  for (const listener of countedListeners) {
+    listener(counted);
+  }
+}
+
+/** Tells of a sign-in that leaves by a navigation, such as an OIDC provider's start, which no call() makes: call it before the browser goes. */
+export function signInLeaves(): void {
+  tellCounted({ at: Date.now(), step: "left", signsIn: true });
 }
 
 /** The failure of an ApiError, by its status and its problem details. */
@@ -91,12 +136,20 @@ function failureOfAnswer(error: ApiError): Failure {
  * Runs `send` with a signal that gives up after 30 seconds, or when the
  * caller's own signal aborts. Gives the answer, or throws CallFailed with
  * the kind of failure. The caller's own abort comes through as it is: the
- * caller gave up, so nothing failed. A 401 signs the page out, but not when
- * a person has signed in on a page since the call began: it is of the
- * session that this sign-in replaced.
+ * caller gave up, so nothing failed. `ofLiveSession`, asked as a 401 comes,
+ * says whether the call's session is the browser's still, so that the 401
+ * signs the page out. Without it, it is, unless a person has signed in on a
+ * page since the call began: the 401 is then of the session that this
+ * sign-in replaced (sessionOfNow). `counts` is false for a call of a public
+ * operation, which the server does not count for the session's idle time.
+ * `signsIn` is given for a step of a sign-in, and says whether the answer
+ * set a new session's cookie: one that asks for a code did not.
  */
-export async function call<T>(send: (options: { readonly signal: AbortSignal }) => Promise<T>, options: { readonly signal?: AbortSignal } = {}): Promise<T> {
-  const ofLiveSession = sessionOfNow();
+export async function call<T>(
+  send: (options: { readonly signal: AbortSignal }) => Promise<T>,
+  options: { readonly signal?: AbortSignal; readonly ofLiveSession?: () => boolean; readonly counts?: boolean; readonly signsIn?: (answer: T) => boolean } = {},
+): Promise<T> {
+  const { ofLiveSession = sessionOfNow(), counts = true, signsIn } = options;
   const controller = new AbortController();
   // An object, so the check in catch reads what the timer wrote.
   const ended = { byTimeout: false };
@@ -108,8 +161,20 @@ export async function call<T>(send: (options: { readonly signal: AbortSignal }) 
     controller.abort(options.signal?.reason);
   };
   options.signal?.addEventListener("abort", stop);
+  const at = Date.now();
+  const tell = (step: CountedStep, signs: boolean) => {
+    if (counts) {
+      tellCounted({ at, step, signsIn: signs });
+    }
+  };
+  tell("left", signsIn !== undefined);
+  let step: CountedStep = "failed";
+  let signedIn = false;
   try {
-    return await send({ signal: controller.signal });
+    const answer = await send({ signal: controller.signal });
+    step = "answered";
+    signedIn = signsIn?.(answer) ?? false;
+    return answer;
   } catch (error) {
     if (ended.byTimeout) {
       throw new CallFailed({ kind: "timeout" });
@@ -128,6 +193,7 @@ export async function call<T>(send: (options: { readonly signal: AbortSignal }) 
     }
     throw error;
   } finally {
+    tell(step, signedIn);
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", stop);
   }

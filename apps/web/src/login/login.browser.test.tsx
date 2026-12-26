@@ -17,12 +17,13 @@
 
 import type { LoginMethods, Operations, OperatorLinks, Session } from "@nortfox/client";
 import { message, sv, translator } from "@nortfox/i18n";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { ANOTHER_IN_COMPANY, BOTH_LINKS, COMPANY, NO_LINKS, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { goOnline } from "../../test/online.ts";
 import { NO_ANSWER, drawn, expectLastLine, linksOut, noAnswerFirst, noticeLink, placesAbove } from "../../test/privacy-notice.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { isNews } from "../../test/tab-news.ts";
 import { leaving } from "../api/navigate.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { messageOf } from "./login-form.tsx";
@@ -99,7 +100,9 @@ describe("the password", () => {
     const heard: unknown[] = [];
     const other = new BroadcastChannel(TAB_CHANNEL);
     other.addEventListener("message", (event: MessageEvent<unknown>) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     });
     const { client, signIn } = loginClient({
       loginWithPassword: () => {
@@ -161,6 +164,60 @@ describe("the password", () => {
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
     expect(app.location()).toBe("/companies");
     expect(getSession).toHaveBeenCalledTimes(reads + 1);
+  });
+
+  /** Another tab, and what it hears of the calls that sign in: each step's name, until the test ends. */
+  function signInsHeard(): readonly unknown[] {
+    const heard: unknown[] = [];
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+      if (typeof data === "object" && data !== null && "signsIn" in data && data.signsIn === true && "step" in data) {
+        heard.push(data.step);
+      }
+    });
+    onTestFinished(() => {
+      other.close();
+    });
+    return heard;
+  }
+
+  it("tells the browser's other tabs as it leaves that it can set a new session's cookie, so the logout of an idle end there gives up, and once it has made one (U1)", async () => {
+    const heard = signInsHeard();
+    const { client, signIn } = loginClient({
+      loginWithPassword: () => {
+        signIn();
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/login");
+    await fillPassword();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    // The reads after it are no sign-in.
+    await expect.poll(() => heard).toEqual(["left", "answered"]);
+  });
+
+  it("tells the browser's other tabs so of each step when it asks for a code, and that the code's step alone made a session (U1)", async () => {
+    const heard = signInsHeard();
+    const { client, signIn } = loginClient({
+      loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }),
+      verifyTotp: () => {
+        signIn();
+        return Promise.resolve();
+      },
+      listCompanies: () => Promise.resolve({ items: [], total: 0 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/login");
+    await fillPassword();
+    await userEvent.keyboard("{Enter}");
+    await page.getByLabelText(t("login.code")).fill("123456");
+    await expect.poll(() => heard).toEqual(["left"]);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    await expect.poll(() => heard).toEqual(["left", "left", "answered"]);
   });
 
   it("says what is missing in each empty field, on the field, and sends nothing", async () => {

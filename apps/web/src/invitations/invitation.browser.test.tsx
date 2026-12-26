@@ -26,6 +26,7 @@ import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { NO_ANSWER, drawn, expectLastLine, linksOut, noAnswerFirst, placesAbove } from "../../test/privacy-notice.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
+import { isNews } from "../../test/tab-news.ts";
 import { openUserMenu } from "../../test/user-menu.ts";
 import { CallFailed } from "../api/call.ts";
 import { SKELETON_AFTER_MS } from "../app/loading.tsx";
@@ -58,6 +59,7 @@ const INVITATION: Invitation = {
 const NORA: Session = {
   user: { id: "5d7f9b1c-3e5a-4c7e-9f1b-2d4f6a8c0e2b", number: 9, name: "Nora Vik", firstName: "Nora", lastName: "Vik", email: "nora.vik@example.org", language: "sv" },
   method: "password-email",
+  idleTimeout: 120,
 };
 
 /** acceptInvitation's answer: the new identity's TOTP secret, or none for an identity that signed in. */
@@ -1042,6 +1044,31 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     expect(logoutFailed().elements()).toEqual([look]);
   });
 
+  it("keeps the failed logout of the session that the page's own sign-in made when the tab reads that session, also when another tab has told its idle time before: that is no read of this tab's (#238, U1)", async () => {
+    const calls: string[] = [];
+    let session: Session = ANOTHER_IN_COMPANY;
+    await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), {
+      logout: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")),
+      getSession: () => {
+        calls.push("getSession");
+        return Promise.resolve(session);
+      },
+      loginWithPassword: () => {
+        session = NORA;
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+    });
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ idleTimeout: 15 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    other.close();
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    const look = logoutFailed().element();
+    await tabComesBack(calls);
+    expect(logoutFailed().elements()).toEqual([look]);
+  });
+
   it.each([
     ["the person before", findsThePersonBefore],
     ["nobody", findsNobody],
@@ -1422,7 +1449,9 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     const heard: unknown[] = [];
     const other = new BroadcastChannel(TAB_CHANNEL);
     other.addEventListener("message", (event: MessageEvent<unknown>) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     });
     const app = await renderApp(client, address);
     await existingWay().click();
@@ -1555,7 +1584,11 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     await signInHere();
     await expect.poll(() => calls).toContain("the read after the acceptance");
     expect(calls.indexOf("acceptInvitation")).toBeLessThan(calls.indexOf("the read after the acceptance"));
+    // Another tab has read that session, and tells its idle time: this tab has not read it (U1).
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ idleTimeout: 15 });
     await new Promise((resolve) => setTimeout(resolve, 200));
+    other.close();
     expect(app.location()).toBe(address);
     expect(page.getByRole("heading", { name: t("companies.title") }).elements()).toEqual([]);
     expect(calls).not.toContain("listCompanies");
@@ -2183,7 +2216,11 @@ describe("a failed acceptance after the page's own sign-in (W3)", () => {
     expect(whoIsSignedIn().elements()).toEqual([]);
     const news = vi.fn();
     const other = new BroadcastChannel(TAB_CHANNEL);
-    other.addEventListener("message", news);
+    other.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+      if (isNews(data)) {
+        news(data);
+      }
+    });
     old.resolve(ANOTHER_IN_COMPANY);
     await expect.element(whoIsSignedIn().getByText(NORA.user.email)).toBeVisible();
     expect(reads()).toBe(asked + 2);
@@ -2283,7 +2320,7 @@ describe("a failed acceptance after the page's own sign-in (W3)", () => {
       "a choice of a company",
       "/companies",
       () => page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`, "u") }).click(),
-      { user: ANOTHER_IN_COMPANY.user, method: ANOTHER_IN_COMPANY.method, company: COMPANY_B },
+      { ...ANOTHER_IN_COMPANY, company: COMPANY_B },
     ],
     [
       "a change of the language",
@@ -2347,7 +2384,11 @@ describe("a failed acceptance after the page's own sign-in (W3)", () => {
     const reads = calls.filter((call) => call === "getSession").length;
     const news = vi.fn();
     const other = new BroadcastChannel(TAB_CHANNEL);
-    other.addEventListener("message", news);
+    other.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+      if (isNews(data)) {
+        news(data);
+      }
+    });
     logout.answer().reject(SIGNED_OUT());
     await new Promise((resolve) => setTimeout(resolve, 200));
     other.close();

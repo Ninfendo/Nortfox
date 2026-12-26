@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { defineOperation } from "../operation.ts";
-import { Company } from "./companies.ts";
+import { Company, IdleTimeout } from "./companies.ts";
 import { User } from "./me.ts";
 
 /**
@@ -24,8 +24,14 @@ export const Session = z
         "How the session signed in: password-email or password-personnummer, with the password and its second step; bankid, with BankID; or oidc, with an OIDC provider's account. " +
         "Only a session whose method is bankid may give a BankID verification.",
     }),
+    // As the server counts it, so a client can warn the person before the session ends (slice 2d, U1).
+    idleTimeout: IdleTimeout.meta({
+      description:
+        "The idle time in force for the session, in whole minutes: the session ends after so long without a request. " +
+        "It is the membership's Utloggning efter inaktivitet while the session works in a company, and 120 while it works in none; a session from a BankID login has at most 120.",
+    }),
   })
-  .meta({ id: "Session", description: "The browser's session: the person it signed in, how, and the company it works in once one is chosen." });
+  .meta({ id: "Session", description: "The browser's session: the person it signed in, how, the company it works in once one is chosen, and its idle time." });
 
 export type Session = z.infer<typeof Session>;
 
@@ -36,7 +42,7 @@ export const getSession = defineOperation({
   path: "/v1/session",
   tags: ["session"],
   summary: "Read the session",
-  description: "Gives the browser's session: the person it signed in, its sign-in method, and the company it works in once one is chosen.",
+  description: "Gives the browser's session: the person it signed in, its sign-in method, the company it works in once one is chosen, and the idle time in force for it.",
   output: Session,
   permission: "signed-in",
   session: "flow",

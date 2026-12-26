@@ -28,7 +28,7 @@
 // that it gave, and authorize refuses a principal whose company is anything
 // else.
 
-import type { Scope, SignInMethod } from "@nortfox/contract";
+import type { Scope, Session, SignInMethod } from "@nortfox/contract";
 import type { Language } from "@nortfox/i18n";
 import type { ActorKind, Channel, Via } from "../db/database.ts";
 import type { CompanyAccess } from "../modules/memberships/resolve.ts";
@@ -53,6 +53,8 @@ export interface SessionCredential {
   readonly secondStep?: SecondStep;
   /** When the person identified: the session began once the sign-in's last step passed. */
   readonly identifiedAt: Date;
+  /** The idle time, in minutes, that the server counts for the session from this request on (auth/resolver.ts). */
+  readonly idleTimeout: Session["idleTimeout"];
 }
 
 /**

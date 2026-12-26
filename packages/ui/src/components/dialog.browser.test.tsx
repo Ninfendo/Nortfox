@@ -127,6 +127,8 @@ describe("Sheet", () => {
       }
       return document.activeElement;
     };
+    // The sheet takes focus a frame after it opened. When that frame comes late, it would take the focus that a Tab has just moved.
+    await expect.poll(() => document.activeElement).toBe(first?.element());
     expect(await past()).toBe(behind?.element());
     await rerender(sheet(true));
     await expect.poll(past).toBe(first?.element());
