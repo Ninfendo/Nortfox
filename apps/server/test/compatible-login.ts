@@ -4,20 +4,25 @@
 // db/README.md, the clients of the compatible API). A test opens an
 // authorization request of a registered client through
 // access.open_compatible_request, as the authorization step does, reads and
-// uses it through the database's functions, and issues its code as the
-// person's approval will. An API test sends a browser to the step itself.
+// uses it through the database's functions, issues its code as the person's
+// approval does, and redeems the code and its refresh tokens as the token
+// step does. An API test sends a browser to the step itself.
 // The clients come from ./clients.ts. The times are the server's clock,
 // which the tests move forwards only.
 
 import type { Client } from "pg";
+import { addCompatibleConsent } from "./clients.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
 import type { OpenedOverHttp } from "./oauth.ts";
 import type { SignInApp } from "./sign-in.ts";
 
-/** How long a request and a code of the compatible login live, in minutes. */
-export const COMPATIBLE_LIFETIMES = { request: 10, code: 10 } as const;
+/** How long a request, a code and the tokens of the compatible login live, in minutes. */
+export const COMPATIBLE_LIFETIMES = { request: 10, code: 10, access: 60, refresh: 45 * 24 * 60 } as const;
+
+/** How long a used refresh token is taken again, in minutes. */
+export const COMPATIBLE_REUSE_WINDOW = 1;
 
 /** The server's clock when a test names no time. */
 const AT = new Date("2090-03-15T10:00:00.000Z");
@@ -101,6 +106,155 @@ export function issueCompatibleCode(app: Client, company: string, who: Actor, re
     ]);
     return made.rows[0]?.id ?? null;
   });
+}
+
+/** What the token step reads of a code before it signs: the row of access.compatible_code_grant. */
+export interface CompatibleCodeGrant {
+  readonly identity_id: string;
+  readonly user_number: number;
+  readonly consent_company_id: string;
+  readonly membership_id: string;
+  readonly scopes: string[];
+  readonly used: boolean;
+  readonly challenged: boolean;
+}
+
+/** What the token step reads of a refresh token before it signs: the row of access.compatible_refresh_grant. */
+export type CompatibleRefreshGrant = Omit<CompatibleCodeGrant, "used" | "challenged">;
+
+/** The grant of a code of `client` (its row's id), as the token step reads it. */
+export function compatibleCodeGrant(app: Client, client: string, code: Buffer, at = AT): Promise<CompatibleCodeGrant[]> {
+  return anonymously<CompatibleCodeGrant>(app, "SELECT * FROM access.compatible_code_grant($1, $2, $3)", [code, client, at]);
+}
+
+/** The hashes of a pair of tokens, as a test gives them to the database. */
+export interface TokenPair {
+  readonly access: Buffer;
+  readonly refresh: Buffer;
+}
+
+/** The made-up hashes of a new pair. */
+export function somePair(): TokenPair {
+  return { access: tokenHash(), refresh: tokenHash() };
+}
+
+/** What the token step sends with a code. No redirect URI and no challenge are ones that the program did not send. */
+export interface SentWithCode {
+  readonly redirectUri?: string | null;
+  readonly challenge?: string | null;
+  readonly at?: Date;
+}
+
+/** Redeems a code of `client` for `pair`, as the token step does, and gives the outcome: issued, reused, or null for a refusal. It runs in the connection's own transaction or a new one. */
+export async function redeemCompatibleCode(connection: Client, client: string, code: Buffer, pair: TokenPair = somePair(), sent: SentWithCode = {}): Promise<string | null> {
+  const at = sent.at ?? AT;
+  const found = await connection.query<{ outcome: string | null }>("SELECT access.redeem_compatible_code($1, $2, $3, $4, $5, $6, $7, $8, $9) AS outcome", [
+    code,
+    client,
+    sent.redirectUri ?? null,
+    sent.challenge ?? null,
+    pair.access,
+    pair.refresh,
+    at,
+    later(at, COMPATIBLE_LIFETIMES.access),
+    later(at, COMPATIBLE_LIFETIMES.refresh),
+  ]);
+  return found.rows[0]?.outcome ?? null;
+}
+
+/** Who approves a compatible client's request, and for which membership of which company. */
+export interface CompatibleApprover {
+  readonly company: string;
+  readonly membership: string;
+  readonly who: Actor;
+}
+
+/** A login of a compatible client as the database holds it: the consent, the code's hash and its row's id, and the pair that the code gave. */
+export interface CompatibleLogin {
+  readonly consent: string;
+  readonly code: Buffer;
+  readonly codeId: string;
+  readonly pair: TokenPair;
+}
+
+/** Approves a request of `client` (its row's id) as `approver` at `at`: a consent, which replaces a live one, and its code. */
+export async function approveCompatible(
+  app: Client,
+  client: string,
+  approver: CompatibleApprover,
+  request: NewCompatibleRequest = {},
+): Promise<Omit<CompatibleLogin, "pair">> {
+  const at = request.at ?? AT;
+  const opened = await openCompatibleRequest(app, client, request);
+  await useCompatibleRequest(app, opened, at);
+  const consent = await addCompatibleConsent(app, approver.company, approver.membership, approver.who, { clientRowId: client, scopes: request.scopes ?? ["bookkeeping"] });
+  const code = tokenHash();
+  const codeId = await issueCompatibleCode(app, approver.company, approver.who, opened.id, consent.id, code, at);
+  if (codeId === null) {
+    throw new Error("The database issued no code.");
+  }
+  return { consent: consent.id, code, codeId };
+}
+
+/** Logs a compatible client in for `approver` at `at`: an approval, and its code redeemed. */
+export async function logInCompatible(app: Client, client: string, approver: CompatibleApprover, request: NewCompatibleRequest = {}): Promise<CompatibleLogin> {
+  const approved = await approveCompatible(app, client, approver, request);
+  const pair = somePair();
+  const outcome = await redeemCompatibleCode(app, client, approved.code, pair, { redirectUri: request.redirectUri, challenge: request.challenge, at: request.at });
+  if (outcome !== "issued") {
+    throw new Error(`The code gave ${String(outcome)}, not tokens.`);
+  }
+  return { ...approved, pair };
+}
+
+/** Stops the tokens of a used code of `client`, as the token step does when the code comes back. */
+export async function reuseCompatibleCode(connection: Client, client: string, code: Buffer, at = AT): Promise<void> {
+  await connection.query("SELECT access.reuse_compatible_code($1, $2, $3)", [code, client, at]);
+}
+
+/** The grant of a refresh token of `client`, as the token step reads it. */
+export function compatibleRefreshGrant(app: Client, client: string, refresh: Buffer, at = AT): Promise<CompatibleRefreshGrant[]> {
+  return anonymously<CompatibleRefreshGrant>(app, "SELECT * FROM access.compatible_refresh_grant($1, $2, $3, $4)", [refresh, client, later(at, -COMPATIBLE_REUSE_WINDOW), at]);
+}
+
+/** Uses a refresh token of `client` for `pair`, as the token step does, and tells whether it gave the pair. It runs in the connection's own transaction or a new one. */
+export async function redeemCompatibleRefresh(connection: Client, client: string, refresh: Buffer, pair: TokenPair = somePair(), at = AT): Promise<boolean> {
+  const found = await connection.query<{ issued: boolean }>("SELECT access.redeem_compatible_refresh_token($1, $2, $3, $4, $5, $6, $7, $8) AS issued", [
+    refresh,
+    client,
+    later(at, -COMPATIBLE_REUSE_WINDOW),
+    pair.access,
+    pair.refresh,
+    at,
+    later(at, COMPATIBLE_LIFETIMES.access),
+    later(at, COMPATIBLE_LIFETIMES.refresh),
+  ]);
+  return found.rows[0]?.issued === true;
+}
+
+/** Revokes a refresh token of `client`, as the revoke endpoint does. */
+export async function revokeCompatibleRefresh(connection: Client, client: string, refresh: Buffer, at = AT): Promise<void> {
+  await connection.query("SELECT access.revoke_compatible_refresh_token($1, $2, $3)", [refresh, client, at]);
+}
+
+/** What the lookup gives of a live access token: the row of access.compatible_access_token_by_token. */
+export interface CompatibleAccessRow {
+  readonly token_id: string;
+  readonly identity_id: string;
+  readonly status: string;
+  readonly consent_id: string;
+  readonly consent_company_id: string;
+  readonly membership_id: string;
+  readonly compatible_client_id: string;
+  readonly client_id: string;
+  readonly client_name: string;
+  readonly scopes: string[];
+  readonly language: string;
+}
+
+/** The live access token of a hash, as the resolver looks it up. */
+export function compatibleAccessOf(app: Client, access: Buffer, at = AT): Promise<CompatibleAccessRow[]> {
+  return anonymously<CompatibleAccessRow>(app, "SELECT * FROM access.compatible_access_token_by_token($1, $2)", [access, at]);
 }
 
 /** The established path of the authorization step. */

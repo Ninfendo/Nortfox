@@ -23,7 +23,9 @@
 //   name the identity (its verifications, and a login that completed for
 //   it), and the work e-mail and phone of every membership of the identity,
 //   the removed and left ones too; and it revokes every MCP access and
-//   refresh token of the person's consents. The same update empties the
+//   refresh token of the person's consents, and every one of the person's
+//   own consents of the compatible API's clients, but none of a service
+//   account that the person activated. The same update empties the
 //   time BankID was turned on. It keeps everything else: the identity's id
 //   and name, every membership as it was, the API tokens and the consents,
 //   the invitations, the entries and the behandlingshistorik.
@@ -48,6 +50,8 @@ import {
   type IsolationLevel,
   type TestDatabase,
 } from "../../../test/database.ts";
+import { addCompatibleClient, addCompatibleConsent, addServiceAccount } from "../../../test/clients.ts";
+import { logInCompatible, redeemCompatibleRefresh, somePair } from "../../../test/compatible-login.ts";
 import { REQUEST_HASH } from "../../../test/every-table.ts";
 import {
   DELETE_IDENTITY,
@@ -325,6 +329,23 @@ describe("deleting an identity", () => {
       const client = await registerClient(app, { name: "Kodassistenten" });
       await logIn(app, { company: alfa.id, membership: inAlfa, who: { actor: alva, kind: "user" } }, { client });
       await logIn(app, { company: gamma.id, membership: bodilInGamma, who: { actor: bodil, kind: "user" } }, { client });
+      // The same with a client of the compatible API, with a used refresh token beside the new one.
+      const program = (await addCompatibleClient(app, gamma.id, gamma.asOwner, { name: "Lönesystemet" }, T0)).row;
+      for (const approver of [
+        { company: alfa.id, membership: inAlfa, who: { actor: alva, kind: "user" } },
+        { company: gamma.id, membership: bodilInGamma, who: { actor: bodil, kind: "user" } },
+      ] as const) {
+        const login = await logInCompatible(app, program.id, approver, { at: T0 });
+        expect(await redeemCompatibleRefresh(app, program.id, login.pair.refresh, somePair(), later(T0, 1))).toBe(true);
+      }
+      // Alva also activated Alfa's service account of the client, whose token is the company's. Only the owner makes one until the activation does.
+      const account = await addServiceAccount(owner, alfa.id, program.id);
+      const service = await addCompatibleConsent(app, alfa.id, inAlfa, { actor: alva, kind: "user" }, { clientRowId: program.id, kind: "serviceAccount", serviceAccountId: account.id });
+      await owner.query(
+        `INSERT INTO access.compatible_access_tokens (token_hash, consent_id, compatible_client_id, scopes, created_at, expires_at)
+         VALUES ($1, $2, $3, '{bookkeeping}', $4, $5)`,
+        [tokenHash(), service.id, program.id, T0, later(T0, 60)],
+      );
       // The login and profile rows of both.
       for (const [person, company] of [
         [alva, alfa],
@@ -423,7 +444,13 @@ describe("deleting an identity", () => {
         "access.oidc_requests": ofAlva("identity_id"),
         "access.bankid_orders": ofAlva("identity_id"),
       };
-      expect(Object.keys(changed).sort()).toEqual([...Object.keys(erased), "access.identities", "access.oauth_access_tokens", "access.oauth_refresh_tokens"].sort());
+      const revoked = {
+        "access.oauth_access_tokens": 1,
+        "access.oauth_refresh_tokens": 1,
+        "access.compatible_access_tokens": 2,
+        "access.compatible_refresh_tokens": 2,
+      };
+      expect(Object.keys(changed).sort()).toEqual([...Object.keys(erased), "access.identities", ...Object.keys(revoked)].sort());
       for (const [table, isAlvas] of Object.entries(erased)) {
         const change = changed[table];
         expect(change?.added, table).toEqual([]);
@@ -454,17 +481,24 @@ describe("deleting an identity", () => {
           deleted_at: expect.any(String) as unknown,
         },
       ]);
-      // Every MCP access and refresh token of Alva's consents is revoked, and nothing else of them changes.
-      for (const table of ["access.oauth_access_tokens", "access.oauth_refresh_tokens"]) {
+      // Every access and refresh token of Alva's consents is revoked, an MCP client's and a compatible client's, a used refresh token too, and nothing else of them changes.
+      for (const [table, count] of Object.entries(revoked)) {
         const change = changed[table];
-        expect(change?.removed, table).toHaveLength(1);
-        expect(change?.removed[0]?.["revoked_at"], table).toBeNull();
-        expect(change?.added, table).toEqual([{ ...change?.removed[0], revoked_at: expect.any(String) as unknown }]);
+        expect(change?.removed, table).toHaveLength(count);
+        expect(change?.removed.map((row) => row["revoked_at"]), table).toEqual(Array.from({ length: count }, () => null));
+        const byId = (one: Record<string, unknown>, other: Record<string, unknown>): number => String(one["id"]).localeCompare(String(other["id"]));
+        expect(change?.added.toSorted(byId), table).toEqual(change?.removed.toSorted(byId).map((row) => ({ ...row, revoked_at: expect.any(String) as unknown })));
       }
-      const consent = await owner.query<{ identity_id: string }>(
-        "SELECT k.identity_id FROM access.oauth_access_tokens AS t JOIN access.consents AS k ON k.id = t.consent_id WHERE t.revoked_at IS NOT NULL",
+      const consents = await owner.query<{ identity_id: string; kind: string }>(
+        `SELECT k.identity_id, 'mcp' AS kind FROM access.oauth_access_tokens AS t JOIN access.consents AS k ON k.id = t.consent_id WHERE t.revoked_at IS NOT NULL
+         UNION
+         SELECT k.identity_id, k.kind FROM access.compatible_access_tokens AS t JOIN access.compatible_consents AS k ON k.id = t.consent_id WHERE t.revoked_at IS NOT NULL
+         ORDER BY kind`,
       );
-      expect(consent.rows).toEqual([{ identity_id: alva }]);
+      expect(consents.rows).toEqual([
+        { identity_id: alva, kind: "mcp" },
+        { identity_id: alva, kind: "user" },
+      ]);
     });
 
     it("never waits for a row that another transaction holds: erases the rest, and leaves that row to the purge", async () => {
