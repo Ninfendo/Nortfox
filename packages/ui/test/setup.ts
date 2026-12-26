@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Each browser test of packages/ui runs under a look, as a screen does:
-// theme.css and the style Nova, with made-up token values (look.ts). The
-// tests of theme/apply.ts check that the engine's default values give the
-// default look.
+// theme.css, with the classes that the tests name themselves (styles.css),
+// and the style Nova, with made-up token values (look.ts). The tests of
+// theme/apply.ts check that the engine's default values give the default
+// look.
 //
 // From here on, before the test file loads, one watch is kept on the page
 // until a short while after the file's last test: a <link>, <style> or
@@ -16,9 +17,9 @@
 
 import { afterAll, afterEach } from "vitest";
 import { applyLook } from "../src/theme/apply.ts";
-import "../src/theme/theme.css";
 import { checkAddedElements, checkLateElements, seeShadowRoots, watchAddedElements } from "./added-elements.ts";
 import { LOOK } from "./look.ts";
+import "./styles.css";
 
 seeShadowRoots();
 

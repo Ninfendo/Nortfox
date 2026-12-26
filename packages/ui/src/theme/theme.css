@@ -14,8 +14,12 @@
 @import "tw-animate-css";
 @import "../../vendor/shadcn/tailwind.css";
 
-/* The components' classes, which Tailwind builds its utilities from. */
+/* The components' classes, which Tailwind builds its utilities from. The
+   first CSS file has a budget of bytes (scripts/guards/web-dist-cli.ts), so
+   no class that only a test names is in it: the package's own tests load
+   theirs with test/styles.css. */
 @source "..";
+@source not "../**/*.test.{ts,tsx}";
 
 @custom-variant dark (&:is(.dark *));
 
