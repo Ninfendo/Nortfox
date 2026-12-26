@@ -142,14 +142,14 @@ describe("the owner's rules for an e-mail address, by the API", () => {
     const members = await memberCount();
     const mails = server.mail.messages.length;
     for (const email of [...FOLD_TWINS, ...WIDE_LOCAL_PARTS]) {
-      const answer = await calls.inviteUser(server, company.session, { name: "Karin Lund", email });
+      const answer = await calls.inviteUser(server, company.session, { firstName: "Karin", lastName: "Lund", email });
       expect(answer.status, email).toBe(400);
       expect((await problemIn(answer)).errors, email).toEqual(badFormatAt("/email"));
     }
     expect(server.mail.messages).toHaveLength(mails);
     expect(await memberCount()).toBe(members);
     // An internationalised domain is taken, with the local part in ASCII.
-    const invited = await calls.inviteUser(server, company.session, { name: "Karin Lund", email: "karin.lund@exämple.test" });
+    const invited = await calls.inviteUser(server, company.session, { firstName: "Karin", lastName: "Lund", email: "karin.lund@exämple.test" });
     expect(invited.status).toBe(201);
     expect(server.mail.to("karin.lund@exämple.test")).toHaveLength(1);
   });
@@ -235,13 +235,13 @@ describe("the owner's rules for the first identity's address, by completeSetup",
     const link = await createSetupLink(pool.database, TEST_ORIGIN, server.clock.now());
     const path = `/v1/setup/${new URL(link.url).pathname.split("/").at(-1) ?? ""}`;
     for (const email of FOLD_TWINS) {
-      const answer = await postAsBrowser(server, path, { name: "Alva Berg", email, password: "första-lösenordet-20" });
+      const answer = await postAsBrowser(server, path, { firstName: "Alva", lastName: "Berg", email, password: "första-lösenordet-20" });
       expect(answer.status, email).toBe(400);
       expect((await problemIn(answer)).errors, email).toEqual(badFormatAt("/email"));
     }
     expect((await owner.query("SELECT 1 FROM access.identities")).rowCount).toBe(0);
     const made = await jsonOf<{ user: { email: string } }>(
-      await postAsBrowser(server, path, { name: "Åsa Lind", email: "åsa.lind@exämple.test", password: "första-lösenordet-20" }),
+      await postAsBrowser(server, path, { firstName: "Åsa", lastName: "Lind", email: "åsa.lind@exämple.test", password: "första-lösenordet-20" }),
       201,
     );
     expect(made.user.email).toBe("åsa.lind@exämple.test");
@@ -275,7 +275,7 @@ describe("the owner's rule of ASCII at a disconnect of the first identity, whose
     const link = await createSetupLink(pool.database, TEST_ORIGIN, server.clock.now());
     const path = `/v1/setup/${new URL(link.url).pathname.split("/").at(-1) ?? ""}`;
     const made = await jsonOf<{ user: { id: string; email: string }; totpEnrolment: { otpauthUri: string } }>(
-      await postAsBrowser(server, path, { name: "Åsa Lind", email: "åsa.lind@exämple.test", password }),
+      await postAsBrowser(server, path, { firstName: "Åsa", lastName: "Lind", email: "åsa.lind@exämple.test", password }),
       201,
     );
     const totpSecret = base32Decode(new URL(made.totpEnrolment.otpauthUri).searchParams.get("secret") ?? "") ?? Buffer.alloc(0);

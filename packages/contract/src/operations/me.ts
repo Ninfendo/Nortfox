@@ -20,7 +20,7 @@ import { invitedAddress } from "../address.ts";
 import { personal, secret } from "../fields.ts";
 import { NoBody, defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
-import { noNul, singleLine, wellFormed } from "../text.ts";
+import { noNul, personNamePart, singleLine, wellFormed } from "../text.ts";
 import { Company, Membership } from "./companies.ts";
 
 /** Språk: the languages a person can choose, for every company. */
@@ -110,7 +110,10 @@ const TwoStep = z.enum(TWO_STEP_CHOICES).meta({
 export const User = z
   .strictObject({
     id: z.uuid().meta({ description: "The person's id. The person stays the actor of every entry they made." }),
-    name: personal(z.string().meta({ description: "The person's name." })),
+    // The whole name is always there. The first and the last name are both there or both absent: a name that was saved before NortFox had the two is never split.
+    name: personal(z.string().meta({ description: "The person's whole name: the first name, a space and the last name, when the two are known." })),
+    firstName: personal(z.string().meta({ description: "The person's first name. Absent, with lastName, when NortFox knows only the whole name." })).optional(),
+    lastName: personal(z.string().meta({ description: "The person's last name. Absent, with firstName, when NortFox knows only the whole name." })).optional(),
     email: personal(z.string().meta({ description: "The person's personal e-mail address. A password sign-in takes it as the identifier, in any letter case." })),
     number: z
       .int()
@@ -317,14 +320,31 @@ const BROWSER_SESSION = "It needs a browser session, so this tool refuses a call
 /** What /v1 says of a token's call of an operation that changes login data. */
 const SESSION_ONLY = "It changes login data, so it needs a browser session: a token is refused it with 403 session-required.";
 
-/** updateMe's body: the fields it changes, and the verification. */
-const UpdateMeBody = z.strictObject({
-  name: z.string().min(1).max(200).check(noNul(), wellFormed(), singleLine()).optional().meta({ description: "The person's name, on one line." }),
+/** The fields that updateMe changes. */
+const UpdateMeFields = z.strictObject({
+  firstName: personNamePart().optional().meta({ description: "The person's first name, on one line, with no space first or last. It comes with lastName, or not at all." }),
+  lastName: personNamePart().optional().meta({ description: "The person's last name, on one line, with no space first or last. It comes with firstName, or not at all." }),
   email: newPersonalAddress().optional(),
   mobile: mobileNumber().nullable().optional().meta({ description: "The person's mobile number, or null for none." }),
   language: z.enum(LANGUAGES).optional().meta({ description: "Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification." }),
-  verification: ChangeVerification.optional(),
 });
+
+/**
+ * The check of a change of the name: the first and the last name come
+ * together, else a field problem at the one that is missing. A person whose
+ * name was saved whole has no other half to keep, so one alone could not
+ * always work. zod takes no field out of an object that has a check of its
+ * own, so the check is added to each body made of the fields.
+ */
+function bothNames(check: z.core.ParsePayload<{ readonly firstName?: string | undefined; readonly lastName?: string | undefined }>): void {
+  const { firstName, lastName } = check.value;
+  if ((firstName === undefined) !== (lastName === undefined)) {
+    check.issues.push({ code: "custom", input: check.value, path: [firstName === undefined ? "firstName" : "lastName"], params: { text: "name-both", data: {} } });
+  }
+}
+
+/** updateMe's body: the fields it changes, and the verification. */
+const UpdateMeBody = UpdateMeFields.extend({ verification: ChangeVerification.optional() }).check(bothNames);
 
 /** Ändra uppgifter: the person's own name, personal e-mail address, mobile number and language. */
 export const updateMe = defineOperation({
@@ -335,6 +355,7 @@ export const updateMe = defineOperation({
   summary: "Change your NortFox ID",
   description:
     "Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. " +
+    "The name is given as firstName and lastName together: one of them alone gets 400 missing-field at the other. " +
     "Every field but the language needs a verification, in verification: without one the change gets 422 verification-required, and nothing changes. " +
     "The password approves every change, and a BankID order the name and the mobile number; a new personal e-mail address needs the password, and an order for it gets 422 password-verification-required. " +
     "The language alone needs none, and holds at once. " +
@@ -825,7 +846,7 @@ export type VerifiedChange = (typeof VERIFIED_CHANGES)[number];
  * too, so an order for one provider's unlink approves no other's.
  */
 export const VERIFIED_CHANGE_BODIES = {
-  updateMe: UpdateMeBody.omit({ verification: true }),
+  updateMe: UpdateMeFields.check(bothNames),
   enrolTotp: EnrolTotpBody.omit({ verification: true }),
   updateTwoStep: UpdateTwoStepBody.omit({ verification: true }),
   createRecoveryCode: CreateRecoveryCodeBody.omit({ verification: true }),

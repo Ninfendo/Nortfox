@@ -81,7 +81,7 @@ describe("an install with no mail set up", () => {
     const member = await newMember(withMail, { app, owner }, company);
     await sessionIn(withMail, member.person, company.id);
     const before = await rows();
-    expect(await jsonOf<ProblemBody>(await calls.inviteUser(without, session, { name: "Klara Ny", email: "klara.ny@example.com" }), 422)).toEqual(NOT_CONFIGURED);
+    expect(await jsonOf<ProblemBody>(await calls.inviteUser(without, session, { firstName: "Klara", lastName: "Ny", email: "klara.ny@example.com" }), 422)).toEqual(NOT_CONFIGURED);
     expect(await jsonOf<ProblemBody>(await calls.resendInvitation(without, session, invited.id), 422)).toEqual(NOT_CONFIGURED);
     expect(await jsonOf<ProblemBody>(await calls.disconnectUserIdentity(without, session, member.id), 422)).toEqual(NOT_CONFIGURED);
     expect(await rows()).toEqual(before);
@@ -101,8 +101,8 @@ describe("an install with no mail set up", () => {
     // inviteUser refuses before it reads the addresses: a member's, and an open invitation's in another letter case, get the same answer as any other.
     await invite(withMail, company.session, "olle.oppen@example.com", "Olle Öppen");
     const before = await rows();
-    expect(await jsonOf<ProblemBody>(await calls.inviteUser(without, session, { name: "Någon Annan", email: company.creator.email }), 422)).toEqual(NOT_CONFIGURED);
-    expect(await jsonOf<ProblemBody>(await calls.inviteUser(without, session, { name: "Olle Öppen", email: "Olle.Oppen@Example.com" }), 422)).toEqual(NOT_CONFIGURED);
+    expect(await jsonOf<ProblemBody>(await calls.inviteUser(without, session, { firstName: "Någon", lastName: "Annan", email: company.creator.email }), 422)).toEqual(NOT_CONFIGURED);
+    expect(await jsonOf<ProblemBody>(await calls.inviteUser(without, session, { firstName: "Olle", lastName: "Öppen", email: "Olle.Oppen@Example.com" }), 422)).toEqual(NOT_CONFIGURED);
     expect(await rows()).toEqual(before);
     expect(without.mail.messages).toEqual([]);
   });
@@ -111,7 +111,7 @@ describe("an install with no mail set up", () => {
     const before = await rows();
     const reported = withMail.reports.length;
     withMail.mail.failNext("550 5.1.1 <lena.fel@example.com>: no such user");
-    const failed = await calls.inviteUser(withMail, company.session, { name: "Lena Fel", email: "lena.fel@example.com" });
+    const failed = await calls.inviteUser(withMail, company.session, { firstName: "Lena", lastName: "Fel", email: "lena.fel@example.com" });
     expect(await jsonOf<ProblemBody>(failed, 500)).toMatchObject({ code: "internal-error" });
     expect(await rows()).toEqual(before);
     expect(withMail.reports).toHaveLength(reported + 1);
@@ -150,7 +150,7 @@ describe("an install with no mail set up", () => {
   it.each(["kalle@intranet", "anna@example.c", "kalle.berg@exämple.test", "anna.berg@bücher.example"])("keeps the address %s out of the report when the mail server quotes it in its refusal", async (email) => {
     const before = await rows();
     withMail.mail.failNext(`Can't send mail - all recipients were rejected: 550 5.1.1 <${email}>: Recipient address rejected: User unknown in local recipient table`);
-    const failed = await calls.inviteUser(withMail, company.session, { name: "Kalle Berg", email });
+    const failed = await calls.inviteUser(withMail, company.session, { firstName: "Kalle", lastName: "Berg", email });
     expect(await jsonOf<ProblemBody>(failed, 500)).toMatchObject({ code: "internal-error" });
     expect(await rows()).toEqual(before);
     const report = errorReport(withMail.reports.at(-1));

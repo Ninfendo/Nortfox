@@ -42,6 +42,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 const INVITATION: Invitation = {
   name: "Nora Vik",
+  firstName: "Nora",
+  lastName: "Vik",
   email: "nora.vik@example.org",
   expiresAt: "2026-12-30T10:00:00.000Z",
   companyName: COMPANY.name,
@@ -50,7 +52,7 @@ const INVITATION: Invitation = {
 
 /** The person the invitation goes to, once signed in. */
 const NORA: Session = {
-  user: { id: "5d7f9b1c-3e5a-4c7e-9f1b-2d4f6a8c0e2b", number: 9, name: "Nora Vik", email: "nora.vik@example.org", language: "sv" },
+  user: { id: "5d7f9b1c-3e5a-4c7e-9f1b-2d4f6a8c0e2b", number: 9, name: "Nora Vik", firstName: "Nora", lastName: "Vik", email: "nora.vik@example.org", language: "sv" },
   method: "password-email",
 };
 
@@ -60,6 +62,10 @@ const accepted = (uri?: string): InvitationAcceptance => ({
   membership: { id: "7c9e1a3b-5d7f-4b9d-8e0a-2c4e6a8b0d1f", companyId: COMPANY.id, userId: NORA.user.id, status: "active", idleTimeout: 120, workEmail: "nora.vik@example.org", roles: [], programs: [], programsAdministered: [] },
   ...(uri === undefined ? {} : { totpEnrolment: { otpauthUri: uri } }),
 });
+
+/** A first and a last name of 100 characters each, in one word: the longest that the fields take. */
+const LONG_FIRST_NAME = "Alexandrina".padEnd(100, "a");
+const LONG_LAST_NAME = "Fjällströmsson".padEnd(100, "n");
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -109,7 +115,8 @@ function invitationClient(options: { readonly session?: Session | undefined } & 
 const heading = () => page.getByRole("heading", { level: 1, name: t("invitation.title", { company: INVITATION.companyName }) });
 const newWay = () => page.getByRole("radio", { name: t("invitation.new-identity") });
 const existingWay = () => page.getByRole("radio", { name: t("invitation.existing-identity") });
-const nameField = () => page.getByLabelText(t("invitation.name"));
+const firstNameField = () => page.getByLabelText(t("invitation.first-name"));
+const lastNameField = () => page.getByLabelText(t("invitation.last-name"));
 const passwordField = () => page.getByLabelText(t("invitation.password"), { exact: true });
 const createButton = () => page.getByRole("button", { name: t("invitation.create") });
 const signInButton = () => page.getByRole("button", { name: t("login.submit") });
@@ -251,6 +258,7 @@ describe("the invitation (W3)", () => {
   it.each([
     ["a person's address and a company of one long word", { companyName: "Fastighetsförvaltningsbolagetsson AB", email: "alexandra.fjallstrom@ekonomiavdelningen.example.org" }],
     ["a name that is an address, as the invited one's and the sender's", { name: "alexandra.fjallstrom@ekonomi.example.org", inviterName: "elin.testsson.karlsson@ekonomi.example.com" }],
+    ["a first and a last name of 100 characters each, each one word", { name: `${LONG_FIRST_NAME} ${LONG_LAST_NAME}`, firstName: LONG_FIRST_NAME, lastName: LONG_LAST_NAME }],
   ])("does not scroll sideways at 360 px, nor run out of the card at 1280 px, for %s", async (_case, facts) => {
     const invitation: Invitation = { ...INVITATION, ...facts };
     const acceptInvitation = vi.fn<Operations["acceptInvitation"]>(() => Promise.reject(refusal(422, "invitation-link-invalid", "Made-up detail of invitation-link-invalid.")));
@@ -269,12 +277,39 @@ describe("the invitation (W3)", () => {
     };
     await fits(1280);
     await fits(360);
+    // Each name whole in its field, which scrolls inside itself.
+    await expect.element(firstNameField()).toHaveValue(invitation.firstName);
+    await expect.element(lastNameField()).toHaveValue(invitation.lastName);
     // The dead link's text comes under the same heading.
     await passwordField().fill("noras nya lösenord i testet");
     await createButton().click();
     await expect.element(linkGone()).toBeVisible();
     await fits(1280);
     await fits(360);
+  });
+
+  it("does not scroll sideways at 360 px, nor run out of the card at 1280 px, with the server's error on both names, which name each in one long word", async () => {
+    // The server's own texts, which name the field by its pointer, and one that holds the name itself.
+    const errors = [
+      { code: "too-long", detail: t("field.too-long-characters", { field: t("field.subject", { pointer: "/newIdentity/firstName" }), count: 100 }), pointer: "/newIdentity/firstName" },
+      { code: "invalid-value", detail: `Made-up detail of ${LONG_LAST_NAME}.`, pointer: "/newIdentity/lastName" },
+    ];
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>(() => Promise.reject(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors })));
+    const invitation: Invitation = { ...INVITATION, name: `${LONG_FIRST_NAME} ${LONG_LAST_NAME}`, firstName: LONG_FIRST_NAME, lastName: LONG_LAST_NAME };
+    await renderApp(invitationClient({ getInvitation: () => Promise.resolve(invitation), acceptInvitation }).client, address);
+    await createIdentity();
+    await expect.element(firstNameField()).toHaveAccessibleDescription(String(errors[0]?.detail));
+    await expect.element(lastNameField()).toHaveAccessibleDescription(String(errors[1]?.detail));
+    await document.fonts.ready;
+    for (const width of [1280, 360]) {
+      await page.viewport(width, 800);
+      expect(document.documentElement.scrollWidth, `the page at ${String(width)} px`).toBeLessThanOrEqual(document.documentElement.clientWidth);
+      const texts = document.querySelectorAll("main h1, main p, main [data-slot=field-error]");
+      expect([...texts].filter((text) => text.matches("[data-slot=field-error]"))).toHaveLength(2);
+      for (const text of texts) {
+        expect(text.scrollWidth, `${text.textContent} at ${String(width)} px`).toBeLessThanOrEqual(text.clientWidth);
+      }
+    }
   });
 
   it.each([
@@ -358,19 +393,33 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     const { client } = invitationClient({ acceptInvitation });
     const app = await renderApp(client, address);
     await newWay().click();
-    await expect.element(nameField()).toHaveValue(INVITATION.name);
-    await expect.element(nameField()).toHaveAttribute("maxlength", "200");
+    // Förnamn, Efternamn, the address as text, and Lösenord, in that order, with the two names of the invitation.
+    await expect.element(firstNameField()).toHaveValue("Nora");
+    await expect.element(lastNameField()).toHaveValue("Vik");
+    const form = document.querySelector("form");
+    const labels = [...(form?.querySelectorAll("[data-slot=field-label], p.font-medium") ?? [])].map((label) => label.textContent);
+    expect(labels).toEqual([t("invitation.first-name"), t("invitation.last-name"), t("invitation.email"), t("invitation.password")]);
+    await expect.element(firstNameField()).toHaveAttribute("autocomplete", "given-name");
+    await expect.element(lastNameField()).toHaveAttribute("autocomplete", "family-name");
+    for (const field of [firstNameField(), lastNameField()]) {
+      await expect.element(field).toHaveAttribute("maxlength", "100");
+      // Only an optional field is marked (rules.md, section 3).
+      await expect.element(field).not.toHaveAttribute("required");
+      await expect.element(field).not.toHaveAttribute("aria-required");
+    }
     await expect.element(page.getByText(INVITATION.email, { exact: true })).toBeVisible();
     await expect.element(passwordField()).toHaveAttribute("autocomplete", "new-password");
     await expect.element(page.getByText(t("invitation.password-hint"))).toBeVisible();
     // Tied to its field, so a screen reader reads it when the field takes focus (rules.md, section 3).
     await expect.element(passwordField()).toHaveAccessibleDescription(t("invitation.password-hint"));
-    await nameField().fill("Nora Vik Testsson");
+    await firstNameField().fill("  Nora ");
+    await lastNameField().fill(" Vik Testsson  ");
     await passwordField().fill("noras nya lösenord i testet");
     await createButton().click();
     await expect.element(page.getByRole("heading", { level: 1, name: t("invitation.created") })).toBeVisible();
     await expect.element(page.getByRole("heading", { level: 2, name: t("invitation.add-to-app") })).toHaveFocus();
-    expect(acceptInvitation.mock.calls[0]?.[0]).toEqual({ token: TOKEN, newIdentity: { name: "Nora Vik Testsson", password: "noras nya lösenord i testet" } });
+    // Spaces first and last go before it is sent.
+    expect(acceptInvitation.mock.calls[0]?.[0]).toEqual({ token: TOKEN, newIdentity: { firstName: "Nora", lastName: "Vik Testsson", password: "noras nya lösenord i testet" } });
     const qr = page.getByRole("img", { name: t("invitation.qr-code") }).element();
     expect(qr.tagName.toLowerCase()).toBe("svg");
     expect(qr.querySelectorAll("path")).toHaveLength(1);
@@ -386,6 +435,42 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
     expect(app.location()).toBe("/login");
     expect(page.getByRole("img", { name: t("invitation.qr-code") }).elements()).toEqual([]);
+  });
+
+  it("gives an invitation from before the two names two empty fields, says still to whom it was sent, and takes both", async () => {
+    const { email, expiresAt, companyName, inviterName } = INVITATION;
+    const whole: Invitation = { name: "Elin Sten Kilvant", email, expiresAt, companyName, inviterName };
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>(() => Promise.resolve(accepted(URI)));
+    await renderApp(invitationClient({ getInvitation: () => Promise.resolve(whole), acceptInvitation }).client, address);
+    await expect.element(page.getByText(t("invitation.sent-to", { name: "Elin Sten Kilvant", email: INVITATION.email }))).toBeVisible();
+    await newWay().click();
+    await expect.element(firstNameField()).toHaveValue("");
+    await expect.element(lastNameField()).toHaveValue("");
+    await firstNameField().fill("Elin");
+    await lastNameField().fill("Sten Kilvant");
+    await passwordField().fill("elins nya lösenord i testet");
+    await createButton().click();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("invitation.created") })).toBeVisible();
+    expect(acceptInvitation.mock.calls[0]?.[0]).toEqual({ token: TOKEN, newIdentity: { firstName: "Elin", lastName: "Sten Kilvant", password: "elins nya lösenord i testet" } });
+  });
+
+  it("holds the invitation's address as the form's user name, in a field that is not shown, before the password, so a password manager keeps the login by it", async () => {
+    await renderApp(invitationClient().client, address);
+    await newWay().click();
+    await expect.element(createButton()).toBeVisible();
+    const fields = [...document.querySelectorAll<HTMLInputElement>("form input")];
+    const userNames = fields.filter((field) => field.autocomplete === "username");
+    expect(userNames).toHaveLength(1);
+    const [userName] = userNames as [HTMLInputElement];
+    expect(userName.value).toBe(INVITATION.email);
+    expect([userName.type, userName.readOnly, userName.hidden, userName.name]).toEqual(["text", true, true, ""]);
+    expect(userName.checkVisibility()).toBe(false);
+    // The last text field before the password, which is the one a password manager would take without it.
+    expect(fields.indexOf(userName)).toBe(fields.indexOf(passwordField().element() as HTMLInputElement) - 1);
+    // Nobody meets it: Tab goes from the last name to the password, and no field on the page is named by it.
+    await lastNameField().click();
+    await userEvent.tab();
+    await expect.element(passwordField()).toHaveFocus();
   });
 
   it("breaks the key only between its groups of four, never inside one, at 360 px and at 1280 px (rules.md, section 3)", async () => {
@@ -415,13 +500,39 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     const { client, calls } = invitationClient();
     await renderApp(client, address);
     await newWay().click();
-    await nameField().fill("  ");
+    await firstNameField().fill("  ");
+    await lastNameField().fill("");
     await createButton().click();
-    await expect.element(page.getByText(t("invitation.name-missing"))).toBeVisible();
+    await expect.element(firstNameField()).toHaveAccessibleDescription(t("invitation.first-name-missing"));
+    await expect.element(lastNameField()).toHaveAccessibleDescription(t("invitation.last-name-missing"));
     await expect.element(page.getByText(t("invitation.password-missing"))).toBeVisible();
-    await expect.element(nameField()).toHaveAttribute("aria-invalid", "true");
-    await expect.element(nameField()).toHaveFocus();
+    await expect.element(firstNameField()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(lastNameField()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(firstNameField()).toHaveFocus();
+    // The last name alone: its own text, and focus there, not in the password.
+    await firstNameField().fill("Nora");
+    await passwordField().fill("noras nya lösenord i testet");
+    await createButton().click();
+    await expect.element(lastNameField()).toHaveFocus();
+    await expect.element(lastNameField()).toHaveAccessibleDescription(t("invitation.last-name-missing"));
+    await expect.element(firstNameField()).not.toHaveAttribute("aria-invalid", "true");
     expect(calls.filter((call) => call === "acceptInvitation")).toEqual([]);
+  });
+
+  it.each([
+    ["/newIdentity/firstName", firstNameField],
+    ["/newIdentity/lastName", lastNameField],
+  ] as const)("shows the server's error at %s on that field, and moves focus there", async (pointer, field) => {
+    const detail = `Made-up detail of ${pointer}.`;
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>(() =>
+      Promise.reject(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "invalid-value", detail, pointer }] })),
+    );
+    await renderApp(invitationClient({ acceptInvitation }).client, address);
+    await createIdentity();
+    await expect.element(field()).toHaveAccessibleDescription(detail);
+    await expect.element(field()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(field()).toHaveFocus();
+    expect(page.getByText(detail).elements()).toHaveLength(1);
   });
 
   it("shows a field problem of the new identity on its field", async () => {
@@ -435,22 +546,24 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await expect.element(passwordField()).toHaveFocus();
   });
 
-  it("shows each of two field problems of the server on its field, with focus on the first (login.md, section 1)", async () => {
+  it("shows each of the server's field problems on its field, with focus on the first of the page, whatever their order (login.md, section 1)", async () => {
     const acceptInvitation = vi.fn<Operations["acceptInvitation"]>(() =>
       Promise.reject(
         refusal(400, "invalid-request", "Made-up detail of invalid-request.", {
           errors: [
-            { code: "too-long", detail: "Made-up detail of a long name.", pointer: "/newIdentity/name" },
             { code: "too-short", detail: "Made-up detail of a short password.", pointer: "/newIdentity/password" },
+            { code: "too-long", detail: "Made-up detail of a long last name.", pointer: "/newIdentity/lastName" },
+            { code: "too-long", detail: "Made-up detail of a long first name.", pointer: "/newIdentity/firstName" },
           ],
         }),
       ),
     );
     await renderApp(invitationClient({ acceptInvitation }).client, address);
     await createIdentity("kort");
-    await expect.element(nameField()).toHaveAccessibleDescription("Made-up detail of a long name.");
+    await expect.element(firstNameField()).toHaveAccessibleDescription("Made-up detail of a long first name.");
+    await expect.element(lastNameField()).toHaveAccessibleDescription("Made-up detail of a long last name.");
     await expect.element(passwordField()).toHaveAccessibleDescription("Made-up detail of a short password.");
-    await expect.element(nameField()).toHaveFocus();
+    await expect.element(firstNameField()).toHaveFocus();
   });
 
   it("keeps focus on Försök igen, busy, while it sends the call again, also when that try fails offline: the message stays, and it needs a connection", async () => {
@@ -529,12 +642,12 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await createIdentity();
     const message = page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("invitation.not-accepted") }));
     await expect.element(message).toBeVisible();
-    await nameField().fill(" ");
+    await lastNameField().fill(" ");
     await passwordField().fill("");
     await retryButton().click();
-    await expect.element(nameField()).toHaveAccessibleDescription(t("invitation.name-missing"));
+    await expect.element(lastNameField()).toHaveAccessibleDescription(t("invitation.last-name-missing"));
     await expect.element(passwordField()).toHaveAccessibleDescription(t("invitation.password-missing"));
-    await expect.element(nameField()).toHaveFocus();
+    await expect.element(lastNameField()).toHaveFocus();
     expect(message.elements()).toEqual([]);
     expect(retryButton().elements()).toEqual([]);
     expect(acceptInvitation).toHaveBeenCalledTimes(1);
@@ -1392,7 +1505,8 @@ describe("the two ways, while one of them runs (W3)", () => {
     const { client, calls } = invitationClient({ acceptInvitation });
     await renderApp(client, address);
     await newWay().click();
-    await nameField().fill("Nora Vik Testsson");
+    await firstNameField().fill("Nora Li");
+    await lastNameField().fill("Vik Testsson");
     await passwordField().fill(NEW_PASSWORD);
     await createButton().click();
     await expect.poll(() => acceptInvitation.mock.calls.length).toBe(1);
@@ -1404,7 +1518,8 @@ describe("the two ways, while one of them runs (W3)", () => {
     await signInButton().click({ force: true });
     await newWay().click();
     await expect.element(createButton()).toHaveAttribute("aria-busy", "true");
-    await expect.element(nameField()).toHaveValue("Nora Vik Testsson");
+    await expect.element(firstNameField()).toHaveValue("Nora Li");
+    await expect.element(lastNameField()).toHaveValue("Vik Testsson");
     await expect.element(passwordOf("new")).toHaveValue(NEW_PASSWORD);
     await createButton().click({ force: true });
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -2944,13 +3059,13 @@ describe("the new identity's edges", () => {
     await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("shows each field problem on its field, the name's too, and one that names no field of the form as the form's message", async () => {
+  it("shows each field problem on its field, a name's too, and one that names no field of the form as the form's message", async () => {
     const acceptInvitation = vi
       .fn<Operations["acceptInvitation"]>()
       .mockRejectedValueOnce(
         refusal(400, "invalid-request", "Made-up detail of invalid-request.", {
           errors: [
-            { code: "too-long", detail: "Made-up detail of a long name.", pointer: "/newIdentity/name" },
+            { code: "too-long", detail: "Made-up detail of a long name.", pointer: "/newIdentity/firstName" },
             { code: "unknown-field", detail: "Made-up detail of another field.", pointer: "/other" },
           ],
         }),
@@ -2959,12 +3074,12 @@ describe("the new identity's edges", () => {
     await renderApp(invitationClient({ acceptInvitation }).client, address);
     await createIdentity();
     await expect.element(page.getByText("Made-up detail of a long name.")).toBeVisible();
-    await expect.element(nameField()).toHaveFocus();
+    await expect.element(firstNameField()).toHaveFocus();
     expect(page.getByText("Made-up detail of another field.").elements()).toEqual([]);
     await createButton().click();
     await expect.element(page.getByRole("alert").getByText("Made-up detail of invalid-request.")).toBeVisible();
     // The next answer is another: the field's error goes.
-    await expect.element(nameField()).not.toHaveAttribute("aria-invalid", "true");
+    await expect.element(firstNameField()).not.toHaveAttribute("aria-invalid", "true");
     expect(page.getByText("Made-up detail of a long name.").elements()).toEqual([]);
   });
 

@@ -11,7 +11,7 @@
 // text is oidc-login-refusal.<code>, one for each code of the contract's
 // OIDC_LOGIN_REFUSALS, for that page.
 
-import { FIELD_PROBLEM_CODES, FIELD_TEXTS, OIDC_LOGIN_REFUSALS, PROBLEM_CODES, fieldIssue, type FieldText, type JsonValue } from "@nortfox/contract";
+import { FIELD_PROBLEM_CODES, FIELD_TEXTS, OIDC_LOGIN_REFUSALS, PROBLEM_CODES, bodySchema, fieldIssue, fieldIssues, updateMe, type FieldText, type JsonValue } from "@nortfox/contract";
 import { LANGUAGES, catalogueProblems, sv } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { describe, expect, it } from "vitest";
@@ -153,6 +153,26 @@ describe("the texts of the field problems", () => {
       }
     },
   );
+
+  // The contract's names.test.ts holds the codes and the pointers, in every operation that takes the two.
+  it("say what is wrong with a person's first or last name, at its own field, in both languages (issue 243)", () => {
+    const detailsOf = (body: unknown, language: (typeof LANGUAGES)[number]): string[] => {
+      const parsed = bodySchema(updateMe)?.safeParse(body, { reportInput: true });
+      return parsed?.success === false ? fieldIssues(parsed.error.issues).map((issue) => fieldProblemOf(issue, language).detail) : [];
+    };
+    for (const [body, swedish, english] of [
+      [{ firstName: "", lastName: "Sten" }, "Fältet /firstName måste vara minst 1 tecken långt.", "The field /firstName must be at least 1 character long."],
+      [{ firstName: "Elin", lastName: "a".repeat(101) }, "Fältet /lastName får vara högst 100 tecken långt.", "The field /lastName must be at most 100 characters long."],
+      [{ firstName: "Elin ", lastName: "Sten" }, "Fältet /firstName börjar eller slutar med ett mellanslag.", "The field /firstName starts or ends with a space."],
+      [{ firstName: "Elin", lastName: "Sten\nEk" }, sv["field.control-character"].replace("{field}", "Fältet /lastName"), en["field.control-character"].replace("{field}", "The field /lastName")],
+      [{ firstName: "Elin" }, "Fältet /lastName saknas: ange firstName och lastName tillsammans.", "The field /lastName is missing: give firstName and lastName together."],
+      [{ lastName: "Sten" }, "Fältet /firstName saknas: ange firstName och lastName tillsammans.", "The field /firstName is missing: give firstName and lastName together."],
+      [{ name: "Elin Sten" }, "Fältet /name hör inte till den här åtgärden.", "The field /name is not part of this operation."],
+    ] as const) {
+      expect(detailsOf(body, "sv")).toEqual([swedish]);
+      expect(detailsOf(body, "en")).toEqual([english]);
+    }
+  });
 
   it("name no surface in English, so REST and MCP give the same problem", () => {
     for (const key of keysOf("field.")) {

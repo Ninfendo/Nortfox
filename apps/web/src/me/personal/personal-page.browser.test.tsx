@@ -17,7 +17,7 @@
 import type { Me, Profile, Session } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { SESSION, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../../test/fake-client.ts";
+import { SESSION, SESSION_IN_COMPANY, WHOLE_NAME_ONLY, deferred, meIn, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../../test/profile.ts";
@@ -60,7 +60,7 @@ afterEach(async () => {
 describe("Personuppgifter", () => {
   it("Personuppgifter shows its rows under its heading, in order with their values from getMe, read-only, with no Ändra (E3)", async () => {
     // getMe's person has another name than the session's, so the rows are seen to read getMe.
-    const me: Me = { ...meIn(SESSION, []), user: { ...SESSION.user, name: "Elin Sten Kilvant Ek", email: "elin.ek@example.com" }, personalIdentityNumber: PERSONNUMMER, mobile: MOBILE };
+    const me: Me = { ...meIn(SESSION, []), user: { ...SESSION.user, name: "Elin Sten Kilvant Ek", firstName: "Elin", lastName: "Sten Kilvant Ek", email: "elin.ek@example.com" }, personalIdentityNumber: PERSONNUMMER, mobile: MOBILE };
     await renderApp(profileClient(SESSION, { getMe: () => Promise.resolve(me) }), "/me");
     await expect.element(page.getByRole("heading", { level: 2, name: "Personuppgifter & inställningar", exact: true })).toBeVisible();
     await expect.poll(rows).toEqual([
@@ -154,7 +154,7 @@ describe("Personuppgifter", () => {
 
   it.each([320, 360])("a name, an address and a number of any length break in their place, and each value stands under its label, at %i px (X5's half)", async (width) => {
     await page.viewport(width, 740);
-    const user = { ...SESSION.user, name: "Elin".repeat(50), email: `${"elin.".repeat(40)}ek@example.com` };
+    const user = { ...WHOLE_NAME_ONLY, name: "Elin".repeat(50), email: `${"elin.".repeat(40)}ek@example.com` };
     const session: Session = { ...SESSION, user };
     await renderApp(profileClient(session, { getMe: () => Promise.resolve({ ...meIn(session, []), personalIdentityNumber: PERSONNUMMER, mobile: "0".repeat(50) }) }), "/me");
     await expect.poll(rows).toContainEqual({ label: "Namn", value: user.name });

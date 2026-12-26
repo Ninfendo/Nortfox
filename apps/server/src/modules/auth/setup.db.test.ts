@@ -66,7 +66,7 @@ async function setupToken(install: EmptyInstall): Promise<string> {
 const PASSWORD = "första-lösenordet-20";
 
 function complete(install: EmptyInstall, token: string, body: Readonly<Record<string, unknown>> = {}): Promise<Response> {
-  return postAsBrowser(install.server, `/v1/setup/${token}`, { name: "Alva Berg", email: "alva.berg@example.com", password: PASSWORD, ...body });
+  return postAsBrowser(install.server, `/v1/setup/${token}`, { firstName: "Alva", lastName: "Berg", email: "alva.berg@example.com", password: PASSWORD, ...body });
 }
 
 const LINK_INVALID = {
@@ -91,11 +91,11 @@ describe("the setup link", () => {
     const install = await emptyInstall();
     const token = await setupToken(install);
     // Å written as A and a combining ring is kept as one letter.
-    const response = await complete(install, token, { email: "Åsa.Berg@example.com", name: "Åsa Berg" });
+    const response = await complete(install, token, { email: "Åsa.Berg@example.com", firstName: "Åsa", lastName: "Berg" });
     expect(response.status).toBe(201);
     expect(response.headers.getSetCookie()).toEqual([]);
     const answer = (await response.json()) as SetupAnswer;
-    expect(answer.user).toEqual({ id: expect.any(String) as unknown, number: expect.any(Number) as unknown, name: "Åsa Berg", email: "Åsa.Berg@example.com", language: "sv" });
+    expect(answer.user).toEqual({ id: expect.any(String) as unknown, number: expect.any(Number) as unknown, name: "Åsa Berg", firstName: "Åsa", lastName: "Berg", email: "Åsa.Berg@example.com", language: "sv" });
     const uri = new URL(answer.totpEnrolment.otpauthUri);
     expect([uri.protocol, uri.host]).toEqual(["otpauth:", "totp"]);
     expect(decodeURIComponent(uri.pathname)).toBe("/NortFox:Åsa.Berg@example.com");
@@ -104,6 +104,8 @@ describe("the setup link", () => {
     expect(secret?.length).toBe(20);
 
     expect(await identitiesOf(install.owner)).toEqual([{ id: answer.user.id, name: "Åsa Berg", email: "Åsa.Berg@example.com", two_step: "new_device_90_days", status: "active" }]);
+    const names = await install.owner.query("SELECT first_name, last_name FROM access.identities");
+    expect(names.rows).toEqual([{ first_name: "Åsa", last_name: "Berg" }]);
     const password = await install.owner.query<{ password_hash: string }>("SELECT password_hash FROM access.password_credentials WHERE identity_id = $1", [answer.user.id]);
     expect(password.rows[0]?.password_hash).toMatch(/^\$argon2id\$v=19\$m=64,t=1,p=1\$/);
     const stored = await install.owner.query<{ id: string; secret: Buffer; state: string }>("SELECT id, secret, state FROM access.totp_secrets WHERE identity_id = $1", [answer.user.id]);
@@ -206,27 +208,45 @@ describe("completeSetup's password", () => {
     expect((await problemIn(tooLong)).errors).toEqual([
       { code: "too-long", detail: "Fältet /password får vara högst 1024 tecken långt.", pointer: "/password", data: { maximum: 1024 } },
     ]);
-    const badFields = await complete(install, token, { name: "", email: "inte en adress" });
+    const badFields = await complete(install, token, { firstName: "", lastName: "Berg ", email: "inte en adress" });
     expect((await problemIn(badFields)).errors?.map((error) => [error.code, error.pointer])).toEqual([
-      ["too-short", "/name"],
+      ["too-short", "/firstName"],
+      ["invalid-value", "/lastName"],
       ["bad-format", "/email"],
     ]);
     // A bad name and a password of 11 characters: both problems in one answer.
-    const both = await complete(install, token, { name: "", password: "elva-tecken" });
+    const both = await complete(install, token, { firstName: "", password: "elva-tecken" });
     expect((await problemIn(both)).errors).toEqual([
-      { code: "too-short", detail: "Fältet /name måste vara minst 1 tecken långt.", pointer: "/name", data: { minimum: 1 } },
+      { code: "too-short", detail: "Fältet /firstName måste vara minst 1 tecken långt.", pointer: "/firstName", data: { minimum: 1 } },
       { code: "too-short", detail: "Fältet /password måste vara minst 12 tecken långt.", pointer: "/password", data: { minimum: 12 } },
     ]);
     expect(await identitiesOf(install.owner)).toEqual([]);
   });
 
-  it("refuses U+0000 in the name or the e-mail address, and a lone surrogate in the password, as field problems, and leaves the link as it was", async () => {
+  it("needs both names, each at its own field, and takes no whole name", async () => {
     const install = await emptyInstall();
     const token = await setupToken(install);
-    const nul = await complete(install, token, { name: "Alva\u0000Berg", email: "alva\u0000berg@example.com" });
+    const refused = async (body: Readonly<Record<string, unknown>>): Promise<unknown> => {
+      const answer = await complete(install, token, body);
+      expect(answer.status).toBe(400);
+      return (await problemIn(answer)).errors?.map((error) => `${error.code} ${error.pointer}`);
+    };
+    // JSON leaves out a field that is undefined.
+    expect(await refused({ firstName: undefined })).toEqual(["missing-field /firstName"]);
+    expect(await refused({ lastName: undefined })).toEqual(["missing-field /lastName"]);
+    expect(await refused({ name: "Alva Berg" })).toEqual(["unknown-field /name"]);
+    expect(await refused({ firstName: undefined, lastName: undefined, name: "Alva Berg" })).toEqual(["missing-field /firstName", "missing-field /lastName", "unknown-field /name"]);
+    expect(await identitiesOf(install.owner)).toEqual([]);
+    expect((await complete(install, token)).status).toBe(201);
+  });
+
+  it("refuses U+0000 in a name or the e-mail address, and a lone surrogate in the password, as field problems, and leaves the link as it was", async () => {
+    const install = await emptyInstall();
+    const token = await setupToken(install);
+    const nul = await complete(install, token, { firstName: "Al\u0000va", email: "alva\u0000berg@example.com" });
     expect(nul.status).toBe(400);
     expect((await problemIn(nul)).errors?.map((error) => [error.code, error.pointer, error.detail])).toEqual([
-      ["invalid-value", "/name", "Fältet /name innehåller tecknet U+0000, som ingen text får innehålla."],
+      ["invalid-value", "/firstName", "Fältet /firstName innehåller tecknet U+0000, som ingen text får innehålla."],
       // A control character is not in an address's form either.
       ["bad-format", "/email", "Fältet /email har inte formatet email."],
       ["invalid-value", "/email", "Fältet /email innehåller tecknet U+0000, som ingen text får innehålla."],

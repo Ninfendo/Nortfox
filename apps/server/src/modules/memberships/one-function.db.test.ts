@@ -79,13 +79,15 @@ const IN_COMPANY: readonly InCompany[] = [
     routine: "access.company_people(ids uuid[])",
     definition: [
       "CREATE OR REPLACE FUNCTION access.company_people(ids uuid[])",
-      " RETURNS TABLE(id uuid, name text, email text)",
+      " RETURNS TABLE(id uuid, name text, first_name text, last_name text, email text)",
       " LANGUAGE sql",
       " STABLE SECURITY DEFINER",
       " SET search_path TO 'pg_catalog', 'pg_temp'",
       "BEGIN ATOMIC",
       " SELECT i.id,",
       "     i.name,",
+      "     i.first_name,",
+      "     i.last_name,",
       "     i.email",
       "    FROM access.identities i",
       "   WHERE ((i.id = ANY (company_people.ids)) AND (EXISTS ( SELECT",
@@ -599,10 +601,10 @@ describe("the one membership function", () => {
       /** The people of a company made again with `where`, as its condition on the memberships, and `extra`, joined to it. */
       function peopleWith(where: string, extra = ""): string {
         return `
-          CREATE OR REPLACE FUNCTION access.company_people(ids uuid[]) RETURNS TABLE (id uuid, name text, email text)
+          CREATE OR REPLACE FUNCTION access.company_people(ids uuid[]) RETURNS TABLE (id uuid, name text, first_name text, last_name text, email text)
           LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
           BEGIN ATOMIC
-            SELECT i.id, i.name, i.email FROM access.identities AS i ${extra}
+            SELECT i.id, i.name, i.first_name, i.last_name, i.email FROM access.identities AS i ${extra}
             WHERE i.id = ANY (company_people.ids) AND EXISTS (SELECT FROM access.memberships AS m WHERE ${where} AND m.user_id = i.id)
             ORDER BY i.id;
           END;`;

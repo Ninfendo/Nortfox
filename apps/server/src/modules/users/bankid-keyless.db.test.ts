@@ -73,7 +73,7 @@ describe("the keyless BankID verification", () => {
 
   /** A verification order of the person's for another device. */
   async function started(session: string): Promise<BankIdOrderAnswer> {
-    return jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { name: "Alva Nyckel" }), 201);
+    return jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { firstName: "Alva", lastName: "Nyckel" }), 201);
   }
 
   it("answers a collect with no key 200, and keeps no key row for it", async () => {

@@ -147,9 +147,9 @@ export function personOf(state: SessionState): string | undefined {
   return state.status === "signed-in" ? state.session.user.id : state.status === "signed-out" ? "" : undefined;
 }
 
-/** Whether two answers hold the person's own data alike. */
+/** Whether two answers hold the person's own data alike. A field that only one of them has, such as a first name filled in since, makes them differ. */
 function alike(one: User, other: User): boolean {
-  return (Object.keys(one) as (keyof User)[]).every((field) => one[field] === other[field]);
+  return (Object.keys({ ...one, ...other }) as (keyof User)[]).every((field) => one[field] === other[field]);
 }
 
 /** Which cache the page uses: one for each person and company, and one while no one is signed in. */

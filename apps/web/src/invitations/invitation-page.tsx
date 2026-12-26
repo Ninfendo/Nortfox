@@ -7,17 +7,19 @@
 // address it went to. With a session live, who is signed in comes before
 // the choice. "Hur vill du gå med?" is a radio group of two cards.
 //
-// "Skapa ett nytt NortFox ID" takes the name and a password, and
-// acceptInvitation makes the identity with the invitation's address. Its
-// TOTP secret shows once, as a QR code that the page draws (shared/
-// qr-code.tsx) and as text in groups of four, with "Kopiera"; then "Logga
-// in" leads to the login page. With a session live, "Logga in" logs it out
-// first (shared/sign-in-again.tsx), whether the app has read it or the
-// page's own sign-in made it: that is so when "Koppla ihop" signed the
-// person in, its acceptance failed, and the person then chose a new NortFox
-// ID. The signed-in routes have no login page, and a session left behind
-// would take the place of the login page at the tab's next read. Offline,
-// that logout needs a connection.
+// "Skapa ett nytt NortFox ID" takes the first name, the last name and a
+// password (issue #243), and acceptInvitation makes the identity with the
+// invitation's address. The two names come from the invitation, and are
+// empty for one that was sent to a whole name alone: the page does not guess
+// where the last name starts. The new identity's TOTP secret shows once, as
+// a QR code that the page draws (shared/qr-code.tsx) and as text in groups
+// of four, with "Kopiera"; then "Logga in" leads to the login page. With a
+// session live, "Logga in" logs it out first (shared/sign-in-again.tsx),
+// whether the app has read it or the page's own sign-in made it: that is so
+// when "Koppla ihop" signed the person in, its acceptance failed, and the
+// person then chose a new NortFox ID. The signed-in routes have no login
+// page, and a session left behind would take the place of the login page at
+// the tab's next read. Offline, that logout needs a connection.
 // The router keeps the secret in memory while its address shows (secret,
 // onSecret). Once the person has left the page for another address, it is
 // gone, also when the browser shows the page again as it was, from its
@@ -56,7 +58,11 @@
 // page's sign-in replaced, focus moves to the heading.
 //
 // "Skapa NortFox ID" and "Försök igen" after it check the fields before they
-// send: an empty one shows its text, takes focus, and nothing is sent.
+// send: an empty one shows its text, the first one takes focus, and nothing
+// is sent. A name is sent without its spaces first and last, which the
+// server refuses. The address stands as text, so the form also holds it as
+// its user name, in a field that is not shown: without that, a password
+// manager could keep the last name as the user name.
 //
 // invitation-link-invalid gets one text whatever its cause, and so does a
 // token of another form, under the page's heading: "Inbjudan" when the
@@ -298,13 +304,19 @@ function Invited({
   );
 }
 
-/** The fields of a new identity, by the pointer of acceptInvitation's input. */
-type NewField = "name" | "password";
+/** The fields of a new identity, in the page's order, which is also their order for focus. */
+const NEW_FIELDS = ["firstName", "lastName", "password"] as const;
+
+type NewField = (typeof NEW_FIELDS)[number];
 
 /** The field of each pointer that a field problem of a new identity names. */
-const FIELD_OF: Readonly<Partial<Record<string, NewField>>> = { "/newIdentity/name": "name", "/newIdentity/password": "password" };
+const FIELD_OF: Readonly<Partial<Record<string, NewField>>> = {
+  "/newIdentity/firstName": "firstName",
+  "/newIdentity/lastName": "lastName",
+  "/newIdentity/password": "password",
+};
 
-/** "Skapa ett nytt NortFox ID": the name, the address as text, a new password, and "Skapa NortFox ID". */
+/** "Skapa ett nytt NortFox ID": the first and the last name, the address as text, a new password, and "Skapa NortFox ID". */
 function NewIdentity({
   token,
   invitation,
@@ -332,14 +344,24 @@ function NewIdentity({
 }) {
   const { t } = useTexts();
   const client = useClient();
-  const [name, setName] = useState(invitation.name);
+  const [firstName, setFirstName] = useState(invitation.firstName ?? "");
+  const [lastName, setLastName] = useState(invitation.lastName ?? "");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Partial<Record<NewField, Said>>>({});
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
-  const nameInput = useRef<HTMLInputElement>(null);
+  const firstNameInput = useRef<HTMLInputElement>(null);
+  const lastNameInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
-  const focusOn = (field: NewField) => {
-    (field === "name" ? nameInput : passwordInput).current?.focus();
+  /** Shows what is wrong on the fields, and moves focus to the first of them on the page; false when no field has anything wrong. */
+  const showOnFields = (said: Partial<Record<NewField, Said>>): boolean => {
+    const first = NEW_FIELDS.find((field) => said[field] !== undefined);
+    if (first === undefined) {
+      return false;
+    }
+    setErrors(said);
+    setShown(undefined);
+    ({ firstName: firstNameInput, lastName: lastNameInput, password: passwordInput })[first].current?.focus();
+    return true;
   };
 
   /** Sends the form: `again` from "Försök igen", whose message and focus stay while it runs, and after a try that fails offline. */
@@ -350,7 +372,8 @@ function NewIdentity({
       setShown(undefined);
     }
     try {
-      const accepted = await call((options) => client.acceptInvitation({ token, newIdentity: { name, password } }, options));
+      const newIdentity = { firstName: firstName.trim(), lastName: lastName.trim(), password };
+      const accepted = await call((options) => client.acceptInvitation({ token, newIdentity }, options));
       const uri = accepted.totpEnrolment?.otpauthUri;
       if (uri === undefined) {
         // A new NortFox ID always gets its secret; an answer without one is the server's failure.
@@ -378,14 +401,9 @@ function NewIdentity({
           onFields[field] = fieldSaid(problem);
         }
       }
-      const [first] = Object.keys(onFields) as NewField[];
-      if (first !== undefined) {
-        setErrors(onFields);
-        setShown(undefined);
-        focusOn(first);
-        return;
+      if (!showOnFields(onFields)) {
+        setShown((now) => actionMessage(failure, message("invitation.not-accepted")) ?? now);
       }
-      setShown((now) => actionMessage(failure, message("invitation.not-accepted")) ?? now);
     } finally {
       onBusy(false);
     }
@@ -394,17 +412,13 @@ function NewIdentity({
   /** Sends the form once its fields hold what they must, from its button or, with `again`, from "Försök igen"; else says what is missing, on the fields. */
   const submit = (again: boolean) => {
     const missing: Partial<Record<NewField, Said>> = {
-      ...(name.trim() === "" ? { name: message("invitation.name-missing") } : {}),
+      ...(firstName.trim() === "" ? { firstName: message("invitation.first-name-missing") } : {}),
+      ...(lastName.trim() === "" ? { lastName: message("invitation.last-name-missing") } : {}),
       ...(password === "" ? { password: message("invitation.password-missing") } : {}),
     };
-    const [first] = Object.keys(missing) as NewField[];
-    if (first !== undefined) {
-      setErrors(missing);
-      setShown(undefined);
-      focusOn(first);
-      return;
+    if (!showOnFields(missing)) {
+      void send(again);
     }
-    void send(again);
   };
 
   return (
@@ -427,18 +441,29 @@ function NewIdentity({
         />
       )}
       <TextField
-        label={t("invitation.name")}
-        value={name}
-        onChange={setName}
-        autoComplete="name"
-        maxLength={200}
-        error={errors.name}
-        inputRef={nameInput}
+        label={t("invitation.first-name")}
+        value={firstName}
+        onChange={setFirstName}
+        autoComplete="given-name"
+        maxLength={100}
+        error={errors.firstName}
+        inputRef={firstNameInput}
+      />
+      <TextField
+        label={t("invitation.last-name")}
+        value={lastName}
+        onChange={setLastName}
+        autoComplete="family-name"
+        maxLength={100}
+        error={errors.lastName}
+        inputRef={lastNameInput}
       />
       <div className="flex flex-col gap-1">
         <p className="font-medium">{t("invitation.email")}</p>
         <p className="break-all">{invitation.email}</p>
       </div>
+      {/* The user name of the new login, for a password manager alone. */}
+      <input type="text" autoComplete="username" readOnly hidden value={invitation.email} />
       <PasswordField
         label={t("invitation.password")}
         value={password}

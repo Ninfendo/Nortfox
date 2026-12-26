@@ -14,8 +14,9 @@
 //   come at once, and an invited member's removal stops theirs; a stopped
 //   invitation stops its link.
 // - A name stands on one line: an invitation's, a link's company and sender,
-//   and a new identity's. An invitation's name has 1 to 200 characters, and
-//   its address 1 to 254.
+//   and a new identity's. An invitation's whole name has 1 to 201
+//   characters, and its address 1 to 254. What the first and the last name
+//   hold is in ../users/two-names.db.test.ts.
 // - A link is a secret: the app reads none, and reaches them only through
 //   the four functions. Its token is kept only as a hash of 32 bytes, and
 //   it is used or stopped, never both. A link is made for an open
@@ -139,14 +140,14 @@ describe("the invitations and their links in the database", () => {
     return inTransaction(app, { channel: "rest" }, async () => (await app.query<Record<string, unknown>>("SELECT * FROM access.invitation_by_token($1, $2)", [hash, at])).rows);
   }
 
-  /** Uses the link of `hash` with a new identity, `person`, named `name`, in `company`, at `at`: whether the function made it. */
-  function asNewIn(company: Company, person: string | undefined, hash: Buffer, at: Date = new Date(), client: Client = app, name = "Nils Ny"): Promise<boolean> {
+  /** Uses the link of `hash` with a new identity, `person`, of the first and the last name `names`, in `company`, at `at`: whether the function made it. */
+  function asNewIn(company: Company, person: string | undefined, hash: Buffer, at: Date = new Date(), client: Client = app, names: readonly [string, string] = ["Nils", "Ny"]): Promise<boolean> {
     const settings = person === undefined ? { company: company.id, channel: "rest" } : { company: company.id, actor: person, kind: "user" as const, channel: "rest" };
     return inTransaction(client, settings, async () => {
-      const made = await client.query<{ made: boolean }>("SELECT access.accept_invitation_as_new($1, $2, $3, $4, $5, $6) AS made", [
+      const made = await client.query<{ made: boolean }>("SELECT access.accept_invitation_as_new($1, $2, $3, $4, $5, $6, $7) AS made", [
         hash,
         at,
-        name,
+        ...names,
         phcString(),
         randomUUID(),
         sealedSecret(),
@@ -202,7 +203,7 @@ describe("the invitations and their links in the database", () => {
       );
     });
 
-    it.each(["id", "company_id", "membership_id", "name", "email", "invited_by", "created_at", "expires_at"])("never changes %s, for the app and for the owner", async (field) => {
+    it.each(["id", "company_id", "membership_id", "name", "first_name", "last_name", "email", "invited_by", "created_at", "expires_at"])("never changes %s, for the app and for the owner", async (field) => {
       const { id } = await invited();
       const other = await addMembership(app, owner, alfa, { status: "invited" });
       const values: Readonly<Record<string, unknown>> = {
@@ -210,6 +211,8 @@ describe("the invitations and their links in the database", () => {
         company_id: beta.id,
         membership_id: other,
         name: "Karin Annan",
+        first_name: "Karin",
+        last_name: "Lund",
         email: "annan@example.com",
         invited_by: beta.owner,
         created_at: new Date(Date.now() - 86_400_000),
@@ -370,19 +373,19 @@ describe("the invitations and their links in the database", () => {
       await asMember(app, alfa.id, alfa.asOwner, insert, [alfa.id, member, "Åsa Öberg-Ängström"]);
     });
 
-    it("holds a name of 1 to 200 characters and an address of 1 to 254", async () => {
+    it("holds a whole name of 1 to 201 characters and an address of 1 to 254", async () => {
       const member = await addMembership(app, owner, alfa, { status: "invited" });
       const insert = "INSERT INTO access.invitations (company_id, membership_id, name, email) VALUES ($1, $2, $3, $4)";
       const address = (length: number): string => `${"k".repeat(length - "@example.com".length)}@example.com`;
       for (const [name, email, constraint] of [
         ["", "karin.lund@example.com", /invitations_name_length/],
-        ["K".repeat(201), "karin.lund@example.com", /invitations_name_length/],
+        ["K".repeat(202), "karin.lund@example.com", /invitations_name_length/],
         ["Karin Lund", "", /invitations_email_length/],
         ["Karin Lund", address(255), /invitations_email_length/],
       ] as const) {
         await expectError(asMember(app, alfa.id, alfa.asOwner, insert, [alfa.id, member, name, email]), CHECK_VIOLATION, constraint);
       }
-      await asMember(app, alfa.id, alfa.asOwner, insert, [alfa.id, member, "K".repeat(200), address(254)]);
+      await asMember(app, alfa.id, alfa.asOwner, insert, [alfa.id, member, "K".repeat(201), address(254)]);
     });
 
     it("stops when its invited member is removed, and its link with it", async () => {
@@ -472,6 +475,8 @@ describe("the invitations and their links in the database", () => {
           invited_company_id: alfa.id,
           invitation_id: link.id,
           name: "Karin Lund",
+          first_name: null,
+          last_name: null,
           email: "lisa.live@example.com",
           company_name: "Testbolaget Alfa AB",
           inviter_name: "Alva Berg",
@@ -525,9 +530,13 @@ describe("the invitations and their links in the database", () => {
 
     it("makes no new identity whose name holds a line break or another control character", async () => {
       const link = await liveLink(alfa, "nore.ny@example.com");
-      for (const name of ["Nore\nNy", "Nore\u2028Ny", "Nore\u009FNy"]) {
+      for (const names of [
+        ["Nore\n", "Ny"],
+        ["Nore", "N\u2028y"],
+        ["Nore", "Ny\u009F"],
+      ] as const) {
         const person = randomUUID();
-        await expectError(asNewIn(alfa, person, link.hash, new Date(), app, name), CHECK_VIOLATION, /identities_name_one_line/);
+        await expectError(asNewIn(alfa, person, link.hash, new Date(), app, names), CHECK_VIOLATION, /identities_name_one_line/);
         expect(await identityExists(person)).toBe(false);
       }
       expect(await linkOf(link.hash)).toMatchObject({ used: false });
@@ -567,7 +576,7 @@ describe("the invitations and their links in the database", () => {
       const link = await liveLink(alfa, "nils.ny@example.com");
       const asNew = (person: string | undefined, hash: Buffer, client: Client = app): Promise<boolean> =>
         inTransaction(client, person === undefined ? { company: alfa.id, channel: "rest" } : { company: alfa.id, actor: person, kind: "user", channel: "rest" }, async () => {
-          const made = await client.query<{ made: boolean }>("SELECT access.accept_invitation_as_new($1, pg_catalog.clock_timestamp(), 'Nils Ny', $2, $3, $4) AS made", [
+          const made = await client.query<{ made: boolean }>("SELECT access.accept_invitation_as_new($1, pg_catalog.clock_timestamp(), 'Nils', 'Ny', $2, $3, $4) AS made", [
             hash,
             phcString(),
             randomUUID(),

@@ -15,9 +15,13 @@ import type { Turn } from "../../api/turns.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import type { Queryable } from "../../db/database.ts";
 
-/** Whom an invitation goes to: the name and the e-mail address. */
+/** Whom an invitation goes to: the names and the e-mail address. */
 export interface InvitationTo {
+  /** The whole name. */
   readonly name: string;
+  /** With lastName, or both null: NortFox knows only the whole name. */
+  readonly firstName: string | null;
+  readonly lastName: string | null;
   readonly email: string;
 }
 
@@ -69,7 +73,7 @@ export async function addressInCompany(tx: Queryable, email: string): Promise<bo
 }
 
 /**
- * Whom a resend invites an invited member: the name of their latest
+ * Whom a resend invites an invited member: the names of their latest
  * invitation, and the work e-mail address that updateUser gave them, or else
  * the address of their latest invitation. So a corrected address reaches the
  * new invitation, as it does a disconnect's, and the acceptance keeps it as
@@ -77,7 +81,7 @@ export async function addressInCompany(tx: Queryable, email: string): Promise<bo
  */
 export async function resentTo(tx: Queryable, membershipId: string): Promise<InvitationTo | undefined> {
   const found = await tx.query<InvitationTo>(
-    `SELECT i.name, COALESCE(c.work_email, i.email) AS email FROM access.invitations AS i
+    `SELECT i.name, i.first_name AS "firstName", i.last_name AS "lastName", COALESCE(c.work_email, i.email) AS email FROM access.invitations AS i
      LEFT JOIN access.membership_contacts AS c ON c.contact_company_id = i.company_id AND c.membership_id = i.membership_id
      WHERE i.membership_id = $1 ORDER BY i.created_at DESC, i.id DESC LIMIT 1`,
     [membershipId],
@@ -100,12 +104,10 @@ export interface IssuedLink {
  * the sender is the transaction's person, whose own identity the app reads.
  */
 export async function addInvitation(tx: Queryable, companyId: string, membershipId: string, to: InvitationTo, at: Date): Promise<IssuedLink> {
-  const made = await tx.query<{ id: string }>("INSERT INTO access.invitations (company_id, membership_id, name, email) VALUES ($1, $2, $3, $4) RETURNING id", [
-    companyId,
-    membershipId,
-    to.name,
-    to.email,
-  ]);
+  const made = await tx.query<{ id: string }>(
+    "INSERT INTO access.invitations (company_id, membership_id, name, first_name, last_name, email) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+    [companyId, membershipId, to.name, to.firstName, to.lastName, to.email],
+  );
   // An insert gives its one row; the transaction's company is one row; and the person reads their own identity.
   const [invitation] = made.rows as [{ readonly id: string }];
   const [company] = (await tx.query<{ name: string }>("SELECT name FROM ledger.companies")).rows as [{ readonly name: string }];

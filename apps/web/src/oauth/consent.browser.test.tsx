@@ -21,7 +21,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
-import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, WHOLE_NAME_ONLY, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { held } from "../../test/held.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
@@ -2296,7 +2296,7 @@ describe("a narrow page", () => {
     ["a name of one long word", "Testkarlssonovningsbokforingsdotterlund"],
   ])("does not scroll sideways at 360 px for a person with %s, whose name stays beside the logout, not under it", async (_case, name) => {
     await page.viewport(360, 800);
-    await renderApp(consentClient({ session: { ...SESSION, user: { ...SESSION.user, name } } }).client, address());
+    await renderApp(consentClient({ session: { ...SESSION, user: { ...WHOLE_NAME_ONLY, name } } }).client, address());
     await expectRequestShown();
     await document.fonts.ready;
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);

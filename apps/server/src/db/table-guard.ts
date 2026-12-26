@@ -57,7 +57,8 @@
 // - no privilege for a reader, and none for the app on a secret table;
 // - where its entry lists the columns the app may update, the app's UPDATE
 //   on exactly those columns and never on the whole table, as the
-//   identities have it from migration 0013 on.
+//   identities have it from migration 0013 on. A column that a later
+//   migration adds counts once the table has it.
 // No reader reads such a table, so its statistics and partial indexes show
 // no reader anything, and both are allowed. A table in the schema access
 // that is neither a company table nor on the list fails.
@@ -184,11 +185,15 @@ export type AppCommand = "SELECT" | "INSERT" | "UPDATE" | "DELETE";
  * The columns that the app may update, when its UPDATE is granted by column
  * and not on the whole table: exactly these. The guard runs after each
  * migration, so the entry holds from the migration that made the table
- * `since` on; before it, the app's UPDATE was on the whole table.
+ * `since` on; before it, the app's UPDATE was on the whole table. A column
+ * that a later migration adds stands in `added`, and counts once the table
+ * has it: a fresh install meets the guard before that migration too. A test
+ * finds each of them on the finished database.
  */
 export interface UpdateColumns {
   readonly columns: readonly string[];
   readonly since: string;
+  readonly added?: readonly string[];
 }
 
 /** An install-wide table's class, and why it is on the list. */
@@ -207,6 +212,9 @@ export type InstallTable =
 /** The columns of access.identities that the app may update: every one but bankid_enabled_at (0013), which only the first BankID login's password step sets, and number (0017), the user number, which the database stamps and no role changes. */
 const IDENTITY_UPDATE_COLUMNS = ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"];
 
+/** The columns of access.identities that the app may update and that a migration after 0013 added: the first and the last name (0023). */
+const IDENTITY_ADDED_COLUMNS = ["first_name", "last_name"];
+
 /** The install-wide tables, each with its class and why it belongs to no company. A test pins the list. */
 export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string, InstallTable>([
   [
@@ -217,7 +225,7 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
       commands: ["SELECT", "UPDATE"],
       // From migration 0013, which made access.bankid_orders: the trigger runs as the owner and cannot tell the owner's function
       // that turns BankID on from the app, so the app's UPDATE leaves that column out. Migration 0017's user number is left out too.
-      updateColumns: { columns: IDENTITY_UPDATE_COLUMNS, since: "access.bankid_orders" },
+      updateColumns: { columns: IDENTITY_UPDATE_COLUMNS, since: "access.bankid_orders", added: IDENTITY_ADDED_COLUMNS },
       why: "A login identity is one person's, for every company. The app reads and changes only the person's own, never the time BankID was turned on or the user number, and only the database's own functions make one.",
     },
   ],
@@ -470,6 +478,7 @@ interface RelationRow {
   readonly options: string[];
   readonly company: boolean;
   readonly key: string | null;
+  readonly columns: string[];
 }
 
 interface PolicyRow {
@@ -556,7 +565,10 @@ async function read(client: ClientBase) {
         JOIN pg_catalog.pg_attribute AS a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
         WHERE k.conrelid = c.oid AND k.contype = 'p' AND pg_catalog.cardinality(k.conkey) = 1
           AND a.atttypid = 'pg_catalog.uuid'::pg_catalog.regtype
-      ) AS key
+      ) AS key,
+      ARRAY(
+        SELECT a.attname::text FROM pg_catalog.pg_attribute AS a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum
+      ) AS columns
     FROM (${RELATIONS}) AS r JOIN pg_catalog.pg_class AS c ON c.oid = r.oid
     ORDER BY 1`);
   const policies = await client.query<PolicyRow>(`
@@ -783,7 +795,8 @@ function installTableProblems(row: RelationRow, entry: InstallTable, catalog: Ca
   }
   own.push(...policyProblems(installPolicies(entry), of(catalog.policies)));
   if (entry.class === "person" && entry.updateColumns !== undefined && isCompanyTable.has(entry.updateColumns.since)) {
-    own.push(...updateColumnProblems(entry.updateColumns.columns, of(catalog.privileges)));
+    const { columns, added = [] } = entry.updateColumns;
+    own.push(...updateColumnProblems([...columns, ...added.filter((column) => row.columns.includes(column))], of(catalog.privileges)));
   }
   own.push(...triggerProblems(false, null, of(catalog.triggers)));
   for (const key of of(catalog.keys)) {

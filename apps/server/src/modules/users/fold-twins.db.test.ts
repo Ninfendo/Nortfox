@@ -163,7 +163,7 @@ describe("the first identity's address with a fold twin, in the database", () =>
     const at = new Date();
     await anonymously(app, "SELECT access.create_setup_token($1, $2, $3)", [hash, at, new Date(at.getTime() + 86_400_000)]);
     const complete = (person: string, email: string): Promise<{ done: boolean }[]> =>
-      anonymously<{ done: boolean }>(app, "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7) AS done", [
+      anonymously<{ done: boolean }>(app, "SELECT access.complete_setup($1, $2, $3, 'Alva', 'Berg', $4, $5, $6, $7) AS done", [
         hash,
         at,
         person,

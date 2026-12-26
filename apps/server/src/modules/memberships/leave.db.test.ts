@@ -198,7 +198,7 @@ describe("leaving a company", () => {
       expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
       await server.app.afterAnswer.idle();
       const token = server.mail.invitationTokenTo("hugo.arbete@example.com");
-      const accepted = await jsonOf<{ user: { id: string } }>(await calls.acceptInvitation(server, token, { newIdentity: { name: "Hugo Ny", password: "hugos-lösenord!" } }));
+      const accepted = await jsonOf<{ user: { id: string } }>(await calls.acceptInvitation(server, token, { newIdentity: { firstName: "Hugo", lastName: "Ny", password: "hugos-lösenord!" } }));
       const history = await historyOf(member.id);
       held.gate.open();
       expect(await jsonOf<ProblemBody>(await leaving, 422)).toMatchObject({ code: "company-not-available", pointer: "/companyId" });
