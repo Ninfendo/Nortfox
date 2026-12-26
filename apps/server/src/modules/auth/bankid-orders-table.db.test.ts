@@ -550,7 +550,7 @@ describe("the two kinds of BankID order", () => {
       expect(await orderRow(order.id)).toMatchObject({ status: "complete", used_at: later(T0, 2) });
     });
 
-    // A later migration that restates bankid_orders_verification_form, as 2e's part 4a will, must keep this clause.
+    // A later migration that restates bankid_orders_verification_form, as 2e's part 4a does, must keep this clause.
     it("refuses a verification row with no session binding, for every role", async () => {
       const person = await addIdentity(owner);
       for (const client of [owner, superuser]) {
