@@ -22,6 +22,7 @@ import { ReadPlace } from "../shared/read-place.tsx";
 import { useSessionQuery } from "../shared/session-query.ts";
 import { useMeTexts } from "../texts.ts";
 import { Missing, Row } from "./editable-row.tsx";
+import { EmailRow } from "./email-row.tsx";
 import { LanguageRow } from "./language-row.tsx";
 import { MobileRow } from "./mobile-row.tsx";
 import { NameRow } from "./name-row.tsx";
@@ -54,7 +55,7 @@ function Details({ session, me }: { readonly session: Session; readonly me: Me }
           )}
         </Row>
         <NameRow session={session} user={user} />
-        <Row label={t("me.personal.email")}>{user.email}</Row>
+        <EmailRow session={session} me={me} />
         <MobileRow session={session} mobile={mobile} />
       </Card>
       <CardHeading>{t("me.personal.settings")}</CardHeading>

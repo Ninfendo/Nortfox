@@ -57,8 +57,13 @@ export const meSv = {
   "me.personal.change": "Ändra",
   "me.personal.change-row": "Ändra {row}",
   "me.personal.save": "Spara",
-  // Provisional: "Ta bort mobilnummer".
+  // Provisional: "Ta bort mobilnummer", what the row says of a new address
+  // that waits for its code, right after the code was sent and later, when
+  // the page reads the change, and what it says once the change has ended.
   "me.personal.remove-mobile": "Ta bort mobilnummer",
+  "me.personal.email-sent": "Vi har skickat en kod med sex siffror till {address}. Den gäller i 20 minuter. Den gamla adressen gäller tills koden är rätt.",
+  "me.personal.email-waits": "Vi har skickat en kod med sex siffror till {address}. Den gäller till {time}. Den gamla adressen gäller tills koden är rätt.",
+  "me.personal.email-ended": "Koden gäller inte längre, och e-postadressen är inte ändrad. Välj Ändra för att börja om.",
 
   // The verification dialog, which asks for proof of one change: the title
   // is established, and so is "Avbryt", which the rows have too.
@@ -99,6 +104,7 @@ export const meSv = {
   "me.notice.name": "Namnet är sparat.",
   "me.notice.mobile-saved": "Mobilnumret är sparat.",
   "me.notice.mobile-removed": "Mobilnumret är borttaget.",
+  "me.notice.email": "Den personliga e-posten är ändrad.",
 
   // Säkerhet's two-step choices, which Kontoaktivitet names too. Provisional.
   "me.security.two-step.new_device_90_days": "På nya enheter och var 90:e dag på en känd enhet",

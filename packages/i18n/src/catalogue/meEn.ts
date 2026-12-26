@@ -42,6 +42,9 @@ export const meEn = {
   "me.personal.change-row": "Change {row}",
   "me.personal.save": "Save",
   "me.personal.remove-mobile": "Remove mobile number",
+  "me.personal.email-sent": "We have sent a six-digit code to {address}. It works for 20 minutes. The old address holds until the code is right.",
+  "me.personal.email-waits": "We have sent a six-digit code to {address}. It works until {time}. The old address holds until the code is right.",
+  "me.personal.email-ended": "The code no longer works, and the email address is not changed. Choose Change to start again.",
 
   // The verification dialog, and what a refused change says.
   "me.verify.title": "Verify your identity",
@@ -72,6 +75,7 @@ export const meEn = {
   "me.notice.name": "The name is saved.",
   "me.notice.mobile-saved": "The mobile number is saved.",
   "me.notice.mobile-removed": "The mobile number is removed.",
+  "me.notice.email": "The personal email is changed.",
 
   // The two-step choices, which the account activity names too.
   "me.security.two-step.new_device_90_days": "On new devices, and every 90 days on a known device",

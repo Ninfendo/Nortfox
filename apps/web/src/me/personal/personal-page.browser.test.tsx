@@ -78,6 +78,7 @@ describe("Personuppgifter", () => {
     const controls = [...(content?.querySelectorAll("button, input:not([aria-hidden=true]), select, a, [role=button], [role=combobox]") ?? [])];
     expect(controls.map((one) => [one.closest("dl > div")?.querySelector("dt")?.textContent, one.textContent])).toEqual([
       ["Namn", "Ändra"],
+      ["Personlig e-post", "Ändra"],
       ["Mobilnummer", "Ändra"],
       ["Språk", "Svenska"],
     ]);

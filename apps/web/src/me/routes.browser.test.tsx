@@ -21,7 +21,7 @@ import { page, userEvent } from "vitest/browser";
 import { ANOTHER_IN_COMPANY, BOTH_LINKS, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
-import { PASSWORD, field, open, password, profileOf, row } from "../../test/personal-rows.ts";
+import { CODE, EXPIRES_AT, PASSWORD, changeEnded, field, open, password, profileOf, row } from "../../test/personal-rows.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells, profileClient } from "../../test/profile.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
@@ -134,18 +134,20 @@ describe("the session that changes under /me", () => {
   const meWith = (session: Session, number: string): Me => ({ ...meIn(session, []), mobile: number });
 
   /** Shows /me to a person in Testbolaget Lambda AB, with getMe as the test answers it, until another tab changes the session. */
-  async function shown(number: string) {
+  async function shown(number: string, more: Partial<Me> = {}) {
     let session: Session = SESSION_IN_COMPANY;
-    const getMe = vi.fn<Operations["getMe"]>(() => Promise.resolve(meWith(session, number)));
+    const getMe = vi.fn<Operations["getMe"]>(() => Promise.resolve({ ...meWith(session, number), ...more }));
     const getOperatorLinks = vi.fn<Operations["getOperatorLinks"]>(() => Promise.resolve(BOTH_LINKS));
     const updateMe = vi.fn<Operations["updateMe"]>();
-    await renderApp(profileClient(SESSION, { ...CALLS, getSession: () => Promise.resolve(session), getMe, getOperatorLinks, updateMe }), "/me");
+    const confirmPersonalEmail = vi.fn<Operations["confirmPersonalEmail"]>();
+    await renderApp(profileClient(SESSION, { ...CALLS, getSession: () => Promise.resolve(session), getMe, getOperatorLinks, updateMe, confirmPersonalEmail }), "/me");
     await expect.element(backLink("Testbolaget Lambda AB")).toBeVisible();
     await expect.poll(mobile).toBe(number);
     return {
       getMe,
       getOperatorLinks,
       updateMe,
+      confirmPersonalEmail,
       becomes: (next: Session, news: "company" | "signed-in") => {
         session = next;
         anotherTabTells(news);
@@ -194,6 +196,24 @@ describe("the session that changes under /me", () => {
     await expect.element(field("Förnamn")).toHaveValue("Elina");
     // The new cache has the answer, with nothing read again.
     expect(updateMe).toHaveBeenCalledTimes(1);
+    expect(getMe).toHaveBeenCalledTimes(2);
+  });
+
+  it("a company chosen in another tab leaves the code step of a new e-mail address with the code typed so far, whose answer goes into the new company's cache", async () => {
+    const waiting = { emailChange: { email: "elin.ny@example.org", expiresAt: EXPIRES_AT } };
+    const { becomes, getMe, confirmPersonalEmail } = await shown("070-000 00 01", waiting);
+    await userEvent.fill(field("Verifieringskod"), CODE.slice(0, 4));
+    becomes(SESSION_IN_B, "company");
+    await expect.element(backLink("Testbolaget My AB")).toBeVisible();
+    await expect.poll(() => getMe.mock.calls.length).toBe(2);
+    await expect.poll(line).toBeNull();
+    await expect.element(field("Verifieringskod")).toHaveFocus();
+    await expect.element(field("Verifieringskod")).toHaveValue(CODE.slice(0, 4));
+    confirmPersonalEmail.mockImplementation(() => Promise.resolve(profileOf(changeEnded({ ...meWith(SESSION_IN_B, "070-000 00 01"), ...waiting }, "confirmed"))));
+    await userEvent.type(field("Verifieringskod"), CODE.slice(4));
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => row("Personlig e-post")?.querySelector("dd")?.textContent).toBe("elin.ny@example.org");
+    expect(confirmPersonalEmail.mock.calls.map(([body]) => body)).toEqual([{ code: CODE }]);
     expect(getMe).toHaveBeenCalledTimes(2);
   });
 

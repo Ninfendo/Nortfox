@@ -18,6 +18,9 @@
 //   server answered (me-changes.ts). It is saved also when the person closed
 //   the dialog while it ran. What they have typed since then stays, and is
 //   compared with what was saved.
+// - A saved change that is not made yet has a step of its own (`step`), such
+//   as the code of a new e-mail address: it stands in the place of the value
+//   and "Ändra" for as long as the opener gives it.
 // - The focus goes to the first field when the row opens, and to "Ändra" when
 //   it closes. A control of the row that goes with the focus on it, as when
 //   an answer comes late, gives it to the first control in its place: else
@@ -120,12 +123,14 @@ export interface EditableRowProps<F extends string> {
   readonly removal?: string | undefined;
   /** The change's operation, when BankID may verify it too (verify-dialog.tsx). */
   readonly bankId?: BankIdOperation | undefined;
+  /** What stands in the place of the value and "Ändra" while a saved change waits for more, such as the code of a new address. It calls `moveFocus` before it goes. */
+  readonly step?: ((moveFocus: () => void) => ReactNode) | undefined;
   /** The change is saved, and the page has the server's answer. */
   readonly onSaved: (profile: Profile, values: Values<F>) => void;
 }
 
 /** A row whose value the person can change. */
-export function EditableRow<F extends string>({ session, label, children, values, fields, missing, changeOf, removal, bankId, onSaved }: EditableRowProps<F>) {
+export function EditableRow<F extends string>({ session, label, children, values, fields, missing, changeOf, removal, bankId, step, onSaved }: EditableRowProps<F>) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
@@ -136,8 +141,7 @@ export function EditableRow<F extends string>({ session, label, children, values
   // The values that the dialog asks the proof of, while it is open, and what opened it.
   const [asks, setAsks] = useState<Values<F> | undefined>(undefined);
   const opener = useRef<HTMLElement>(null);
-  // The button's whole name, and the open form's: "Ändra namn".
-  const changeName = t("me.personal.change-row", { row: label.toLowerCase() });
+  const changeName = useChangeName(label);
   const reason = online ? undefined : t("outside.needs-connection");
   const names = Object.keys(values) as F[];
   /** One thing for each field, as `of` gives it. */
@@ -174,11 +178,13 @@ export function EditableRow<F extends string>({ session, label, children, values
   const sent = draft?.now;
   return (
     <>
-      <div ref={row} className={cn(PLACE, draft === undefined && [COLUMNS, WITH_BUTTON])} onFocus={onFocus} onBlur={onBlur}>
+      <div ref={row} className={cn(PLACE, draft === undefined && [COLUMNS, step === undefined ? WITH_BUTTON : WITH_VALUE])} onFocus={onFocus} onBlur={onBlur}>
         <dt className={draft === undefined ? "text-muted-foreground" : "sr-only"}>
           {label}
         </dt>
-        {draft === undefined ? (
+        {draft === undefined && step !== undefined ? (
+          <dd>{step(moveFocus)}</dd>
+        ) : draft === undefined ? (
           <>
             <dd>{children}</dd>
             <dd>
@@ -189,20 +195,12 @@ export function EditableRow<F extends string>({ session, label, children, values
           </>
         ) : (
           <dd>
-            <form
-              noValidate
-              aria-label={changeName}
-              className="flex flex-col gap-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                save(draft, event.currentTarget.querySelector<HTMLElement>("[type=submit]"));
+            <RowForm
+              label={label}
+              onSend={(form) => {
+                save(draft, form.querySelector<HTMLElement>("[type=submit]"));
               }}
-              onKeyDown={(event) => {
-                // The Esc that ends the writing of a letter, as with a Japanese keyboard, is not the row's.
-                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                  close();
-                }
-              }}
+              onClose={close}
             >
               {fields((name) => {
                 const error = draft.wrong[name];
@@ -241,7 +239,7 @@ export function EditableRow<F extends string>({ session, label, children, values
                   </Button>
                 </div>
               </div>
-            </form>
+            </RowForm>
           </dd>
         )}
       </div>
@@ -263,6 +261,46 @@ export function EditableRow<F extends string>({ session, label, children, values
         finalFocus={() => wrongField(row) ?? (opener.current?.isConnected === true ? opener.current : first())}
       />
     </>
+  );
+}
+
+/** The whole name of a row's "Ändra", such as "Ändra namn", which the form that it opens has too. */
+function useChangeName(label: string): string {
+  const { t } = useMeTexts();
+  return t("me.personal.change-row", { row: label.toLowerCase() });
+}
+
+export interface RowFormProps {
+  /** The row's label. */
+  readonly label: string;
+  /** Enter in a field, or the form's button. */
+  readonly onSend: (form: HTMLFormElement) => void;
+  /** Esc. */
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}
+
+/** The form of an open row, which Enter sends and Esc closes. */
+export function RowForm({ label, onSend, onClose, children }: RowFormProps) {
+  const name = useChangeName(label);
+  return (
+    <form
+      noValidate
+      aria-label={name}
+      className="flex flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSend(event.currentTarget);
+      }}
+      onKeyDown={(event) => {
+        // The Esc that ends the writing of a letter, as with a Japanese keyboard, is not the row's.
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          onClose();
+        }
+      }}
+    >
+      {children}
+    </form>
   );
 }
 
@@ -288,9 +326,10 @@ function useRowFocus() {
   return {
     row,
     first,
-    /** The row opens or closes, and the focus goes to what comes. */
+    /** The row opens or closes, and the focus goes to what comes, but not from another control of the page, where the person has gone meanwhile. */
     moveFocus: () => {
-      moves.current = true;
+      const at = document.activeElement;
+      moves.current = row.current?.contains(at) === true || !(at instanceof HTMLElement && at.tabIndex >= 0);
     },
     onFocus: () => {
       inside.current = true;

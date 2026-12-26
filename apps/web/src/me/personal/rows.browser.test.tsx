@@ -140,6 +140,7 @@ describe("a row that the person changes", () => {
     const names = [...document.querySelectorAll("#content dl button:not([role=combobox])")].map((one) => [one.textContent, one.getAttribute("aria-label")]);
     expect(names).toEqual([
       ["Ändra", "Ändra namn"],
+      ["Ändra", "Ändra personlig e-post"],
       ["Ändra", "Ändra mobilnummer"],
     ]);
   });
