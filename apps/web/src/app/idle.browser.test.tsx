@@ -14,6 +14,7 @@
 // on the dialog is e2e/a11y.spec.ts's.
 
 import type { LoginMethods, Operations, Session } from "@nortfox/client";
+import { OPERATION_MAP } from "@nortfox/client/operation-map";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { withMeTexts } from "@nortfox/i18n/me";
@@ -145,8 +146,10 @@ function browserWith(session: Session | undefined, operations: Partial<Operation
   return { client, calls, browser, names: () => calls.map(({ name }) => name) };
 }
 
-/** The public operations that the web app calls: the server never reads the session's cookie for them. */
-const PUBLIC: readonly string[] = ["getLoginMethods", "getOperatorLinks"];
+/** The public operations, all that the client has: the server never reads the session's cookie for them. */
+const PUBLIC: readonly string[] = Object.entries(OPERATION_MAP)
+  .filter(([, { permission }]) => permission === "public")
+  .map(([name]) => name);
 
 /** The calls that count, of those that the page made. */
 const counted = (names: readonly string[]) => names.filter((name) => !PUBLIC.includes(name));
