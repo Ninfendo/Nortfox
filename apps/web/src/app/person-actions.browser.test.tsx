@@ -488,6 +488,46 @@ describe("the logout of a session that the tab has not read", () => {
     await expect.poll(() => logout.mock.calls.length).toBe(2);
     await expect.element(button).toHaveAttribute("data-logout", "ready");
   });
+
+  it("shows no failure when somebody has signed in on the page since it started, and the page could read neither whose session that one is nor whose the logout's was: it may be another person's (#238)", async () => {
+    const logout = held<undefined>();
+    function Actions() {
+      const { logout: out, signedInHere } = usePersonActions();
+      return (
+        <>
+          <button type="button" onClick={() => void signedInHere(() => Promise.reject(FAILED()))}>
+            {t("login.submit")}
+          </button>
+          <button type="button" data-logout={out.busy ? "busy" : out.failure === undefined ? "ready" : "failed"} onClick={() => void out.run()}>
+            {t("session.logout")}
+          </button>
+        </>
+      );
+    }
+    await render(
+      <ClientContext value={fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), logout: logout.call })}>
+        <SessionProvider>
+          <PersonActionsProvider>
+            <Actions />
+          </PersonActionsProvider>
+        </SessionProvider>
+      </ClientContext>,
+    );
+    const signIn = page.getByRole("button", { name: t("login.submit") });
+    const out = page.getByRole("button", { name: t("session.logout") });
+    await signIn.click();
+    await out.click();
+    await expect.poll(() => logout.keys.length).toBe(1);
+    await signIn.click();
+    await expect.element(out).toHaveAttribute("data-logout", "busy");
+    logout.answer().reject(FAILED());
+    await expect.element(out).toHaveAttribute("data-logout", "ready");
+    // A logout of the session that lives still shows its failure.
+    await out.click();
+    await expect.poll(() => logout.keys.length).toBe(2);
+    logout.answer().reject(FAILED());
+    await expect.element(out).toHaveAttribute("data-logout", "failed");
+  });
 });
 
 describe("Försök igen of the person's actions", () => {
