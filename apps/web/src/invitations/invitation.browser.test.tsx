@@ -1707,6 +1707,31 @@ describe("a failed acceptance after the page's own sign-in (W3)", () => {
     expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements()).toEqual([]);
   });
 
+  it.each([
+    ["another person's", ANOTHER_IN_COMPANY],
+    ["the same person's", NORA],
+  ])("moves focus to the heading when the page's own sign-in replaces %s session and takes Logga ut från NortFox away with the focus on it", async (_whose, session) => {
+    const login = deferred<{ outcome: "signed-in" }>();
+    const acceptance = deferred<InvitationAcceptance>();
+    const loginWithPassword = vi.fn<Operations["loginWithPassword"]>(() => login.promise);
+    const { client, browser, calls } = invitationClient({ session, loginWithPassword, acceptInvitation: () => acceptance.promise });
+    await renderApp(eachReadAnew(client), address);
+    await existingWay().click();
+    await signInHere();
+    await expect.poll(() => loginWithPassword.mock.calls.length).toBe(1);
+    (whoIsSignedIn().getByRole("button", { name: t("session.logout") }).element() as HTMLElement).focus();
+    browser.session = NORA;
+    login.resolve({ outcome: "signed-in" });
+    await expect.poll(() => whoIsSignedIn().elements()).toEqual([]);
+    await expect.element(heading()).toHaveFocus();
+    // The tab then reads the session that the page made, and names that person: focus stays.
+    await tabComesBack(calls);
+    await expect.element(whoIsSignedIn().getByText(NORA.user.email)).toBeVisible();
+    await expect.element(heading()).toHaveFocus();
+    acceptance.reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+  });
+
   it("names no one while the session cannot be read, and gives focus to the heading when the person and their logout have gone meanwhile (#231)", async () => {
     const session: { live: Session | undefined; readable: boolean } = { live: ANOTHER_IN_COMPANY, readable: true };
     const { client } = invitationClient({
@@ -1777,6 +1802,28 @@ describe("a failed acceptance after the page's own sign-in (W3)", () => {
     await retryButton().click();
     await expect.element(logoutFailed()).toBeVisible();
     await expect.element(whoIsSignedIn().getByRole("alert")).toHaveFocus();
+  });
+
+  it.each([
+    ["a click on Logga in", () => signInButton().click()],
+    ["Enter in the password's field", () => userEvent.keyboard("{Enter}")],
+  ])("gives focus to the code's field when the sign-in, sent by %s, goes on to its code step while the session cannot be read (#231)", async (_how, sends) => {
+    const login = deferred<{ outcome: "totp-required"; challenge: string }>();
+    const loginWithPassword = vi.fn<Operations["loginWithPassword"]>(() => login.promise);
+    const { client, session } = unreadableAtTimes(invitationClient({ loginWithPassword }).client);
+    await renderApp(client, address);
+    await existingWay().click();
+    await page.getByLabelText(t("login.identifier")).fill("nora.vik@example.org");
+    await passwordOf("existing").fill("noras lösenord i testet");
+    await sends();
+    await expect.poll(() => loginWithPassword.mock.calls.length).toBe(1);
+    session.readable = false;
+    await failsToRead();
+    login.resolve({ outcome: "totp-required", challenge: CHALLENGE });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    session.readable = true;
+    await retryButton().click();
+    await expect.element(page.getByLabelText(t("login.code"))).toHaveFocus();
   });
 
   it("gives focus to what did not happen when the acceptance fails offline under the offline bar (#231)", async () => {

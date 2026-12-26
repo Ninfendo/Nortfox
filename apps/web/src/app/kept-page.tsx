@@ -15,16 +15,20 @@
 // there. Else it would go on from the hidden field, past the look and out
 // of the page. So it does too when another look takes the place of the
 // first one, or the offline bar comes back, and focus is nowhere. When the
-// page shows again, focus goes to what a call answered meanwhile, a message
-// or a refused field that was not there when the page was hidden, and that
-// shows; else to where it was in the page; and when that has gone, to where
-// the page starts: its heading, its message or its first field. So it never
-// falls to the body.
+// page shows again, focus goes to what a call answered meanwhile, and that
+// shows: a message or a refused field that was not there when the page was
+// hidden, or the code's field of a next step that was not. Else it goes to
+// where it was in the page; and when that has gone, to where the page
+// starts: its heading, its message or its first field. So it never falls to
+// the body.
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 /** What a call's answer brings that takes focus: a message, a line that stands for one (data-answer), or a refused field. */
 const ANSWER = "[role=alert][tabindex], [data-answer], [aria-invalid=true]";
+
+/** The field of a one-time code. It is an answer too when it is new, as in a sign-in's next step. One that was there is so only when it is refused. */
+const CODE = "[autocomplete^=one]";
 
 /** Where a page or a look starts: the first of its heading, its message and its fields, whichever takes focus. */
 const START = 'main [tabindex="-1"], main input';
@@ -43,23 +47,24 @@ export interface KeptPageProps {
 
 export function KeptPage({ over, children }: KeptPageProps) {
   const own = useRef<HTMLDivElement>(null);
-  // The element that had focus as the page was hidden, and then the answers that were there.
+  // As the page was hidden: the element that had focus, the code's field, and then the answers that were there.
   const before = useRef<readonly (Element | null)[] | undefined>(undefined);
   const hidden = over !== undefined;
   // Each look that shows, another one after a try that failed too, and the page once it shows again.
   useLayoutEffect(() => {
     // Once the page shows again, the look has gone: these are the page's own.
     const answers = [...document.querySelectorAll(ANSWER)];
+    const code = document.querySelector(CODE);
     if (hidden) {
-      before.current ??= [document.activeElement, ...answers];
+      before.current ??= [document.activeElement, code, ...answers];
       const look = own.current?.previousElementSibling;
       if (look?.contains(document.activeElement) !== true) {
         focuses(look?.querySelector(START) ?? look?.querySelector("main"));
       }
     } else if (before.current !== undefined) {
-      const was = before.current;
+      const [focused, codeThen, ...were] = before.current;
       before.current = undefined;
-      [...answers.filter((answer) => !was.includes(answer)), was[0], document.querySelector(START)].some(focuses);
+      [...answers.filter((answer) => !were.includes(answer)), code === codeThen ? null : code, focused, document.querySelector(START)].some(focuses);
     }
   }, [hidden, over]);
   return (

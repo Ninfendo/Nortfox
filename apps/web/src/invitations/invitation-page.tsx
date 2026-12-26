@@ -52,8 +52,8 @@
 // the one that the page's own sign-in made. The page then names that
 // person. Until such a read it names no one, once its sign-in has replaced
 // the session it had read, whoever's that was, and it keeps its language.
-// When "Logga ut från NortFox" goes with the session it ended, focus moves
-// to the heading.
+// When "Logga ut från NortFox" goes with the session, which it ended or the
+// page's sign-in replaced, focus moves to the heading.
 //
 // "Skapa NortFox ID" and "Försök igen" after it check the fields before they
 // send: an empty one shows its text, takes focus, and nothing is sent.
@@ -240,17 +240,18 @@ function Invited({
     setSent(true);
   }
   useHoldsReload(sent && !gone);
+  // The page's own sign-in replaced the session, and the page has not read the browser's since: it names no one.
+  const named = session === joining.replaced ? undefined : session;
   if (gone) {
     return <LinkGone company={invitation.companyName} />;
   }
   return (
     <OutsidePage>
       <OfflineBar online={online} />
-      <FocusedHeading level={1} text={t("invitation.title", { company: invitation.companyName })} person={session?.user.id} />
+      <FocusedHeading level={1} text={t("invitation.title", { company: invitation.companyName })} person={named?.user.id} />
       <p>{t("invitation.invited-by", { inviter: invitation.inviterName, company: invitation.companyName })}</p>
       <p className="text-muted-foreground">{t("invitation.sent-to", { name: invitation.name, email: invitation.email })}</p>
-      {/* The page's own sign-in replaced this session, and the page has not read the browser's since: it names no one. */}
-      {session !== undefined && session !== joining.replaced && <SignedInAs user={session.user} online={online} onOffline={recheck} />}
+      {named !== undefined && <SignedInAs user={named.user} online={online} onOffline={recheck} />}
       <p id={groupLabel} className="font-medium">
         {t("invitation.how")}
       </p>

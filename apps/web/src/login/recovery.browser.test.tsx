@@ -863,6 +863,41 @@ describe("a change of the browser's session while the screen shows (W5)", () => 
     await expect.element(place()).toBeVisible();
     await expect.element(place()).toHaveFocus();
   });
+
+  it("gives focus back to Verifiera while nothing has answered it, though the mailed code's field is there, and to that field once the server has refused the code while the session cannot be read (#231)", async () => {
+    const answer = deferred<undefined>();
+    const useRecoveryCode = vi
+      .fn<Operations["useRecoveryCode"]>()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => answer.promise);
+    const session = { readable: true };
+    const { client } = recoveryClient({
+      getSession: () => Promise.reject(session.readable ? SIGNED_OUT() : refusal(500, "internal-error", "Made-up detail.")),
+      useRecoveryCode,
+    });
+    await renderApp(client, "/login/recovery");
+    await fillStart("email");
+    await emailCodeField().fill("123456");
+    await verifyButton().click();
+    await expect.poll(() => useRecoveryCode.mock.calls.length).toBe(2);
+    await expect.element(verifyButton()).toHaveFocus();
+    const look = page.getByRole("alert").getByText(t("app.session-failed"));
+    session.readable = false;
+    await anotherTabTells("signed-in");
+    await expect.element(look).toBeVisible();
+    session.readable = true;
+    await retryButton().click();
+    await expect.element(verifyButton()).toHaveFocus();
+    session.readable = false;
+    await anotherTabTells("signed-in");
+    await expect.element(look).toBeVisible();
+    answer.reject(refusal(422, "verification-failed", "Made-up detail of verification-failed.", { pointer: "/emailCode" }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    session.readable = true;
+    await retryButton().click();
+    await expect.element(emailCodeField()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(emailCodeField()).toHaveFocus();
+  });
 });
 
 describe("nothing kept (W5)", () => {

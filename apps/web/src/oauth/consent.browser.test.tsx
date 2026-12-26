@@ -26,7 +26,7 @@ import { setForcedColours } from "../../test/forced-colours.ts";
 import { held } from "../../test/held.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
-import { pressByATool, pressWithAStill, tapWithAStillFinger } from "../../test/still-press.ts";
+import { halfAClick, holdKey, pressByATool, pressByAToolWithNoPointer, pressWithAStill, tapWithAStillFinger } from "../../test/still-press.ts";
 import { leaving } from "../api/navigate.ts";
 import { SKELETON_AFTER_MS } from "../app/loading.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
@@ -1137,22 +1137,193 @@ describe("the gate (D42)", () => {
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
 
-  it("takes a click with nothing down by its own time, whatever went down before it: a press that has had its click, a key that presses no button, or a finger that then scrolled the page", async () => {
+  it.each([
+    ["the space bar", "Space", ["down", "repeat"]],
+    ["Enter", "Enter", ["down", "repeat"]],
+    ["the space bar, which went down before the page could hear it,", "Space", []],
+    ["Enter, which went down before the page could hear it,", "Enter", []],
+  ] as const)("does nothing for %s held from before the second until after it, however often the key repeats: a repeat presses nothing", async (_which, key, before) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    const denials = () => calls.filter((call) => call === "denyAuthorizationRequest");
+    await renderApp(client, address());
+    await expectRequestShown();
+    now += 999;
+    // A click meant for another site, as the second half of a double click: it does nothing, and gives the button the focus.
+    await pressWithAStill("mouse", denyButton().element());
+    await expect.element(denyButton()).toHaveFocus();
+    const repeats: boolean[] = [];
+    denyButton().element().addEventListener("keydown", (event) => {
+      repeats.push((event as KeyboardEvent).repeat);
+    });
+    for (const part of before) {
+      await holdKey(key, part);
+    }
+    now += 1;
+    // The person's own sign, so the repeats alone are what the page must not take.
+    document.body.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+    await holdKey(key, "repeat");
+    await holdKey(key, "repeat");
+    await holdKey(key, "up");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(denials()).toEqual([]);
+    expect(repeats).toEqual([...before.map((part) => part === "repeat"), true, true]);
+    // Pressed anew, it answers once, also when it is held.
+    for (const part of ["down", "repeat", "repeat", "up"] as const) {
+      await holdKey(key, part);
+    }
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+    expect(denials()).toHaveLength(1);
+  });
+
+  it("takes a click that the mouse makes after the second, though the space bar is held since before it: each has its own time", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    await renderApp(client, address());
+    await expectRequestShown();
+    (denyButton().element() as HTMLElement).focus();
+    now += 999;
+    await holdKey("Space", "down");
+    now += 1;
+    await pressWithAStill("mouse", denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+    await holdKey("Space", "up");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.filter((call) => call === "denyAuthorizationRequest")).toHaveLength(1);
+  });
+
+  it("takes no sign from a key that only repeats, as one that is held for another site since before the page showed: a click with a still mouse sends nothing", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    await renderApp(client, address());
+    await expectRequestShown();
+    const repeats: boolean[] = [];
+    const hears = ({ repeat }: KeyboardEvent) => {
+      repeats.push(repeat);
+    };
+    document.addEventListener("keydown", hears);
+    onTestFinished(() => {
+      document.removeEventListener("keydown", hears);
+    });
+    await aSecondPasses();
+    await holdKey("KeyW", "repeat");
+    await holdKey("KeyW", "up");
+    expect(repeats).toEqual([true]);
+    await pressWithAStill("mouse", denyButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.filter((call) => call === "denyAuthorizationRequest")).toEqual([]);
+    await holdKey("KeyW", "down");
+    await holdKey("KeyW", "up");
+    await pressWithAStill("mouse", denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+  });
+
+  it.each([
+    ["the mouse's button", "the space bar was pressed and let go", () => halfAClick("down", denyButton().element()), ["Space"], () => halfAClick("up", denyButton().element())],
+    ["the mouse's button", "the page lost the focus and got it back", () => halfAClick("down", denyButton().element()), ["blur", "focus"], () => halfAClick("up", denyButton().element())],
+    [
+      "the space bar",
+      "the page lost the focus and got it back",
+      () => {
+        (denyButton().element() as HTMLElement).focus();
+        return holdKey("Space", "down");
+      },
+      ["blur", "focus"],
+      () => holdKey("Space", "up"),
+    ],
+  ] as const)("does nothing for %s that goes down before the second and comes up after it, though %s meanwhile", async (_which, _what, down, meanwhile, up) => {
+    const { client, calls } = consentClient({ session: SESSION });
+    const clicked = vi.fn();
+    await renderApp(client, address());
+    await expectRequestShown();
+    now += 999;
+    await down();
+    for (const what of meanwhile) {
+      if (what === "Space") {
+        await holdKey(what, "down");
+        await holdKey(what, "up");
+      } else {
+        window.dispatchEvent(new Event(what));
+      }
+    }
+    // A sign, and a second from the focus that came back.
+    await userEvent.keyboard("{Shift}");
+    now += 1_000;
+    denyButton().element().addEventListener("click", clicked);
+    await up();
+    await expect.poll(() => clicked.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.filter((call) => call === "denyAuthorizationRequest")).toEqual([]);
+  });
+
+  it.each([
+    ["a space in the filter", () => userEvent.keyboard("Testbolaget Nummer")],
+    ["Enter in the filter", () => userEvent.keyboard("Testbolaget{Enter}")],
+    [
+      "Enter on a button that needed a connection",
+      async () => {
+        goOffline();
+        await expect.element(approveButton()).toHaveAttribute("aria-disabled", "true");
+        (approveButton().element() as HTMLElement).focus();
+        await userEvent.keyboard("{Enter}");
+        vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+        window.dispatchEvent(new Event("online"));
+        await expect.element(approveButton()).not.toHaveAttribute("aria-disabled");
+      },
+    ],
+    [
+      "the mouse's right button",
+      () => {
+        for (const type of ["pointerdown", "pointerup"]) {
+          document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", button: 2 }));
+        }
+        return Promise.resolve();
+      },
+    ],
+  ] as const)("takes a tool's first press that comes with no pointer's events, also after %s, which pressed nothing, and a while in another window", async (_what, presses) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    for (const detail of [0, 1] as const) {
+      const app = await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, companies: madeUpCompanies(12).map(summaryOf) } }).client, address());
+      await expectRequestShown();
+      await page.getByLabelText(t("consent.filter")).click();
+      await presses();
+      now += 5_000;
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+      now += 5_000;
+      pressByAToolWithNoPointer(denyButton().element(), detail);
+      await expect.poll(() => to.mock.calls, { message: `a click that counts ${String(detail)}` }).toEqual([[DENIED_TO]]);
+      to.mockClear();
+      await app.shown.unmount();
+    }
+  });
+
+  it.each([
+    ["a finger and a key that have had their clicks, and a key that presses no button", 0],
+    ["a finger and a key that have had their clicks, and a key that presses no button", 1],
+    ["a finger that then scrolled the page", 1],
+  ] as const)("takes a click with nothing down by its own time, whatever went down before it: %s (a click that counts %i)", async (which, detail) => {
     const { client, calls } = consentClient({ session: SESSION });
     const denials = () => calls.filter((call) => call === "denyAuthorizationRequest").length;
     await renderApp(client, address());
     await expectRequestShown();
     const button = denyButton().element() as HTMLElement;
     now += 999;
-    await tapWithAStillFinger(button);
-    await userEvent.keyboard("{Tab}");
-    for (const type of ["pointerdown", "pointercancel"]) {
-      button.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch" }));
+    if (which === "a finger that then scrolled the page") {
+      await userEvent.keyboard("{Shift}");
+      for (const type of ["pointerdown", "pointercancel"]) {
+        button.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch" }));
+      }
+    } else {
+      await tapWithAStillFinger(button);
+      await expect.element(denyButton()).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await userEvent.keyboard("{Tab}");
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(denials()).toBe(0);
     now += 1;
-    button.click();
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
     await expect.poll(denials).toBe(1);
   });
 

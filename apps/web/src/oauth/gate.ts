@@ -15,7 +15,21 @@
 // may share its thread, and can keep that busy, so a press meant for its own
 // page would be handled after the second. So the second starts in the
 // page's first frame, and ends as a pointer, the space bar or Enter went
-// down for the press, or at its click when nothing went down.
+// down for the press, or at its click when nothing went down. A press that
+// is held while the page loses its focus and gets it back is still the one
+// from before. A key and a pointer may be down at once, and each has its own
+// click: a key's counts no presses of a button (detail), a pointer's does.
+//
+// The keyboard repeats a key that is held, and each repeat of Enter would
+// click, as would the space bar's end after one. A repeat is no new press
+// and no sign: the key went down before, maybe for another site's page. So
+// on the gated buttons it does nothing.
+//
+// What pressed nothing says nothing of a later press: a space or an Enter
+// that went down elsewhere on the page, or on a button that is disabled, a
+// mouse's other buttons, and a pointer that the browser took to scroll. A
+// tool's press may come with nothing down in some browsers, and would else
+// be taken for that old one.
 //
 // Four acts are a sign (issue #230). A pointer that moves, and a key. A
 // finger or a pen that comes down on the page: a tap that stands still sends
@@ -44,15 +58,17 @@ export const gateClock: { now: (event?: Event) => number } = {
 /** How long the page must have been visible and focused before a press, in milliseconds. */
 export const GATE_MS = 1_000;
 
-/** Since when the page has been visible and focused, whether it has seen a sign of the person's since, and when the last press was made. */
+/** Since when the page has been visible and focused, whether it has seen a sign of the person's since, and when each press was made. */
 interface Seen {
   /** Whether the browser has drawn the page: until then nobody has seen its buttons. */
   drawn: boolean;
   visible: number | undefined;
   focused: number | undefined;
   signed: boolean;
-  /** When a pointer, the space bar or Enter went down, until its click, or until the browser takes the pointer to scroll the page. */
-  down: number | undefined;
+  /** When a pointer went down, until its click, or until it is known to give none. */
+  pointer: number | undefined;
+  /** When the space bar or Enter went down on one of the buttons, until its click. */
+  key: number | undefined;
   /** When the press that was clicked last was made. */
   made: number;
   /** A mouse's button is down: its press moves the focus, which is no sign. */
@@ -61,9 +77,14 @@ interface Seen {
   before: Element | null;
 }
 
+/** Whether an event is at one of the buttons that the gate guards. */
+function isGated(target: EventTarget | null): target is HTMLButtonElement {
+  return target instanceof HTMLButtonElement && target.closest("[data-gated]") !== null;
+}
+
 /** Whether the gate was open for the press whose click the page handles now: a click on a button in an element with data-gated may act. */
 export function useGate(): () => boolean {
-  const seen = useRef<Seen>({ drawn: false, visible: undefined, focused: undefined, signed: false, down: undefined, made: 0, pressed: false, before: null });
+  const seen = useRef<Seen>({ drawn: false, visible: undefined, focused: undefined, signed: false, pointer: undefined, key: undefined, made: 0, pressed: false, before: null });
   useEffect(() => {
     const state = seen.current;
     state.focused = document.hasFocus() ? gateClock.now() : undefined;
@@ -94,34 +115,40 @@ export function useGate(): () => boolean {
       state.signed = true;
     };
     const onKey = (event: KeyboardEvent) => {
-      onSign();
-      if (event.key === " " || event.key === "Enter") {
-        state.down = gateClock.now(event);
+      const presses = (event.key === " " || event.key === "Enter") && isGated(event.target) && event.target.ariaDisabled !== "true";
+      if (!event.repeat) {
+        onSign();
+        if (presses) {
+          state.key = gateClock.now(event);
+        }
+      } else if (presses) {
+        event.preventDefault();
       }
     };
     const onClick = (event: MouseEvent) => {
-      state.made = state.down ?? gateClock.now(event);
-      state.down = undefined;
+      const by = event.detail === 0 ? "key" : "pointer";
+      state.made = state[by] ?? gateClock.now(event);
+      state[by] = undefined;
     };
     const onDown = (event: PointerEvent) => {
-      state.down = gateClock.now(event);
+      state.pointer = gateClock.now(event);
       if (event.pointerType === "touch" || event.pointerType === "pen") {
         state.signed = true;
       } else {
         state.pressed = true;
       }
     };
-    const onUp = () => {
+    const onUp = (event: PointerEvent) => {
       state.pressed = false;
-    };
-    const onCancel = () => {
-      onUp();
-      state.down = undefined;
+      // The left button's click, a finger's and a pen's come after this.
+      if (event.type === "pointercancel" || event.button !== 0) {
+        state.pointer = undefined;
+      }
     };
     const onFocusIn = ({ target }: FocusEvent) => {
       const again = target === state.before;
       state.before = null;
-      if (!again && !state.pressed && target instanceof HTMLButtonElement && target.closest("[data-gated]") !== null) {
+      if (!again && !state.pressed && isGated(target)) {
         state.signed = true;
       }
     };
@@ -134,7 +161,7 @@ export function useGate(): () => boolean {
     document.addEventListener("keydown", onKey, heard);
     document.addEventListener("pointerdown", onDown, heard);
     document.addEventListener("pointerup", onUp, heard);
-    document.addEventListener("pointercancel", onCancel, heard);
+    document.addEventListener("pointercancel", onUp, heard);
     document.addEventListener("focusin", onFocusIn, heard);
     document.addEventListener("click", onClick, heard);
     return () => {

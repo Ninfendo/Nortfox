@@ -5,14 +5,17 @@
 // the pointer first, so these go through Chromium's DevTools protocol, whose
 // press at a place sends no move. The gate of the consent page tells them
 // apart (oauth/gate.ts). A press by an assistive tool has no such way in:
-// pressByATool sends what Chromium sends for one.
+// pressByATool sends what Chromium sends for one, and
+// pressByAToolWithNoPointer what a browser sends that tells of no pointer
+// then. A key that is held down goes through the protocol too:
+// userEvent.keyboard gives no key that repeats.
 
 import { cdp } from "vitest/browser";
 
 declare module "vitest/browser" {
   interface CDPSession {
     /** Sends a command of Chromium's DevTools protocol, as the run's provider, Playwright, does. */
-    send: (method: "Input.dispatchTouchEvent" | "Input.dispatchMouseEvent", params: object) => Promise<unknown>;
+    send: (method: "Input.dispatchTouchEvent" | "Input.dispatchMouseEvent" | "Input.dispatchKeyEvent", params: object) => Promise<unknown>;
   }
 }
 
@@ -43,11 +46,33 @@ export async function tapWithAStillFinger(element: Element): Promise<void> {
 
 /** A mouse or a pen that has not moved clicks the element: the focus moves there after its mousedown. */
 export async function pressWithAStill(pointerType: "mouse" | "pen", element: Element): Promise<void> {
+  await stillButton(["mousePressed", "mouseReleased"], pointerType, element);
+}
+
+/** One half of a still mouse's click on the element: its button goes down, or comes up. */
+export async function halfAClick(half: "down" | "up", element: Element): Promise<void> {
+  await stillButton([half === "down" ? "mousePressed" : "mouseReleased"], "mouse", element);
+}
+
+/** The parts of a click with the left button, at the middle of the element. */
+async function stillButton(parts: readonly string[], pointerType: "mouse" | "pen", element: Element): Promise<void> {
   const press = { button: "left", clickCount: 1, pointerType, ...middleOf(element) } as const;
-  await send("Input.dispatchMouseEvent", [
-    { type: "mousePressed", ...press },
-    { type: "mouseReleased", ...press },
-  ]);
+  await send(
+    "Input.dispatchMouseEvent",
+    parts.map((type) => ({ type, ...press })),
+  );
+}
+
+/** The keys that a test holds down, as the protocol tells the browser of them. */
+const KEYS = {
+  Space: { key: " ", text: " ", windowsVirtualKeyCode: 32 },
+  Enter: { key: "Enter", text: "\r", windowsVirtualKeyCode: 13 },
+  KeyW: { key: "w", text: "w", windowsVirtualKeyCode: 87 },
+} as const;
+
+/** A key goes down, repeats as the keyboard does while the key is held, or comes up, where the focus is. */
+export async function holdKey(code: keyof typeof KEYS, part: "down" | "repeat" | "up"): Promise<void> {
+  await send("Input.dispatchKeyEvent", [{ type: part === "up" ? "keyUp" : "keyDown", code, autoRepeat: part === "repeat", ...KEYS[code] }]);
 }
 
 /**
@@ -66,4 +91,18 @@ export function pressByATool(element: Element): void {
   element.dispatchEvent(new PointerEvent("pointerup", pointer));
   element.dispatchEvent(new MouseEvent("mouseup", mouse));
   element.dispatchEvent(new PointerEvent("click", pointer));
+}
+
+/**
+ * A press by an assistive tool in a browser that tells of no pointer then,
+ * as the review of #246 read the sources of Safari's and Firefox's engines:
+ * the focus moves to the element, and then come mousedown, mouseup and
+ * click. `detail` is how many presses of a button the events count, one or
+ * none: a tool's may tell of either.
+ */
+export function pressByAToolWithNoPointer(element: Element, detail: 0 | 1): void {
+  (element as HTMLElement).focus();
+  for (const type of ["mousedown", "mouseup", "click"]) {
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0, detail }));
+  }
 }

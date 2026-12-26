@@ -49,9 +49,11 @@
 // The page stays on the screen from the moment it asks for its reload until
 // the new page's HTML has come. It takes no input meanwhile, since the
 // answer to what a person would send is lost with the page. When the browser
-// goes back or forward in the page meanwhile, it stops the reload, and the
-// page asks for it again. When the person stops it, nothing tells the page:
-// it takes input again after a while (askForReload).
+// goes back or forward meanwhile, it stops the reload, and the page asks for
+// it again: at once when that was in the page, and once the browser shows
+// the page again from its back-forward cache when it left the page. When the
+// person stops the reload, nothing tells the page: it takes input again
+// after a while (askForReload).
 // It is the one module that reloads the page (eslint.config.js).
 
 import { lazy, useEffect, useLayoutEffect, useState, type ComponentType, type ReactNode } from "react";
@@ -406,24 +408,24 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
       unjudged.heard.push(navigator.onLine);
       settle();
     };
-    const shown = (event: PageTransitionEvent) => {
-      if (event.persisted) {
-        pageLoad.startedAt = Date.now();
-        pageLoad.failed = false;
-        document.body.inert = false;
-      }
-    };
-    // The browser went back or forward in the page while the reload was on its way, which stops the reload.
+    // The browser went back or forward while the reload was on its way, which stops the reload.
     const moved = () => {
       if (document.body.inert) {
         askForReload();
       }
     };
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        pageLoad.startedAt = Date.now();
+        pageLoad.failed = false;
+        moved();
+      }
+    };
     const gone = new AbortController();
-    const { signal } = gone;
-    window.addEventListener("vite:preloadError", heard, { signal });
-    window.addEventListener("pageshow", shown, { signal });
-    window.addEventListener("popstate", moved, { signal });
+    const whileShown = { signal: gone.signal };
+    window.addEventListener("vite:preloadError", heard, whileShown);
+    window.addEventListener("pageshow", shown, whileShown);
+    window.addEventListener("popstate", moved, whileShown);
     return () => {
       gone.abort();
     };

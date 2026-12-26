@@ -641,7 +641,7 @@ describe("a file that nobody waits for any more", () => {
 });
 
 describe("the way to the reload", () => {
-  it("takes no more input once the page has asked for the reload, and takes it again when the browser shows the page from its back-forward cache", async () => {
+  it("takes no more input once the page has asked for the reload", async () => {
     vi.spyOn(reloading, "reload").mockImplementation(() => {
       // Closed before the reload is asked for.
       expect(document.body.inert).toBe(true);
@@ -657,24 +657,27 @@ describe("the way to the reload", () => {
     const button = page.getByRole("button", { name: t("outside.retry") }).element() as HTMLElement;
     button.focus();
     expect(document.body.inert).toBe(false);
+    await pressWithAStill("mouse", button);
+    await userEvent.keyboard("{Enter}");
+    expect(pressed).toHaveBeenCalledTimes(2);
     failChunk();
     expect(reloading.reload).toHaveBeenCalledTimes(1);
     await pressWithAStill("mouse", button);
     await userEvent.keyboard("{Enter}");
-    expect(pressed).not.toHaveBeenCalled();
-    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
-    await pressWithAStill("mouse", button);
-    expect(pressed).toHaveBeenCalledTimes(1);
+    expect(pressed).toHaveBeenCalledTimes(2);
   });
 
-  it("asks for the reload again when the browser goes back or forward meanwhile, which stops the reload on its way, and at no other time", async () => {
+  it.each([
+    ["goes back or forward in the page", () => new PopStateEvent("popstate")],
+    ["leaves the page and then shows it again from its back-forward cache", () => new PageTransitionEvent("pageshow", { persisted: true })],
+  ] as const)("asks for the reload again when the browser %s meanwhile, which stops the reload on its way, and at no other time", async (_how, event) => {
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     await render(
       <ChunkGuard>
         <p>{t("start.title")}</p>
       </ChunkGuard>,
     );
-    const goesBack = () => window.dispatchEvent(new PopStateEvent("popstate"));
+    const goesBack = () => window.dispatchEvent(event());
     goesBack();
     expect(reload).not.toHaveBeenCalled();
     failChunk();
@@ -687,10 +690,6 @@ describe("the way to the reload", () => {
     // It is the same reload, so its mark stays: the page still takes no input.
     expect(sessionStorage.getItem(CHUNK_FLAG)).toBe(mark);
     expect(document.body.inert).toBe(true);
-    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
-    goesBack();
-    expect(reload).toHaveBeenCalledTimes(3);
-    expect(document.body.inert).toBe(false);
   });
 
   it("takes input again 30 seconds after the page asked for the reload last, when the page still stands there, as when the person has stopped the reload", async () => {
