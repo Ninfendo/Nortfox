@@ -5,7 +5,8 @@
 // 0008-authentication.md) in the files that set them: the compose file,
 // pgBackRest's config, the three images (PostgreSQL's, the server's, and
 // Caddy's with the web app's build), the first start's script that takes
-// the first full backups, and the Caddyfile. The point-in-time restore test,
+// the first full backups, and the Caddyfile. It refuses any other service in
+// an install's compose file. The point-in-time restore test,
 // deploy/backup-test/pitr.sh, checks the backup settings on a running stack,
 // and the compose test, deploy/compose-test/run.sh, the server and Caddy. This
 // guard makes a changed copy of a file fail without one. It also keeps the two
@@ -414,6 +415,32 @@ function caddyServiceProblems(at: At): string[] {
   return [...problems, ...ownCommandProblems(at, "caddy")];
 }
 
+/** The services of an install, and no other. A slice that adds a service adds it here. */
+const SERVICES: readonly string[] = ["postgres", "migrate", "server", "caddy"];
+
+/**
+ * Each service that is none of SERVICES, whatever it sets: one built from a
+ * Dockerfile, with no image and no port, pins nothing that another check
+ * reads (issue #210). It reads each line where a service's name stands, so a
+ * name that keyOf cannot read, such as one in quotes, is refused too, and so
+ * is an include, which takes in the services of another file.
+ */
+function otherServiceProblems(lines: readonly Line[]): string[] {
+  const onlyThese =
+    `An install runs ${SERVICES.slice(0, -1).join(", ")} and ${String(SERVICES.at(-1))} alone. ` +
+    "A slice that adds a service adds it to SERVICES in scripts/guards/deploy.ts.";
+  const services = entryAt(lines, ["services"])?.block ?? [];
+  const indent = indentOf(services[0]?.text ?? "");
+  return [
+    ...lines
+      .filter((line) => /^["']?include["']?\s*:/.test(line.text))
+      .map((line) => `${COMPOSE}:${String(line.number)} takes in another compose file, whose services the guard does not read. ${onlyThese}`),
+    ...services
+      .filter((line) => indentOf(line.text) === indent && !SERVICES.includes(keyOf(line.text)?.key ?? ""))
+      .map((line) => `${COMPOSE}:${String(line.number)} adds the service ${line.text.trim().replace(/:.*$/, "")}. ${onlyThese}`),
+  ];
+}
+
 /** What is wrong with deploy/compose.yaml; empty when nothing is. */
 export function composeProblems(text: string): string[] {
   const lines = yamlLines(text);
@@ -512,7 +539,7 @@ export function composeProblems(text: string): string[] {
     "networks must set the default network's enable_ipv6 to true, and nothing else: Docker then hands a client that comes over IPv6 to Caddy with its own address. " +
       "On a network of IPv4 alone, Caddy sees the network's gateway as every IPv6 client, which then share one limit and record the gateway's address at a sign-in.",
   );
-  problems.push(...serverServiceProblems(at), ...caddyServiceProblems(at));
+  problems.push(...serverServiceProblems(at), ...caddyServiceProblems(at), ...otherServiceProblems(lines));
   for (const [service, entry] of keysIn(at("services")?.block ?? [])) {
     for (const key of ["ports", "network_mode"]) {
       if (service !== "caddy" && entryIn(entry.block, key) !== undefined) {

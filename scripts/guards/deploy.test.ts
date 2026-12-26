@@ -349,6 +349,44 @@ describe("the compose file", () => {
       `deploy/compose.yaml:${String(line)} uses a YAML anchor, alias or merge key. The guard reads the file line by line, so the file holds none.`,
     );
   });
+
+  // Issue #210: a service built from a Dockerfile, with no image and no port, passed this guard and the image test.
+  const ONLY_FOUR =
+    "An install runs postgres, migrate, server and caddy alone. " +
+    "A slice that adds a service adds it to SERVICES in scripts/guards/deploy.ts.";
+  const SINK_BUILD = "    build:\n      context: ..\n      dockerfile: deploy/mailpit/Dockerfile\n";
+
+  it.each([
+    ["at the end of the services", "\nnetworks:\n", `\n  mailpit:\n${SINK_BUILD}\nnetworks:\n`, "mailpit:"],
+    ["before the first service", "\n  postgres:\n", `\n  mailpit:\n${SINK_BUILD}\n  postgres:\n`, "mailpit:"],
+    ["behind a profile", "\nnetworks:\n", `\n  worker:\n    profiles: [extra]\n${SINK_BUILD}\nnetworks:\n`, "worker:"],
+    ["with its name in quotes", "\nnetworks:\n", `\n  "mailpit":\n${SINK_BUILD}\nnetworks:\n`, '"mailpit":'],
+    ["written on one line", "\nnetworks:\n", "\n  mailpit: { build: ./mailpit }\n\nnetworks:\n", "mailpit: { build: ./mailpit }"],
+    ["with a key of its own line", "\nnetworks:\n", `\n  ? mailpit\n  :\n${SINK_BUILD}\nnetworks:\n`, "? mailpit"],
+  ])("fails a fifth service that has only a build: %s", (_case, from, to, written) => {
+    const text = changed(compose, from, to);
+    const problems = composeProblems(text);
+    expect(problems[0]).toBe(`deploy/compose.yaml:${String(lineOf(text, written))} adds the service ${written.replace(/:.*$/, "")}. ${ONLY_FOUR}`);
+    expect(problems.every((problem) => problem.endsWith(ONLY_FOUR))).toBe(true);
+  });
+
+  it("names a fifth service once more for each port or network mode it sets", () => {
+    const text = changed(compose, "\nnetworks:\n", `\n  mailpit:\n${SINK_BUILD}    ports:\n      - "8025:8025"\n\nnetworks:\n`);
+    expect(composeProblems(text)).toEqual([
+      `deploy/compose.yaml:${String(lineOf(text, "mailpit:"))} adds the service mailpit. ${ONLY_FOUR}`,
+      expect.stringContaining("services.mailpit sets ports. Only Caddy publishes a port"),
+    ]);
+  });
+
+  it.each([["include:", "\n  - mailpit.yaml\n"], ["include: [mailpit.yaml]", "\n"], ['"include":', "\n  - mailpit.yaml\n"]])(
+    "fails a compose file that takes in the services of another file: %s",
+    (include, rest) => {
+      const text = changed(compose, "\nname: nortfox\n", `\nname: nortfox\n${include}${rest}`);
+      expect(composeProblems(text)).toEqual([
+        `deploy/compose.yaml:${String(lineOf(text, include))} takes in another compose file, whose services the guard does not read. ${ONLY_FOUR}`,
+      ]);
+    },
+  );
 });
 
 describe("the compose file's server and Caddy", () => {
