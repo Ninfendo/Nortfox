@@ -29,6 +29,7 @@ import { Button } from "@nortfox/ui";
 import { CircleAlert } from "lucide-react";
 import { useRef, useState } from "react";
 import { useClient } from "../../api/client.ts";
+import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { CodeField, EmailField } from "../../shared/fields.tsx";
 import { browserZone } from "../activity/when.ts";
 import { useMeCache } from "../shared/me-cache.ts";
@@ -142,6 +143,8 @@ function CodeStep({ change, sentNow, onDone, onClose }: CodeStepProps) {
   const [short, setShort] = useState(false);
   const { run, busy, waits, failure, online, clear } = useChange((body: { readonly code: string }, options) => client.confirmPersonalEmail(body, options));
   const closed = useClosed();
+  // A file that fails must not reload the page under what the person types, or while the code runs.
+  useHoldsReload(code !== "");
   const wrong = failure?.kind === "refused" ? fieldText(failure.problem, "/code") : undefined;
 
   const submit = async (again: boolean) => {

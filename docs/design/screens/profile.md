@@ -47,7 +47,7 @@ One change, one verification. The person edits one value, presses `Spara`, and a
   - After 5 wrong attempts in an hour each next one waits; after 100 every verification stops until the hour has passed. Kontoaktivitet records the stop.
 - **When the server fails** or does not answer, the server-failed look says `Ändringen är inte sparad.` after what happened, and `Försök igen` sends the same change again, so it is never made twice. A change that got no answer may be made all the same: when the person closes the dialog instead, the page reads their data again and shows what the server has. While the server still works on an earlier try, a status says `Ändringen pågår redan. Vänta en stund.`, and the change goes again by itself.
 - Esc, `Avbryt` or a press outside closes the dialog and returns focus to the control that opened it. Tab stays inside. A change that is saved closes it too, and focus goes to the row's `Ändra`, or to what stands in its place, such as the field of a mailed code. A dialog that closes while its change runs stops nothing: once the change is made, the row and the notice say so.
-- **What was typed goes** with the dialog, also when the browser leaves the page and keeps it for its Back button. While a dialog or a row is open, a file of the app that is gone after an upgrade does not reload the page: it does once they have closed.
+- **What was typed goes** with the dialog, also when the browser leaves the page and keeps it for its Back button. While a dialog or a row is open, or a mailed code is typed, a file of the app that is gone after an upgrade does not reload the page: it does once they have closed.
 
 ## 1. Personuppgifter
 
