@@ -36,7 +36,9 @@
 // The consent page asks for one person's answer, so it mounts anew with the
 // person. It stays as it is when the session's company changes, such as by a
 // choice in another tab: the person picks the answer's company on the page.
-// It reads a request that came with no company again by itself then.
+// It reads a request that came with no company again by itself then. The
+// pages of /me are one person's too: a row half filled in, an open dialog
+// and a secret shown once stay, over the new company's cache.
 // A page outside the app may send the person on, with a notice for the next page (landing.ts): the router keeps it in
 // memory, takes the person there as soon as the session's routes hold that
 // page, and drops it once the person leaves the page that gave it or the
@@ -163,11 +165,11 @@ function InFile({ name, children }: { readonly name: string; readonly children: 
 /** The pages that a change of the session leaves as they are. */
 const STAYS = ["/invitations/:token", "/password-reset/:token", "/login/forgot", "/login/recovery"] as const;
 
-/** The consent page, which is the person's, whatever company the session has: a change of the person alone mounts it anew. */
-const OF_THE_PERSON = "/oauth/authorize";
+/** The consent page and the pages of /me, which are the person's, whatever company the session has: a change of the person alone mounts them anew. */
+const OF_THE_PERSON = ["/oauth/authorize", "/me/*"] as const;
 
 /** The addresses that close the side panel "Utseende": every page outside the frame, and the page with the panel's controls. */
-const NO_PANEL = ["/companies", "/me/*", OF_THE_PERSON, ...STAYS, APPEARANCE_PATH] as const;
+const NO_PANEL = ["/companies", ...OF_THE_PERSON, ...STAYS, APPEARANCE_PATH] as const;
 
 /**
  * The person and the company of the routes, and the address where they last
@@ -391,7 +393,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
         return <GoTo to={pending} replace />;
       }
       return (
-        <ReadableRoutes key={stays ?? (matchPath(OF_THE_PERSON, pathname) === null ? key : user)}>
+        <ReadableRoutes key={stays ?? (OF_THE_PERSON.some((path) => matchPath(path, pathname) !== null) ? user : key)}>
           <Route
             path="/companies"
             element={

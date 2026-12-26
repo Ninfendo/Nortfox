@@ -9,6 +9,10 @@
 // shows is not set. The router gives them to a person who is signed in,
 // with a company or with none (app/router.tsx).
 //
+// The pages are the person's: a company that another tab chooses leaves them
+// as they stand, and changes the cache under them (shared/session-query.ts).
+// Kontoaktivitet, which holds nothing to lose, is mounted anew then.
+//
 // The operator's links are read here, above the choice of a section, once
 // for the whole visit, since they change only when the server starts again.
 // After a call that failed, a move to another section makes it again: one
@@ -18,34 +22,50 @@
 // move between them.
 
 import type { OperatorLinks, Session } from "@nortfox/client";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useRef, type ReactNode } from "react";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { matchPath, useLocation } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { GoTo } from "../app/go.tsx";
+import { keyOf } from "../app/session.tsx";
 import { AboutPage } from "./about/about-page.tsx";
 import { ActivityPage } from "./activity/activity-page.tsx";
 import { PersonalPage } from "./personal/personal-page.tsx";
 import { PrivacyPage } from "./privacy/privacy-page.tsx";
 import { ProfileLayout } from "./profile-layout.tsx";
 import { SECTIONS, isSet, listedSections, type Section } from "./sections.ts";
+import { useSessionQuery } from "./shared/session-query.ts";
 import { TermsPage } from "./terms/terms-page.tsx";
 
 /** What each section shows under its heading. */
 const PAGES = {
   "/me": (session) => <PersonalPage session={session} />,
-  "/me/activity": () => <ActivityPage />,
+  "/me/activity": (session) => <ActivityPage key={keyOf(session)} />,
   "/me/privacy": (_, links) => <PrivacyPage links={links} />,
   "/me/terms": (_, links) => <TermsPage links={links} />,
   "/me/about": () => <AboutPage />,
 } as const satisfies Record<Section["path"], (session: Session, links: UseQueryResult<OperatorLinks>) => ReactNode>;
 
-/** The operator's links, read once for the visit, and again at each move to another section after the call failed. */
+/**
+ * The operator's links, read once for the visit, and again at each move to
+ * another section after the call failed. They are the same in every company,
+ * so the cache of another one starts with what is known.
+ */
 function useOperatorLinks(section: Section | undefined): UseQueryResult<OperatorLinks> {
   const client = useClient();
-  const links = useQuery({ queryKey: ["operator-links"], queryFn: ({ signal }) => call((options) => client.getOperatorLinks(options), { signal }), staleTime: Infinity });
-  const { isError, refetch } = links;
+  const [known, setKnown] = useState<OperatorLinks | undefined>(undefined);
+  const links = useSessionQuery<OperatorLinks>({
+    queryKey: ["operator-links"],
+    queryFn: ({ signal }) => call((options) => client.getOperatorLinks(options), { signal }),
+    staleTime: Infinity,
+    initialData: () => known,
+  });
+  const { data, isError, refetch } = links;
+  // React renders again at once with the new state, before the children render.
+  if (data !== known) {
+    setKnown(data);
+  }
   const last = useRef(section);
   useEffect(() => {
     if (last.current !== section) {

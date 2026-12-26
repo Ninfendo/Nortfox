@@ -8,10 +8,14 @@
 // line above it, while it is read again. It stays too when that later read
 // fails, and the look above it then says that it may be old, not that it
 // could not be shown. When a try with "Försök igen" succeeds, the look
-// goes, and its focus to the section's heading.
+// goes, and its focus to the section's heading. What it gave stays also when
+// the cache loses it: another tab chose a company, whose cache is a new one,
+// or this company again, which empties getMe's answer (app/session.tsx). The
+// person is the same, and what stands on the page, such as a row half filled
+// in, must stay while its values are read again.
 
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { GivesFocus } from "../../app/gives-focus.tsx";
 import { Loading, Refreshing } from "../../app/loading.tsx";
 import { useReadFailure } from "../../app/read-failure.ts";
@@ -31,15 +35,21 @@ export function ReadPlace<T>({ read, failedText, children }: ReadPlaceProps<T>) 
   const { t } = useMeTexts();
   const heading = useSectionHeading();
   const { failure, retrying, waits } = useReadFailure(read);
-  const loads = read.isPending && failure === undefined && !waits;
+  const [last, setLast] = useState(read.data);
+  // React renders again at once with the new state, before the children render.
+  if (read.data !== undefined && read.data !== last) {
+    setLast(read.data);
+  }
+  const data = read.data ?? last;
+  const loads = data === undefined && failure === undefined && !waits;
   return (
     <div className="relative flex flex-col gap-4" aria-busy={loads || undefined}>
-      <Refreshing active={read.isRefetching && failure === undefined} />
+      <Refreshing active={data !== undefined && read.isFetching && failure === undefined} />
       {failure !== undefined && (
         <GivesFocus to={heading}>
           <RowFailure
             failure={failure}
-            failedText={read.data === undefined ? failedText : t("me.page.old")}
+            failedText={data === undefined ? failedText : t("me.page.old")}
             busy={retrying}
             onRetry={() => {
               void read.refetch();
@@ -47,13 +57,13 @@ export function ReadPlace<T>({ read, failedText, children }: ReadPlaceProps<T>) 
           />
         </GivesFocus>
       )}
-      {waits && (
+      {waits && data === undefined && (
         <p role="status" className="text-sm text-muted-foreground">
           {t("outside.needs-connection")}
         </p>
       )}
       {loads && <Loading />}
-      {read.data !== undefined && children(read.data)}
+      {data !== undefined && children(data)}
     </div>
   );
 }

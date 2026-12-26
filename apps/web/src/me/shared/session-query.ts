@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// A read of the server under /me whose place outlives a change of the
+// session's company (plan 2.2). The pages of /me are the person's, so a
+// company that another tab chooses leaves them as they stand
+// (app/router.tsx), with a row half filled in, an open dialog or a secret.
+// The data cache is another one then (app/session.tsx), and TanStack Query's
+// useQuery keeps the cache that it was made with, so it would go on reading
+// into the old one. This hook gives what useQuery gives, from an observer of
+// its own for each cache: the new one's read starts at once. A component
+// that holds nothing to lose may use useQuery, with the session's key as its
+// own (keyOf).
+
+import { QueryObserver, notifyManager, useQueryClient, type QueryObserverOptions, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+
+/** The read of `options` in the cache that the session has now. The options say what is read, and are taken once for each cache. */
+export function useSessionQuery<T>(options: QueryObserverOptions<T>): UseQueryResult<T> {
+  const cache = useQueryClient();
+  const observer = useMemo(() => new QueryObserver<T>(cache, options), [cache]);
+  const subscribe = useCallback((changed: () => void) => observer.subscribe(notifyManager.batchCalls(changed)), [observer]);
+  return useSyncExternalStore(subscribe, () => observer.getCurrentResult());
+}

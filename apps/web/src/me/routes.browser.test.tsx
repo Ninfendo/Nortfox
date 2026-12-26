@@ -8,16 +8,20 @@
 // page and keeps nothing; a signed-in one never goes to the company picker;
 // and the title that stood before comes back when the person leaves. The
 // test writes the sections of the issue itself, so a section that falls out
-// of the app's own list fails it. The people and companies are made up.
+// of the app's own list fails it. The pages are the person's: a company
+// that another tab chooses changes the cache under them and leaves what
+// stands on them, and another person gets them anew (plan 2.2). The people
+// and companies are made up.
 
-import type { Operations } from "@nortfox/client";
+import type { Me, Operations, Session } from "@nortfox/client";
 import { sv } from "@nortfox/i18n";
 import { meEn, meSv } from "@nortfox/i18n/me";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { SESSION, SESSION_IN_COMPANY, SIGNED_OUT, NO_METHODS } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, BOTH_LINKS, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
-import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../test/profile.ts";
+import { dropped, goOffline, goOnline } from "../../test/online.ts";
+import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells, profileClient } from "../../test/profile.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
 
@@ -49,6 +53,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
   document.title = TITLE;
   document.documentElement.lang = "sv";
 });
@@ -117,5 +122,127 @@ describe("the routes of /me", () => {
     await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
     expect(app.location()).toBe("/");
     expect(document.title).toBe(TITLE);
+  });
+});
+
+describe("the session that changes under /me", () => {
+  const heading = (name: string) => page.getByRole("heading", { level: 2, name, exact: true });
+  const backLink = (company: string) => page.getByRole("link", { name: `Tillbaka till ${company}`, exact: true });
+  const row = (label: string) => [...document.querySelectorAll("#content dl > div")].find((one) => one.querySelector("dt")?.textContent === label);
+  const mobile = () => row("Mobilnummer")?.querySelector("dd")?.textContent;
+  const line = () => document.querySelector("#content [data-slot=refreshing]");
+  const meWith = (session: Session, number: string): Me => ({ ...meIn(session, []), mobile: number });
+
+  /** Shows /me to a person in Testbolaget Lambda AB, with getMe as the test answers it, until another tab changes the session. */
+  async function shown(number: string) {
+    let session: Session = SESSION_IN_COMPANY;
+    const getMe = vi.fn<Operations["getMe"]>(() => Promise.resolve(meWith(session, number)));
+    const getOperatorLinks = vi.fn<Operations["getOperatorLinks"]>(() => Promise.resolve(BOTH_LINKS));
+    await renderApp(profileClient(SESSION, { ...CALLS, getSession: () => Promise.resolve(session), getMe, getOperatorLinks }), "/me");
+    await expect.element(backLink("Testbolaget Lambda AB")).toBeVisible();
+    await expect.poll(mobile).toBe(number);
+    return {
+      getMe,
+      getOperatorLinks,
+      becomes: (next: Session, news: "company" | "signed-in") => {
+        session = next;
+        anotherTabTells(news);
+      },
+    };
+  }
+
+  it("a company chosen in another tab keeps the page's own state, and the back link names the new company", async () => {
+    const { becomes, getOperatorLinks } = await shown("070-000 00 01");
+    await page.getByRole("link", { name: meSv["me.sections.about"], exact: true }).click();
+    await page.getByRole("link", { name: meSv["me.sections.personal"], exact: true }).click();
+    // The section's heading has the focus, which a page that mounts anew would lose.
+    await expect.element(heading(t("me.personal.title"))).toHaveFocus();
+    await expect.poll(mobile).toBe("070-000 00 01");
+    const name = row("Namn");
+    becomes(SESSION_IN_B, "company");
+    await expect.element(backLink("Testbolaget My AB")).toBeVisible();
+    await expect.element(heading(t("me.personal.title"))).toHaveFocus();
+    expect(row("Namn")).toBe(name);
+    // The sections of the operator's links stay in the menu too, from the one read of the visit.
+    expect(page.getByRole("link", { name: meSv["me.sections.privacy"], exact: true }).elements()).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(getOperatorLinks).toHaveBeenCalledTimes(1);
+  });
+
+  it("the rows then show the new cache's answer", async () => {
+    const { becomes, getMe } = await shown("070-000 00 01");
+    const again = deferred<Me>();
+    getMe.mockImplementation(() => again.promise);
+    const before = row("Mobilnummer");
+    becomes(SESSION_IN_B, "company");
+    await expect.element(backLink("Testbolaget My AB")).toBeVisible();
+    // The values wait for the new cache's read, with the thin line over them, and the rows stay.
+    await expect.poll(line).not.toBeNull();
+    expect(row("Mobilnummer")).toBe(before);
+    expect(mobile()).toBe("070-000 00 01");
+    again.resolve(meWith(SESSION_IN_B, "070-000 00 02"));
+    await expect.poll(mobile).toBe("070-000 00 02");
+    expect(line()).toBeNull();
+    expect(row("Mobilnummer")).toBe(before);
+    // They follow the new cache from here on: the tab's return reads it again.
+    getMe.mockImplementation(() => Promise.resolve(meWith(SESSION_IN_B, "070-000 00 03")));
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(mobile).toBe("070-000 00 03");
+    expect(getMe).toHaveBeenCalledTimes(3);
+  });
+
+  it("another tab's choice of the same company, which empties getMe's answer, leaves the rows while it is read again (plan 2.5)", async () => {
+    const { becomes, getMe } = await shown("070-000 00 01");
+    const again = deferred<Me>();
+    getMe.mockImplementation(() => again.promise);
+    const before = row("Mobilnummer");
+    becomes(SESSION_IN_COMPANY, "company");
+    await expect.poll(() => getMe.mock.calls.length).toBe(2);
+    await expect.poll(line).not.toBeNull();
+    expect(row("Mobilnummer")).toBe(before);
+    again.resolve(meWith(SESSION_IN_COMPANY, "070-000 00 02"));
+    await expect.poll(mobile).toBe("070-000 00 02");
+    expect(row("Mobilnummer")).toBe(before);
+  });
+
+  it("a getMe of the new cache that fails leaves the rows, and says that they may be old", async () => {
+    const { becomes, getMe } = await shown("070-000 00 01");
+    getMe.mockImplementation(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+    becomes(SESSION_IN_B, "company");
+    await expect.element(page.getByRole("alert").filter({ hasText: t("me.page.old") })).toBeVisible();
+    expect(mobile()).toBe("070-000 00 01");
+    expect(line()).toBeNull();
+  });
+
+  it("a getMe of the new cache that waits for the connection leaves the rows, with nothing more than the offline bar", async () => {
+    const { becomes, getMe } = await shown("070-000 00 01");
+    const read = deferred<Me>();
+    getMe.mockImplementation(() => read.promise);
+    becomes(SESSION_IN_B, "company");
+    await expect.poll(() => getMe.mock.calls.length).toBe(2);
+    await expect.element(backLink("Testbolaget My AB")).toBeVisible();
+    goOffline();
+    read.reject(dropped());
+    await expect.element(page.getByText(t("me.page.offline"), { exact: true })).toBeVisible();
+    await expect.poll(line).toBeNull();
+    expect(mobile()).toBe("070-000 00 01");
+    expect(document.querySelector("#content")?.textContent).not.toContain(t("outside.needs-connection"));
+    getMe.mockImplementation(() => Promise.resolve(meWith(SESSION_IN_B, "070-000 00 02")));
+    goOnline();
+    await expect.poll(mobile).toBe("070-000 00 02");
+  });
+
+  it("another person signed in in another tab gets /me anew", async () => {
+    const { becomes, getMe } = await shown("070-000 00 01");
+    const theirs = deferred<Me>();
+    getMe.mockImplementation(() => theirs.promise);
+    becomes(ANOTHER_IN_COMPANY, "signed-in");
+    await expect.element(page.getByText(t("me.page.welcome", { name: "Måns" }), { exact: true })).toBeVisible();
+    // Nothing of the first person's stays, and nothing of the other's shows before it has come.
+    expect(row("Mobilnummer")).toBeUndefined();
+    expect(document.body.textContent).not.toContain("070-000 00 01");
+    theirs.resolve(meWith(ANOTHER_IN_COMPANY, "070-000 00 04"));
+    await expect.poll(mobile).toBe("070-000 00 04");
+    expect(row("Namn")?.textContent).toBe("NamnMåns Ek Fjällsta");
   });
 });

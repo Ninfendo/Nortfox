@@ -13,6 +13,7 @@ import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { withMeTexts } from "@nortfox/i18n/me";
+import { TAB_CHANNEL, type TabNews } from "../src/app/tabs.ts";
 import "../src/me/routes.tsx";
 import { MY_APPEARANCE, NO_LINKS, SESSION, companiesPage, fakeClient, meIn } from "./fake-client.ts";
 
@@ -22,6 +23,13 @@ export const ME_TEXTS = { sv: withMeTexts(translator("sv", sv)), en: withMeTexts
 /** A client of the person of `session` on the pages of /me: getSession, getMe, getOperatorLinks with nothing set, and what the test gives. */
 export function profileClient(session: Session = SESSION, more: Partial<Operations> = {}): Operations {
   return fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, [])), getOperatorLinks: () => Promise.resolve(NO_LINKS), ...more });
+}
+
+/** Another tab of the browser tells this one that the session has changed: the page reads the session, as the test's client then answers it. */
+export function anotherTabTells(news: TabNews): void {
+  const other = new BroadcastChannel(TAB_CHANNEL);
+  other.postMessage({ news });
+  other.close();
 }
 
 /** What the frame and the company picker's page read, for a test that comes from one of them or goes to it. */

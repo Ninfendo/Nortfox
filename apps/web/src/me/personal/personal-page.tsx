@@ -18,7 +18,6 @@
 
 import type { Me, Session } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
-import { useQuery } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import type { ReactNode } from "react";
 import { call } from "../../api/call.ts";
@@ -26,13 +25,14 @@ import { useClient } from "../../api/client.ts";
 import { usePersonActions } from "../../app/person-actions.tsx";
 import { ME_QUERY_KEY, READ_AGAIN_WITH_SESSION } from "../../app/session.tsx";
 import { ReadPlace } from "../shared/read-place.tsx";
+import { useSessionQuery } from "../shared/session-query.ts";
 import { useMeTexts } from "../texts.ts";
 
 export function PersonalPage({ session }: { readonly session: Session }) {
   const { t } = useMeTexts();
   const client = useClient();
   const { language } = usePersonActions();
-  const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }), meta: READ_AGAIN_WITH_SESSION });
+  const me = useSessionQuery<Me>({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }), meta: READ_AGAIN_WITH_SESSION });
   return (
     <ReadPlace read={me} failedText={t("me.personal.failed")}>
       {(data) => <Details me={data} language={language.chosen ?? session.user.language} />}
