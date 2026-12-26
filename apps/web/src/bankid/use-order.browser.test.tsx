@@ -8,7 +8,7 @@
 // holds the clock (test/order-clock.ts).
 
 import type { BankIdLoginStatus, BankIdOrder } from "@nortfox/client";
-import { StrictMode } from "react";
+import { StrictMode, useLayoutEffect } from "react";
 import { BrowserRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -597,6 +597,29 @@ describe("a failure in the middle of an order", () => {
     goOnline();
     await clock.pass(5 * SECOND);
     expect(server.newCalls()).toEqual([]);
+  });
+
+  it("lets no collect leave from the moment that the page shows that the browser is offline", async () => {
+    const use = loginOrder(fakeClient(server.operations), () => Promise.resolve());
+    function Page() {
+      const { online, recheck } = useOnline();
+      useOrder({ use, kind: "other-device", online, onOffline: recheck });
+      useLayoutEffect(() => {
+        if (!online) {
+          // The page has just changed, and the next collect is due at once.
+          clock.to(START + SECOND);
+        }
+      }, [online]);
+      return null;
+    }
+    await render(<Page />);
+    await settle();
+    expect(server.newCalls()).toEqual(["start other-device"]);
+    goOffline();
+    await expect.poll(() => Date.now()).toBe(START + SECOND);
+    expect(server.newCalls()).toEqual([]);
+    goOnline();
+    await expect.poll(() => server.newCalls()).toEqual(["collect 1"]);
   });
 
   it("takes a collect that fails as the browser goes offline for no failure of the server's", async () => {
