@@ -461,6 +461,21 @@ describe("Mobilnummer (U2)", () => {
     expect(updateMe).not.toHaveBeenCalled();
   });
 
+  it("Ta bort mobilnummer takes the emptied field's text away, and its dialog gives the focus back to it, not to the field", async () => {
+    const { client, updateMe } = personServer(SESSION, { mobile: MOBILE });
+    await shown(client());
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), "");
+    await userEvent.click(save());
+    await expect.element(field("Mobilnummer")).toHaveAttribute("aria-invalid", "true");
+    await userEvent.click(button("Ta bort mobilnummer"));
+    await expect.element(password()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(button("Ta bort mobilnummer")).toHaveFocus();
+    await expect.element(field("Mobilnummer")).toHaveAttribute("aria-invalid", "false");
+    expect(updateMe).not.toHaveBeenCalled();
+  });
+
   it("a 400 at /mobile closes the dialog and shows on the field", async () => {
     const { client, updateMe } = personServer();
     updateMe.mockImplementationOnce(() => Promise.reject(notValid("/mobile")));
