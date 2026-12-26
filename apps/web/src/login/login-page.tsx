@@ -10,16 +10,20 @@
 // provider (#132). After the sign-in, the page reads the session, and the
 // app shows the company picker's page. Under the form, "Glömt ditt
 // lösenord?" opens the reset request and "Använd återställningskod" the
-// recovery screen (login.md, section 3). The last line, in both steps, is
-// the link to the operator's privacy notice, when one is set (issue #245;
-// shared/privacy-notice.tsx). It stands here and not in the form, which the
-// invitation page and the consent page show too. After a reset or a
-// recovery, the notice that the router gives the page shows above the form.
+// recovery screen (login.md, section 3). "Logga in med BankID" puts the
+// BankID view in the place of all of these (bankid/bankid-login.tsx; login.md,
+// section 4), and its "Avbryt" gives them back, with the focus on that button
+// and no refusal: the page has shown the one of its address already. The last
+// line, in both steps and under that view, is the link to the operator's
+// privacy notice, when one is set (issue #245; shared/privacy-notice.tsx). It
+// stands here and not in the form, which the invitation page and the consent
+// page show too. After a reset or a recovery, the notice that the router
+// gives the page shows above the form.
 
 import type { LoginMethods } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";
 import { CircleCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
@@ -28,6 +32,7 @@ import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
+import { BankIdLogin } from "../bankid/bankid-login.tsx";
 import { PrivacyNotice } from "../shared/privacy-notice.tsx";
 import { LoginForm } from "./login-form.tsx";
 import { SignInButtons, hasSignInButtons } from "./sign-in-buttons.tsx";
@@ -47,6 +52,9 @@ export function oidcRefusalText(code: string | null): Message | undefined {
   }
 }
 
+/** What the card holds: the sign-in buttons and the form, the BankID view in their place, or the first two again once it has closed. */
+type Card = "form" | "bankid" | "form-again";
+
 export interface LoginPageProps {
   /** A notice above the form, such as "Ditt lösenord är ändrat." after a reset (router.tsx). */
   readonly notice?: Message | undefined;
@@ -60,6 +68,8 @@ export function LoginPage({ notice }: LoginPageProps) {
   const { online, recheck } = useOnline();
   const [params] = useSearchParams();
   const [methods, setMethods] = useState<LoginMethods | undefined>(undefined);
+  const [card, setCard] = useState<Card>("form");
+  const bankIdButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,24 +79,57 @@ export function LoginPage({ notice }: LoginPageProps) {
     };
   }, [client]);
 
+  useEffect(() => {
+    if (card === "form-again") {
+      bankIdButton.current?.focus();
+    }
+  }, [card]);
+
   return (
     <OutsidePage>
       {!online && <OfflineBar text={t("outside.offline")} />}
-      {notice !== undefined && (
-        <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
-          <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span className="min-w-0">{texts.text(notice)}</span>
-        </p>
-      )}
-      {methods !== undefined && hasSignInButtons(methods) && (
+      {card === "bankid" ? (
+        <BankIdLogin
+          online={online}
+          onOffline={recheck}
+          onSignedIn={signedIn}
+          onLeave={() => {
+            setCard("form-again");
+          }}
+        />
+      ) : (
         <>
-          <SignInButtons methods={methods} online={online} />
-          <p className="flex items-center gap-3 text-sm text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-            {t("login.or")}
-          </p>
+          {notice !== undefined && (
+            <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
+              <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span className="min-w-0">{texts.text(notice)}</span>
+            </p>
+          )}
+          {methods !== undefined && hasSignInButtons(methods) && (
+            <>
+              <SignInButtons
+                methods={methods}
+                online={online}
+                onBankId={() => {
+                  setCard("bankid");
+                }}
+                bankIdRef={bankIdButton}
+              />
+              <p className="flex items-center gap-3 text-sm text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+                {t("login.or")}
+              </p>
+            </>
+          )}
+          <LoginForm
+            refusal={card === "form" ? oidcRefusalText(params.get("error")) : undefined}
+            takesFocus={card === "form"}
+            online={online}
+            onSignedIn={signedIn}
+            onOffline={recheck}
+            links
+          />
         </>
       )}
-      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={signedIn} onOffline={recheck} links />
       <PrivacyNotice />
     </OutsidePage>
   );

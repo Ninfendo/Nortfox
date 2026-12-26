@@ -28,13 +28,16 @@ export const sv = {
 
   // The pages outside the app (docs/design/screens/login.md, section 1): the
   // skip link, the offline bar and the reason of an action that needs the
-  // server, and the server-failed look, which says what did not happen.
+  // server, the server-failed look, which says what did not happen, and
+  // "Avbryt", which closes the BankID view (section 4), also when its file
+  // does not load. "Avbryt" is provisional.
   "outside.skip": "Hoppa till innehållet",
   "outside.offline": "Du är offline. Inloggning kräver anslutning.",
   "outside.needs-connection": "Kräver anslutning",
   "outside.server-failed": "Servern svarade inte som väntat. Du är inte inloggad.",
   "outside.timeout": "Servern svarade inte inom 30 sekunder. Du är inte inloggad.",
   "outside.retry": "Försök igen",
+  "outside.cancel": "Avbryt",
   "outside.copy-error-id": "Kopiera fel-ID",
 
   // The link to the operator's privacy notice, the last line of the login

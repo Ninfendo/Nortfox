@@ -32,7 +32,7 @@ export const bankidEn = {
   "bankid-view.time-left": "Time left {time}",
   "bankid-view.extend": "Extend the time",
   "bankid-view.minutes-left": { one: "{count} minute left.", other: "{count} minutes left." },
-  "bankid-view.seconds-left": { one: "{count} second left.", other: "{count} seconds left." },
+  "bankid-view.seconds-left": "{count} seconds left.",
   "bankid-view.last-seconds": "30 seconds left. Choose Extend the time to get more time.",
   "bankid-view.time-out": "The time for the QR code has run out.",
 } as const satisfies BankIdCatalogue;

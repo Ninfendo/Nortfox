@@ -43,7 +43,7 @@ export const bankidSv = {
   "bankid-view.time-left": "Tid kvar {time}",
   "bankid-view.extend": "Förläng tiden",
   "bankid-view.minutes-left": { one: "{count} minut kvar.", other: "{count} minuter kvar." },
-  "bankid-view.seconds-left": { one: "{count} sekund kvar.", other: "{count} sekunder kvar." },
+  "bankid-view.seconds-left": "{count} sekunder kvar.",
   "bankid-view.last-seconds": "30 sekunder kvar. Välj Förläng tiden för att få mer tid.",
   "bankid-view.time-out": "Tiden för QR-koden har gått ut.",
 } as const;

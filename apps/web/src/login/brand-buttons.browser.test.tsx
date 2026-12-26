@@ -228,16 +228,20 @@ describe("the sign-in buttons", () => {
     expect(buttons().map((button) => button.textContent)).toEqual([t("login.with-google")]);
   });
 
-  it("show BankID's logo when the install serves its file, and NortFox's own BankID button when it does not; BankID starts nothing until slice 2f", async () => {
+  it("show BankID's logo when the install serves its file, and NortFox's own BankID button when it does not; both open BankID's view, and neither leaves the page", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
-    const shown = await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: ["bankid"] }} online />);
+    const onBankId = vi.fn();
+    const shown = await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: ["bankid"] }} online onBankId={onBankId} />);
     const bankId = () => page.getByRole("button", { name: t("login.with-bankid") });
     expect([...bankId().element().querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual(["/brand-logos/bankid.svg"]);
     await bankId().click();
-    expect(to).not.toHaveBeenCalled();
+    expect(onBankId).toHaveBeenCalledTimes(1);
     await shown.unmount();
-    await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: [] }} online />);
+    await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: [] }} online onBankId={onBankId} />);
     expect(bankId().element().querySelectorAll("img")).toHaveLength(0);
+    await bankId().click();
+    expect(onBankId).toHaveBeenCalledTimes(2);
+    expect(to).not.toHaveBeenCalled();
   });
 
   it("need a connection while the browser is offline", async () => {
