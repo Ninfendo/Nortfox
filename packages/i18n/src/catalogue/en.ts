@@ -58,6 +58,7 @@ export const en = {
   // After the sign-in: the pages' failures, the company picker's heading,
   // the start page, and the logout.
   "app.session-failed": "The server did not answer as expected. The page could not be shown.",
+  "app.session-offline": "You are offline. The page shows when the connection is back.",
   "app.page-failed": "The page could not be loaded.",
   "session.logout-failed": "The server did not answer as expected. You are still signed in.",
   "companies.title": "Choose a company",

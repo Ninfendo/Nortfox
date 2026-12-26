@@ -13,25 +13,29 @@
 // is asked for again once the browser is online. One that fails while it is
 // online, as after an upgrade, reloads the page once, when the person's
 // choice is saved, and then the switcher says that the look could not be
-// shown. A menu of glass paints the sidebar as the blend that the engine's
+// shown. One that fails while the page holds what a reload would lose, such
+// as a new NortFox ID's key, is asked for again once the page holds it no
+// more, and reloads the page then (issue #236). A menu of glass paints the sidebar as the blend that the engine's
 // contrast check computes.
 
-import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
+import type { AppearanceValues, InvitationAcceptance, MyAppearance, Session } from "@nortfox/client";
 import { DEFAULT_APPEARANCE, resolveAppearance, SHADCN_THEMES } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { FONTS, fontStack, STYLE_FILES } from "@nortfox/ui";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
-import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { openPanel, option } from "../../test/switcher.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
-import { CHUNK_FLAG, pageLoad, reloading } from "./chunk-reload.tsx";
+import { CHUNK_FLAG, ChunkGuard, forgetReload, pageLoad, reloading, useHoldsReload } from "./chunk-reload.tsx";
 import { keepAppearance, lookOf } from "./look.ts";
+import { PersonLookProvider, useLookLost } from "./person-look.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 
 const { t } = translator("sv", sv);
@@ -138,6 +142,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  forgetReload();
   await setColourScheme("light");
 });
 
@@ -262,14 +267,22 @@ describe("the person's look (plan 2.10)", () => {
 /** An address that answers 404, as a file's old one does after an upgrade (D24). */
 const GONE = "/no-such-file-2d-5.css";
 
-/** Every link of the file at `href` loads nothing until the function that it gives back is called; `asked` says how many have come and gone. */
-function loseFile(href: string): { readonly asked: () => number; readonly back: () => void } {
+/**
+ * Every link of the file at `href` loads nothing until the function that it
+ * gives back is called; `asked` says how many have come and gone. With
+ * "held" the first one waits for its answer until `fails` is called.
+ */
+function loseFile(href: string, first?: "held"): { readonly asked: () => number; readonly fails: () => void; readonly back: () => void } {
   const append = document.head.append.bind(document.head);
   const lost: HTMLLinkElement[] = [];
   const spy = vi.spyOn(document.head, "append").mockImplementation((...nodes) => {
     for (const node of nodes) {
       if (node instanceof HTMLLinkElement && node.getAttribute("href") === href) {
-        node.href = GONE;
+        if (first === "held" && lost.length === 0) {
+          node.removeAttribute("href");
+        } else {
+          node.href = GONE;
+        }
         lost.push(node);
       }
     }
@@ -277,6 +290,11 @@ function loseFile(href: string): { readonly asked: () => number; readonly back: 
   });
   return {
     asked: () => lost.filter((link) => !link.isConnected).length,
+    fails: () => {
+      for (const link of lost.filter((one) => !one.hasAttribute("href"))) {
+        link.href = GONE;
+      }
+    },
     back: () => {
       spy.mockRestore();
     },
@@ -468,6 +486,187 @@ describe("a file of the look that does not load while the browser is online, as 
     await expect.poll(vega.asked, { timeout: 10_000 }).toBe(1);
     await expect.poll(() => told).toEqual(["nova loaded"]);
     last();
+  });
+});
+
+describe("a style's file that does not load while the page holds what a reload would lose (#236)", () => {
+  /** Long enough for what a failure brings to have come. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+  beforeEach(() => {
+    // Each test stands for a page load of its own, whose reload the test counts, and which has no style yet.
+    sessionStorage.removeItem(CHUNK_FLAG);
+    pageLoad.startedAt = Date.now();
+    pageLoad.failed = false;
+    for (const link of document.querySelectorAll("link[data-nortfox-style]")) {
+      link.remove();
+    }
+    root.classList.remove(...shownLook().style);
+  });
+
+  afterEach(() => {
+    sessionStorage.removeItem(CHUNK_FLAG);
+    pageLoad.failed = false;
+  });
+
+  /** A part of the page that holds what a reload would lose, or no more, and says when the look is lost. */
+  function Holds({ holds }: { readonly holds: boolean }) {
+    useHoldsReload(holds);
+    const lost = useLookLost();
+    return (
+      <>
+        <p>{holds ? t("invitation.key") : t("start.title")}</p>
+        {lost && <p>{t("appearance.look-failed")}</p>}
+      </>
+    );
+  }
+
+  /** The page in the default look, and what counts its reloads, and lets it hold nothing more. */
+  async function held() {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const pageWith = (holds: boolean) => (
+      <ChunkGuard>
+        <PersonLookProvider>
+          <Holds holds={holds} />
+        </PersonLookProvider>
+      </ChunkGuard>
+    );
+    const shown = await render(pageWith(true));
+    return { reload, freed: () => shown.rerender(pageWith(false)) };
+  }
+
+  it.each([
+    ["it is still gone, so the page reloads once", "gone", 2, 1],
+    ["it comes, so the page stays", "comes", 1, 0],
+  ] as const)("asks for the file once more when the page holds nothing any more: %s", async (_how, how, asked, reloads) => {
+    const nova = loseFile(STYLE_FILES.nova);
+    const { reload, freed } = await held();
+    await expect.poll(nova.asked, { timeout: 10_000 }).toBe(1);
+    await settled();
+    expect(nova.asked()).toBe(1);
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+    if (how === "comes") {
+      nova.back();
+    }
+    await freed();
+    if (how === "comes") {
+      await expectLook(DEFAULT_LIGHT);
+    } else {
+      await expect.poll(() => reload.mock.calls.length, { timeout: 10_000 }).toBe(1);
+    }
+    await settled();
+    expect(nova.asked()).toBe(asked);
+    expect(reload).toHaveBeenCalledTimes(reloads);
+  });
+
+  it.each([
+    ["it is still gone, so the page reloads once", "gone"],
+    ["it comes, so the page stays", "comes"],
+  ] as const)("reloads nothing while the browser is offline as the page holds nothing any more, which would give the browser's own error page, and asks for the file again once it is online: %s", async (_how, how) => {
+    const nova = loseFile(STYLE_FILES.nova);
+    const { reload, freed } = await held();
+    await expect.poll(nova.asked, { timeout: 10_000 }).toBe(1);
+    await settled();
+    goOffline();
+    await freed();
+    await expect.poll(nova.asked, { timeout: 10_000 }).toBe(2);
+    await settled();
+    expect(reload).not.toHaveBeenCalled();
+    if (how === "comes") {
+      nova.back();
+    }
+    goOnline();
+    if (how === "comes") {
+      await expectLook(DEFAULT_LIGHT);
+    } else {
+      await expect.poll(() => reload.mock.calls.length, { timeout: 10_000 }).toBe(1);
+    }
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(how === "comes" ? 0 : 1);
+  });
+
+  it.each([
+    ["it is still gone, so the page keeps the style that it has, and tells that the look is lost", "gone"],
+    ["it comes, so the look shows", "comes"],
+  ] as const)("asks for the file once more when the reload for it has not come after 30 seconds, as when the person has stopped it: %s", async (_how, how) => {
+    const nova = loseFile(STYLE_FILES.nova);
+    const { reload, freed } = await held();
+    await expect.poll(nova.asked, { timeout: 10_000 }).toBe(1);
+    await settled();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await freed();
+    await expect.poll(() => reload.mock.calls.length, { timeout: 10_000 }).toBe(1);
+    expect(nova.asked()).toBe(2);
+    if (how === "comes") {
+      nova.back();
+    }
+    await vi.advanceTimersByTimeAsync(30_000);
+    if (how === "comes") {
+      await expectLook(DEFAULT_LIGHT);
+    } else {
+      await expect.element(page.getByText(t("appearance.look-failed"))).toBeVisible();
+      expect(nova.asked()).toBe(3);
+    }
+    expect(reload).toHaveBeenCalledTimes(1);
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+  });
+
+  it("neither reloads the page nor shows the failed look, when the page load is the one that a reload for the file has started", async () => {
+    sessionStorage.setItem(CHUNK_FLAG, String(pageLoad.startedAt - 1_000));
+    const nova = loseFile(STYLE_FILES.nova);
+    const { reload, freed } = await held();
+    await expect.poll(nova.asked, { timeout: 10_000 }).toBe(1);
+    await settled();
+    await freed();
+    await expect.poll(nova.asked, { timeout: 10_000 }).toBe(2);
+    await settled();
+    expect(reload).not.toHaveBeenCalled();
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("keeps a new NortFox ID's key on the invitation page, and reloads the page once on the login page after Logga in", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const created: InvitationAcceptance = {
+      user: SESSION.user,
+      membership: { id: "7c9e1a3b-5d7f-4b9d-8e0a-2c4e6a8b0d1f", companyId: COMPANY.id, userId: SESSION.user.id, status: "active", idleTimeout: 120, workEmail: "elin@example.com", roles: [], programs: [], programsAdministered: [] },
+      totpEnrolment: { otpauthUri: "otpauth://totp/NortFox:elin%40example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=NortFox" },
+    };
+    const acceptance = deferred<InvitationAcceptance>();
+    const nova = loseFile(STYLE_FILES.nova, "held");
+    await renderApp(
+      fakeClient({
+        getSession: () => Promise.reject(SIGNED_OUT()),
+        getInvitation: () => Promise.resolve({ name: "Nora Vik", firstName: "Nora", lastName: "Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),
+        acceptInvitation: () => acceptance.promise,
+        getLoginMethods: () => Promise.resolve(NO_METHODS),
+        getOperatorLinks: () => Promise.resolve(NO_LINKS),
+      }),
+      "/invitations/nfi_MadeUpInvitationTokenOfTheLookTest_000000001",
+    );
+    await page.getByRole("radio", { name: t("invitation.new-identity") }).click();
+    await page.getByLabelText(t("invitation.password"), { exact: true }).fill("noras nya lösenord i testet");
+    const create = page.getByRole("button", { name: t("invitation.create") });
+    await create.click();
+    await expect.element(create).toHaveAttribute("aria-busy", "true");
+    // The file, asked for since the page showed, fails now.
+    nova.fails();
+    await expect.poll(nova.asked, { timeout: 10_000 }).toBe(1);
+    acceptance.resolve(created);
+    const key = page.getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP");
+    await expect.element(key).toBeVisible();
+    await settled();
+    expect(reload).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
+    await expect.poll(() => reload.mock.calls.length, { timeout: 10_000 }).toBe(1);
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(page.getByText(t("app.page-failed")).elements()).toEqual([]);
   });
 });
 

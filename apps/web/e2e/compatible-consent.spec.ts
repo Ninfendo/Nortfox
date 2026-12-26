@@ -6,8 +6,9 @@
 // opens at the established path (support/compatible.ts). The owner signs in
 // on the page, after a wrong password, picks a company from the list, which
 // comes first, and takes the scopes as the program asked for them. A click
-// at once after the pick approves nothing, while the spec holds the page's
-// clock still, so a slow machine cannot let the gate's second pass first.
+// at once after the pick approves nothing. The spec holds the page's clock
+// still but for 100 ms, in which the browser draws the step and the gate's
+// second starts, so a slow machine cannot let that second pass first.
 // The browser goes back to the program, the one request to another origin,
 // which the spec answers itself, with a code and the state as it was sent.
 // The consent stands in the company picked, and the session's own company
@@ -88,9 +89,12 @@ test("a compatible client's activation: a sign-in on the page after a wrong pass
   await expect(page.getByText(program.name)).toHaveCount(0);
   await expectNoAxeViolations(page);
 
-  // The page's clock stands still from before the pick until the click at once has had its answer: that click does nothing.
+  // The page's clock stands still from before the pick until the click at once has had its answer, but for the 100 ms
+  // below: the gate counts its second from the step's first frame, which waits for that clock too. That click does nothing.
   await page.clock.pauseAt(new Date(Date.now() + 10_000));
   await pick(page, beta.name);
+  await expect(approve(page)).toBeVisible();
+  await page.clock.runFor(100);
   await approve(page).click();
   await page.waitForTimeout(200);
   expect(writes).toEqual([]);

@@ -24,12 +24,13 @@
 
 import { sv, translator } from "@nortfox/i18n";
 import { Suspense, type ComponentType, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MY_APPEARANCE, SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, loadQuietly, marking, pageLoad, reloading } from "./chunk-reload.tsx";
+import { pressWithAStill } from "../../test/still-press.ts";
+import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, forgetReload, lazyPage, loadChunk, loadQuietly, marking, pageLoad, reloading, reloadsForLook, useHoldsReload } from "./chunk-reload.tsx";
 
 // The start of this page load as the module gave it, and as the page's
 // clocks give it now, before any test sets it (newPageLoad).
@@ -95,6 +96,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
+  forgetReload();
 });
 
 describe("the page load", () => {
@@ -301,7 +303,7 @@ describe("a file that the page can do without", () => {
     ["comes", "comes"],
     ["comes", "fails"],
     ["fails", "fails"],
-  ] as const)("reloads the page for another file that fails while two such files load, once both have ended: the first %s, and the second %s", async (first, second) => {
+  ] as const)("reloads the page for a style sheet that fails while two such files load, once both have ended: the first %s, and the second %s", async (first, second) => {
     const reload = await guarded();
     const files = [heldFile(), heldFile()] as const;
     const loaded = files.map((file) => loadQuietly(file.load));
@@ -323,7 +325,7 @@ describe("a file that the page can do without", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("reloads the page for another file that fails at the same moment as two such files", async () => {
+  it("reloads the page for a style sheet that fails at the same moment as two such files", async () => {
     const reload = await guarded();
     const files = [heldFile(), heldFile()];
     const loaded = files.map((file) => loadQuietly(file.load));
@@ -332,6 +334,461 @@ describe("a file that the page can do without", () => {
       file.fails();
     }
     await Promise.all(loaded);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  /** What Vite's import gives when its file fails: it tells the page, and then gives nothing. */
+  const failing = (): Promise<string> => {
+    failChunk();
+    const nothing: unknown = undefined;
+    return Promise.resolve(nothing as string);
+  };
+
+  /** Long enough for what a failure or a loaded file brings to have come. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  it("reloads the page at once for another file that fails while such a file loads, also when that one never ends (#237)", async () => {
+    const reload = await guarded();
+    const file = heldFile();
+    const quiet = loadQuietly(file.load);
+    void loadChunk(failing);
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(pageLoad.failed).toBe(true);
+    // The file that hung ends at last, for the tests after this one: the failure is judged already.
+    file.comes();
+    await quiet;
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("judges another file by the connection of its own failure, not by the one of the moment when such a file ends: it failed online, so the page reloads once, though the browser is offline by then (#237)", async () => {
+    const reload = await guarded();
+    const file = heldFile();
+    const quiet = loadQuietly(file.load);
+    void loadChunk(failing);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    file.comes();
+    await quiet;
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reload for another file that failed while the browser was offline and has loaded since, though such a file ends online (#237)", async () => {
+    const reload = await guarded();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const file = heldFile();
+    const quiet = loadQuietly(file.load);
+    const other = vi.fn(failing);
+    const loaded = loadChunk(other);
+    await settled();
+    expect(other).toHaveBeenCalledTimes(1);
+    other.mockImplementation(() => Promise.resolve("another made-up file"));
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect(loaded).resolves.toBe("another made-up file");
+    file.comes();
+    await quiet;
+    await settled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+  });
+
+  it("judges a style sheet, which no loader tells of, by the connection of its own failure too: one from offline reloads nothing, and one from online reloads the page once the browser is online (#237)", async () => {
+    const reload = await guarded();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const first = heldFile();
+    const quiet = loadQuietly(first.load);
+    failChunk();
+    online.mockReturnValue(true);
+    first.comes();
+    await quiet;
+    await settled();
+    expect(reload).not.toHaveBeenCalled();
+    const second = heldFile();
+    const again = loadQuietly(second.load);
+    failChunk();
+    online.mockReturnValue(false);
+    second.comes();
+    await again;
+    await settled();
+    // A reload would take the page away for the browser's own error page.
+    expect(reload).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["quietly", "another file", loadQuietly],
+    ["quietly", "a style sheet", loadQuietly],
+    ["as any file does", "a style sheet", loadChunk],
+  ] as const)("clears no mark when a file loads well, %s, after %s has failed, so the page shows the look and does not reload once more (#237)", async (_how, which, loads) => {
+    // The page load that a reload started, two minutes ago: a good load clears the mark, unless a file has failed.
+    markedAgo(0);
+    vi.spyOn(Date, "now").mockReturnValue(pageLoad.startedAt + 2 * MARK_HOLDS_FOR);
+    const reload = await guarded();
+    const file = heldFile();
+    const quiet = loadQuietly(file.load);
+    if (which === "another file") {
+      void loadChunk(failing);
+    } else {
+      failChunk();
+    }
+    await expect(loads(() => Promise.resolve("a file that loads well"))).resolves.toBe("a file that loads well");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
+    file.comes();
+    await quiet;
+    await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  /** A part of the page that holds what a reload would lose. */
+  function Holds({ holds = true, text }: { readonly holds?: boolean; readonly text: string }) {
+    useHoldsReload(holds);
+    return <p>{text}</p>;
+  }
+
+  it("does not reload for a style's or a font's file that is gone while a part of the page holds what a reload would lose: it is loaded once more when that part is gone, and the page reloads for it then (#236)", async () => {
+    markedAgo(HOURS);
+    const mark = sessionStorage.getItem(CHUNK_FLAG);
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const shown = await render(<Holds text="a made-up key" />);
+    const again = vi.fn();
+    expect(reloadsForLook(again)).toBe(true);
+    // A file that loads well meanwhile clears no mark: one has failed.
+    await loadChunk(() => Promise.resolve("another file"));
+    await settled();
+    expect(again).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe(mark);
+    expect(document.body.inert).toBe(false);
+    await shown.unmount();
+    await settled();
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+    expect(reloadsForLook(again)).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(again).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["it fails again", "fails"],
+    ["it comes", "comes"],
+  ] as const)("waits with a file that fails while a part of the page holds what a reload would lose, and loads it once more when that part is gone: %s (#236)", async (_case, then) => {
+    markedAgo(HOURS);
+    const mark = sessionStorage.getItem(CHUNK_FLAG);
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const guard = (part: ReactNode) => <ChunkGuard>{part}</ChunkGuard>;
+    const shown = await render(guard(<Holds text="a made-up key" />));
+    const file = vi.fn(failing);
+    const loaded = vi.fn();
+    void loadChunk(file).then(loaded);
+    await settled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await expect.element(page.getByText("a made-up key")).toBeVisible();
+    expect(file).toHaveBeenCalledTimes(1);
+    // A file that loads well meanwhile clears no mark: one has failed.
+    await loadChunk(() => Promise.resolve("another file"));
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe(mark);
+    // Another part takes over in the same moment, as the key does from the acceptance: the page holds on.
+    await shown.rerender(guard(<Holds key="next" text="another made-up key" />));
+    await settled();
+    expect(file).toHaveBeenCalledTimes(1);
+    if (then === "comes") {
+      file.mockImplementation(() => Promise.resolve("a file that loads well"));
+    }
+    await shown.rerender(guard(<Holds key="next" holds={false} text="nothing to lose" />));
+    await settled();
+    expect(file).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledTimes(then === "fails" ? 1 : 0);
+    expect(loaded.mock.calls).toEqual(then === "fails" ? [] : [["a file that loads well"]]);
+    await expect.element(page.getByText("nothing to lose")).toBeVisible();
+  });
+
+  it("reloads once for a style sheet that failed while the page held what a reload would lose, once that part has gone, and clears no mark meanwhile (#236)", async () => {
+    markedAgo(HOURS);
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const shown = await render(
+      <ChunkGuard>
+        <Holds text="a made-up key" />
+      </ChunkGuard>,
+    );
+    const mark = sessionStorage.getItem(CHUNK_FLAG);
+    failChunk();
+    await expect(loadChunk(() => Promise.resolve("a file that loads well"))).resolves.toBe("a file that loads well");
+    await settled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe(mark);
+    await shown.rerender(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBe(mark);
+  });
+
+  it("loads no file again that waited with a style sheet's failure once that part has gone: the page reloads for the style sheet (#236)", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const shown = await render(
+      <ChunkGuard>
+        <Holds text="a made-up key" />
+      </ChunkGuard>,
+    );
+    const file = vi.fn(failing);
+    void loadChunk(file);
+    await settled();
+    failChunk();
+    await shown.rerender(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(file).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads a file that failed offline again once the browser is online, also while the page holds what a reload would lose (#236)", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await render(
+      <ChunkGuard>
+        <Holds text="a made-up key" />
+      </ChunkGuard>,
+    );
+    const file = vi.fn(failing);
+    const loaded = loadChunk(file);
+    await settled();
+    file.mockImplementation(() => Promise.resolve("a file that loads well"));
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect(loaded).resolves.toBe("a file that loads well");
+    expect(pageLoad.failed).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe("a file that nobody waits for any more", () => {
+  /** What Vite's import gives when its file fails: it tells the page, and then gives nothing. */
+  const failing = (): Promise<string> => {
+    failChunk();
+    const nothing: unknown = undefined;
+    return Promise.resolve(nothing as string);
+  };
+
+  /** Long enough for what a failure brings to have come. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  /** A part of the page that holds what a reload would lose. */
+  function Holds() {
+    useHoldsReload(true);
+    return <p>{t("invitation.key")}</p>;
+  }
+
+  /** The page's guard, with `part` in it. */
+  const guarded = (part: ReactNode) => <ChunkGuard>{part}</ChunkGuard>;
+
+  it.each([
+    ["while its request runs", "fails", 1],
+    ["while its request runs", "comes", 1],
+    ["while the page holds what a reload would lose, and it has failed once", "held", 1],
+    ["while the browser is offline, and it has failed once", "offline", 1],
+  ] as const)("neither reloads the page nor shows the look, nor is loaded again, when it is dropped %s, and it %s (#236)", async (_when, how, asked) => {
+    markedAgo(HOURS);
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(how !== "offline");
+    const shown = await render(guarded(how === "held" ? <Holds /> : <p>{t("start.title")}</p>));
+    const request = deferred<undefined>();
+    const file = vi.fn(async () => {
+      await request.promise;
+      return how === "comes" ? "a file that loads well" : failing();
+    });
+    const wanted = new AbortController();
+    const loaded = vi.fn();
+    void loadChunk(file, wanted.signal).then(loaded);
+    if (how === "held" || how === "offline") {
+      request.resolve(undefined);
+      await settled();
+    }
+    wanted.abort();
+    request.resolve(undefined);
+    await shown.rerender(guarded(<p>{t("start.title")}</p>));
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await settled();
+    expect(file).toHaveBeenCalledTimes(asked);
+    expect(reload).not.toHaveBeenCalled();
+    expect(loaded.mock.calls).toEqual(how === "comes" ? [["a file that loads well"]] : []);
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    // The next file, which the page needs, is judged as ever, and so is a style sheet.
+    failChunk();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a file that the page waits for, at once", "file"],
+    ["a style sheet, once it has ended", "style sheet"],
+  ] as const)("still judges what else fails while it runs on: %s", async (_which, which) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await render(guarded(<p>{t("start.title")}</p>));
+    const request = deferred<undefined>();
+    const wanted = new AbortController();
+    void loadChunk(async () => {
+      await request.promise;
+      return failing();
+    }, wanted.signal);
+    wanted.abort();
+    if (which === "file") {
+      void loadChunk(failing);
+    } else {
+      failChunk();
+    }
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(which === "file" ? 1 : 0);
+    request.resolve(undefined);
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the way to the reload", () => {
+  it("takes no more input once the page has asked for the reload", async () => {
+    vi.spyOn(reloading, "reload").mockImplementation(() => {
+      // Closed before the reload is asked for.
+      expect(document.body.inert).toBe(true);
+    });
+    const pressed = vi.fn();
+    await render(
+      <ChunkGuard>
+        <button type="button" onClick={pressed}>
+          {t("outside.retry")}
+        </button>
+      </ChunkGuard>,
+    );
+    const button = page.getByRole("button", { name: t("outside.retry") }).element() as HTMLElement;
+    button.focus();
+    expect(document.body.inert).toBe(false);
+    await pressWithAStill("mouse", button);
+    await userEvent.keyboard("{Enter}");
+    expect(pressed).toHaveBeenCalledTimes(2);
+    failChunk();
+    expect(reloading.reload).toHaveBeenCalledTimes(1);
+    await pressWithAStill("mouse", button);
+    await userEvent.keyboard("{Enter}");
+    expect(pressed).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["goes back or forward in the page", () => new PopStateEvent("popstate")],
+    ["leaves the page and then shows it again from its back-forward cache", () => new PageTransitionEvent("pageshow", { persisted: true })],
+  ] as const)("asks for the reload again when the browser %s meanwhile, which stops the reload on its way, and at no other time", async (_how, event) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await render(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    const goesBack = () => window.dispatchEvent(event());
+    goesBack();
+    expect(reload).not.toHaveBeenCalled();
+    failChunk();
+    const mark = sessionStorage.getItem(CHUNK_FLAG);
+    expect(reload).toHaveBeenCalledTimes(1);
+    goesBack();
+    expect(reload).toHaveBeenCalledTimes(2);
+    goesBack();
+    expect(reload).toHaveBeenCalledTimes(3);
+    // It is the same reload, so its mark stays: the page still takes no input.
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe(mark);
+    expect(document.body.inert).toBe(true);
+  });
+
+  it("takes input again 30 seconds after the page asked for the reload last, when the page still stands there, as when the person has stopped the reload", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await render(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    failChunk();
+    vi.advanceTimersByTime(20_000);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    vi.advanceTimersByTime(29_999);
+    expect(document.body.inert).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(document.body.inert).toBe(false);
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["shows it when it comes", "comes"],
+    ["shows the failed look, with no second reload, when it is still gone", "fails"],
+  ] as const)("asks for the page's file once more when the reload has not come after those 30 seconds, and %s", async (_what, then) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const first = deferred<undefined>();
+    const file = vi.fn(async (): Promise<{ readonly default: ComponentType }> => {
+      if (file.mock.calls.length === 1) {
+        await first.promise;
+      } else if (then === "comes") {
+        return { default: () => <p>{t("start.title")}</p> };
+      }
+      failChunk();
+      const nothing: unknown = undefined;
+      return nothing as { readonly default: ComponentType };
+    });
+    const Page = lazyPage(file);
+    await render(
+      <ChunkGuard>
+        <Suspense>
+          <Page />
+        </Suspense>
+      </ChunkGuard>,
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    first.resolve(undefined);
+    await expect.poll(() => reload.mock.calls.length).toBe(1);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(file).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect.element(then === "comes" ? page.getByText(t("start.title")) : page.getByRole("button", { name: t("outside.retry") })).toBeVisible();
+    expect(document.body.inert).toBe(false);
+    expect(file).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(page.getByRole("alert").elements()).toHaveLength(then === "comes" ? 0 : 1);
+  });
+
+  it("leaves the failed look its button", async () => {
+    markedAgo(0);
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await render(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    failChunk();
+    await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();
+    expect(document.body.inert).toBe(false);
+    await page.getByRole("button", { name: t("outside.retry") }).click();
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });

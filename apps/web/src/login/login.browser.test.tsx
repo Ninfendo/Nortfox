@@ -19,7 +19,7 @@ import type { LoginMethods, Operations, OperatorLinks, Session } from "@nortfox/
 import { message, sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { BOTH_LINKS, COMPANY, NO_LINKS, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, BOTH_LINKS, COMPANY, NO_LINKS, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { goOnline } from "../../test/online.ts";
 import { NO_ANSWER, drawn, expectLastLine, linksOut, noAnswerFirst, noticeLink, placesAbove } from "../../test/privacy-notice.ts";
 import { renderApp } from "../../test/render-app.tsx";
@@ -118,6 +118,52 @@ describe("the password", () => {
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
     await expect.poll(() => heard).toEqual([{ news: "signed-in" }]);
     other.close();
+  });
+
+  it.each([
+    ["that the session had ended", () => Promise.reject(SIGNED_OUT())],
+    ["another person's session", () => Promise.resolve(ANOTHER_IN_COMPANY)],
+  ] as const)("goes on to the picker after the sign-in, though a read of the session from before it then answers %s: that is of the session before", async (_what, answers) => {
+    const before = deferred<undefined>();
+    const after = deferred<undefined>();
+    let held: "next" | "held" | undefined;
+    let signedIn = false;
+    const getSession = vi.fn<Operations["getSession"]>(async () => {
+      if (held === "next") {
+        held = "held";
+        await before.promise;
+        return answers();
+      }
+      if (!signedIn) {
+        throw SIGNED_OUT();
+      }
+      await after.promise;
+      return SESSION;
+    });
+    const { client } = loginClient({
+      getSession,
+      loginWithPassword: () => {
+        signedIn = true;
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    const app = await renderApp(client, "/login");
+    await fillPassword();
+    held = "next";
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => held).toBe("held");
+    const reads = getSession.mock.calls.length;
+    await userEvent.keyboard("{Enter}");
+    // The page reads the session that its sign-in made, and the older read answers first.
+    await expect.poll(() => getSession.mock.calls.length).toBe(reads + 1);
+    before.resolve(undefined);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    after.resolve(undefined);
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    expect(app.location()).toBe("/companies");
+    expect(getSession).toHaveBeenCalledTimes(reads + 1);
   });
 
   /** Another tab, and what it hears of the calls that sign in: each step's name, until the test ends. */

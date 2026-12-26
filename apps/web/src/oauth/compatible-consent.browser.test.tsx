@@ -67,8 +67,12 @@ afterEach(async () => {
   await page.viewport(414, 896);
 });
 
+/** The browser has drawn the page as it stands: the gate counts its second from the page's first frame. */
+const drawn = () => new Promise<unknown>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
 /** A second passes, so the step has been visible and focused for a second (D42). */
-const aSecondPasses = () => {
+const aSecondPasses = async () => {
+  await drawn();
   now += 1_000;
 };
 
@@ -146,11 +150,12 @@ async function expectList(): Promise<void> {
 async function pick(name = COMPANY.name): Promise<void> {
   await row(name).click();
   await expect.element(activationHeading()).toBeVisible();
+  await drawn();
 }
 
 /** The gate opens: a second after the step came, and a move of the pointer. */
 async function gateOpens(): Promise<void> {
-  aSecondPasses();
+  await aSecondPasses();
   await activationHeading().hover();
 }
 
@@ -425,7 +430,7 @@ describe("the step Aktivering", () => {
     expect(words()).toBe(
       ["Activation", "To complete the activation, you need to approve that Testprogrammet Orderboken gets access to:", english.t("scope.supplierinvoice"), english.t("scope.companyinformation"), english.t("scope.bookkeeping"), "Cancel", "Approve & activate"].join(""),
     );
-    aSecondPasses();
+    await aSecondPasses();
     await heading("Activation").hover();
     await page.getByRole("button", { name: "Approve & activate" }).click();
     await expect.element(page.getByText("Sending you back to the program.")).toBeVisible();
@@ -655,7 +660,7 @@ describe("a person with no company", () => {
     await cancelButton().click();
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(calls).not.toContain("denyAuthorizationRequest");
-    aSecondPasses();
+    await aSecondPasses();
     await cancelButton().click();
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
     await expect.element(leavingLine()).toHaveFocus();
@@ -668,7 +673,7 @@ describe("a person with no company", () => {
       .mockResolvedValueOnce({ redirectTo: DENIED_TO });
     await renderApp(pageClient({ session: SESSION, companies: [], denyAuthorizationRequest }).client, address());
     await expect.element(page.getByText(t("consent.no-company"))).toBeVisible();
-    aSecondPasses();
+    await aSecondPasses();
     await cancelButton().click();
     await expect.element(page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("consent.not-denied") }))).toBeVisible();
     await retryButton().click();
@@ -681,7 +686,7 @@ describe("a person with no company", () => {
     const { client, browser, calls } = pageClient({ session: SESSION, companies: [], denyAuthorizationRequest: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")) });
     await renderApp(client, address());
     await expect.element(page.getByText(t("consent.no-company"))).toBeVisible();
-    aSecondPasses();
+    await aSecondPasses();
     await cancelButton().click();
     await expect.element(page.getByRole("alert")).toBeVisible();
     browser.companies = [COMPANY];

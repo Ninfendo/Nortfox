@@ -110,7 +110,7 @@ export function SentBack({ kind, text }: { readonly kind: RequestKind; readonly 
   );
 }
 
-/** The denying button (outline) and the approving one (primary), side by side and right-aligned from 600 px, stacked under it (login.md, section 1). */
+/** The denying button (outline) and the approving one (primary), side by side and right-aligned from 600 px, stacked under it (login.md, section 1). data-gated tells the gate which buttons it guards (gate.ts). */
 export function ConsentButtons({
   kind,
   running,
@@ -128,7 +128,7 @@ export function ConsentButtons({
   const texts = useTexts();
   const reason = online ? undefined : texts.t("outside.needs-connection");
   return (
-    <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
+    <div data-gated className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
       <Button type="button" variant="outline" className="h-10" busy={running === "deny"} disabledReason={reason} onClick={onDeny}>
         {texts.text(WORDS[kind].deny)}
       </Button>

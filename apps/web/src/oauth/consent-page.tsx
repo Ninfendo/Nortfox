@@ -585,23 +585,25 @@ function Consent({
             </>
           )}
           {failure !== undefined && (
-            <PageMessage
-              message={failure.message}
-              busy={running !== undefined}
-              disabledReason={online ? undefined : t("outside.needs-connection")}
-              onRetry={() => {
-                // The gate holds for a retry too: after the page was hidden or lost focus, a click meant for another site sends nothing (D42).
-                if (running !== undefined || !gateOpen()) {
-                  return;
-                }
-                // The person changed the choice while the approve ran: the choice that the page shows goes, never the one that failed.
-                if (failure.choice !== undefined && failure.choice !== choice) {
-                  approve(true);
-                  return;
-                }
-                void send(failure, true);
-              }}
-            />
+            <div data-gated className="contents">
+              <PageMessage
+                message={failure.message}
+                busy={running !== undefined}
+                disabledReason={online ? undefined : t("outside.needs-connection")}
+                onRetry={() => {
+                  // The gate holds for a retry too: after the page was hidden or lost focus, a click meant for another site sends nothing (D42).
+                  if (running !== undefined || !gateOpen()) {
+                    return;
+                  }
+                  // The person changed the choice while the approve ran: the choice that the page shows goes, never the one that failed.
+                  if (failure.choice !== undefined && failure.choice !== choice) {
+                    approve(true);
+                    return;
+                  }
+                  void send(failure, true);
+                }}
+              />
+            </div>
           )}
           <ConsentButtons
             kind="mcp"
