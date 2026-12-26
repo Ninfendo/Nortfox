@@ -195,19 +195,26 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 
 **Language.** Swedish before sign-in; after sign-in the person's language.
 
-**Scope labels**, as packages/i18n holds them (`scope.<name>`), one for each name of `SCOPES`:
+**Scope labels**, as packages/i18n holds them (`scope.<name>`), one for each name of `CONSENT_SCOPES`: the scopes of an AI client, then the 13 that only a client of the compatible API asks for. A scope has the same label on every screen. The reference's own words are those of `companyinformation`, `profile`, `bookkeeping`, `settings`, `costcenter`, `project`, `currency`, `supplier`, `supplierinvoice`, `payment`, `connectfile`, `inbox` and `archive`; the rest are working words. A right has its own name, also where it covers the same thing: the right to see suppliers is `Leverantörer`.
 
 | Scope | Label | Scope | Label |
 |---|---|---|---|
-| `companyinformation` | Företagsinformation | `currency` | Valutor |
-| `profile` | Profil | `supplier` | Leverantörer |
-| `companies` | Företag | `supplierinvoice` | Leverantörsfakturor |
+| `companyinformation` | Företagsinformation | `currency` | Valuta |
+| `profile` | Profil | `supplier` | Leverantör |
+| `companies` | Företag | `supplierinvoice` | Leverantörsfaktura |
 | `users` | Användare | `payment` | Betalningar |
 | `tokens` | API-token | `connectfile` | Koppla filer |
-| `bookkeeping` | Bokföring | `inbox` | Inkorg |
-| `settings` | Inställningar | `archive` | Arkiv |
-| `costcenter` | Kostnadsställen | `deletevoucher` | Radera verifikationer |
+| `bookkeeping` | Bokföring | `inbox` | Inbox |
+| `settings` | Inställningar | `archive` | Arkivplats |
+| `costcenter` | Kostnadsställe | `deletevoucher` | Radera verifikationer |
 | `project` | Projekt | `integrations` | Integrationer |
+| `article` | Artikel | `price` | Pris |
+| `assets` | Anläggningsregister | `print` | Utskrift |
+| `customer` | Kund | `salary` | Lön |
+| `developerapi` | Utvecklar-API | `timereporting` | Tidredovisning |
+| `invoice` | Faktura | `warehouse` | Lager |
+| `offer` | Offert | `warehousecustomdocument` | Egna lagerdokument |
+| `order` | Order | | |
 
 ## 7. The invitation page (`/invitations/<token>`)
 
@@ -300,4 +307,4 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 
 ## Provisional words
 
-Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Du är offline. Att välja ett företag kräver anslutning.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels, `Avböj`, `Godkänn`, `Välj ett företag.`, `Inbjudan`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Ange ditt förnamn.`, `Ange ditt efternamn.`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `30 sekunder kvar. Välj Förläng tiden för att få mer tid.`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, every notice and refusal text written here that is not the server's.
+Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Du är offline. Att välja ett företag kräver anslutning.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels but the 13 of the reference (section 6), `Avböj`, `Godkänn`, `Välj ett företag.`, `Inbjudan`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Ange ditt förnamn.`, `Ange ditt efternamn.`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `30 sekunder kvar. Välj Förläng tiden för att få mer tid.`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, every notice and refusal text written here that is not the server's.
