@@ -200,6 +200,16 @@ Variants: primary (`--primary`), secondary (`--secondary`), outline (`--border` 
 - **Unavailable:** prefer an enabled button that explains on click. If disabled (`aria-disabled`), the reason shows as a tooltip on hover and on focus and is the button's accessible description. By default it stays focusable; whether it is a Tab stop follows the screen spec.
 - **Icon-only** buttons have `aria-label` and a tooltip. Shortcuts show in the tooltip. Whether a view also shows them on screen follows its screen spec; the voucher screens show none.
 
+### A link to another site
+
+The addresses that whoever runs the install has set, the privacy notice and the terms, lead to another site. Their links have one look:
+
+- **A new tab**, so the page stays, with what the person has typed. A sign-in at a provider and the way back to an AI client are steps of the sign-in and no such links: they stay in the tab.
+- **The look.** `--link`, underlined on hover, with the icon `external-link` after the words. A screen reader does not hear the icon: the link's name ends with `öppnas i en ny flik` / `opens in a new tab`.
+- **Nothing goes along.** The new tab has no way back to the page (`noopener`), and the other site gets no address of it (`noreferrer`): the invitation page's own address lets a person join.
+- **Nothing before the click.** No request goes to the other site until the person opens the link.
+- **One module.** `apps/web/src/shared/operator-link.tsx` alone gives a link such an address, and ESLint refuses it in every other file. An address that is not https gives no link.
+
 ## 8. Dialog, side panel, page or popover
 
 | Surface | When | Behaviour | Examples |

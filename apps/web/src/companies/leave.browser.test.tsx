@@ -29,6 +29,7 @@ import {
   COMPANY,
   COMPANY_B,
   MY_APPEARANCE,
+  NO_LINKS,
   NO_METHODS,
   SESSION,
   SESSION_IN_B,
@@ -423,6 +424,7 @@ describe("Koppla bort användaren", () => {
       const client = fakeClient({
         getSession: () => (current === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(current)),
         getLoginMethods: () => Promise.resolve(NO_METHODS),
+        getOperatorLinks: () => Promise.resolve(NO_LINKS),
         getMe: () => Promise.resolve(meIn(SESSION_IN_B, [])),
         getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
         listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
@@ -522,6 +524,7 @@ describe("Koppla bort användaren", () => {
     const client = fakeClient({
       getSession: () => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT())),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
       leaveCompany: () => {
@@ -554,6 +557,7 @@ describe("Koppla bort användaren", () => {
     const client = fakeClient({
       getSession,
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       listCompanies: () => Promise.resolve(companiesPage(signedIn ? [COMPANY, COMPANY_B] : [COMPANY_B])),
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
       leaveCompany: () => {
@@ -595,6 +599,7 @@ describe("Koppla bort användaren", () => {
     const client = fakeClient({
       getSession,
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       listCompanies: () => Promise.resolve(companiesPage(member)),
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
       leaveCompany: () => {

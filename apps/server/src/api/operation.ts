@@ -155,6 +155,7 @@ import {
   type FieldIssue,
   type JsonValue,
   type Operation,
+  type OperatorLinks,
   type Shape,
 } from "@nortfox/contract";
 import { message, type Message } from "@nortfox/i18n";
@@ -321,7 +322,7 @@ export interface RequestFacts {
   readonly login?: string;
 }
 
-/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID and OIDC providers, its public origin, and the appearance's theme data. */
+/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID and OIDC providers, its operator's links, its public origin, and the appearance's theme data. */
 export interface Services {
   /** The one wrapper of passwords (auth/password.ts). */
   readonly passwords: PasswordHasher;
@@ -345,6 +346,8 @@ export interface Services {
   readonly oidc: OidcProviders;
   /** The brands whose logo file the install serves, checked at start (modules/auth/brand-logos.ts). */
   readonly brandLogos: readonly BrandLogo[];
+  /** The addresses of the operator's privacy notice and terms, each absent while it is unset (modules/status/operator-links.ts). */
+  readonly operatorLinks: OperatorLinks;
   /** The origin people open NortFox at: the issuer of the MCP login, which each redirect back to an MCP client names. */
   readonly publicOrigin: string;
   /**

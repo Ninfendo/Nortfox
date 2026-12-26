@@ -102,7 +102,8 @@ services:
   # group; a password's file for the mail server comes as a secret of
   # compose.override.yaml (deploy/README.md). So may BankID's three settings,
   # as a group, and the test-install mark; the BankID certificate and its
-  # passphrase's file come as secrets of compose.override.yaml too.
+  # passphrase's file come as secrets of compose.override.yaml too. So may
+  # the addresses of your privacy notice and your terms, each alone.
   server:
     build:
       context: ..
@@ -120,6 +121,8 @@ services:
       NORTFOX_BANKID_CERTIFICATE_FILE: ${NORTFOX_BANKID_CERTIFICATE_FILE:-}
       NORTFOX_BANKID_PASSPHRASE_FILE: ${NORTFOX_BANKID_PASSPHRASE_FILE:-}
       NORTFOX_TEST_INSTALL: ${NORTFOX_TEST_INSTALL:-}
+      NORTFOX_PRIVACY_NOTICE_URL: ${NORTFOX_PRIVACY_NOTICE_URL:-}
+      NORTFOX_TERMS_URL: ${NORTFOX_TERMS_URL:-}
     secrets:
       - app-password
       - install-key

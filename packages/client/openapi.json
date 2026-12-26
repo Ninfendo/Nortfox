@@ -2902,6 +2902,31 @@
         ],
         "additionalProperties": false,
         "description": "The sign-in methods the install has beside the password, which every install has."
+      },
+      "OperatorLinks": {
+        "type": "object",
+        "properties": {
+          "privacyNotice": {
+            "type": "string",
+            "maxLength": 2000,
+            "pattern": "^https:\\/\\/[\\x21-\\x7e]+$",
+            "description": "Integritetsmeddelande: the address of the operator's privacy notice, which tells people how their personal data is handled. Absent when the install has not set it.",
+            "examples": [
+              "https://operator.example/integritet"
+            ]
+          },
+          "terms": {
+            "type": "string",
+            "maxLength": 2000,
+            "pattern": "^https:\\/\\/[\\x21-\\x7e]+$",
+            "description": "Avtal och villkor: the address of the operator's terms for using NortFox. Absent when the install has not set it.",
+            "examples": [
+              "https://operator.example/villkor"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "description": "The addresses of the texts that the operator, whoever runs the install, has written for its people."
       }
     },
     "parameters": {}
@@ -14755,6 +14780,61 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LoginMethods"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/operator-links": {
+      "get": {
+        "operationId": "getOperatorLinks",
+        "tags": [
+          "status"
+        ],
+        "summary": "Get the operator's links",
+        "description": "Gives the addresses of the privacy notice and the terms of the operator, whoever runs the install, each left out when the install has not set it. NortFox holds only the addresses, and never opens them. It reads no data. Anyone may call it, also before sign-in.",
+        "x-nortfox": {
+          "permission": "public",
+          "scope": null,
+          "tool": "Gives the addresses of the operator's privacy notice and terms, each only when the install has set it. The operator is whoever runs the install, and writes both texts.",
+          "assistant": false,
+          "writes": false,
+          "list": false,
+          "session": null,
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "responses": {
+          "200": {
+            "description": "The addresses of the texts that the operator, whoever runs the install, has written for its people.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorLinks"
                 }
               }
             }

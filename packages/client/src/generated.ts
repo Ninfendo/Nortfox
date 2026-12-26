@@ -1011,6 +1011,20 @@ export interface OidcLinkStart {
 }
 
 /**
+ * The addresses of the texts that the operator, whoever runs the install, has written for its people.
+ */
+export interface OperatorLinks {
+  /**
+   * Integritetsmeddelande: the address of the operator's privacy notice, which tells people how their personal data is handled. Absent when the install has not set it.
+   */
+  readonly privacyNotice?: string;
+  /**
+   * Avtal och villkor: the address of the operator's terms for using NortFox. Absent when the install has not set it.
+   */
+  readonly terms?: string;
+}
+
+/**
  * What a right password gives: a session, or the TOTP step.
  */
 export interface PasswordSignIn {
@@ -3104,6 +3118,17 @@ export interface Operations {
   ): Promise<AuthorizationRedirect>;
 
   /**
+   * Get the operator's links
+   *
+   * Gives the addresses of the privacy notice and the terms of the operator, whoever runs the install, each left out when the install has not set it. NortFox holds only the addresses, and never opens them. It reads no data. Anyone may call it, also before sign-in.
+   *
+   * `GET /v1/operator-links`
+   *
+   * Needs no permission: it reads no data.
+   */
+  getOperatorLinks(options?: CallOptions): Promise<OperatorLinks>;
+
+  /**
    * List the permissions
    *
    * Gives the permission catalogue as the install holds it: the plan's six roles, the programs with each one's set and what Full behörighet holds, the groups, and every permission, each in the catalogue's order, with its view and manual-only marks.
@@ -3663,6 +3688,7 @@ export function createOperations(send: Send): Operations {
     getAuthorizationRequest: async (input, options) => (await send({ method: "GET", path: "/v1/oauth/requests/{requestId}", params: ["requestId"] }, input, options)) as AuthorizationRequest,
     approveAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/approve", params: ["requestId"], body: true, key: true }, input, options)) as AuthorizationRedirect,
     denyAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/deny", params: ["requestId"], key: true }, input, options)) as AuthorizationRedirect,
+    getOperatorLinks: async (options) => (await send({ method: "GET", path: "/v1/operator-links" }, undefined, options)) as OperatorLinks,
     listPermissions: async (options) => (await send({ method: "GET", path: "/v1/permissions" }, undefined, options)) as PermissionCatalogue,
     getSession: async (options) => (await send({ method: "GET", path: "/v1/session" }, undefined, options)) as Session,
     selectCompany: async (input, options) => (await send({ method: "POST", path: "/v1/session/company", body: true, key: true }, input, options)) as Session,

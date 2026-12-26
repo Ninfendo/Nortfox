@@ -7,7 +7,7 @@
 // refusal is the client's own ApiError with made-up problem details. The
 // people and companies are made up, with test values only.
 
-import { ApiError, type Company, type CompanyChoice, type LoginMethods, type Me, type MyAppearance, type Operations, type Problem, type Session, type SysAdmin, type User } from "@nortfox/client";
+import { ApiError, type Company, type CompanyChoice, type LoginMethods, type Me, type MyAppearance, type Operations, type OperatorLinks, type Problem, type Session, type SysAdmin, type User } from "@nortfox/client";
 import { DEFAULT_APPEARANCE } from "@nortfox/engine";
 
 /** The methods that the page called and the test's client lacks, since the last test ended. */
@@ -101,6 +101,12 @@ export function meIn(session: Session, permissions: readonly string[]): Me {
 }
 
 export const NO_METHODS: LoginMethods = { bankId: false, oidcProviders: [], logos: [] };
+
+/** getOperatorLinks of an install that has set neither address. */
+export const NO_LINKS: OperatorLinks = {};
+
+/** getOperatorLinks of an install that has set both: made-up addresses on another site. */
+export const BOTH_LINKS: Required<OperatorLinks> = { privacyNotice: "https://operator.example/integritet", terms: "https://operator.example/villkor" };
 
 /** getMyAppearance of a person who has saved no values: the default, with the one-key shortcuts on, which the frame reads at its start. */
 export const MY_APPEARANCE: MyAppearance = { source: "company", values: DEFAULT_APPEARANCE };

@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded, textContrast } from "../../test/contrast.ts";
-import { NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
+import { NO_LINKS, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
 
@@ -55,7 +55,7 @@ describe("the server-failed look", () => {
     const picker = await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION), listCompanies: failed, listRecentCompanies: failed, logout: () => Promise.resolve() }), "/companies");
     found.push(...(await contrastsOf(t("companies.list-failed"))));
     await picker.shown.unmount();
-    await renderApp(fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS), loginWithPassword: failed }), "/login");
+    await renderApp(fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS), getOperatorLinks: () => Promise.resolve(NO_LINKS), loginWithPassword: failed }), "/login");
     await page.getByLabelText(t("login.identifier")).fill("elin@example.com");
     await page.getByLabelText(t("login.password"), { exact: true }).fill("made-up password of the test");
     await page.getByRole("button", { name: t("login.submit") }).click();

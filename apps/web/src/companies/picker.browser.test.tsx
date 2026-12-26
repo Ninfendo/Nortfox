@@ -32,7 +32,7 @@
 // long address or a long word of a search breaks at 360 px, so the page
 // never scrolls sideways (I36).
 
-import type { Company, CompanyChoice, Session } from "@nortfox/client";
+import type { Company, CompanyChoice, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { initialsOf } from "@nortfox/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +41,7 @@ import {
   COMPANY,
   COMPANY_B,
   MY_APPEARANCE,
+  NO_LINKS,
   NO_METHODS,
   SESSION,
   SIGNED_OUT,
@@ -65,8 +66,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 type ListInput = { readonly query?: string; readonly limit?: number; readonly cursor?: string } | undefined;
 
-/** A client of a person with the given companies, of which `recent` were chosen last. */
-function pickerClient(companies: readonly Company[], recent: readonly Company[] = [], session: Session = SESSION) {
+/** A client of a person with the given companies, of which `recent` were chosen last, and what the test gives beside. */
+function pickerClient(companies: readonly Company[], recent: readonly Company[] = [], session: Session = SESSION, more: Partial<Operations> = {}) {
   const listCompanies = vi.fn((input: ListInput) => {
     const query = input?.query;
     const digits = (text: string) => text.replaceAll("-", "");
@@ -86,6 +87,7 @@ function pickerClient(companies: readonly Company[], recent: readonly Company[] 
     selectCompany,
     getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
     getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
+    ...more,
   });
   return { client, listCompanies, listRecentCompanies, selectCompany, getSession };
 }
@@ -459,7 +461,13 @@ describe("the company picker's page", () => {
   it.each(STATES)("the picker offers Hantera NortFox ID in every state, with no company too: %s (slice 2g, E1)", async (state, listCompanies) => {
     await page.viewport(1280, 800);
     const app = await renderApp(
-      fakeClient({ getSession: () => Promise.resolve(SESSION), listCompanies, listRecentCompanies: () => Promise.resolve({ companies: [] }), getMe: () => Promise.resolve(meIn(SESSION, [])) }),
+      fakeClient({
+        getSession: () => Promise.resolve(SESSION),
+        listCompanies,
+        listRecentCompanies: () => Promise.resolve({ companies: [] }),
+        getMe: () => Promise.resolve(meIn(SESSION, [])),
+        getOperatorLinks: () => Promise.resolve(NO_LINKS),
+      }),
       "/companies",
     );
     const entry = page.getByRole("link", { name: "Hantera NortFox ID", exact: true });
@@ -484,7 +492,7 @@ describe("the company picker's page", () => {
 
   it("a choice that ends after the person has gone on to Hantera NortFox ID leaves them there, in the chosen company (login.md, section 5)", async () => {
     const answer = deferred<Session>();
-    const { client, selectCompany } = pickerClient([COMPANY, COMPANY_B]);
+    const { client, selectCompany } = pickerClient([COMPANY, COMPANY_B], [], SESSION, { getOperatorLinks: () => Promise.resolve(NO_LINKS) });
     selectCompany.mockImplementation(() => answer.promise);
     const app = await renderApp(client, "/companies");
     await rowOf(COMPANY_B.name).click();
@@ -756,6 +764,7 @@ describe("the company picker's page", () => {
     const client = fakeClient({
       getSession: () => (signedIn ? Promise.resolve(SESSION) : Promise.reject(SIGNED_OUT())),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getOperatorLinks: () => Promise.resolve(NO_LINKS),
       listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
       selectCompany: () => {

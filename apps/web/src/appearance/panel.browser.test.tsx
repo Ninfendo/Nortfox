@@ -28,7 +28,7 @@ import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded, textContrast } from "../../test/contrast.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
-import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
@@ -787,8 +787,8 @@ describe("the side panel", () => {
     expect(panel().getByText(t("outside.needs-connection")).elements()).toEqual([]);
   });
 
-  /** A client whose session moves to COMPANY_B by the switcher, and to any session by another tab's news. */
-  function movingServer() {
+  /** A client whose session moves to COMPANY_B by the switcher, and to any session by another tab's news, and what the test gives beside. */
+  function movingServer(more: Parameters<typeof appearanceServer>[1] = {}) {
     let session: Session = SESSION_IN_COMPANY;
     const server = appearanceServer(ownAppearance({ style: "vega" }), {
       getSession: () => Promise.resolve(session),
@@ -798,6 +798,7 @@ describe("the side panel", () => {
         session = SESSION_IN_B;
         return Promise.resolve(session);
       },
+      ...more,
     });
     return {
       ...server,
@@ -867,7 +868,7 @@ describe("the side panel", () => {
   });
 
   it("closes when the person leaves the frame for Hantera NortFox ID, and does not come back with the frame", async () => {
-    await renderApp(movingServer().client, "/");
+    await renderApp(movingServer({ getOperatorLinks: () => Promise.resolve(NO_LINKS) }).client, "/");
     await openPanel();
     await chooseInUserMenu(t("user-menu.nortfox-id"));
     await expect.element(page.getByRole("heading", { level: 1, name: "Hantera ditt NortFox ID" })).toBeVisible();

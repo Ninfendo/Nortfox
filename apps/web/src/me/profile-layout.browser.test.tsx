@@ -19,7 +19,7 @@ import type { Company, Operations, Profile, Session } from "@nortfox/client";
 import { meEn, meSv } from "@nortfox/i18n/me";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, NO_METHODS, SESSION, SESSION_IN_COMPANY, WHOLE_NAME_ONLY, refusal } from "../../test/fake-client.ts";
+import { BOTH_LINKS, COMPANY, NO_METHODS, SESSION, SESSION_IN_COMPANY, WHOLE_NAME_ONLY, refusal } from "../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { held } from "../../test/held.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
@@ -33,7 +33,7 @@ const english = ME_TEXTS.en;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
-/** The issue's sections that are built, in its order, as literals: the address, and the key of the name. A part that adds a section adds its line. */
+/** The issue's sections that are built and always there, in its order, as literals: the address, and the key of the name. A part that adds a section adds its line. */
 const SECTIONS = [
   ["/me", "me.sections.personal"],
   ["/me/activity", "me.sections.activity"],
@@ -44,6 +44,10 @@ const NAMES = ["Personuppgifter", "Kontoaktivitet", "Om NortFox ID"] as const;
 
 /** The calls of the sections. */
 const CALLS: Partial<Operations> = { listMyActivity: () => Promise.resolve({ events: [] }) };
+
+/** Every section, with the two that show an address that the operator has set (issue #245; operator-links.browser.test.tsx), and the calls that bring them. */
+const ALL_SECTIONS = [...SECTIONS.slice(0, 2), ["/me/privacy", "me.sections.privacy"], ["/me/terms", "me.sections.terms"], ...SECTIONS.slice(2)] as const;
+const ALL_CALLS: Partial<Operations> = { ...CALLS, getOperatorLinks: () => Promise.resolve(BOTH_LINKS) };
 
 /** A company whose name is wider than any top bar. */
 const LONG_COMPANY: Company = { ...COMPANY, name: "Testbolaget Förvaltning och Fastighetsutveckling i Mellersta Norrland och Södra Lappland AB" };
@@ -515,7 +519,7 @@ describe("Avsnitt, under 768 px", () => {
       await setDefaultFontSize(font);
       await page.viewport(width, 740);
       const texts = ME_TEXTS[language];
-      await renderApp(profileClient({ ...SESSION_IN_COMPANY, user: { ...SESSION.user, language } }, CALLS), "/me");
+      await renderApp(profileClient({ ...SESSION_IN_COMPANY, user: { ...SESSION.user, language } }, ALL_CALLS), "/me");
       const control = page.getByRole("combobox", { name: texts.t("me.page.section") });
       await expect.element(control).toBeVisible();
       await drawn();
@@ -529,7 +533,7 @@ describe("Avsnitt, under 768 px", () => {
       await control.click();
       const options = page.getByRole("option");
       await expect.element(options.first()).toBeVisible();
-      expect(options.elements().map((option) => option.textContent)).toEqual(SECTIONS.map(([, key]) => texts.text({ key })));
+      expect(options.elements().map((option) => option.textContent)).toEqual(ALL_SECTIONS.map(([, key]) => texts.text({ key })));
       const check = options.first().element().querySelector("svg")?.getBoundingClientRect();
       for (const option of options.elements()) {
         const text = placeOfText(option.querySelector(".cn-select-item-text"));

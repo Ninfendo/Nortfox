@@ -2309,7 +2309,10 @@ const WINDOW_MEMBERS = "/^(window|self|frames|globalThis|opener|defaultView|cont
 const CSS_LOADS = "/(url|image-set|-webkit-image-set|image|cross-fade|element|src)\\(|@import/i";
 
 /** The attributes that an element takes from a value only when it is written as it stands, in any case: React writes Src as src. */
-const WRITTEN_ATTRIBUTES = "/^(href|srcSet|imageSrcSet|data|poster)$/i";
+const WRITTEN_ATTRIBUTES = "/^(srcSet|imageSrcSet|data|poster)$/i";
+
+/** A JSX href that is not written as it stands, in any case. */
+const HREF_OF_A_VALUE = 'JSXAttribute[name.name=/^href$/i][value.type="JSXExpressionContainer"]';
 
 /** The attributes that no element takes: a form's post, a ping, a refresh, the old ways to an address. */
 const REFUSED_ATTRIBUTES = "/^(action|formAction|ping|xlinkHref|background|codeBase|archive|manifest|srcdoc|httpEquiv|http-equiv)$/i";
@@ -2486,22 +2489,22 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  *   literal, a template or a const of one, or a style that lint cannot read
  *   but a component's own, which comes from where the component is used as
  *   JSX (the style of wayToServerRule); SVG's presentation attributes that
- *   take a url() (PRESENTATION) from such a value; a JSX href,
- *   srcSet, imageSrcSet, data or poster that is not written as it stands,
- *   in any case; a form's action and formAction, a ping, an httpEquiv, an
- *   xlink:href and the old attributes that load, and React Router's <Form>,
- *   which posts; SMIL's animations, which write an address into an
- *   attribute; a spread attribute that may give one of those, or a src, or
- *   that gives anything lint cannot read but a component's own props, the
- *   props that Base UI's useRender and mergeProps take, read the same way,
- *   and a component used as anything but JSX (the spread of
- *   wayToServerRule); useRender and mergeProps under another name or as a
- *   value; a namespace passed on by export * as; and a string that a
- *   browser reads as an address of a path of the server (reachesServer):
- *   one that starts with the path, or with a space, a control character, a
- *   tab, a line end, a backslash or https: before it, or with a dot segment
- *   in it, and in an attribute that loads, a relative path such as v1/me
- *   too, from a page at any depth.
+ *   take a url() (PRESENTATION) from such a value; a JSX href of anything
+ *   but an <a> (operatorHref has that one), srcSet, imageSrcSet, data or
+ *   poster that is not written as it stands, in any case; a form's action
+ *   and formAction, a ping, an httpEquiv, an xlink:href and the old
+ *   attributes that load, and React Router's <Form>, which posts; SMIL's
+ *   animations, which write an address into an attribute; a spread attribute
+ *   that may give one of those, or a src, or that gives anything lint cannot
+ *   read but a component's own props, the props that Base UI's useRender and
+ *   mergeProps take, read the same way, and a component used as anything but
+ *   JSX (the spread of wayToServerRule); useRender and mergeProps under
+ *   another name or as a value; a namespace passed on by export * as; and a
+ *   string that a browser reads as an address of a path of the server
+ *   (reachesServer): one that starts with the path, or with a space, a
+ *   control character, a tab, a line end, a backslash or https: before it, or
+ *   with a dot segment in it, and in an attribute that loads, a relative path
+ *   such as v1/me too, from a page at any depth.
  * - navigate: location.assign, and navigate.ts's own way out, leaving,
  *   which only apps/web/src/api/navigate.ts uses, and an import(), an
  *   export * or a require() of navigate.ts, whose namespace holds leaving
@@ -2581,6 +2584,10 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  *   style.
  * - logoSrc: a JSX src that is not written as it stands, in any case, which
  *   only packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
+ * - operatorHref: an <a>'s JSX href that is not written as it stands, in any
+ *   case, which only apps/web/src/shared/operator-link.tsx gives, once it has
+ *   read the address as https (issue #245). An href of anything else than an
+ *   <a>, such as an SVG image, which loads with no click, stays in always.
  *
  * The tests that a run runs are left to the four guards (RUN_TESTS). A
  * path to another part of the repository is refused everywhere, by
@@ -2636,6 +2643,7 @@ const WAY_TO_SERVER = {
     `:matches(Literal[value=${CSS_LOADS}], TemplateElement[value.cooked=${CSS_LOADS}])`,
     { style: true },
     `JSXAttribute[name.name=${WRITTEN_ATTRIBUTES}][value.type="JSXExpressionContainer"]`,
+    `JSXOpeningElement:not([name.name="a"]) > ${HREF_OF_A_VALUE}`,
     `JSXAttribute[name.name=${REFUSED_ATTRIBUTES}]`,
     'JSXAttribute[name.namespace.name="xlink"]',
     `JSXOpeningElement[name.name=${ANIMATIONS}]`,
@@ -2696,6 +2704,7 @@ const WAY_TO_SERVER = {
     ...nameAnywhere('"registerProperty"'),
   ],
   logoSrc: ['JSXAttribute[name.name=/^src$/i][value.type="JSXExpressionContainer"]'],
+  operatorHref: [`JSXOpeningElement[name.name="a"] > ${HREF_OF_A_VALUE}`],
 };
 
 /** What each group says when it refuses. */
@@ -2716,6 +2725,8 @@ const WAY_MESSAGES = {
     "The source of apps/web and packages/ui loads by a path only the files of its own src folder, of a kind that lint reads, a style sheet or JSON (any file with ?url or ?raw), uses no import.meta.glob, and does not load @nortfox/ui/vite, the build's plugin: the browser guard reads no other file (plan 2.12).",
   link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
   logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
+  operatorHref:
+    "Only apps/web/src/shared/operator-link.tsx gives a link an href that is not written as it stands: an address that the operator has set, read as https, which opens in a new tab (issue #245).",
 };
 
 /** The browser guard's options: every group but those that the file's named module may do. */
@@ -2924,6 +2935,7 @@ export default defineConfig(
   { files: ["apps/web/src/app/go.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("go") } },
   { files: ["packages/ui/src/theme/apply.ts"], rules: { "nortfox/no-way-to-server": wayToServer("link") } },
   { files: ["packages/ui/src/brands/logo.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("logoSrc") } },
+  { files: ["apps/web/src/shared/operator-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref") } },
   {
     files: ["scripts/**"],
     rules: guards(

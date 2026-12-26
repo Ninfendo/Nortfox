@@ -17,7 +17,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { COMPANY, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { COMPANY, NO_LINKS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { CallFailed } from "../api/call.ts";
 import { CHUNK_FLAG, reloading } from "../app/chunk-reload.tsx";
@@ -92,6 +92,7 @@ async function invitationPage({
   const client: Partial<Operations> = {
     getSession: () => (signedIn ? whose() : Promise.reject(SIGNED_OUT())),
     getInvitation: () => Promise.resolve(INVITATION),
+    getOperatorLinks: () => Promise.resolve(NO_LINKS),
     loginWithPassword: () => {
       signedIn = true;
       return Promise.resolve({ outcome: "signed-in" });
