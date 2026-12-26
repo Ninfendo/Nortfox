@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { ANOTHER_IN_COMPANY, COMPANY_B, NO_LINKS, NO_METHODS, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
+import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { groupedRecoveryCode } from "./recovery-page.tsx";
@@ -782,6 +783,121 @@ describe("a change of the browser's session while the screen shows (W5)", () => 
     await expect.element(done()).toBeVisible();
     expect(continueButton().elements()).toEqual([]);
     expect(useRecoveryCode).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the server fails", "nobody is signed in", undefined],
+    ["the server fails", "another person is", ANOTHER_IN_COMPANY],
+    ["the browser is offline", "nobody is signed in", undefined],
+    ["the browser is offline", "another person is", ANOTHER_IN_COMPANY],
+  ])("keeps the second step, what was filled in and the focus, hidden, while the session cannot be read since %s, and %s once it can (#231)", async (why, _who, after) => {
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>(() => Promise.resolve());
+    const session: { live: Session | undefined; readable: boolean } = { live: undefined, readable: true };
+    const { client } = recoveryClient({
+      getSession: () =>
+        session.readable
+          ? session.live === undefined
+            ? Promise.reject(SIGNED_OUT())
+            : Promise.resolve(session.live)
+          : Promise.reject(why === "the server fails" ? refusal(500, "internal-error", "Made-up detail.") : dropped()),
+      useRecoveryCode,
+    });
+    const app = await renderAppInHistory(client, "/login/recovery");
+    await fillStart("email");
+    await expect.element(emailCodeField()).toHaveFocus();
+    await userEvent.keyboard("123");
+    session.readable = false;
+    if (why === "the browser is offline") {
+      goOffline();
+    }
+    await anotherTabTells("signed-in");
+    const look = why === "the server fails" ? page.getByRole("alert").getByText(t("app.session-failed")) : page.getByRole("status").getByText(t("app.session-offline"));
+    await expect.element(look).toBeVisible();
+    // Nothing of the page shows or is read out, and the page names one place: the look's.
+    expect(emailCodeField().elements().filter((field) => field.checkVisibility())).toEqual([]);
+    expect(page.getByRole("textbox").elements()).toEqual([]);
+    expect(page.getByRole("main").elements()).toHaveLength(1);
+    expect(document.querySelector("#content")).toBe(page.getByRole("main").element());
+    session.live = after;
+    session.readable = true;
+    if (why === "the server fails") {
+      await retryButton().click();
+    } else {
+      goOnline();
+    }
+    await expect.element(emailCodeField()).toBeVisible();
+    expect(look.elements()).toEqual([]);
+    await expect.element(emailCodeField()).toHaveValue("123");
+    await expect.element(emailCodeField()).toHaveFocus();
+    await userEvent.keyboard("456");
+    await verifyButton().click();
+    await expect.element(page.getByRole("status").getByText(t("recovery.email-done"))).toBeVisible();
+    expect(useRecoveryCode.mock.calls.map(([input]) => input)).toEqual([
+      { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, email: NEW_EMAIL },
+      { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, emailCode: "123456" },
+    ]);
+    expect(app.location()).toBe(after === undefined ? "/login" : "/login/recovery");
+  });
+
+  it.each([
+    ["its next step's field", () => Promise.resolve(), emailCodeField],
+    ["the message of what failed", () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")), () => page.getByRole("alert")],
+    ["the field that was refused", () => Promise.reject(refusal(400, "validation-failed", "Made-up detail.", { errors: [{ pointer: "/email", code: "invalid", detail: "Made-up text of the address." }] })), newEmailField],
+  ])("shows, with focus on %s, what a call answered while the session could not be read (#231)", async (_what, answers, place) => {
+    const answer = deferred<undefined>();
+    const session = { readable: true };
+    const { client } = recoveryClient({
+      getSession: () => Promise.reject(session.readable ? SIGNED_OUT() : refusal(500, "internal-error", "Made-up detail.")),
+      useRecoveryCode: () => answer.promise.then(answers),
+    });
+    await renderApp(client, "/login/recovery");
+    await fillStart("email");
+    session.readable = false;
+    await anotherTabTells("signed-in");
+    const look = page.getByRole("alert").getByText(t("app.session-failed"));
+    await expect.element(look).toBeVisible();
+    answer.resolve(undefined);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(look).toBeVisible();
+    session.readable = true;
+    await retryButton().click();
+    await expect.element(place()).toBeVisible();
+    await expect.element(place()).toHaveFocus();
+  });
+
+  it("gives focus back to Verifiera while nothing has answered it, though the mailed code's field is there, and to that field once the server has refused the code while the session cannot be read (#231)", async () => {
+    const answer = deferred<undefined>();
+    const useRecoveryCode = vi
+      .fn<Operations["useRecoveryCode"]>()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => answer.promise);
+    const session = { readable: true };
+    const { client } = recoveryClient({
+      getSession: () => Promise.reject(session.readable ? SIGNED_OUT() : refusal(500, "internal-error", "Made-up detail.")),
+      useRecoveryCode,
+    });
+    await renderApp(client, "/login/recovery");
+    await fillStart("email");
+    await emailCodeField().fill("123456");
+    await verifyButton().click();
+    await expect.poll(() => useRecoveryCode.mock.calls.length).toBe(2);
+    await expect.element(verifyButton()).toHaveFocus();
+    const look = page.getByRole("alert").getByText(t("app.session-failed"));
+    session.readable = false;
+    await anotherTabTells("signed-in");
+    await expect.element(look).toBeVisible();
+    session.readable = true;
+    await retryButton().click();
+    await expect.element(verifyButton()).toHaveFocus();
+    session.readable = false;
+    await anotherTabTells("signed-in");
+    await expect.element(look).toBeVisible();
+    answer.reject(refusal(422, "verification-failed", "Made-up detail of verification-failed.", { pointer: "/emailCode" }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    session.readable = true;
+    await retryButton().click();
+    await expect.element(emailCodeField()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(emailCodeField()).toHaveFocus();
   });
 });
 

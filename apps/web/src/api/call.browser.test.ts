@@ -10,7 +10,7 @@
 import { ApiError, type Problem } from "@nortfox/client";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { deferred } from "../../test/fake-client.ts";
-import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onCounted, onSignedOut, signInLeaves, type CountedCall, type Failure } from "./call.ts";
+import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onCounted, onSignedOut, signInLeaves, signedInOnPage, type CountedCall, type Failure } from "./call.ts";
 
 /** A problem of the server's answer, made up. */
 function problem(status: number, code: string, extra: Partial<Problem> = {}): Problem {
@@ -89,18 +89,37 @@ describe("call", () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 
-  it("tells no listener of a 401 whose session is no longer the browser's as it comes, by a write too, and fails as any 401 does", async () => {
+  it("tells no listener of a 401 whose session is no longer the browser's as it comes, since a page has signed a person in itself meanwhile, by a write too, and fails as any 401 does", async () => {
+    const heard = vi.fn();
+    const stop = onSignedOut(heard);
+    let signsIn = true;
+    const answer = () => {
+      if (signsIn) {
+        signedInOnPage();
+      }
+      return Promise.reject(new ApiError(401, "POST /v1/auth/logout answered 401 authentication-required.", problem(401, "authentication-required")));
+    };
+    await expect(failedWith(() => call(answer))).resolves.toEqual({ kind: "signed-out" });
+    const write = keyedWrite(answer);
+    await expect(failedWith(write.run)).resolves.toEqual({ kind: "signed-out" });
+    expect(heard).not.toHaveBeenCalled();
+    // The next try of the same write begins after that sign-in: its 401 is of the session that lives.
+    signsIn = false;
+    await failedWith(write.run);
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("tells no listener of the 401 of a call that says itself that its session is not the browser's, as the logout of the page's idle end does, and fails as any 401 does (U1)", async () => {
     const heard = vi.fn();
     const stop = onSignedOut(heard);
     const live = vi.fn(() => false);
     const answer = () => Promise.reject(new ApiError(401, "POST /v1/auth/logout answered 401 authentication-required.", problem(401, "authentication-required")));
     await expect(failedWith(() => call(answer, { ofLiveSession: live }))).resolves.toEqual({ kind: "signed-out" });
-    const write = keyedWrite(answer, live);
     expect(live).toHaveBeenCalledTimes(1);
-    await expect(failedWith(write.run)).resolves.toEqual({ kind: "signed-out" });
     expect(heard).not.toHaveBeenCalled();
     live.mockReturnValue(true);
-    await failedWith(write.run);
+    await failedWith(() => call(answer, { ofLiveSession: live }));
     expect(heard).toHaveBeenCalledTimes(1);
     stop();
   });

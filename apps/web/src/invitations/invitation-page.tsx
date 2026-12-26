@@ -21,14 +21,11 @@
 // page, and a session left behind would take the place of the login page at
 // the tab's next read. Offline, that logout needs a connection.
 // The router keeps the secret in memory while its address shows (secret,
-// onSecret): when the session cannot be read after another tab's news, the
-// app's failed look takes the page away, and the page then shows the secret
-// again from there, not the used link. Once the person has left the page
-// for another address, it is gone, also when the browser shows the page
-// again as it was, from its back-forward cache (router.tsx): the used
-// link's text stands there then. acceptInvitation takes no key, so a lost
-// answer cannot be read again: "Försök igen" is a new call, which then gets
-// the dead link's text.
+// onSecret). Once the person has left the page for another address, it is
+// gone, also when the browser shows the page again as it was, from its
+// back-forward cache (router.tsx): the used link's text stands there then.
+// acceptInvitation takes no key, so a lost answer cannot be read again:
+// "Försök igen" is a new call, which then gets the dead link's text.
 //
 // "Koppla ihop med befintligt NortFox ID" signs the person in on the page,
 // with the password and the code only: another sign-in would leave the page
@@ -38,6 +35,13 @@
 // {företag}." (landing.ts), or, when the session has ended by then, the
 // login page does.
 //
+// After an upgrade, a file that is gone reloads the page once. The page
+// waits with that while the secret shows, and from the first sign-in or new
+// NortFox ID that the person sends until they leave the page or the link is
+// gone: a reload would lose the secret, the answer of an acceptance that
+// runs, or the message of one that failed, with what was filled in
+// (useHoldsReload, app/chunk-reload.tsx; issue #236).
+//
 // The invitation is accepted once, so while one way sends, the other's
 // buttons are busy. A way that the person has opened stays on the page,
 // hidden while the other shows: what was typed, the step, a call that runs
@@ -45,12 +49,13 @@
 // takes focus from the choice.
 //
 // A change of the session leaves the page as it is (router.tsx), with its
-// token, its choice and its step: a tab that comes back reads the session,
-// and finds the one that the page's own sign-in made. The page then names
-// that person. Until such a read it names no one, once its sign-in has
-// replaced the session it had read, whoever's that was, and it keeps its
-// language. When "Logga ut från NortFox" goes with the session it ended,
-// focus moves to the heading.
+// token, its choice and its step, also while the session cannot be read
+// (app/kept-page.tsx): a tab that comes back reads the session, and finds
+// the one that the page's own sign-in made. The page then names that
+// person. Until such a read it names no one, once its sign-in has replaced
+// the session it had read, whoever's that was, and it keeps its language.
+// When "Logga ut från NortFox" goes with the session, which it ended or the
+// page's sign-in replaced, focus moves to the heading.
 //
 // "Skapa NortFox ID" and "Försök igen" after it check the fields before they
 // send: an empty one shows its text, the first one takes focus, and nothing
@@ -81,6 +86,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "
 import { useParams } from "react-router";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { useHoldsReload } from "../app/chunk-reload.tsx";
 import type { Land } from "../app/landing.ts";
 import { PageLoading } from "../app/loading.tsx";
 import { useOnline } from "../app/online.ts";
@@ -121,7 +127,6 @@ export interface InvitationPageProps {
 type Read = { readonly status: "loading" } | { readonly status: "shown"; readonly invitation: Invitation } | { readonly status: "failed"; readonly failure: Failure } | { readonly status: "gone" };
 
 export default function InvitationPage({ session, onLand, secret, onSecret }: InvitationPageProps): ReactElement {
-  // The failed look of a session that cannot be read takes the page away: the secret that it showed stays, and the used link is not read again.
   return secret === undefined ? (
     <InvitationRead session={session} onLand={onLand} onSecret={onSecret} />
   ) : (
@@ -237,18 +242,27 @@ function Invited({
   const [opened, setOpened] = useState<readonly Way[]>([]);
   const [creating, setCreating] = useState(false);
   const [gone, setGone] = useState(false);
-  const joining = useJoining({ token, invitation, session, onOffline: recheck, onLand, onGone: setGone });
+  const joining = useJoining({ token, invitation, onOffline: recheck, onLand, onGone: setGone });
+  // Whether the person has sent a sign-in or a new NortFox ID here. From then on a reload would cut off the call that runs, whose
+  // answer may be the secret, or take away what it answered.
+  const [sent, setSent] = useState(false);
+  // React renders again at once with the new state, before the page shows.
+  if (!sent && (creating || joining.running)) {
+    setSent(true);
+  }
+  useHoldsReload(sent && !gone);
+  // The page's own sign-in replaced the session, and the page has not read the browser's since: it names no one.
+  const named = session === joining.replaced ? undefined : session;
   if (gone) {
     return <LinkGone company={invitation.companyName} />;
   }
   return (
     <OutsidePage>
       <OfflineBar online={online} />
-      <FocusedHeading level={1} text={t("invitation.title", { company: invitation.companyName })} person={session?.user.id} />
+      <FocusedHeading level={1} text={t("invitation.title", { company: invitation.companyName })} person={named?.user.id} />
       <p>{t("invitation.invited-by", { inviter: invitation.inviterName, company: invitation.companyName })}</p>
       <p className="text-muted-foreground">{t("invitation.sent-to", { name: invitation.name, email: invitation.email })}</p>
-      {/* The page's own sign-in replaced this session, and the page has not read the browser's since: it names no one. */}
-      {session !== undefined && session !== joining.replaced && <SignedInAs user={session.user} online={online} onOffline={recheck} />}
+      {named !== undefined && <SignedInAs user={named.user} online={online} onOffline={recheck} />}
       <p id={groupLabel} className="font-medium">
         {t("invitation.how")}
       </p>
@@ -483,6 +497,8 @@ function SecretShownOnce({ uri, logsOut, onLand }: { readonly uri: string; reado
   const { t } = useTexts();
   const { online, recheck } = useOnline();
   const { key, grouped } = keyOf(uri);
+  // The key shows once: no reload while it does.
+  useHoldsReload(true);
   return (
     <OutsidePage>
       <OfflineBar online={online} />

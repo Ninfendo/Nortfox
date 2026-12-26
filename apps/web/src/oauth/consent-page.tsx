@@ -530,7 +530,7 @@ export function focusCompanyChoice(choice: HTMLElement | null): void {
   (find("[role=radio][aria-checked=true]") ?? find("[role=radio]") ?? find("input[type=search]"))?.focus();
 }
 
-/** "Avböj" (outline) and "Godkänn" (primary), side by side and right-aligned from 600 px, stacked under it (login.md, section 1). */
+/** "Avböj" (outline) and "Godkänn" (primary), side by side and right-aligned from 600 px, stacked under it (login.md, section 1). data-gated tells the gate which buttons it guards (gate.ts). */
 export function ConsentButtons({
   running,
   online,
@@ -546,7 +546,7 @@ export function ConsentButtons({
   const { t } = useTexts();
   const reason = online ? undefined : t("outside.needs-connection");
   return (
-    <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
+    <div data-gated className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
       <Button type="button" variant="outline" className="h-10" busy={running === "deny"} disabledReason={reason} onClick={onDeny}>
         {t("consent.deny")}
       </Button>
@@ -736,23 +736,25 @@ function Consent({
             </>
           )}
           {failure !== undefined && (
-            <PageMessage
-              message={failure.message}
-              busy={running !== undefined}
-              disabledReason={online ? undefined : t("outside.needs-connection")}
-              onRetry={() => {
-                // The gate holds for a retry too: after the page was hidden or lost focus, a click meant for another site sends nothing (D42).
-                if (running !== undefined || !gateOpen()) {
-                  return;
-                }
-                // The person changed the choice while the approve ran: the choice that the page shows goes, never the one that failed.
-                if (failure.choice !== undefined && failure.choice !== choice) {
-                  approve(true);
-                  return;
-                }
-                void send(failure, true);
-              }}
-            />
+            <div data-gated className="contents">
+              <PageMessage
+                message={failure.message}
+                busy={running !== undefined}
+                disabledReason={online ? undefined : t("outside.needs-connection")}
+                onRetry={() => {
+                  // The gate holds for a retry too: after the page was hidden or lost focus, a click meant for another site sends nothing (D42).
+                  if (running !== undefined || !gateOpen()) {
+                    return;
+                  }
+                  // The person changed the choice while the approve ran: the choice that the page shows goes, never the one that failed.
+                  if (failure.choice !== undefined && failure.choice !== choice) {
+                    approve(true);
+                    return;
+                  }
+                  void send(failure, true);
+                }}
+              />
+            </div>
           )}
           <ConsentButtons
             running={running}

@@ -649,21 +649,26 @@ describe("the other tabs", () => {
     other.close();
   });
 
-  it("takes the idle time that another tab read, with no call, and only when it is another than its own: a logout that failed keeps its key", async () => {
+  it("takes the idle time that another tab read, with no call, and does not take the session anew: a logout that failed keeps its key", async () => {
     const { getSession } = await renderTab(() => Promise.resolve(SESSION_IN_COMPANY));
     const other = anotherTab();
     const before = api?.state;
-    // The session is not taken anew, so what the page keeps with it stays.
-    other.post({ idleTimeout: SESSION_IN_COMPANY.idleTimeout });
-    await pause();
-    expect(api?.state).toBe(before);
+    expect(api?.idleTimeout).toBe(SESSION_IN_COMPANY.idleTimeout);
     other.post({ idleTimeout: 60 });
-    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, idleTimeout: 60 } });
+    await expect.poll(() => api?.idleTimeout).toBe(60);
+    // So what the page keeps with the session stays.
+    expect(api?.state).toBe(before);
+    // A change of the person's own data keeps it: updateMe answers none.
+    api?.userChanged(ENGLISH);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, user: ENGLISH } });
+    expect(api?.idleTimeout).toBe(60);
     api?.loggedOut();
     await expect.poll(shownStatus).toBe("signed-out");
+    expect(api?.idleTimeout).toBeUndefined();
     other.post({ idleTimeout: 30 });
     await pause();
     expect(shownStatus()).toBe("signed-out");
+    expect(api?.idleTimeout).toBeUndefined();
     expect(getSession).toHaveBeenCalledTimes(1);
     other.close();
   });

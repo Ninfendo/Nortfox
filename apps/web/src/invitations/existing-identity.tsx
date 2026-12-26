@@ -34,7 +34,9 @@
 // fails, though the app has not read it: signedInHere says so, for the page
 // of a new NortFox ID's secret, whose "Logga in" logs it out. The tab hears
 // of that sign-in too, and whose it was (app/person-actions.tsx): an older
-// logout was of the session that it replaced.
+// logout was of the session that it replaced, and so is what an older read
+// of the session answers, which never names the person before again (issue
+// #233; app/session.tsx).
 //
 // The page keeps its own language, Swedish when it was signed out, until
 // the app reads that session, but the server writes its refusals in the
@@ -57,7 +59,7 @@
 // starts while one runs, in either way. The form takes no focus as it
 // shows: focus stays on the radio, whose arrows move between the two ways.
 
-import type { Invitation, Session, User } from "@nortfox/client";
+import type { Invitation, Session } from "@nortfox/client";
 import { message, type Language } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { useEffect, useRef, useState } from "react";
@@ -88,7 +90,7 @@ export interface Joining {
   readonly failed: NotAccepted | undefined;
   /** Counts the failures: each gives the form anew, at its password step. */
   readonly failures: number;
-  /** The session, as the page had read it, that the page's sign-in replaced: the page names its person no more, until it reads the session again. */
+  /** The session, as the tab had read it, that the page's sign-in replaced: the page names its person no more, until the tab reads the session again. */
   readonly replaced: Session | undefined;
   /** Whether a sign-in on the page has made a session, which the app reads only after an acceptance that succeeds, or on the tab's return. */
   readonly signedInHere: boolean;
@@ -111,22 +113,19 @@ function isMendable(failure: Failure): boolean {
 export function useJoining({
   token,
   invitation,
-  session,
   onOffline,
   onLand,
   onGone,
 }: {
   readonly token: string;
   readonly invitation: Invitation;
-  /** The browser's session as last read, or none. */
-  readonly session: Session | undefined;
   /** A call failed while the browser says it is offline: the page reads it again, and shows its bar. */
   readonly onOffline: () => void;
   readonly onLand: Land;
   readonly onGone: (gone: true) => void;
 }): Joining {
   const client = useClient();
-  const { signedIn } = useSession();
+  const { signedIn, taken } = useSession();
   const actions = usePersonActions();
   const [signing, setSigning] = useState(false);
   const [accepting, setAccepting] = useState(false);
@@ -134,13 +133,8 @@ export function useJoining({
   const [failures, setFailures] = useState(0);
   const [replaced, setReplaced] = useState<Session | undefined>(undefined);
   const [signedInHere, setSignedInHere] = useState(false);
-  // The person that the page's sign-in signed in, once read; none when that read failed. Undefined before such a sign-in.
-  const own = useRef<Promise<User | undefined> | undefined>(undefined);
-  // The session as last rendered, which a sign-in that runs meanwhile replaces.
-  const live = useRef(session);
-  useEffect(() => {
-    live.current = session;
-  }, [session]);
+  // The session that the page's sign-in made, once read; none when that read failed. Undefined before such a sign-in.
+  const own = useRef<Promise<Session | undefined> | undefined>(undefined);
 
   const show = (shown: FormMessage | undefined, mendable: boolean) => {
     setAccepting(false);
@@ -154,7 +148,7 @@ export function useJoining({
   };
   /** Loads the texts of the person whom the page's sign-in signed in, beside what shows; `unknown` is the language when the page could not read whose session it is. */
   const loadTexts = (unknown: Language) => {
-    void own.current?.then((user) => loadForRefusal(user?.language ?? unknown));
+    void own.current?.then((made) => loadForRefusal(made?.user.language ?? unknown));
   };
   const fail = (failure: Failure) => {
     if (failure.kind === "signed-out" || (failure.kind === "refused" && failure.problem.code === "sign-in-required")) {
@@ -168,8 +162,8 @@ export function useJoining({
     show(actionMessage(failure, message("invitation.not-accepted")), isMendable(failure));
   };
 
-  /** Whose session the browser has now. */
-  const whose = async () => (await call((options) => client.getSession(options))).user;
+  /** The session that the browser has now. */
+  const whose = () => call((options) => client.getSession(options));
 
   const run = async () => {
     let person: string;
@@ -207,23 +201,23 @@ export function useJoining({
     },
     accept: async () => {
       setAccepting(true);
-      setReplaced(live.current);
+      // The session that the tab has taken last, though the page may not show it yet: a read may have answered a moment ago.
+      setReplaced(taken.current.status === "signed-in" ? taken.current.session : undefined);
       setSignedInHere(true);
-      own.current = whose().catch(() => undefined);
-      // The tab's logout so far was of the session that this one replaced.
-      actions.signedInHere(own.current.then((user) => user?.id));
+      // What the tab had asked or kept so far was of the session that this one replaced.
+      own.current = actions.signedInHere(whose);
       await run();
     },
     acceptAgain: async () => {
       setAccepting(true);
-      let now: string;
+      let person: string;
       try {
-        now = (await whose()).id;
+        person = (await whose()).user.id;
       } catch (error) {
         fail(failureOf(error));
         return;
       }
-      if (now === (await own.current)?.id) {
+      if (person === (await own.current)?.user.id) {
         await run();
       } else {
         signInFirst();
@@ -265,7 +259,7 @@ export function ExistingIdentity({
   );
 }
 
-/** An acceptance that failed offline: the page's bar says why, and this what did not happen, with "Försök igen" for when the browser is back. */
+/** An acceptance that failed offline: the page's bar says why, and this what did not happen, with "Försök igen" for when the browser is back. It is no alert, so data-answer says that it is an answer (app/kept-page.tsx). */
 function NotAcceptedOffline({ busy, disabledReason, onRetry }: { readonly busy: boolean; readonly disabledReason: string | undefined; readonly onRetry: () => void }) {
   const { t } = useTexts();
   const own = useRef<HTMLParagraphElement>(null);
@@ -274,7 +268,7 @@ function NotAcceptedOffline({ busy, disabledReason, onRetry }: { readonly busy: 
   }, []);
   return (
     <>
-      <p ref={own} tabIndex={-1} className="outline-none">
+      <p ref={own} tabIndex={-1} data-answer className="outline-none">
         {t("invitation.not-accepted")}
       </p>
       <Button type="button" className="h-10 w-full" busy={busy} disabledReason={disabledReason} onClick={onRetry}>

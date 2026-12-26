@@ -66,7 +66,10 @@ export const sv = {
 
   // After the sign-in: the pages' failures, the company picker's heading,
   // Startsida, and the logout (login.md, section 5; issue #13, open point 8).
+  // The offline bar where the session could not be read says nothing of a
+  // sign-in, since the person may be signed in (issue #242).
   "app.session-failed": "Servern svarade inte som väntat. Sidan kunde inte visas.",
+  "app.session-offline": "Du är offline. Sidan visas när anslutningen är tillbaka.",
   "app.page-failed": "Sidan kunde inte laddas.",
   "session.logout-failed": "Servern svarade inte som väntat. Du är fortfarande inloggad.",
   "companies.title": "Välj företag",
