@@ -18,13 +18,17 @@
 // (migration 0012), it deletes the password reset links and the e-mail
 // changes at their end, used ones too, and a recovery code once it is used.
 // Of BankID and OIDC (migration 0013), it deletes the BankID orders and the
-// OIDC requests at their end, used ones too. And it erases what a deleted
+// OIDC requests at their end, used ones too. Of the compatible API's login
+// (slice 2e, part 4a), it deletes the authorization requests and the codes
+// at their end, used ones too. And it erases what a deleted
 // identity still holds, as the deletion erases it. It deletes no identity
 // and no consent. The tests move the server's clock forwards only.
 
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { addCompatibleClient, addCompatibleConsent } from "../../../test/clients.ts";
+import { issueCompatibleCode, openCompatibleRequest, useCompatibleRequest } from "../../../test/compatible-login.ts";
 import { INSUFFICIENT_PRIVILEGE, backendPid, begin, expectError, freshDatabase, inTransaction, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
 import { addIdentity, anonymously, asPerson, later, someEmail, tokenHash } from "../../../test/identities.ts";
 import { aCompany } from "../../../test/memberships.ts";
@@ -470,6 +474,58 @@ describe("the purge of expired login rows", () => {
       expect(await left("access.oauth_requests")).not.toContain(request.id);
       expect(await left("access.oidc_requests")).toContain(link);
       expect(await left("access.bankid_orders")).toContain(order);
+      expect(await left("access.login_challenges")).toContain(challenge);
+    });
+  });
+
+  // The compatible API's login (slice 2e, part 4a). A client and a consent stay: a client is never purged, and the history names both.
+  describe("the rows of the compatible API's login", () => {
+    it("deletes an authorization request and a code at their end, used ones too, and keeps them until then, and the consent for good", async () => {
+      const company = await aCompany(app, "Testbolaget Gamma AB");
+      const client = (await addCompatibleClient(app, company.id, company.asOwner, {}, T0)).row;
+      const consent = (await addCompatibleConsent(app, company.id, company.membership, company.asOwner, { clientRowId: client.id })).id;
+      const unused = await openCompatibleRequest(app, client.id, { at: T0 });
+      const used = await openCompatibleRequest(app, client.id, { at: T0 });
+      await useCompatibleRequest(app, used, later(T0, 1));
+      const code = await issueCompatibleCode(app, company.id, company.asOwner, used.id, consent, tokenHash(), later(T0, 1));
+      const usedAlso = await openCompatibleRequest(app, client.id, { at: T0 });
+      await useCompatibleRequest(app, usedAlso, later(T0, 1));
+      const usedCode = await issueCompatibleCode(app, company.id, company.asOwner, usedAlso.id, consent, tokenHash(), later(T0, 1));
+      await owner.query("UPDATE access.compatible_codes SET used_at = $2 WHERE id = $1", [usedCode, later(T0, 2)]);
+      await purge(later(T0, 9));
+      expect(await left("access.compatible_requests")).toEqual([unused.id, used.id, usedAlso.id].sort());
+      await purge(later(T0, 10));
+      expect(await left("access.compatible_requests")).toEqual([]);
+      expect(await left("access.compatible_codes")).toEqual([code, usedCode].sort());
+      await purge(later(T0, 11));
+      expect(await left("access.compatible_codes")).toEqual([]);
+      expect(await left("access.compatible_consents")).toEqual([consent]);
+      expect(await left("access.compatible_clients")).toEqual([client.id]);
+    });
+
+    it("deletes a request past its end with no wait while a sign-in's row that names it is held", async () => {
+      const company = await aCompany(app, "Testbolaget Delta AB");
+      const client = (await addCompatibleClient(app, company.id, company.asOwner, {}, T0)).row;
+      const request = await openCompatibleRequest(app, client.id, { at: T0 });
+      const person = await addIdentity(owner);
+      const challenge = await insert(
+        "INSERT INTO access.login_challenges (token_hash, identity_id, method, created_at, expires_at, compatible_request_id) VALUES ($1, $2, 'password-email', $3, $4, $5)",
+        [tokenHash(), person, T0, later(T0, 20), request.id],
+      );
+      const holder = await db.admin();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT 1 FROM access.login_challenges WHERE id = $1 FOR UPDATE", [challenge]);
+        // The purge would fail on its lock timeout if it waited for the held row.
+        await inTransaction(app, { channel: "rest" }, async () => {
+          await app.query("SET LOCAL lock_timeout = '2s'");
+          await app.query("SELECT access.purge_expired($1)", [later(T0, 10)]);
+        });
+      } finally {
+        await holder.query("COMMIT");
+        await holder.end();
+      }
+      expect(await left("access.compatible_requests")).not.toContain(request.id);
       expect(await left("access.login_challenges")).toContain(challenge);
     });
   });

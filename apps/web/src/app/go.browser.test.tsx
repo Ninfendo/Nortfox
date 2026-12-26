@@ -28,6 +28,7 @@ const SERVER_PATHS = [
   "/.well-known/openid-configuration",
   "/3",
   "/3/x",
+  "/oauth-v1/auth",
   "/v1?x=1",
   "/mcp#x",
 ];

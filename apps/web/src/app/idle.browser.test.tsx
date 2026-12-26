@@ -151,6 +151,27 @@ const PUBLIC: readonly string[] = ["getLoginMethods", "getOperatorLinks"];
 /** The calls that count, of those that the page made. */
 const counted = (names: readonly string[]) => names.filter((name) => !PUBLIC.includes(name));
 
+/** The consent page of a client of the compatible API. */
+const COMPATIBLE_ADDRESS = "/oauth/authorize?request=nfw_MadeUpRequestIdOfTheConsentPageTest_0000001";
+
+/** That page at its last step, Aktivering, once the person has picked the company; the calls start empty. */
+async function atActivation() {
+  const app = browserWith(QUARTER, {
+    getAuthorizationRequest: () =>
+      app.browser.session === undefined
+        ? Promise.reject(SIGNED_OUT())
+        : Promise.resolve({ kind: "compatible", clientName: "Testprogrammet Orderboken", redirectHost: "client.example.com", scopes: ["bookkeeping"], serviceAccount: false, companies: [] }),
+  });
+  const shown = await renderApp(app.client, COMPATIBLE_ADDRESS);
+  await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }).click();
+  await expect.element(activationShown()).toBeVisible();
+  await settle();
+  app.calls.length = 0;
+  return { ...app, ...shown };
+}
+
+const activationShown = () => page.getByRole("heading", { level: 1, name: t("consent.activation-title") });
+
 /** Whether a message on the channel is of a call that counts. */
 const isCall = (data: unknown): data is CountedCall => typeof data === "object" && data !== null && "at" in data;
 
@@ -321,6 +342,7 @@ describe("the dialog 2 minutes before the end", () => {
 
   it.each([
     ["the consent page", "/oauth/authorize?request=nfq_MadeUpRequestIdOfTheConsentPageTest_0000001"],
+    ["the consent page of a client of the compatible API", COMPATIBLE_ADDRESS],
     ["the invitation page", "/invitations/nfi_made-up-link-of-the-test"],
     ["the reset page", "/password-reset/nfr_made-up-link-of-the-test"],
     ["the reset request", "/login/forgot"],
@@ -621,6 +643,17 @@ describe("Fortsätt calls getSession only", () => {
     await expectKept();
     await expect.element(email).toHaveFocus();
     await expect.element(email).toHaveValue("elin@example.com");
+  });
+
+  it("leaves the consent of a compatible client's request at its step, with the company that the person picked", async () => {
+    const { names, location } = await atActivation();
+    to(12);
+    await expect.element(continueButton()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expectKept();
+    expect(names()).toEqual(["getSession"]);
+    await expect.element(activationShown()).toBeVisible();
+    expect(location()).toBe(COMPATIBLE_ADDRESS);
   });
 
   it("is busy while the call runs, and sends no second one", async () => {
@@ -1725,6 +1758,17 @@ describe("no answer logs out", () => {
     expect(app.names()).toContain("logout");
     expect(location()).toBe("/login/recovery");
     await expect.element(email).toHaveValue("elin@example.com");
+  });
+
+  it("shows the sign-in of a compatible client's request on its page, and nothing of the request, as a 401 does", async () => {
+    const { names, location } = await atActivation();
+    to(14);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.sign-in-title") })).toBeVisible();
+    await expectNoDialog();
+    await expect.element(activationShown()).not.toBeInTheDocument();
+    expect(names().filter((name) => name === "logout")).toHaveLength(1);
+    expect(names()).not.toContain("denyAuthorizationRequest");
+    expect(location()).toBe(COMPATIBLE_ADDRESS);
   });
 
   it("logs out at once when the tab is shown again after its end, and does not read the session", async () => {

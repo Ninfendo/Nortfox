@@ -224,6 +224,7 @@ describe("the tables of BankID and OIDC", () => {
         column("maintenance_count", "smallint"),
         column("failed_on_own_error", "boolean"),
         column("open_asks", "smallint"),
+        column("compatible_request_id", UUID, true),
       ]);
       expect(await columnsOf("access.oidc_requests")).toEqual([
         column("id", UUID),
@@ -240,6 +241,7 @@ describe("the tables of BankID and OIDC", () => {
         column("created_at", TIME),
         column("expires_at", TIME),
         column("used_at", TIME, true),
+        column("compatible_request_id", UUID, true),
       ]);
       expect(await columnsOf("access.oidc_links")).toEqual([
         column("id", UUID),
@@ -250,7 +252,7 @@ describe("the tables of BankID and OIDC", () => {
         column("account_label", "text"),
         column("linked_at", TIME),
       ]);
-      expect((await columnsOf("access.login_challenges")).at(-1)).toEqual(column("oauth_request_id", UUID, true));
+      expect((await columnsOf("access.login_challenges")).slice(-2)).toEqual([column("oauth_request_id", UUID, true), column("compatible_request_id", UUID, true)]);
     });
 
     // The lock rule of 0012: the erasure and the purge skip a held row, so
@@ -456,6 +458,8 @@ describe("the tables of BankID and OIDC", () => {
       readonly unknown_person: boolean;
       readonly hint_code: string | null;
       readonly failed_on_own_error: boolean;
+      /** The compatible client's request it serves (compatible-request-sign-in.db.test.ts has one that does). */
+      readonly compatible_request_id: string | null;
     }
 
     function loginOrder(hash: Buffer, binding: Buffer, at = T0): Promise<LoginOrderRow[]> {
@@ -509,6 +513,7 @@ describe("the tables of BankID and OIDC", () => {
         unknown_person: false,
         hint_code: null,
         failed_on_own_error: false,
+        compatible_request_id: null,
       };
       expect(await loginOrder(hash, binding, later(T0, 1))).toEqual([row]);
       // None by a wrong hash, by another browser's cookie, or from its end on.
@@ -982,6 +987,7 @@ describe("the tables of BankID and OIDC", () => {
       readonly code_verifier: Buffer;
       readonly oauth_request_id: string | null;
       readonly oauth_request_token: Buffer | null;
+      readonly compatible_request_id: string | null;
     }
 
     function useLogin(client: Client, state: Buffer, binding: Buffer, provider = "google", at = later(T0, 1)): Promise<UsedLogin[]> {
@@ -1106,7 +1112,7 @@ describe("the tables of BankID and OIDC", () => {
       expect(await useLogin(app, state, binding, "microsoft", later(T0, 10))).toEqual([]);
       expect(await usedAt(id)).toBeNull();
       const used = await Promise.all(pair().map((client) => useLogin(client, state, binding, "microsoft")));
-      expect(used.flat()).toEqual([{ request_id: id, nonce, code_verifier: verifier, oauth_request_id: null, oauth_request_token: null }]);
+      expect(used.flat()).toEqual([{ request_id: id, nonce, code_verifier: verifier, oauth_request_id: null, oauth_request_token: null, compatible_request_id: null }]);
       expect(await usedAt(id)).toEqual(later(T0, 1));
       expect(await useLogin(app, state, binding, "microsoft", later(T0, 2))).toEqual([]);
     });

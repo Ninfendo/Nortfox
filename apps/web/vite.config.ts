@@ -8,12 +8,12 @@ import { defaultClientConditions, defineConfig } from "vite";
 /**
  * The server's paths, which the dev server passes to the server on port 4100
  * as Caddy does (D36): the API under /v1, MCP, the API's description, the
- * OAuth discovery documents and the compatible API under /3, each with any
- * query. Every other path gets the web app. Vite reads a key that starts
+ * OAuth discovery documents, the compatible API under /3 and its
+ * authorization step, each with any query. Every other path gets the web app. Vite reads a key that starts
  * with ^ as a pattern of the request's path and query.
  * scripts/guards/deploy.test.ts holds it to the deploy guard's SERVER_PATHS.
  */
-const SERVER_PATH = String.raw`^(/v1|/v1/[^?]*|/mcp|/openapi\.json|/\.well-known/oauth-protected-resource|/\.well-known/oauth-protected-resource/[^?]*|/\.well-known/oauth-authorization-server|/\.well-known/oauth-authorization-server/[^?]*|/\.well-known/openid-configuration|/3|/3/[^?]*)(\?.*)?$`;
+const SERVER_PATH = String.raw`^(/v1|/v1/[^?]*|/mcp|/openapi\.json|/\.well-known/oauth-protected-resource|/\.well-known/oauth-protected-resource/[^?]*|/\.well-known/oauth-authorization-server|/\.well-known/oauth-authorization-server/[^?]*|/\.well-known/openid-configuration|/3|/3/[^?]*|/oauth-v1/auth)(\?.*)?$`;
 
 export default defineConfig({
   // Each font ships with its licence, dist/licenses/fonts/<id>.txt (plan 2.14).

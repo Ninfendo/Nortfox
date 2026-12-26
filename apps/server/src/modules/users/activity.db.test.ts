@@ -13,16 +13,35 @@
 // client is named the typed way, as a sign-in's application is
 // (applicationDetails): mcp-client, with its clientId and clientName beside
 // it. A client's revocation is the person's event whatever the membership's
-// state. A deleted identity gets no event. The people, the companies and
-// the clients are made up.
+// state. A deleted identity gets no event. A sign-in at a client's
+// authorization step names the client the same way: mcp-client for an MCP
+// client, and compatible-client for a client of the compatible API. The
+// people, the companies and the clients are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, callTool, mcpClient, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { CLIENT_KINDS } from "../../../test/client-kinds.ts";
 import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import { DELETE_IDENTITY, addIdentity, asPerson } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps, logInThroughStep, mcpLogin, postForm } from "../../../test/oauth.ts";
-import { MINUTE, addSignInIdentity, expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signIn, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
+import {
+  MINUTE,
+  addSignInIdentity,
+  challengeOf,
+  codeOf,
+  expectNoSecretsAtRestFromSignInApps,
+  getAs,
+  jsonOf,
+  passwordStep,
+  setCookiesOf,
+  signIn,
+  signInApp,
+  testClock,
+  totpStep,
+  writeAs,
+  type SignInApp,
+} from "../../../test/sign-in.ts";
 import { asToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 import { applicationDetails } from "../audit/entries.ts";
@@ -160,6 +179,27 @@ describe("Kontoaktivitet", () => {
     server.clock.advance(MINUTE);
     const later = (await signIn(server, member.person)).session;
     expect((await eventsOf(later, "api-token-revoked")).at(-1)).toEqual({ companyId: company.id, tokenId: third.id, name: "Lönefil", scopes: ["profile"] });
+  });
+
+  it.each(CLIENT_KINDS)("a sign-in at the authorization step of $named is in the person's Kontoaktivitet, with the client named the typed way", async ({ application, register, open }) => {
+    const person = await addSignInIdentity(owner, { twoStep: "every_login" });
+    const clientId = await register(server, app, "Orderprogrammet");
+    const request = await open(server, clientId);
+    const browser = { cookies: { login: request.binding } };
+    server.clock.advance(MINUTE);
+    expect((await passwordStep(server, person.email, "fel-lösenord-i-steget", browser, request.request)).status).toBe(422);
+    const challenge = await challengeOf(await passwordStep(server, person.email, person.password, browser, request.request));
+    const signedIn = await totpStep(server, challenge, codeOf(person, server.clock.now()), browser);
+    expect(signedIn.status).toBe(204);
+    await server.app.afterAnswer.idle();
+    const session = setCookiesOf(signedIn)["__Host-nortfox-session"]?.value ?? "";
+    const client = { application, clientId, clientName: "Orderprogrammet" };
+    expect(applicationDetails({ kind: application, clientId, clientName: "Orderprogrammet" })).toEqual(client);
+    const events = await eventsOf(session, "sign-in");
+    expect(events.map((details) => details["outcome"]).sort()).toEqual(["failed", "succeeded"]);
+    for (const details of events) {
+      expect(details).toMatchObject({ method: "password-email", ...client });
+    }
   });
 
   it("a consent given and revoked is in its person's Kontoaktivitet, with the client named the typed way", async () => {

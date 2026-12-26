@@ -254,6 +254,19 @@ describe("the rekey command", () => {
         clock.now(),
         new Date(clock.now().getTime() + 10 * MINUTE),
       ]);
+      // And one that serves a compatible client's request, whose nfw_ id stands sealed in the same column (slice 2e, part 4a).
+      const compatibleRequest = newToken("compatibleRequest");
+      const compatibleState = tokenHash(newToken("oidcState"));
+      await app.query("SELECT access.open_oidc_login($1, $2, $3, 'test-idp', $4, NULL, $5, $6, $7, $8)", [
+        compatibleState,
+        randomBytes(32).toString("base64url"),
+        sealForRequest(TEST_INSTALL_KEY, compatibleState, "verifier", randomBytes(32).toString("base64url")),
+        tokenHash(newToken("login")),
+        sealForRequest(TEST_INSTALL_KEY, compatibleState, "authorization-request", compatibleRequest),
+        clock.now(),
+        new Date(clock.now().getTime() + 10 * MINUTE),
+        randomUUID(),
+      ]);
 
       const rows = await sealedRows(superuser);
       expect(new Set(rows.map((row) => row.kind))).toEqual(
@@ -279,6 +292,9 @@ describe("the rekey command", () => {
       expect(moved.map((row) => [row.kind, row.row_id])).toEqual(rows.map((row) => [row.kind, row.row_id]));
       expect(new Set(moved.map((row) => row.sealed[1]))).toEqual(new Set([10]));
       expect(moved.map((row) => opened(NEW_ALONE, row))).toEqual(values);
+      expect(moved.filter((row) => row.kind === "oidc-authorization-request").map((row) => Buffer.from(opened(NEW_ALONE, row) ?? "", "hex").toString("utf8")).sort()).toEqual(
+        [authorizationRequest, compatibleRequest].sort(),
+      );
       expect(moved.map((row) => opened(TEST_INSTALL_KEY, row))).toEqual(moved.map(() => undefined));
       expect(await installKeys(superuser)).toEqual([
         [9, true],

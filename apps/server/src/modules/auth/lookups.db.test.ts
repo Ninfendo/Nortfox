@@ -589,8 +589,17 @@ describe("the lookup functions", () => {
       const hash = tokenHash();
       const device = tokenHash();
       const id = await open(hash, person, device);
-      // A challenge that serves no authorization request names none (bankid-oidc-tables.db.test.ts has one that does).
-      const live = { challenge_id: id, identity_id: person, status: "active", method: "password-email", device_hash: device, wrong_attempts: 0, oauth_request_id: null };
+      // A challenge that serves no authorization request names none (bankid-oidc-tables.db.test.ts and compatible-request-sign-in.db.test.ts have ones that do).
+      const live = {
+        challenge_id: id,
+        identity_id: person,
+        status: "active",
+        method: "password-email",
+        device_hash: device,
+        wrong_attempts: 0,
+        oauth_request_id: null,
+        compatible_request_id: null,
+      };
       expect(await challengeOf(hash)).toEqual([{ ...live, totp_secret_id: pending, totp_secret: await secretOf(pending), totp_state: "pending", totp_last_used_step: null }]);
       // The active secret comes before the pending one.
       const active = await addTotpSecret(owner, person, "active");

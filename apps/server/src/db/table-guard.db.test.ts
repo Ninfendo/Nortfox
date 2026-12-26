@@ -72,7 +72,9 @@ describe("the table guard", () => {
       "access.catalogue_programs",
       "access.compatible_client_secrets",
       "access.compatible_clients",
+      "access.compatible_codes",
       "access.compatible_consents",
+      "access.compatible_requests",
       "access.consents",
       "access.email_changes",
       "access.events",
@@ -625,7 +627,9 @@ describe("the table guard", () => {
         "access.catalogue_programs",
         "access.compatible_client_secrets",
         "access.compatible_clients",
+        "access.compatible_codes",
         "access.compatible_consents",
+        "access.compatible_requests",
         "access.consents",
         "access.email_changes",
         "access.idempotency_keys",
@@ -704,6 +708,8 @@ describe("the table guard", () => {
         "access.bankid_orders",
         "access.oidc_requests",
         "access.compatible_client_secrets",
+        "access.compatible_requests",
+        "access.compatible_codes",
       ]) {
         expect(INSTALL_TABLES.get(table), table).toMatchObject({ class: "secret" });
       }

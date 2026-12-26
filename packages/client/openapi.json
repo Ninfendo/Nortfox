@@ -1290,9 +1290,17 @@
       "AuthorizationRequest": {
         "type": "object",
         "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mcp",
+              "compatible"
+            ],
+            "description": "mcp for an MCP client's request, and compatible for one of a client of the compatible API."
+          },
           "clientName": {
             "type": "string",
-            "description": "The MCP client's name, as it registered itself."
+            "description": "The client's name: an MCP client's as it registered itself, and a compatible client's as its company registered it."
           },
           "redirectHost": {
             "type": "string",
@@ -1301,9 +1309,13 @@
           "scopes": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Scope"
+              "$ref": "#/components/schemas/ConsentScope"
             },
-            "description": "The scopes the client asks for, each once, in the order of the list of scopes: every scope when it named none."
+            "description": "The scopes the client asks for, each once: an MCP client's in the order of the list of scopes, every scope when it named none; a compatible client's in the order it asked for them."
+          },
+          "serviceAccount": {
+            "type": "boolean",
+            "description": "Whether a compatible client asks for its service account in the company, which acts as the client itself, and not for a consent that acts as the person. False for an MCP client."
           },
           "companies": {
             "type": "array",
@@ -1314,27 +1326,66 @@
           }
         },
         "required": [
+          "kind",
           "clientName",
           "redirectHost",
           "scopes",
+          "serviceAccount",
           "companies"
         ],
         "additionalProperties": false,
-        "description": "An MCP client's authorization request, as the person's step shows it: the client, where the browser goes back to, the scopes asked, and the companies to choose from."
+        "description": "A client's authorization request, as the person's step shows it: the client, where the browser goes back to, the scopes asked, and the companies to choose from."
+      },
+      "ConsentScope": {
+        "type": "string",
+        "enum": [
+          "companyinformation",
+          "profile",
+          "companies",
+          "users",
+          "tokens",
+          "bookkeeping",
+          "settings",
+          "costcenter",
+          "project",
+          "currency",
+          "supplier",
+          "supplierinvoice",
+          "payment",
+          "connectfile",
+          "inbox",
+          "archive",
+          "deletevoucher",
+          "integrations",
+          "article",
+          "assets",
+          "customer",
+          "developerapi",
+          "invoice",
+          "offer",
+          "order",
+          "price",
+          "print",
+          "salary",
+          "timereporting",
+          "warehouse",
+          "warehousecustomdocument"
+        ],
+        "description": "A scope that a consent holds: one of an MCP client's scopes, or of a compatible client's. A name is case-sensitive."
       },
       "AuthorizationRedirect": {
         "type": "object",
         "properties": {
           "redirectTo": {
             "type": "string",
-            "description": "The client's redirect URI with the answer's parameters after its own query: code, state when the request gave one, and iss, the issuer; or error=access_denied, state and iss. Send the browser there. It is shown once: the code works once, for 10 minutes, and the state is the client's own value, which binds the answer to its request."
+            "description": "The client's redirect URI with the answer's parameters after its own query: code, and state when the request gave one; or error=access_denied and state. An MCP client's names iss, the issuer, too, and a compatible client's gives error_description when NortFox refused what the person approved. Send the browser there. It is shown once: the code works once, for 10 minutes, and the state is the client's own value, which binds the answer to its request."
           }
         },
         "required": [
           "redirectTo"
         ],
         "additionalProperties": false,
-        "description": "Where the browser goes back to the MCP client, with the answer to its authorization request."
+        "description": "Where the browser goes back to the client, with the answer to its authorization request."
       },
       "Consent": {
         "type": "object",
@@ -1403,43 +1454,6 @@
         ],
         "additionalProperties": false,
         "description": "The client of a consent: an MCP client, a program that logs in to /mcp through NortFox's OAuth 2.1 server, or a client of the compatible API, which any company may have registered."
-      },
-      "ConsentScope": {
-        "type": "string",
-        "enum": [
-          "companyinformation",
-          "profile",
-          "companies",
-          "users",
-          "tokens",
-          "bookkeeping",
-          "settings",
-          "costcenter",
-          "project",
-          "currency",
-          "supplier",
-          "supplierinvoice",
-          "payment",
-          "connectfile",
-          "inbox",
-          "archive",
-          "deletevoucher",
-          "integrations",
-          "article",
-          "assets",
-          "customer",
-          "developerapi",
-          "invoice",
-          "offer",
-          "order",
-          "price",
-          "print",
-          "salary",
-          "timereporting",
-          "warehouse",
-          "warehousecustomdocument"
-        ],
-        "description": "A scope that a consent holds: one of an MCP client's scopes, or of a compatible client's. A name is case-sensitive."
       },
       "NewClient": {
         "type": "object",
@@ -1762,17 +1776,18 @@
             "type": "string",
             "enum": [
               "web",
-              "mcp-client"
+              "mcp-client",
+              "compatible-client"
             ],
-            "description": "The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it."
+            "description": "The application: web for the web app, mcp-client for an MCP client, or compatible-client for a client of the compatible API. A client's clientId and clientName stand beside it."
           },
           "clientId": {
             "type": "string",
-            "description": "An MCP client's public id."
+            "description": "The client's public id, of an MCP client or of a compatible client."
           },
           "clientName": {
             "type": "string",
-            "description": "The name an MCP client gave itself when it registered."
+            "description": "The client's name: an MCP client's as it registered itself, and a compatible client's as its company registered it."
           },
           "ipAddress": {
             "type": "string",
@@ -3580,8 +3595,8 @@
                   },
                   "authorizationRequestId": {
                     "type": "string",
-                    "pattern": "^nfq_[A-Za-z0-9_-]{43}$",
-                    "description": "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it."
+                    "pattern": "^nf[qw]_[A-Za-z0-9_-]{43}$",
+                    "description": "At a client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it."
                   }
                 },
                 "required": [
@@ -8345,11 +8360,11 @@
           "oauth"
         ],
         "summary": "Read an authorization request",
-        "description": "Gives an MCP client's authorization request, in the browser that started it: the client's name, the host of its redirect URI, the scopes it asks for, and the companies where the signed-in person is an active member. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.",
+        "description": "Gives the authorization request of an MCP client or a compatible client, in the browser that started it: the client's name, the host of its redirect URI, the scopes it asks for, and the companies where the signed-in person is an active member. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": null,
-          "tool": "Reads an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+          "tool": "Reads a client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
           "assistant": false,
           "writes": false,
           "list": false,
@@ -8368,18 +8383,18 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^nfq_[A-Za-z0-9_-]{43}$",
-              "description": "The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize."
+              "pattern": "^nf[qw]_[A-Za-z0-9_-]{43}$",
+              "description": "The authorization request's id, from the query of the web app's page /oauth/authorize: nfq_ and 43 characters for an MCP client's request, and nfw_ and 43 for a compatible client's."
             },
             "required": true,
-            "description": "The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.",
+            "description": "The authorization request's id, from the query of the web app's page /oauth/authorize: nfq_ and 43 characters for an MCP client's request, and nfw_ and 43 for a compatible client's.",
             "name": "requestId",
             "in": "path"
           }
         ],
         "responses": {
           "200": {
-            "description": "An MCP client's authorization request, as the person's step shows it: the client, where the browser goes back to, the scopes asked, and the companies to choose from.",
+            "description": "A client's authorization request, as the person's step shows it: the client, where the browser goes back to, the scopes asked, and the companies to choose from.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8464,11 +8479,11 @@
           "oauth"
         ],
         "summary": "Approve an authorization request",
-        "description": "Approves an MCP client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member, with the scopes given, which must be among those asked. The person's live consent for the same client and company is revoked, so its tokens are refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. Any other company, also one that does not exist, gets 422 company-not-available, and a scope that the request does not ask for 422 scope-not-requested. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.",
+        "description": "Approves a client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member. An MCP client's gets the scopes given, which must be among those asked, or 422 scope-not-requested; a compatible client's gets the scopes as asked, so every one of them must be given, and no other, or 422 scopes-as-asked. The person's live consent for the same client and company is revoked: an MCP client's tokens are then refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. A compatible client that asks for a scope whose operations the person may call none of in the company gets no consent and no code: the redirect holds error=access_denied and error_description=Not licensed for requested scope, and the request is used. Any other company, also one that does not exist, gets 422 company-not-available. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": null,
-          "tool": "Approves an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client can never approve its own consent.",
+          "tool": "Approves a client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client can never approve its own consent.",
           "assistant": false,
           "writes": true,
           "list": false,
@@ -8491,11 +8506,11 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^nfq_[A-Za-z0-9_-]{43}$",
-              "description": "The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize."
+              "pattern": "^nf[qw]_[A-Za-z0-9_-]{43}$",
+              "description": "The authorization request's id, from the query of the web app's page /oauth/authorize: nfq_ and 43 characters for an MCP client's request, and nfw_ and 43 for a compatible client's."
             },
             "required": true,
-            "description": "The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.",
+            "description": "The authorization request's id, from the query of the web app's page /oauth/authorize: nfq_ and 43 characters for an MCP client's request, and nfw_ and 43 for a compatible client's.",
             "name": "requestId",
             "in": "path"
           },
@@ -8526,11 +8541,11 @@
                   "scopes": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/Scope"
+                      "$ref": "#/components/schemas/ConsentScope"
                     },
                     "minItems": 1,
-                    "maxItems": 18,
-                    "description": "The scopes the person approves, one or more of those the request asks for. Each is kept once, in the order of the list of scopes."
+                    "maxItems": 31,
+                    "description": "The scopes the person approves. For an MCP client: one or more of those the request asks for, each kept once, in the order of the list of scopes. For a compatible client: exactly those it asks for, each once, in any order; the consent keeps the order it asked in."
                   }
                 },
                 "required": [
@@ -8544,7 +8559,7 @@
         },
         "responses": {
           "200": {
-            "description": "Where the browser goes back to the MCP client, with the answer to its authorization request.",
+            "description": "Where the browser goes back to the client, with the answer to its authorization request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8659,11 +8674,11 @@
           "oauth"
         ],
         "summary": "Deny an authorization request",
-        "description": "Denies an MCP client's authorization request, in the browser that started it, once. The answer is the redirect back to the client with error=access_denied, which is shown once, since it holds the client's state. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.",
+        "description": "Denies the authorization request of an MCP client or a compatible client, in the browser that started it, once. The answer is the redirect back to the client with error=access_denied, which is shown once, since it holds the client's state. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": null,
-          "tool": "Denies an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+          "tool": "Denies a client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
           "assistant": false,
           "writes": true,
           "list": false,
@@ -8684,11 +8699,11 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^nfq_[A-Za-z0-9_-]{43}$",
-              "description": "The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize."
+              "pattern": "^nf[qw]_[A-Za-z0-9_-]{43}$",
+              "description": "The authorization request's id, from the query of the web app's page /oauth/authorize: nfq_ and 43 characters for an MCP client's request, and nfw_ and 43 for a compatible client's."
             },
             "required": true,
-            "description": "The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.",
+            "description": "The authorization request's id, from the query of the web app's page /oauth/authorize: nfq_ and 43 characters for an MCP client's request, and nfw_ and 43 for a compatible client's.",
             "name": "requestId",
             "in": "path"
           },
@@ -8706,7 +8721,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Where the browser goes back to the MCP client, with the answer to its authorization request.",
+            "description": "Where the browser goes back to the client, with the answer to its authorization request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12550,8 +12565,8 @@
                 "properties": {
                   "authorizationRequestId": {
                     "type": "string",
-                    "pattern": "^nfq_[A-Za-z0-9_-]{43}$",
-                    "description": "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it."
+                    "pattern": "^nf[qw]_[A-Za-z0-9_-]{43}$",
+                    "description": "At a client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it."
                   },
                   "kind": {
                     "type": "string",
@@ -13153,7 +13168,7 @@
           "auth"
         ],
         "summary": "Start a sign-in with an OIDC provider",
-        "description": "Sends the browser to the OIDC provider to sign in, with 303: the authorization code flow with PKCE (S256), a state and a nonce. The request is bound to the browser's login cookie, which the answer sets for 10 minutes, and the provider brings the browser back to completeOidcLogin within them. At an MCP client's authorization step the page passes the id of its request: while that request lives and this browser started it, the sign-in keeps its login cookie, names the client, and goes back to its consent page. A provider that the install does not set up sends the browser with 303 to the login page, <origin>/login?error=oidc-not-configured, sets no cookie and keeps no request. Only a refusal by a rule goes to the login page. A field problem, such as a query parameter that the operation does not declare, gets 400 problem details, as on every other operation, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.",
+        "description": "Sends the browser to the OIDC provider to sign in, with 303: the authorization code flow with PKCE (S256), a state and a nonce. The request is bound to the browser's login cookie, which the answer sets for 10 minutes, and the provider brings the browser back to completeOidcLogin within them. At a client's authorization step the page passes the id of its request: while that request lives and this browser started it, the sign-in keeps its login cookie, names the client, and goes back to its consent page. A provider that the install does not set up sends the browser with 303 to the login page, <origin>/login?error=oidc-not-configured, sets no cookie and keeps no request. Only a refusal by a rule goes to the login page. A field problem, such as a query parameter that the operation does not declare, gets 400 problem details, as on every other operation, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,
@@ -13185,11 +13200,11 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^nfq_[A-Za-z0-9_-]{43}$",
-              "description": "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it."
+              "pattern": "^nf[qw]_[A-Za-z0-9_-]{43}$",
+              "description": "At a client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it."
             },
             "required": false,
-            "description": "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.",
+            "description": "At a client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.",
             "name": "authorizationRequestId",
             "in": "query"
           }
@@ -13289,7 +13304,7 @@
           "auth"
         ],
         "summary": "End a sign-in with an OIDC provider",
-        "description": "Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, or back to the MCP client's consent page while the request whose id the start took lives. A refusal by a rule sends the browser with 303 to a page that shows it, with the refusal's code alone in error: the consent page, <origin>/oauth/authorize?request=<id>&error=<code>, while the request whose id the start took lives; the login page, <origin>/login?error=<code>, otherwise. An account that no NortFox ID has linked gets oidc-account-not-linked. No login cookie, a state that is unknown, used, past its 10 minutes, of another provider or of another browser, an error of the provider in place of a code, a code that the provider refuses and an ID token that fails a check get sign-in-failed. A provider that the install does not set up gets oidc-not-configured, on the login page. The answer of a refusal sets no cookie. The query's other parameters, which a provider may add, are ignored. A field problem of the query, such as no state, a state of another form or a parameter given twice, gets 400 problem details, since no rule refused it, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.",
+        "description": "Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, or back to the client's consent page while the request whose id the start took lives. A refusal by a rule sends the browser with 303 to a page that shows it, with the refusal's code alone in error: the consent page, <origin>/oauth/authorize?request=<id>&error=<code>, while the request whose id the start took lives; the login page, <origin>/login?error=<code>, otherwise. An account that no NortFox ID has linked gets oidc-account-not-linked. No login cookie, a state that is unknown, used, past its 10 minutes, of another provider or of another browser, an error of the provider in place of a code, a code that the provider refuses and an ID token that fails a check get sign-in-failed. A provider that the install does not set up gets oidc-not-configured, on the login page. The answer of a refusal sets no cookie. The query's other parameters, which a provider may add, are ignored. A field problem of the query, such as no state, a state of another form or a parameter given twice, gets 400 problem details, since no rule refused it, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,
