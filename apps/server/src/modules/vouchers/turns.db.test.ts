@@ -29,7 +29,13 @@ const BOOKINGS_FIRST = 3;
  * turn commits at last, and the test fails. The test counts bookings and
  * reads no clock, so a slow machine changes nothing (issue #224). A change
  * waits only for the bookings that were open: two or three passed it in each
- * run measured, and over a hundred with the turn taken out.
+ * run measured.
+ *
+ * The count alone does not prove the turn. A change that takes none may still
+ * get in by chance, at a moment when no booking holds its row. The account's
+ * always does: a booking locks its accounts after the counter of its series,
+ * so of these bookings, all in one series, only one at a time holds them. The
+ * test of the order, right after, fails for each change that takes no turn.
  */
 const BOOKINGS_MEANWHILE = 120;
 
@@ -54,6 +60,8 @@ describe("the company's turn", () => {
   let app: Client;
   let changer: Client;
   let bookers: Client[];
+  /** The superuser, who alone may ask which backend waits for which. */
+  let watcher: Client;
   const who = someUser();
   const setter = someUser();
 
@@ -62,6 +70,7 @@ describe("the company's turn", () => {
     app = await db.connect("app");
     changer = await db.connect("app");
     bookers = await Promise.all(Array.from({ length: BOOKERS }, () => db.connect("app")));
+    watcher = await db.admin();
   });
 
   afterAll(async () => {
@@ -110,6 +119,31 @@ describe("the company's turn", () => {
       stop = true;
       await Promise.all(booking);
     }
+  });
+
+  it.each(CHANGES)("lets a booking that comes after %s wait behind it, while an earlier booking is open", async (_name, change) => {
+    const books = await addBooks(app, who);
+    const [earlier, later] = bookers as [Client, Client];
+    const [changerPid, laterPid] = [await backendPid(changer), await backendPid(later)];
+    // The earlier booking holds each row that the change waits for. The later one is in another series, so it waits for no counter.
+    await begin(earlier, { company: books.company, ...who });
+    await writeVoucher(earlier, books.company, { year: books.year.id, series: "A", date: "2090-06-15", rows: balanced(500n) });
+    const [sql, params] = change(books);
+    const changed = inTransaction(changer, { company: books.company, ...setter }, () => changer.query(sql, [...params]));
+    let booked: Promise<Voucher> | undefined;
+    let waitsFor: readonly number[] | undefined;
+    try {
+      await untilWaitingForLock(app, changerPid);
+      booked = bookVoucher(later, books.company, { year: books.year.id, series: "K", date: "2090-06-15", referenceType: "INVOICE", rows: balanced(500n) }, who);
+      // It waits, or it has passed the change and waits for nobody.
+      await Promise.race([booked, untilWaitingForLock(app, laterPid)]);
+      const found = await watcher.query<{ pids: number[] }>("SELECT pg_catalog.pg_blocking_pids($1) AS pids", [laterPid]);
+      waitsFor = found.rows[0]?.pids;
+    } finally {
+      await earlier.query("COMMIT");
+      await Promise.all([changed, booked]);
+    }
+    expect(waitsFor).toEqual([changerPid]);
   });
 
   it("takes the company's turn alone before each statement that changes a row that a change of a voucher locks, or a new series", async () => {
