@@ -1218,6 +1218,42 @@ describe("the gate (D42)", () => {
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
 
+  /** The page after a second, with the focus on Avböj: a Tab moved it there that only repeated, as one that is held for another site since before the page showed, and then came up. */
+  async function tabbedToDeny() {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    await renderApp(client, address());
+    await expectRequestShown();
+    await aSecondPasses();
+    for (let step = 0; step < 100 && document.activeElement !== denyButton().element(); step += 1) {
+      await holdKey("Tab", "repeat");
+    }
+    await holdKey("Tab", "up");
+    await expect.element(denyButton()).toHaveFocus();
+    return { to, denials: () => calls.filter((call) => call === "denyAuthorizationRequest") };
+  }
+
+  it("takes no sign from the focus that a Tab moves to the button while it only repeats: a click with a still mouse sends nothing until a key goes down", async () => {
+    const { to, denials } = await tabbedToDeny();
+    await pressWithAStill("mouse", denyButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(denials()).toEqual([]);
+    await holdKey("Tab", "down");
+    await holdKey("Tab", "up");
+    await pressWithAStill("mouse", denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+    expect(denials()).toHaveLength(1);
+  });
+
+  it("takes a tool's press that moves the focus to the button once such a Tab has come up", async () => {
+    const { to, denials } = await tabbedToDeny();
+    (page.getByRole("heading", { level: 1 }).element() as HTMLElement).focus();
+    await expect.element(denyButton()).not.toHaveFocus();
+    pressByATool(denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+    expect(denials()).toHaveLength(1);
+  });
+
   it.each([
     ["the mouse's button", "the space bar was pressed and let go", () => halfAClick("down", denyButton().element()), ["Space"], () => halfAClick("up", denyButton().element())],
     ["the mouse's button", "the page lost the focus and got it back", () => halfAClick("down", denyButton().element()), ["blur", "focus"], () => halfAClick("up", denyButton().element())],

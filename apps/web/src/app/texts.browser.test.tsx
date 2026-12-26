@@ -21,7 +21,7 @@ import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED
 import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
-import { pageLoad, reloading } from "./chunk-reload.tsx";
+import { forgetReload, pageLoad, reloading } from "./chunk-reload.tsx";
 import { SKELETON_AFTER_MS } from "./loading.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 import { englishFile } from "./texts.tsx";
@@ -36,6 +36,7 @@ const load = englishFile.load;
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  forgetReload();
   window.dispatchEvent(new Event("online"));
   englishFile.load = load;
   document.documentElement.lang = "sv";

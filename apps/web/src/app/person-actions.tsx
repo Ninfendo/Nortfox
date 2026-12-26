@@ -211,11 +211,12 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
     if (person === undefined || state === live.current.replaced) {
       return;
     }
+    const made = live.current;
     live.current = { read: true, person };
     const theirs = <T extends LogoutRun>(run: T | undefined) => (run?.of.person === person ? run : undefined);
     const { running, failed } = logoutNow.current;
-    // The first read of a session that a page's own sign-in made finds it in another company: a choice in another tab came first, and a failure that has shown stays behind.
-    const left = running === undefined && failed?.unread === true && failed.at !== undefined && failed.of.at !== undefined && failed.of.at !== here;
+    // The first read of a session that a page's own sign-in made finds it in another company: a choice in another tab came first, and a failure that has shown stays behind, also an older logout's.
+    const left = running === undefined && failed?.at !== undefined && made.at !== undefined && made.at !== here;
     logoutNow.current = { running: theirs(running), failed: left ? undefined : theirs(failed) };
     setLogoutState(logoutNow.current);
   }, [state, person, here]);

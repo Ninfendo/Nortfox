@@ -273,6 +273,19 @@ describe("a page that a change of the session leaves as it is, when the session 
     await expect.element(start()).toHaveFocus();
   });
 
+  it("gives focus back to where it was at each look, also when the person has moved on between two of them", async () => {
+    const { browser, client } = keptClient();
+    await renderApp(client, "/login/recovery");
+    for (const field of [page.getByLabelText(t("recovery.code")), page.getByLabelText(t("recovery.email"))]) {
+      await field.fill("made-up text");
+      await failsToRead(browser);
+      await expect.element(page.getByRole("alert")).toHaveFocus();
+      browser.readable = true;
+      await retry().click();
+      await expect.element(field).toHaveFocus();
+    }
+  });
+
   it("drops the page once the person goes to another address under the look, so it starts anew when they come back", async () => {
     const { browser, client } = keptClient();
     const app = await renderAppInHistory(client, "/login/recovery");

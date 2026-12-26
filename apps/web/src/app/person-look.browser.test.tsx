@@ -22,7 +22,7 @@ import type { AppearanceValues, InvitationAcceptance, MyAppearance, Session } fr
 import { DEFAULT_APPEARANCE, resolveAppearance, SHADCN_THEMES } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { FONTS, fontStack, STYLE_FILES } from "@nortfox/ui";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
@@ -33,9 +33,9 @@ import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { openPanel, option } from "../../test/switcher.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
-import { CHUNK_FLAG, ChunkGuard, pageLoad, reloading, useHoldsReload } from "./chunk-reload.tsx";
+import { CHUNK_FLAG, ChunkGuard, forgetReload, pageLoad, reloading, useHoldsReload } from "./chunk-reload.tsx";
 import { keepAppearance, lookOf } from "./look.ts";
-import { PersonLookProvider } from "./person-look.tsx";
+import { PersonLookProvider, useLookLost } from "./person-look.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 
 const { t } = translator("sv", sv);
@@ -141,6 +141,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  forgetReload();
   await setColourScheme("light");
 });
 
@@ -507,10 +508,16 @@ describe("a style's file that does not load while the page holds what a reload w
     pageLoad.failed = false;
   });
 
-  /** A part of the page that holds what a reload would lose, or no more. */
+  /** A part of the page that holds what a reload would lose, or no more, and says when the look is lost. */
   function Holds({ holds }: { readonly holds: boolean }) {
     useHoldsReload(holds);
-    return <p>{holds ? t("invitation.key") : t("start.title")}</p>;
+    const lost = useLookLost();
+    return (
+      <>
+        <p>{holds ? t("invitation.key") : t("start.title")}</p>
+        {lost && <p>{t("appearance.look-failed")}</p>}
+      </>
+    );
   }
 
   /** The page in the default look, and what counts its reloads, and lets it hold nothing more. */
@@ -576,6 +583,35 @@ describe("a style's file that does not load while the page holds what a reload w
     }
     await settled();
     expect(reload).toHaveBeenCalledTimes(how === "comes" ? 0 : 1);
+  });
+
+  it.each([
+    ["it is still gone, so the page keeps the style that it has, and tells that the look is lost", "gone"],
+    ["it comes, so the look shows", "comes"],
+  ] as const)("asks for the file once more when the reload for it has not come after 30 seconds, as when the person has stopped it: %s", async (_how, how) => {
+    const nova = loseFile(STYLE_FILES.nova);
+    const { reload, freed } = await held();
+    await expect.poll(nova.asked, { timeout: 10_000 }).toBe(1);
+    await settled();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await freed();
+    await expect.poll(() => reload.mock.calls.length, { timeout: 10_000 }).toBe(1);
+    expect(nova.asked()).toBe(2);
+    if (how === "comes") {
+      nova.back();
+    }
+    await vi.advanceTimersByTimeAsync(30_000);
+    if (how === "comes") {
+      await expectLook(DEFAULT_LIGHT);
+    } else {
+      await expect.element(page.getByText(t("appearance.look-failed"))).toBeVisible();
+      expect(nova.asked()).toBe(3);
+    }
+    expect(reload).toHaveBeenCalledTimes(1);
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
   });
 
   it("neither reloads the page nor shows the failed look, when the page load is the one that a reload for the file has started", async () => {

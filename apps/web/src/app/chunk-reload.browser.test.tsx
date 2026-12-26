@@ -30,7 +30,7 @@ import { render } from "vitest-browser-react";
 import { MY_APPEARANCE, SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { pressWithAStill } from "../../test/still-press.ts";
-import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, loadQuietly, marking, pageLoad, reloading, reloadsForLook, useHoldsReload } from "./chunk-reload.tsx";
+import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, forgetReload, lazyPage, loadChunk, loadQuietly, marking, pageLoad, reloading, reloadsForLook, useHoldsReload } from "./chunk-reload.tsx";
 
 // The start of this page load as the module gave it, and as the page's
 // clocks give it now, before any test sets it (newPageLoad).
@@ -96,6 +96,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
+  forgetReload();
 });
 
 describe("the page load", () => {
@@ -734,6 +735,46 @@ describe("the way to the reload", () => {
     vi.advanceTimersByTime(1);
     expect(document.body.inert).toBe(false);
     expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["shows it when it comes", "comes"],
+    ["shows the failed look, with no second reload, when it is still gone", "fails"],
+  ] as const)("asks for the page's file once more when the reload has not come after those 30 seconds, and %s", async (_what, then) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const first = deferred<undefined>();
+    const file = vi.fn(async (): Promise<{ readonly default: ComponentType }> => {
+      if (file.mock.calls.length === 1) {
+        await first.promise;
+      } else if (then === "comes") {
+        return { default: () => <p>{t("start.title")}</p> };
+      }
+      failChunk();
+      const nothing: unknown = undefined;
+      return nothing as { readonly default: ComponentType };
+    });
+    const Page = lazyPage(file);
+    await render(
+      <ChunkGuard>
+        <Suspense>
+          <Page />
+        </Suspense>
+      </ChunkGuard>,
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    first.resolve(undefined);
+    await expect.poll(() => reload.mock.calls.length).toBe(1);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(file).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect.element(then === "comes" ? page.getByText(t("start.title")) : page.getByRole("button", { name: t("outside.retry") })).toBeVisible();
+    expect(document.body.inert).toBe(false);
+    expect(file).toHaveBeenCalledTimes(2);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(page.getByRole("alert").elements()).toHaveLength(then === "comes" ? 0 : 1);
   });
 
   it("leaves the failed look its button", async () => {

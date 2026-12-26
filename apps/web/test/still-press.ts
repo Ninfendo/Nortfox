@@ -68,6 +68,7 @@ const KEYS = {
   Space: { key: " ", text: " ", windowsVirtualKeyCode: 32 },
   Enter: { key: "Enter", text: "\r", windowsVirtualKeyCode: 13 },
   KeyW: { key: "w", text: "w", windowsVirtualKeyCode: 87 },
+  Tab: { key: "Tab", windowsVirtualKeyCode: 9 },
 } as const;
 
 /** A key goes down, repeats as the keyboard does while the key is held, or comes up, where the focus is. */

@@ -26,7 +26,7 @@ import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal
 import { renderApp } from "../../test/render-app.tsx";
 import { pressWithAStill } from "../../test/still-press.ts";
 import { CallFailed } from "../api/call.ts";
-import { CHUNK_FLAG, pageLoad, reloading } from "../app/chunk-reload.tsx";
+import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../app/chunk-reload.tsx";
 import { englishFile } from "../app/texts.tsx";
 
 const { t } = translator("sv", sv);
@@ -88,6 +88,7 @@ afterEach(() => {
   // A file that a test left hanging loads no more: the page waits for a quiet one before it judges a style sheet's failure.
   giveNothing();
   vi.restoreAllMocks();
+  forgetReload();
   sessionStorage.removeItem(CHUNK_FLAG);
   loads.mockClear();
   englishFile.load = load;

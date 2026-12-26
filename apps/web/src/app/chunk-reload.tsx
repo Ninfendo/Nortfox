@@ -53,7 +53,8 @@
 // it again: at once when that was in the page, and once the browser shows
 // the page again from its back-forward cache when it left the page. When the
 // person stops the reload, nothing tells the page: it takes input again
-// after a while (askForReload).
+// after a while (askForReload), and loads what failed once more, since what
+// waits for that file, such as a page, would else show nothing for good.
 // A style's or a font's file, which is no code-split one, is as gone after
 // an upgrade: person-look.tsx tells of it here (reloadsForLook), and the
 // page reloads once for it too, but no look takes the page's place. While
@@ -103,15 +104,29 @@ let inputAgain: ReturnType<typeof setTimeout> | undefined;
  * Asks for the reload. The page stays until the new one comes: it takes no
  * input meanwhile, whose answer, such as a new NortFox ID's key, would be
  * lost. A person may stop the reload, and nothing tells the page: it takes
- * input again after the time that a call may take (D18).
+ * input again after the time that a call may take (D18), and loads once more
+ * what waits (waiting). A file that fails then too shows the look, since the
+ * mark of this reload holds.
  */
 function askForReload(): void {
   document.body.inert = true;
   clearTimeout(inputAgain);
   inputAgain = setTimeout(() => {
     document.body.inert = false;
+    freed();
   }, CALL_TIMEOUT_MS);
   reloading.reload();
+}
+
+/**
+ * A test replaces the reload, so its page stays: the page of the next test
+ * waits for no reload, and loads no file of this one's. The app never calls
+ * it.
+ */
+export function forgetReload(): void {
+  clearTimeout(inputAgain);
+  document.body.inert = false;
+  waiting.length = 0;
 }
 
 /**
@@ -193,8 +208,9 @@ export function chunkFailed(storage: MarkStorage | null = sessionMarks()): "relo
  * is online: whether the page reloads for it, once, as for a failed chunk
  * (chunkFailed), or waits with that while it holds what a reload would lose
  * (useHoldsReload). Then nothing is marked, and `again` is called once the
- * page holds it no more, to ask for the file once more. When it is false,
- * the page stays in use as it is, in the style that it has. It takes no
+ * page holds it no more, to ask for the file once more. So it is when the
+ * reload has not come after a while (askForReload). When it is false, the
+ * page stays in use as it is, in the style that it has. It takes no
  * storage, so no caller can make the page reload without end.
  */
 export function reloadsForLook(again: () => void): boolean {
@@ -288,20 +304,20 @@ function settle(): boolean {
   return true;
 }
 
-/** The files that wait until no part of the page holds what a reload would lose. */
+/** The files that failed and wait: until no part of the page holds what a reload would lose, or until the reload that the page asked for has not come (askForReload). */
 const waiting: (() => void)[] = [];
 
-/** A file failed: whether it waits, since the page holds what a reload would lose. `again` then loads it once more when the page holds it no more, and no good load clears the mark meanwhile. */
+/** A file failed, and `again` loads it once more when its wait ends (waiting). Whether it waits since the page holds what a reload would lose: no good load clears the mark meanwhile. */
 function waitsForHold(again: () => void): boolean {
+  waiting.push(again);
   if (held === 0) {
     return false;
   }
   pageLoad.failed = true;
-  waiting.push(again);
   return true;
 }
 
-/** No part of the page may hold what a reload would lose any more: what waited goes on. */
+/** No part of the page may hold what a reload would lose any more, or the reload has not come: what waited goes on. */
 function freed(): void {
   // When the page reloads, or shows the look, nothing needs its file again.
   if (held === 0 && !settle()) {

@@ -23,7 +23,8 @@
 // The keyboard repeats a key that is held, and each repeat of Enter would
 // click, as would the space bar's end after one. A repeat is no new press
 // and no sign: the key went down before, maybe for another site's page. So
-// on the gated buttons it does nothing.
+// on the gated buttons it does nothing. Nor is the focus a sign that a
+// repeat moves there, as Tab's does.
 //
 // What pressed nothing says nothing of a later press: a space or an Enter
 // that went down elsewhere on the page, or on a button that is disabled, a
@@ -71,7 +72,7 @@ interface Seen {
   key: number | undefined;
   /** When the press that was clicked last was made. */
   made: number;
-  /** A mouse's button is down: its press moves the focus, which is no sign. */
+  /** A mouse's button is down, or a held key repeats: either may move the focus, which is no sign then. */
   pressed: boolean;
   /** What had the focus as the page got it back: the browser gives the focus there again, which is no sign. */
   before: Element | null;
@@ -121,9 +122,15 @@ export function useGate(): () => boolean {
         if (presses) {
           state.key = gateClock.now(event);
         }
-      } else if (presses) {
-        event.preventDefault();
+      } else {
+        state.pressed = true;
+        if (presses) {
+          event.preventDefault();
+        }
       }
+    };
+    const onKeyUp = () => {
+      state.pressed = false;
     };
     const onClick = (event: MouseEvent) => {
       const by = event.detail === 0 ? "key" : "pointer";
@@ -159,6 +166,7 @@ export function useGate(): () => boolean {
     window.addEventListener("blur", onBlur, { signal: gone.signal });
     document.addEventListener("pointermove", onSign, heard);
     document.addEventListener("keydown", onKey, heard);
+    document.addEventListener("keyup", onKeyUp, heard);
     document.addEventListener("pointerdown", onDown, heard);
     document.addEventListener("pointerup", onUp, heard);
     document.addEventListener("pointercancel", onUp, heard);
