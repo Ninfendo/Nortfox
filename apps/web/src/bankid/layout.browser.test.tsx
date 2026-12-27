@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The layout of the login page's BankID view by the QR way (issue #153,
-// section 9, W11; docs/design/screens/login.md, sections 1, 2 and 4): no
-// state scrolls sideways or cuts a text off, at 320 and 360 px and at 1280
-// px, also at 200% zoom, where the page is 640 px wide. The QR code is
-// whole at each, and nothing that sticks to the window covers it. On the
-// screen it is black on white, in light and in dark mode, and holds no logo.
+// The layout of the login page's BankID view (issue #153, section 9, W11;
+// docs/design/screens/login.md, sections 1, 2 and 4): no state scrolls
+// sideways or cuts a text off, at 320 and 360 px and at 1280 px, also at 200%
+// zoom, where the page is 640 px wide. The QR code is whole at each, and
+// nothing that sticks to the window covers it. On the screen it is black on
+// white, in light and in dark mode, and holds no logo.
 
 import { encode } from "uqr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

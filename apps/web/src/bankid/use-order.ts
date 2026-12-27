@@ -3,7 +3,10 @@
 // The BankID order that a view shows (issue #153, section 9; plan 2.19): one
 // at a time, and a new one in its place whenever the person asks for it. The
 // view gives the calls (login-order.ts) and the kind, and gets what to show
-// and what its buttons do.
+// and what its buttons do. When it gives another kind, no render shows
+// anything of the old order in the new kind's place: neither a QR code that
+// scans nothing, nor a link to the BankID app of an order that is not for
+// this device.
 //
 // - The first order starts as the view opens. The page collects a second
 //   after each answer, so never twice at once.
@@ -28,11 +31,13 @@
 //   last code, and the page asks again the next second, for 30 seconds in a
 //   row. The time that the computer slept, or the browser held the tab still,
 //   is none of these: a collect that was under way then fails as the page
-//   wakes, though the server is well. A 429 and a 503 say how long to wait.
-//   While the browser is offline the page asks nothing. Every other failure is
-//   final, and so is NortFox's own at a start, which has no code to keep. A
-//   start that finds BankID down for maintenance is sent again, and shows it at
-//   the third in a row.
+//   wakes, though the server is well. So it is while the person is in the
+//   BankID app on this device, when a phone holds the hidden page still or
+//   drops its calls: a call during which the page was hidden counts for none.
+//   A 429 and a 503 say how long to wait. While the browser is offline the
+//   page asks nothing. Every other failure is final, and so is NortFox's own at
+//   a start, which has no code to keep. A start that finds BankID down for
+//   maintenance is sent again, and shows it at the third in a row.
 // - An answer belongs to the order that it was asked for, and that of an
 //   order that the person has left is dropped, but for one: a complete order
 //   has signed the person in at the server, so the page goes on to the
@@ -87,6 +92,8 @@ export interface PendingOrder {
   readonly phase: "pending";
   /** The QR code's data now, of an order for another device; the last one, while a new order starts. */
   readonly qrData?: string | undefined;
+  /** What opens the BankID app, of an order for this device, for as long as the order waits. An order for another device never has one, whatever the server says. */
+  readonly autoStartToken?: string | undefined;
   /** BankID's last hint code, or none before the first. */
   readonly hintCode?: string | undefined;
   /** Whether the person has scanned the code: from then on it does not come back. */
@@ -215,11 +222,17 @@ function tellsOfScan(hintCode: string | undefined): boolean {
   return hintCode !== undefined && hintCode !== "startFailed";
 }
 
+/** What shows, and the kind that the view had given by then. */
+interface Shown {
+  readonly kind: OrderKind;
+  readonly state: OrderState;
+}
+
 /** What the view gives the orders, as it is now. */
 type Given = Pick<OrderOptions, "use" | "online" | "onOffline">;
 
 /** The orders of one view, outside React: `tell` hears what to show. */
-function openOrders(first: Given, tell: (state: OrderState) => void) {
+function openOrders(first: Given, tell: (shown: Shown) => void) {
   const clock = openClock();
   let given = first;
   let kind: OrderKind = "other-device";
@@ -231,6 +244,8 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   let displayEnds: number | undefined;
   let ask = 0;
   let tick = 0;
+  // When the page last went out of the person's sight, or came back into it, on the clock above.
+  let turned = Number.NEGATIVE_INFINITY;
   // How many collects may still go though the time of the code has run out.
   let late = 0;
   // The call that waits for the browser to be online.
@@ -239,7 +254,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   const show = (next: OrderState) => {
     if (!closed) {
       shown = next;
-      tell(next);
+      tell({ kind, state: next });
     }
   };
   /** Whether the order has ended for the view, so the page asks nothing more: an answer may still be on its way. */
@@ -345,7 +360,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     }
   };
 
-  const started = (order: Order, { orderId, qrData }: BankIdOrder) => {
+  const started = (order: Order, { orderId, qrData, autoStartToken }: BankIdOrder) => {
     order.starting = false;
     order.id = orderId;
     if (order.cancelled) {
@@ -355,9 +370,11 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     if (order !== current || rests()) {
       return;
     }
-    show({ ...pending(), qrData, warning: undefined });
     if (order.kind === "other-device") {
+      show({ ...pending(), qrData, warning: undefined });
       displayEnds ??= clock() + DISPLAY_MS;
+    } else {
+      show({ ...pending(), autoStartToken, warning: undefined });
     }
     look();
     // The time may have run out as the start answered: nobody has seen this code, so there is no scan to ask about.
@@ -422,6 +439,8 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     askLater(order);
   };
 
+  /** Whether the person may have been in the BankID app on this device while a call of the order ran that left at `left`: the page was hidden for a part of it, or all through it. */
+  const wasAway = (order: Order, left: number) => order.kind === "this-device" && (turned >= left || document.visibilityState === "hidden");
   /** A call of the order, which left at `left`, failed. */
   const failed = (order: Order, failure: Failure, left: number, isLate: boolean) => {
     order.starting = false;
@@ -461,7 +480,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
       } else {
         askLater(order, waits);
       }
-    } else if (order.id !== undefined && sleptThrough(failure, took)) {
+    } else if (order.id !== undefined && (sleptThrough(failure, took) || wasAway(order, left))) {
       askLater(order);
     } else if (order.id === undefined || failure.kind === "timeout" || failingFor >= FAILS_FOR_MS) {
       // A call that timed out has taken the 30 seconds by itself.
@@ -505,6 +524,10 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     },
     /** The view has gone, or takes another kind. */
     leave: close,
+    /** The page went out of the person's sight, or came back into it. */
+    turn: () => {
+      turned = clock();
+    },
     extend: () => {
       if (displayEnds === undefined || current === undefined) {
         return;
@@ -544,11 +567,12 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
 /**
  * Keeps the view's order: it starts as the view opens, and the page asks for
  * it until it ends or the view goes. Another `kind` starts one of that kind in
- * its place: the view calls `cancel` first, for the order before.
+ * its place, and shows as starting from its first render on: the view calls
+ * `cancel` first, for the order before.
  */
 export function useOrder({ use, kind, online, onOffline }: OrderOptions): OrderControls {
-  const [state, setState] = useState(STARTING);
-  const [orders] = useState(() => openOrders({ use, online, onOffline }, setState));
+  const [shown, setShown] = useState<Shown>({ kind, state: STARTING });
+  const [orders] = useState(() => openOrders({ use, online, onOffline }, setShown));
   // With the change on the screen, not after it: once the page shows that the browser is offline, no call leaves.
   useLayoutEffect(() => {
     orders.give({ use, online, onOffline });
@@ -557,5 +581,11 @@ export function useOrder({ use, kind, online, onOffline }: OrderOptions): OrderC
     orders.enter(kind);
     return orders.leave;
   }, [orders, kind]);
-  return { state, extend: orders.extend, retry: orders.retry, cancel: orders.cancel };
+  useEffect(() => {
+    document.addEventListener("visibilitychange", orders.turn);
+    return () => {
+      document.removeEventListener("visibilitychange", orders.turn);
+    };
+  }, [orders]);
+  return { state: shown.kind === kind ? shown.state : STARTING, extend: orders.extend, retry: orders.retry, cancel: orders.cancel };
 }

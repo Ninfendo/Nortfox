@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The file of the BankID view on the login page, which loads when the person
-// chooses BankID (issue #153; app/chunk-reload.tsx): meanwhile the card shows
+// chooses BankID, and on a phone or a tablet already when the page knows that
+// the install has BankID (issue #153; app/chunk-reload.tsx): a browser opens
+// the BankID app only soon after the press. While it loads the card shows
 // the view's heading, a skeleton and "Avbryt". The wait for the file and for
 // the first QR code is one wait. When the file does not load, the card says
 // so with "Försök igen" and "Avbryt", and the page is not taken away:
@@ -14,10 +16,11 @@ import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
-import { bankId, loginClient, pressCancel, pressRetry, secondClickPassed } from "../../test/bankid-view.ts";
+import { WITH_BANKID, bankId, loginClient, pressCancel, pressRetry, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { deferred } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
+import { onAPhone } from "../../test/device.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { holdOrderClock } from "../../test/order-clock.ts";
 import { renderApp } from "../../test/render-app.tsx";
@@ -65,8 +68,49 @@ async function press() {
 
 const failed = () => page.getByRole("alert").getByText("Sidan kunde inte laddas.");
 
+describe("the view's file on a phone or a tablet", () => {
+  it("loads once the page knows that the install has BankID, and starts nothing", async () => {
+    onAPhone();
+    const methods = deferred<undefined>();
+    const asked = vi.spyOn(bankIdFile, "load");
+    await renderApp(loginClient(server, { getLoginMethods: () => methods.promise.then(() => WITH_BANKID) }), "/login");
+    await settle();
+    expect(asked).not.toHaveBeenCalled();
+    methods.resolve(undefined);
+    await expect.element(bankId.opens()).toBeVisible();
+    await expect.poll(() => asked.mock.calls.length).toBe(1);
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(server.newCalls()).toEqual([]);
+  });
+
+  it("does not load on an install without BankID", async () => {
+    onAPhone();
+    const asked = vi.spyOn(bankIdFile, "load");
+    await renderApp(loginClient(server, { getLoginMethods: () => Promise.resolve({ ...WITH_BANKID, bankId: false, oidcProviders: [{ id: "login-example", name: "Login Example", kind: "oidc" }] }) }), "/login");
+    await expect.element(page.getByRole("button", { name: /Login Example/u })).toBeVisible();
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("that does not load ahead says nothing and reloads nothing, and the press loads it again", async () => {
+    onAPhone();
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const asked = vi.spyOn(bankIdFile, "load").mockImplementation(doesNotLoad);
+    await renderApp(loginClient(server), "/login");
+    await expect.element(bankId.opens()).toBeVisible();
+    await expect.poll(() => asked.mock.calls.length).toBe(1);
+    await settle();
+    expect(bankId.alert().elements()).toEqual([]);
+    expect(reload).not.toHaveBeenCalled();
+    asked.mockImplementation(load);
+    await bankId.opens().click();
+    await expect.element(bankId.app()).toBeVisible();
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("the view's file", () => {
-  it("does not load with the page, only when the person chooses BankID", async () => {
+  it("does not load with the page on a computer, only when the person chooses BankID", async () => {
     const asked = vi.spyOn(bankIdFile, "load");
     await renderApp(loginClient(server), "/login");
     await expect.element(bankId.opens()).toBeVisible();

@@ -12,7 +12,9 @@
 // lösenord?" opens the reset request and "Använd återställningskod" the
 // recovery screen (login.md, section 3). "Logga in med BankID" puts the
 // BankID view in the place of all of these (bankid/bankid-login.tsx; login.md,
-// section 4), and its "Avbryt" gives them back, with the focus on that button
+// section 4), whose file loads ahead on a phone or a tablet: a browser opens
+// the BankID app only soon after that press, so the press must not wait for a
+// file. The view's "Avbryt" gives them back, with the focus on that button
 // and no refusal: the page has shown the one of its address already. They
 // stand where "Avbryt" stood, so the page takes no click for half a second
 // then, which may be the second half of a double-click. The last line, in both
@@ -29,12 +31,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { loadQuietly } from "../app/chunk-reload.tsx";
 import { OfflineBar } from "../app/offline-bar.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
-import { BankIdLogin } from "../bankid/bankid-login.tsx";
+import { BankIdLogin, bankIdFile } from "../bankid/bankid-login.tsx";
+import { isPhoneOrTablet } from "../bankid/device.ts";
 import { PrivacyNotice } from "../shared/privacy-notice.tsx";
 import { ignoreSecondClick } from "../shared/second-click.ts";
 import { LoginForm } from "./login-form.tsx";
@@ -81,6 +85,13 @@ export function LoginPage({ notice }: LoginPageProps) {
       controller.abort();
     };
   }, [client]);
+
+  const loadsAhead = methods?.bankId === true && isPhoneOrTablet();
+  useEffect(() => {
+    if (loadsAhead) {
+      void loadQuietly(() => bankIdFile.load());
+    }
+  }, [loadsAhead]);
 
   // With the buttons and the form on the screen, not after it: the next event may be the second half already.
   useLayoutEffect(() => {

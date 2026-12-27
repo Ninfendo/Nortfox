@@ -12,7 +12,7 @@ import { StrictMode, useLayoutEffect } from "react";
 import { BrowserRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { bankIdServer, orderId, qrCode, type BankIdServer } from "../../test/bankid.ts";
+import { autoStartToken, bankIdServer, orderId, qrCode, type BankIdServer } from "../../test/bankid.ts";
 import { seeCaches } from "../../test/cached.ts";
 import { SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
@@ -57,10 +57,11 @@ afterEach(() => {
   window.dispatchEvent(new Event("online"));
 });
 
-/** The part that keeps an order, with the hook's answer at each of its renders. */
-async function keep({ kind = "other-device", signedIn = vi.fn(() => Promise.resolve()), strict = false, client = fakeClient(server.operations) }: { readonly kind?: OrderKind; readonly signedIn?: () => Promise<void>; readonly strict?: boolean; readonly client?: Operations } = {}) {
-  const use = loginOrder(client, signedIn);
+/** The part that keeps an order, with the hook's answer at each of its renders. The page is at `path`. */
+async function keep({ kind = "other-device", signedIn = vi.fn(() => Promise.resolve()), strict = false, client = fakeClient(server.operations), path = "/login" }: { readonly kind?: OrderKind; readonly signedIn?: () => Promise<void>; readonly strict?: boolean; readonly client?: Operations; readonly path?: string } = {}) {
+  const use = loginOrder(client, signedIn, path);
   const shown: OrderState[] = [];
+  const rendered: (readonly [OrderKind, OrderState])[] = [];
   let last: OrderControls | undefined;
   let isOnline = true;
   function Keeps({ kind: its }: { readonly kind: OrderKind }) {
@@ -72,6 +73,7 @@ async function keep({ kind = "other-device", signedIn = vi.fn(() => Promise.reso
     if (shown.at(-1) !== last.state) {
       shown.push(last.state);
     }
+    rendered.push([its, last.state]);
     return null;
   }
   const part = (its: OrderKind) => (strict ? <StrictMode><Keeps kind={its} /></StrictMode> : <Keeps kind={its} />);
@@ -87,6 +89,8 @@ async function keep({ kind = "other-device", signedIn = vi.fn(() => Promise.reso
     signedIn,
     /** Each state that the part showed, in order. */
     shown,
+    /** The kind and the state of each render, in order. */
+    rendered,
     state: () => now().state,
     /** Whether the part has rendered with the browser online. */
     online: () => isOnline,
@@ -394,7 +398,7 @@ describe("the display time", () => {
 
   it("is only for an order for another device", async () => {
     const order = await keep({ kind: "this-device" });
-    expect(server.newCalls()).toEqual(["start this-device"]);
+    expect(server.newCalls()).toEqual(["start this-device returnPath=/login"]);
     expect(order.code().secondsLeft).toBeUndefined();
     await jumpTo(8 * MINUTE);
     expect(order.code().scanned).toBe(false);
@@ -599,6 +603,124 @@ describe("a failed order", () => {
   });
 });
 
+describe("an order for this device", () => {
+  it("has its own token for the BankID app from its start on, through each collect, and no QR code", async () => {
+    const order = await keep({ kind: "this-device" });
+    expect(order.code()).toEqual({ phase: "pending", scanned: false, autoStartToken: autoStartToken(1) });
+    await clock.pass(SECOND);
+    expect(order.code()).toEqual({ phase: "pending", scanned: false, autoStartToken: autoStartToken(1), hintCode: "outstandingTransaction" });
+    server.collect = () => Promise.resolve(pending("userSign"));
+    await clock.pass(SECOND);
+    expect(order.code()).toEqual({ phase: "pending", scanned: true, autoStartToken: autoStartToken(1), hintCode: "userSign" });
+  });
+
+  it("alone has such a token: that of an order for another device is dropped, should a server ever send one", async () => {
+    server.start = (made) => Promise.resolve({ ...made, autoStartToken: autoStartToken(1) });
+    const order = await keep();
+    await clock.pass(2 * SECOND);
+    expect(order.code().qrData).toBe(qrCode(1, 2));
+    expect(JSON.stringify(order.shown)).not.toContain(autoStartToken(1));
+  });
+
+  it("gives another token with each new order", async () => {
+    const order = await keep({ kind: "this-device" });
+    server.collect = () => Promise.resolve(failed("userCancel"));
+    await clock.pass(SECOND);
+    await order.retry();
+    expect(order.code().autoStartToken).toBe(autoStartToken(2));
+  });
+
+  it.each([
+    ["the page's path", "/login", "start this-device returnPath=/login"],
+    ["the page's path with its query", "/login?error=sign-in-failed", "start this-device returnPath=/login?error=sign-in-failed"],
+    ["none, so that the server takes its own, when it would refuse the page's", `/login?error=${"x".repeat(512)}`, "start this-device"],
+  ])("starts with the path that the app comes back to: %s", async (_what, path, start) => {
+    const order = await keep({ kind: "this-device", path });
+    expect(server.newCalls()).toEqual([start]);
+    server.collect = () => Promise.resolve(failed("userCancel"));
+    await clock.pass(SECOND);
+    server.newCalls();
+    await order.retry();
+    expect(server.newCalls()).toEqual([start]);
+  });
+
+  describe("while the person is in the BankID app, so that the page is hidden, or stands still", () => {
+    /** The page's visibility, as the browser says it, with its event. */
+    function setVisibility(state: "visible" | "hidden"): void {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    });
+
+    /** An order with a collect that leaves after a second, and that fails 25 seconds later, before a call's own time is out: `meanwhile` runs 10 seconds into it. */
+    async function collectFails(kind: OrderKind, before: () => void, meanwhile: () => void) {
+      const order = await keep({ kind });
+      before();
+      const under = deferred<BankIdLoginStatus>();
+      server.collect = () => under.promise;
+      await clock.pass(11 * SECOND);
+      meanwhile();
+      await clock.pass(15 * SECOND);
+      server.collect = () => Promise.reject(SERVER_FAILED());
+      under.reject(dropped());
+      await settle();
+      return order;
+    }
+
+    const nothing = () => undefined;
+
+    it.each([
+      ["went away while the call ran", nothing, () => { setVisibility("hidden"); }],
+      ["came back while the call ran", () => { setVisibility("hidden"); }, () => { setVisibility("visible"); }],
+      ["was hidden all through the call", () => { setVisibility("hidden"); }, nothing],
+    ])("counts no failure of a call as the server's when the page %s: the person who comes back has 30 seconds more", async (_what, before, meanwhile) => {
+      const order = await collectFails("this-device", before, meanwhile);
+      setVisibility("visible");
+      await clock.pass(29 * SECOND);
+      expect(order.state().phase).toBe("pending");
+      await clock.pass(2 * SECOND);
+      expect(order.ended().end).toMatchObject({ why: "call", failure: { kind: "server-failed" } });
+    });
+
+    it("ends no order at a call whose own time ran out meanwhile", async () => {
+      const order = await keep({ kind: "this-device" });
+      setVisibility("hidden");
+      server.collect = () => Promise.reject(GAVE_UP());
+      await clock.pass(SECOND);
+      expect(order.state().phase).toBe("pending");
+      setVisibility("visible");
+      server.collect = (answer) => Promise.resolve(answer);
+      server.newCalls();
+      await clock.pass(SECOND);
+      expect(server.newCalls()).toEqual(["collect 1"]);
+      expect(order.code().hintCode).toBe("outstandingTransaction");
+    });
+
+    it.each([
+      ["of a page that the person has looked at all the time", "this-device", nothing],
+      ["of a page that was hidden before the call left, and no more then", "this-device", () => { setVisibility("hidden"); clock.to(START + 500); setVisibility("visible"); }],
+      ["of an order for another device, whose person is no less there when the page is hidden", "other-device", () => { setVisibility("hidden"); }],
+    ] as const)("counts the failures %s", async (_what, kind, before) => {
+      const order = await collectFails(kind, before, nothing);
+      await clock.pass(4 * SECOND);
+      expect(order.state().phase).toBe("pending");
+      await clock.pass(2 * SECOND);
+      expect(order.ended().end.why).toBe("call");
+    });
+
+    it("hears nothing more once it has gone", async () => {
+      const heard = vi.spyOn(document, "removeEventListener");
+      const order = await keep({ kind: "this-device" });
+      await order.leave();
+      expect(heard.mock.calls.map(([name]) => name)).toContain("visibilitychange");
+    });
+  });
+});
+
 describe("a failure in the middle of an order", () => {
   it.each([
     ["a 500", SERVER_FAILED],
@@ -787,7 +909,7 @@ describe("a failure in the middle of an order", () => {
   });
 
   it("lets no collect leave from the moment that the page shows that the browser is offline", async () => {
-    const use = loginOrder(fakeClient(server.operations), () => Promise.resolve());
+    const use = loginOrder(fakeClient(server.operations), () => Promise.resolve(), "/login");
     function Page() {
       const { online, recheck } = useOnline();
       useOrder({ use, kind: "other-device", online, onOffline: recheck });
@@ -1674,6 +1796,24 @@ describe("a complete order", () => {
     expect(order.state().phase).toBe("pending");
   });
 
+  it("still signs the person in after a change of the kind, and the new order stops", async () => {
+    const signedIn = vi.fn(() => new Promise<void>(() => undefined));
+    const order = await keep({ signedIn });
+    const collected = deferred<BankIdLoginStatus>();
+    server.collect = () => collected.promise;
+    await clock.pass(SECOND);
+    await order.cancel();
+    await order.change("this-device");
+    expect(order.code().autoStartToken).toBe(autoStartToken(2));
+    server.newCalls();
+    collected.resolve({ status: "complete" });
+    await settle();
+    expect(signedIn).toHaveBeenCalledTimes(1);
+    expect(order.state()).toEqual({ phase: "completing", hintCode: "processing" });
+    await clock.pass(5 * SECOND);
+    expect(server.newCalls()).toEqual([]);
+  });
+
   it("still signs the person in when the page has gone, whose going sends no cancel and no new collect", async () => {
     const order = await underWay();
     server.newCalls();
@@ -1736,12 +1876,27 @@ describe("a change of the kind", () => {
     server.collect = () => Promise.resolve(pending());
     await order.change("this-device");
     // Whoever changes the kind cancels the order first, as "Avbryt" does: the hook sends the start alone.
-    expect(server.newCalls()).toEqual(["start this-device"]);
+    expect(server.newCalls()).toEqual(["start this-device returnPath=/login"]);
     expect(order.state()).toEqual({ phase: "starting" });
     started.resolve(undefined);
     await clock.pass(SECOND);
     expect(server.newCalls()).toEqual(["collect 2"]);
-    expect(order.code()).toEqual({ phase: "pending", scanned: false });
+    expect(order.code()).toEqual({ phase: "pending", scanned: false, autoStartToken: autoStartToken(2) });
+  });
+
+  it.each([
+    ["other-device", "this-device"],
+    ["this-device", "other-device"],
+  ] as const)("from %s to %s gives no render of the new kind anything of the old order, not the first one either", async (before, after) => {
+    const order = await keep({ kind: before });
+    await clock.pass(SECOND);
+    order.rendered.length = 0;
+    await order.change(after);
+    await clock.pass(SECOND);
+    const states = order.rendered.filter(([kind]) => kind === after).map(([, state]) => state);
+    expect(states[0]).toEqual({ phase: "starting" });
+    expect(JSON.stringify(states)).toContain(after === "this-device" ? autoStartToken(2) : qrCode(2, 0));
+    expect(JSON.stringify(states)).not.toContain(before === "this-device" ? "auto-start-token" : "made-up-code");
   });
 
   it("works again after the order of before was cancelled, and drops that one's late answer", async () => {
@@ -1752,7 +1907,7 @@ describe("a change of the kind", () => {
     server.newCalls();
     await order.cancel();
     await order.change("this-device");
-    expect(server.newCalls()).toEqual(["cancel 1", "start this-device"]);
+    expect(server.newCalls()).toEqual(["cancel 1", "start this-device returnPath=/login"]);
     collected.resolve(failed());
     await clock.pass(SECOND);
     expect(server.newCalls()).toEqual(["collect 2"]);
@@ -1921,7 +2076,7 @@ describe("the order's tokens", () => {
       history.replaceState(own, "");
     });
     const caches = seeCaches();
-    const use = loginOrder(fakeClient(server.operations), () => Promise.resolve());
+    const use = loginOrder(fakeClient(server.operations), () => Promise.resolve(), "/login");
     function Keeps() {
       const { state } = useOrder({ use, kind: "other-device", online: true, onOffline: () => undefined });
       return <output data-phase={state.phase} />;

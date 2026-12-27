@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Each state of the login page's BankID view by the QR way, as a test brings
-// the page there (docs/design/screens/login.md, section 4), for the tests
+// Each state of the login page's BankID view, by the QR code and with the app
+// on this device, as a test brings the page there (docs/design/screens/login.md, section 4), for the tests
 // that look at every one: that it fits (bankid/layout.browser.test.tsx), what
 // axe finds (bankid/axe.browser.test.tsx) and that it loads nothing from
 // another site (bankid/requests.browser.test.tsx). The test holds the clock
@@ -13,8 +13,9 @@ import { expect, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { SKELETON_AFTER_MS } from "../src/app/loading.tsx";
 import { bankIdFile } from "../src/bankid/bankid-login.tsx";
-import { bankId, loginClient, openBankId } from "./bankid-view.ts";
-import type { BankIdServer } from "./bankid.ts";
+import { bankId, loginClient, openBankId, secondClickPassed } from "./bankid-view.ts";
+import { autoStartToken, type BankIdServer } from "./bankid.ts";
+import { onAPhone, runOn } from "./device.ts";
 import { BOTH_LINKS, deferred, refusal } from "./fake-client.ts";
 import type { HeldClock } from "./held-clock.ts";
 import { goOffline } from "./online.ts";
@@ -32,6 +33,8 @@ export interface ViewState {
   readonly name: string;
   /** Whether the QR code shows in it. */
   readonly code: boolean;
+  /** The address of the link to the BankID app, in the states of this device that show it. */
+  readonly appLink?: string;
   /** Opens the login page and brings the view to the state. */
   readonly show: (server: BankIdServer, clock: HeldClock) => Promise<void>;
 }
@@ -43,6 +46,17 @@ async function atPassword(server: BankIdServer, clock: HeldClock): Promise<void>
   await clock.pass(SECOND);
   await expect.element(bankId.password()).toBeVisible();
 }
+
+/** The view on a phone, whose first order is for this device, once BankID's app says `hintCode`. */
+async function onThisPhone(server: BankIdServer, clock: HeldClock, hintCode: string): Promise<void> {
+  onAPhone();
+  await openBankId(server, { methods: METHODS });
+  server.collect = (pending) => Promise.resolve({ ...pending, hintCode });
+  await clock.pass(SECOND);
+  await expect.element(bankId.app()).toBeVisible();
+}
+
+const ON_A_PHONE = `https://app.bankid.com/?autostarttoken=${autoStartToken(1)}`;
 
 /** The view, once a collect has failed with `error`. */
 async function afterCollect(server: BankIdServer, clock: HeldClock, error: Error): Promise<void> {
@@ -173,6 +187,50 @@ export const VIEW_STATES: readonly ViewState[] = [
       server.start = () => Promise.reject(SERVER_FAILED());
       await openBankId(server, { methods: METHODS });
       await expect.element(page.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+    },
+  },
+  {
+    name: "the app on this phone",
+    code: false,
+    appLink: ON_A_PHONE,
+    show: async (server, clock) => {
+      await onThisPhone(server, clock, "started");
+      expect(bankId.status().textContent).toBe(t("bankid-view.rfa15b"));
+    },
+  },
+  {
+    name: "the program on this computer, after the switch from the QR code",
+    code: false,
+    appLink: `bankid:///?autostarttoken=${autoStartToken(2)}`,
+    show: async (server, clock) => {
+      runOn("windows");
+      await openBankId(server, { methods: METHODS });
+      await bankId.useThisDevice().click();
+      await secondClickPassed();
+      server.collect = (pending) => Promise.resolve({ ...pending, hintCode: "started" });
+      await clock.pass(SECOND);
+      expect(bankId.status().textContent).toBe(t("bankid-view.rfa15a"));
+    },
+  },
+  {
+    name: "the app on this phone while the browser is offline",
+    code: false,
+    appLink: ON_A_PHONE,
+    show: async (server, clock) => {
+      await onThisPhone(server, clock, "userSign");
+      goOffline();
+      await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+      await expect.element(bankId.useOtherDevice()).toHaveAttribute("aria-disabled", "true");
+    },
+  },
+  {
+    name: "a phone without the app",
+    code: false,
+    show: async (server, clock) => {
+      await onThisPhone(server, clock, "outstandingTransaction");
+      server.collect = () => Promise.resolve({ status: "failed", hintCode: "startFailed" });
+      await clock.pass(SECOND);
+      await expect.element(page.getByText(t("bankid-view.rfa17a"))).toBeVisible();
     },
   },
   { name: "the password step", code: false, show: atPassword },

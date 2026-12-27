@@ -33,6 +33,11 @@ export const bankId = {
   /** The time left as the screen shows it, or none. */
   time: () => /\d:\d\d/u.exec(document.querySelector("main")?.textContent ?? "")?.[0],
   extend: () => page.getByRole("button", { name: t("bankid-view.extend") }),
+  /** The link that opens the BankID app on this device. */
+  app: () => page.getByRole("link", { name: t("bankid-view.start-app") }),
+  /** The switch from the QR code to this device, and the one back. */
+  useThisDevice: () => page.getByRole("button", { name: t("bankid-view.use-this-device") }),
+  useOtherDevice: () => page.getByRole("button", { name: t("bankid-view.use-other-device") }),
   retry: () => page.getByRole("button", { name: t("outside.retry") }),
   cancel: () => page.getByRole("button", { name: t("outside.cancel") }),
   /** The status line: the offline bar is a status too. */
@@ -57,7 +62,7 @@ function one(selector: string): HTMLElement {
   return first;
 }
 
-/** Lets the time pass in which the page takes no click: after the view has opened or closed, and after "Försök igen", "Förläng tiden" and "Verifiera" (src/shared/second-click.ts). */
+/** Lets the time pass in which the page takes no click: after the view has opened or closed, and after "Försök igen", "Förläng tiden", "Verifiera" and the switch between the devices (src/shared/second-click.ts). */
 export const secondClickPassed = (): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, SECOND_CLICK_MS);

@@ -5,7 +5,8 @@
 // #153, section 9). Other controls come under the pointer and the focus that
 // were on the button, so the rest of the same press must not act on them: the
 // second half of a double-click, and Enter held down. So it is with the
-// view's own "Försök igen", "Förläng tiden" and "Verifiera". The tests press
+// view's own "Försök igen", "Förläng tiden" and "Verifiera", and with the
+// switch between the devices. The tests press
 // with Playwright's pointer and with the browser's own keys
 // (test/still-press.ts), also with a large text in the browser, which puts
 // other controls where the button was. The server and the providers are made
@@ -18,8 +19,10 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { takeOpened } from "../../test/bankid-app.ts";
 import { WITH_BANKID, bankId, loginClient, openBankId, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
+import { onAPhone, runOn } from "../../test/device.ts";
 import { BOTH_LINKS, SESSION, SIGNED_OUT, companiesPage, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
@@ -281,6 +284,40 @@ describe("a double-click on Förläng tiden", () => {
     expect(button.contains(second as Node)).toBe(false);
     await expect.element(bankId.code()).toHaveFocus();
     expect(server.newCalls()).toEqual(["cancel 1", "start other-device"]);
+  });
+});
+
+describe("a double-click on the switch between the devices", () => {
+  it.each([
+    ["to this device", "windows", bankId.useThisDevice, "start this-device returnPath=/login", 1],
+    ["to another device", "iPhone", bankId.useOtherDevice, "start other-device", 0],
+  ] as const)("%s switches once, with the focus on the heading, and opens the app at the most once", async (_way, device, button, start, opens) => {
+    runOn(device, device === "iPhone" ? 5 : 0);
+    await openBankId(server);
+    await drawn();
+    await expect.element(button()).toBeVisible();
+    server.newCalls();
+    takeOpened();
+    await doubleClick(button(), 0.5);
+    await settle();
+    expect(server.newCalls()).toEqual(["cancel 1", start]);
+    await expect.element(bankId.heading()).toHaveFocus();
+    expect(takeOpened()).toHaveLength(opens);
+  });
+});
+
+describe("a double-click on Logga in med BankID on a phone", () => {
+  it("opens the BankID app once, and leaves the focus on the heading", async () => {
+    onAPhone();
+    await openLogin();
+    await expect.element(bankId.opens()).toBeVisible();
+    takeOpened();
+    await bankId.opens().dblClick();
+    await expect.element(bankId.app()).toBeVisible();
+    await secondClickPassed();
+    expect(server.newCalls()).toEqual(["start this-device returnPath=/login"]);
+    expect(takeOpened()).toHaveLength(1);
+    await expect.element(bankId.heading()).toHaveFocus();
   });
 });
 

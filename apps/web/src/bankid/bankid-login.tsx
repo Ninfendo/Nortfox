@@ -18,11 +18,12 @@
 // The page takes no click for half a second after each press that puts other
 // controls where the pressed one was, since the second half of a double-click
 // comes in that time (shared/second-click.ts): the press that opened the view,
-// "Försök igen", and the view's own "Förläng tiden" and "Verifiera". Without
-// it that half could press "Avbryt", open the operator's notice, whose link is
-// the page's last line, or take the focus from where the press had put it.
-// That half second goes on when BankID has left the card, as when the right
-// password has brought the company picker (issue #274).
+// "Försök igen", and the view's own "Förläng tiden", "Verifiera" and switch
+// between the devices. Without it that half could press "Avbryt", open the
+// operator's notice, whose link is the page's last line, or take the focus
+// from where the press had put it. That half second goes on when BankID has
+// left the card, as when the right password has brought the company picker
+// (issue #274).
 //
 // When the file does not load, the page stays: the failure shows in the card,
 // with "Försök igen" and "Avbryt", so the person can sign in another way.
@@ -60,9 +61,9 @@ export interface BankIdViewProps extends Omit<BankIdLoginProps, "onLeave"> {
   readonly ref: Ref<BankIdViewHandle>;
   /** When the wait for the first QR code began, with the wait for the view's file, on the page's clock. */
   readonly since: number;
-  /** A press of "Förläng tiden", "Försök igen" or "Verifiera" puts other controls under the pointer: the page takes no second half of a double-click. */
+  /** A press of "Förläng tiden", "Försök igen", "Verifiera" or the switch between the devices puts other controls under the pointer: the page takes no second half of a double-click. */
   readonly onPress: () => void;
-  /** A new order has taken the place of a message that had the focus: the heading takes it. */
+  /** A new order has taken the place of a message or a button that had the focus: the heading takes it. */
   readonly onAnew: () => void;
   /** The card's heading, while the view shows a step that has one of its own; none gives the view's. */
   readonly onTitle: (title: string | undefined) => void;
