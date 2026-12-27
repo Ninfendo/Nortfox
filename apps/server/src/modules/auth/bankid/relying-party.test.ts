@@ -13,7 +13,7 @@ import { X509Certificate } from "node:crypto";
 import { Agent, request } from "node:https";
 import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { connect, getCACertificates, setDefaultCACertificates, type ConnectionOptions, type PeerCertificate, type TLSSocket } from "node:tls";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { testCertificates } from "../../../../test/bankid-certificates.ts";
 import { standIn, type StandIn } from "../../../../test/bankid-stand-in.ts";
 import { BankIdProviderError, RelyingPartyError, guardedBankId, type BankIdStart } from "./provider.ts";
@@ -489,8 +489,19 @@ describe("the relying party provider", { timeout: 60_000 }, () => {
   });
 
   it("a time-out, a closed connection, a TLS failure and an unreadable answer give their fixed kinds", async () => {
+    // No call's time-out runs by itself: the test ends the one wait that is to end, and a slow machine ends none (issue #224).
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const before = stand.requests.length;
     stand.hangNext();
-    expect(await errorOf(provider(200).start(START))).toMatchObject({ source: "transport", code: "timeout", status: undefined });
+    const hanging = errorOf(provider(200).start(START));
+    // Only once the stand-in holds the request: a time-out before that leaves the hang to the next request, which then ends with its own time-out.
+    await waitFor(() => stand.requests.length > before, 30_000);
+    expect(stand.requests).toHaveLength(before + 1);
+    vi.advanceTimersByTime(200);
+    expect(await hanging).toMatchObject({ source: "transport", code: "timeout", status: undefined });
     // A connection that closes after it served a call.
     const rp = provider();
     const { orderRef } = await rp.start(START);

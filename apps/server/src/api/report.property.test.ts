@@ -30,6 +30,9 @@ const LOCAL = [
 /** Characters of a domain's label: letters, digits and the hyphen, in ASCII and beyond, symbols too. */
 const DOMAIN = [...Array.from("abcxyz019-"), ..."\u{00E4}\u{00F6}\u{03B4}\u{4E2D}\u{0958}\u{2603}\u{20AC}".split(""), "\u{1F4A9}"];
 
+/** The contract's check of an address, made once: a new schema for each of the property's 3,000 runs took three quarters of its time (issue #224). */
+const ADDRESS = emailAddress();
+
 const localPart = fc.array(fc.constantFrom(...LOCAL), { minLength: 1, maxLength: 12 }).map((parts) => parts.join(""));
 const label = fc.array(fc.constantFrom(...DOMAIN), { minLength: 1, maxLength: 8 }).map((parts) => parts.join(""));
 const domain = fc.tuple(fc.array(label, { minLength: 0, maxLength: 2 }), fc.constantFrom("example", "example.com", "example.org", "test")).map(([labels, end]) => [...labels, end].join("."));
@@ -40,7 +43,7 @@ describe("the report's scrub of an address", () => {
     fc.assert(
       fc.property(localPart, domain, (local, name) => {
         const address = `${local}@${name}`;
-        if (!emailAddress().safeParse(address).success) {
+        if (!ADDRESS.safeParse(address).success) {
           return;
         }
         taken += 1;
@@ -67,7 +70,7 @@ describe("the report's scrub of an address", () => {
     ["a local part with a token's form", "nfs_abc@example.com"],
     ["a local part of digits like a personnummer", "199001012385@example.com"],
   ])("takes out an address with %s", (_case, address) => {
-    expect(emailAddress().safeParse(address).success).toBe(true);
+    expect(ADDRESS.safeParse(address).success).toBe(true);
     expect(scrub(`550 5.1.1 <${address}>: Recipient address rejected`)).toBe("550 5.1.1 <[e-mail]>: Recipient address rejected");
   });
 });
