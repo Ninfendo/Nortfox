@@ -138,6 +138,7 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
     "password-changed",
     "email-changed",
     "mobile-changed",
+    "language-changed",
     "personal-identity-number-added",
     "totp-changed",
     "two-step-changed",
