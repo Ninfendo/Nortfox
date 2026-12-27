@@ -169,7 +169,10 @@ async function refreshGrant(deps: TokenStepDeps, tx: LookupQueryable, client: Pr
     at,
   ]);
   const [grant] = found.rows;
-  const pair = grant === undefined ? undefined : await newPair(deps, tx, client, grant, at);
+  if (grant === undefined) {
+    return commit(invalidRefreshToken());
+  }
+  const pair = await newPair(deps, tx, client, grant, at);
   if (pair === undefined) {
     return commit(invalidRefreshToken());
   }
