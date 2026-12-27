@@ -132,6 +132,9 @@ describe.each(FULL_SCREEN_STATES)("$name", ({ show }) => {
       const code = picture(bankId.fullCode).getBoundingClientRect();
       expect([code.width, code.height], at).toEqual([side, side]);
       expect(code.left + side / 2, at).toBeCloseTo(width / 2, 0);
+      // In the middle of the window's height too, with what stands under the code.
+      const under = bankId.close().element().parentElement?.getBoundingClientRect();
+      expect(height - (under?.bottom ?? Number.NaN), at).toBeCloseTo(code.top, 0);
       expect(covered(bankId.fullCode), at).toEqual([]);
       for (const part of layer.querySelectorAll("button, p")) {
         const { top, bottom } = part.getBoundingClientRect();
