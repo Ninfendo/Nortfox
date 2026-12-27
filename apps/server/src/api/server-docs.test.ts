@@ -5,7 +5,8 @@
 // MCP login's documents and endpoints, the routes under /v1 that the route
 // guard pins beside the registry, there and in decision 3, the fields that
 // Apple's form POST checks, the MCP login's
-// lifetimes, the compatible API's authorization step with its texts, its
+// lifetimes, the compatible API's endpoints, there and in the module's own
+// page, its authorization step with its texts, its
 // token step and its revoke endpoint with their answers, lifetimes and body
 // limit, the limit of each address, the challenge of /mcp, the limits on guessing, the lifetimes
 // and forms of the person's reset link, e-mail code and recovery code, and
@@ -39,6 +40,7 @@ import {
 } from "../modules/compatible-api/login/answers.ts";
 import { MAX_PARAMETERS } from "../modules/compatible-api/login/form.ts";
 import { REDIRECT_URI_MISMATCH, REFUSALS } from "../modules/compatible-api/login/refusals.ts";
+import { COMPATIBLE_ROUTES } from "../modules/compatible-api/routes.ts";
 import { WELL_KNOWN } from "../modules/oauth/metadata.ts";
 import { LIFETIMES } from "../modules/oauth/protocol.ts";
 import { RECOVERY_CODE_BYTES, newRecoveryCode } from "../modules/users/recovery.ts";
@@ -139,6 +141,22 @@ describe("docs/api.md's OIDC", () => {
       expect(line).toContain("OAuth endpoints");
       expect(line).toContain("form POST");
     }
+  });
+});
+
+describe("the endpoints of the compatible API", () => {
+  /** The first three cells of each row of the endpoints' table, as names. */
+  function endpoints(lines: readonly string[]): readonly (readonly string[])[] {
+    const start = lines.findIndex((line) => line.startsWith("| Method and path | Scope |"));
+    const rows = lines.slice(start + 2, lines.findIndex((line, index) => index > start && !line.startsWith("|")));
+    return rows.map((row) => row.split("|").slice(1, 4).map((cell) => names([cell])[0] ?? ""));
+  }
+
+  it("are in docs/api.md's table and in the table of the module's own page, each with its scope and its operation, in the order they are served", () => {
+    const served = COMPATIBLE_ROUTES.map(({ method, path, operation }) => [`${method} ${path}`, operation["x-nortfox"].scope, operation.operationId]);
+    expect(endpoints(section("## The compatible API"))).toEqual(served);
+    const page = readFileSync(new URL("../modules/compatible-api/README.md", import.meta.url), "utf8").split(/\r?\n/);
+    expect(endpoints(page)).toEqual(served);
   });
 });
 
