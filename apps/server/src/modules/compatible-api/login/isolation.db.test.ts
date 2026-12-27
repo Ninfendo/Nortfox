@@ -19,9 +19,10 @@
 // request asked for. A request and its code keep where the browser goes, and
 // whether the program named it. A code gives its client one pair of tokens,
 // and a refresh token of it a new pair, also for a minute after its first
-// use. A code that comes back stops every token of its grant. A consent that
-// another replaced keeps its access tokens to their end, while the last
-// consent of the chain lives; nothing else of it works.
+// use. A code that comes back stops every token of its grant, also those of
+// a refresh that has not committed yet. A consent that another replaced
+// keeps its access tokens to their end, while the last consent of the chain
+// lives; nothing else of it works.
 // The companies, the people and the programs are made up.
 
 import { randomUUID } from "node:crypto";
@@ -819,6 +820,36 @@ describe("the authorization requests and the codes of the compatible API", () =>
       }
       expect(await works([given, never], later(T0, 1))).toEqual([false, false]);
       expect(await taken(client.id, [given], later(T0, 1))).toEqual([false]);
+    });
+
+    it.each([
+      ["reuse_compatible_code", async (connection: Client, client: string, code: Buffer, at: Date) => reuseCompatibleCode(connection, client, code, at)],
+      [
+        "redeem_compatible_code",
+        async (connection: Client, client: string, code: Buffer, at: Date) => {
+          expect(await redeemCompatibleCode(connection, client, code, somePair(), { at })).toBe("reused");
+        },
+      ],
+    ] as const)("of a refresh that has not committed when its login's used code comes back through %s stops too: the code waits for the grant's turn", async (_name, comeBack) => {
+      const client = await aClient();
+      const login = await aLogin(client.id);
+      const [refreshing, returning] = pair();
+      const pid = await backendPid(returning);
+      const next = somePair();
+      const at = later(T0, 1);
+      await begin(refreshing, { channel: "compatible" });
+      try {
+        expect(await redeemCompatibleRefresh(refreshing, client.id, login.pair.refresh, next, at)).toBe(true);
+        const waited = comeBack(returning, client.id, login.code, at);
+        await untilWaitingForLock(app, pid);
+        await refreshing.query("COMMIT");
+        await waited;
+      } catch (error) {
+        await refreshing.query("ROLLBACK");
+        throw error;
+      }
+      expect(await works([login.pair, next], at)).toEqual([false, false]);
+      expect(await taken(client.id, [login.pair, next], at)).toEqual([false, false]);
     });
 
     it("gives a new pair for a refresh token, also for a minute after its first use, which no later use moves, and leaves the pairs before", async () => {
