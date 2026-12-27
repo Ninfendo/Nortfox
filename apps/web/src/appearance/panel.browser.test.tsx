@@ -21,7 +21,7 @@ import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { APPEARANCE_SETTINGS, BASE_COLOURS, DEFAULT_APPEARANCE, HUES, SHADCN_THEMES } from "@nortfox/engine";
 import { sv, translator, type TextKey } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
@@ -740,6 +740,34 @@ describe("the side panel", () => {
     await expect.element(closePanel()).toHaveFocus();
     await userEvent.keyboard("{Tab}");
     await expect.element(option("Läge", "Ljust")).toHaveFocus();
+  });
+
+  it.each([50, 300])("has focus on its Stäng under 768 px also when the user menu goes %i ms after the choice, once the panel has taken focus (#264)", async (after) => {
+    await page.viewport(683, 768);
+    const slow = new CSSStyleSheet();
+    slow.replaceSync(`[data-slot=dropdown-menu-content][data-closed] { transition: opacity ${String(after)}ms !important; opacity: 0.5 !important; }`);
+    document.adoptedStyleSheets.push(slow);
+    onTestFinished(() => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== slow);
+    });
+    const focused: (string | null | undefined)[] = [];
+    const listen = ({ target }: FocusEvent) => {
+      focused.push(target instanceof Element ? (target.getAttribute("aria-label") ?? target.textContent) : undefined);
+    };
+    await renderApp(appearanceServer().client, "/");
+    await openUserMenu();
+    const menu = page.getByRole("menu").element();
+    document.addEventListener("focusin", listen);
+    onTestFinished(() => {
+      document.removeEventListener("focusin", listen);
+    });
+    await page.getByRole("menuitem", { name: t("appearance.title") }).click();
+    await expect.element(closePanel()).toHaveFocus();
+    // The menu's end moves focus, if at all, right after the menu has gone.
+    await expect.poll(() => menu.isConnected).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(closePanel()).toHaveFocus();
+    expect(focused).not.toContain(t("frame.open-menu"));
   });
 
   it("closes when the window goes under 768 px while Kortkommandon is open over it, so no dialog stands under another", async () => {
