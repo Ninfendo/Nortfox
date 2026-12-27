@@ -105,6 +105,23 @@ describe("the repository", () => {
   });
 });
 
+/** The problem of a line of a compose file in a form that the guard cannot read. */
+const UNREAD = (path: string, line: number): string =>
+  `${path}:${String(line)} is neither an item of a list nor a plain key, indented with spaces. ` +
+  "The guard reads the file line by line, so the file holds one document, and each key in it stands on its own line with no quotes.";
+
+/** The problem of a value of a compose file that the guard cannot follow to its end. */
+const OPEN = (path: string, line: number): string =>
+  `${path}:${String(line)} gives a value in a form that the guard cannot follow to its end. ` +
+  "The guard reads the file line by line, so a value ends on the line where it starts: plain text with no white space but spaces, " +
+  "one string in quotes, or one list or mapping in brackets that holds only those two. It has no tag, and is no block of text. " +
+  "Write any other list or mapping with one item or key to a line, and any other text in quotes.";
+
+/** The problem of a line of a compose file that YAML may read as more of the value above it. */
+const JOINED = (path: string, line: number): string =>
+  `${path}:${String(line)} stands further in than the line above it, which has a value already. ` +
+  "YAML reads an item there as more of that value, and the guard as an item of its own.";
+
 describe("the compose file", () => {
   it("passes as it is, also with Windows line ends", () => {
     expect(composeProblems(compose)).toEqual([]);
@@ -348,6 +365,243 @@ describe("the compose file", () => {
     expect(composeProblems(text)).toContain(
       `deploy/compose.yaml:${String(line)} uses a YAML anchor, alias or merge key. The guard reads the file line by line, so the file holds none.`,
     );
+  });
+
+  // Issue #210: a service built from a Dockerfile, with no image and no port, passed this guard and the image test.
+  const ONLY_FOUR =
+    "An install runs postgres, migrate, server and caddy alone. " +
+    "A slice that adds a service adds it to SERVICES in scripts/guards/deploy.ts.";
+  const SINK_BUILD = "    build:\n      context: ..\n      dockerfile: deploy/mailpit/Dockerfile\n";
+
+  it.each([
+    ["at the end of the services", "\nnetworks:\n", `\n  mailpit:\n${SINK_BUILD}\nnetworks:\n`, "mailpit:"],
+    ["before the first service", "\n  postgres:\n", `\n  mailpit:\n${SINK_BUILD}\n  postgres:\n`, "mailpit:"],
+    ["behind a profile", "\nnetworks:\n", `\n  worker:\n    profiles: [extra]\n${SINK_BUILD}\nnetworks:\n`, "worker:"],
+    ["written on one line", "\nnetworks:\n", "\n  mailpit: { build: ./mailpit }\n\nnetworks:\n", "mailpit: { build: ./mailpit }"],
+  ])("fails a fifth service that has only a build: %s", (_case, from, to, written) => {
+    const text = changed(compose, from, to);
+    expect(composeProblems(text)).toEqual([`deploy/compose.yaml:${String(lineOf(text, written))} adds the service ${written.replace(/:.*$/, "")}. ${ONLY_FOUR}`]);
+  });
+
+  // YAML ends a line at each of these, so a comment ends there too.
+  it.each([
+    ["a carriage return alone", "\r"],
+    ["a next line", "\u0085"],
+    ["a line separator", "\u2028"],
+    ["a paragraph separator", "\u2029"],
+  ])("fails a fifth service that stands in a comment after %s", (_case, end) => {
+    const text = changed(compose, "\nnetworks:\n", `\n  # A note.${["", "  mailpit:", "    build: ../mailpit"].join(end)}\n\nnetworks:\n`);
+    expect(composeProblems(text)).toEqual([expect.stringMatching(/^deploy\/compose\.yaml:\d+ adds the service mailpit\. /)]);
+  });
+
+  // Docker Compose merges every document of a file, and reads each of these names. The guard cannot follow them, so it refuses the form.
+  it.each([
+    ["a name in quotes", '  "mailpit":', ['"mailpit":']],
+    ["a name with a tag", "  !!str mailpit:", ["!!str mailpit:"]],
+    ["a name with a space before its colon", "  mailpit :", ["mailpit :"]],
+    ["a name on a line of its own", "  ? mailpit\n  :", ["? mailpit", ":"]],
+  ])("fails a fifth service in a form of YAML that the guard cannot read: %s", (_case, name, written) => {
+    const text = changed(compose, "\nnetworks:\n", `\n${name}\n${SINK_BUILD}\nnetworks:\n`);
+    expect(composeProblems(text)).toEqual(written.map((line) => UNREAD(COMPOSE, lineOf(text, line))));
+  });
+
+  it.each([
+    ["a second document", "---\n  services:\n    mailpit:\n      build: ../mailpit\n", ["---"]],
+    ["a second document after the end of the first", "...\n---\n  services:\n    mailpit:\n      build: ../mailpit\n", ["...", "---"]],
+    ["a second document, its services in quotes", '---\n"services":\n  mailpit:\n    build: ../mailpit\n', ["---", '"services":']],
+    ["a second document, its services a key on a line of its own", "---\n? services\n: mailpit:\n    build: ../mailpit\n", ["---", "? services", ": mailpit:"]],
+    ["a second document on one line", "--- { services: { mailpit: { build: ../mailpit } } }\n", ["--- { services: { mailpit: { build: ../mailpit } } }"]],
+    ["a second document in one flow mapping", "---\n{ services: { mailpit: { build: ../mailpit } } }\n", ["---", "{ services: { mailpit: { build: ../mailpit } } }"]],
+    ["a second document that takes in a file", "---\n  include:\n    - mailpit.yaml\n", ["---"]],
+    ["an include in quotes", '"include":\n  - mailpit.yaml\n', ['"include":']],
+    ["an include with an escaped letter", '"\\x69nclude":\n  - mailpit.yaml\n', ['"\\x69nclude":']],
+    ["an include with a tag", "!!str include:\n  - mailpit.yaml\n", ["!!str include:"]],
+    ["an include on a line of its own", "? include\n: - mailpit.yaml\n", ["? include", ": - mailpit.yaml"]],
+    ["an include in a merge key on a line of its own", "? <<\n: { include: [mailpit.yaml] }\n", ["? <<", ": { include: [mailpit.yaml] }"]],
+  ])("fails a file that ends with a form of YAML that the guard cannot read: %s", (_case, rest, written) => {
+    const text = `${compose}${rest}`;
+    expect(composeProblems(text)).toEqual(expect.arrayContaining(written.map((line) => UNREAD(COMPOSE, lineOf(text, line)))));
+  });
+
+  // YAML lets a value go on over the next line, also one that stands at the start of the line and looks like an item or a key. The
+  // guard would take that line for the end of the services, and never see the service after it.
+  const CADDY_END = "      server:\n        condition: service_healthy\n    restart: unless-stopped\n";
+  const SINK_PORT = "  mailpit:\n    build: ../mailpit\n    ports:\n      - 8025:8025\n";
+
+  it.each([
+    ["a string in double quotes", '    labels:\n      note: "a note that goes on\n- here"\n'],
+    ["a string in single quotes", "    labels:\n      note: 'a note that goes on\n- here'\n"],
+    ["an item in quotes", '    labels:\n      - "a note that goes on\n- here"\n'],
+    ["a string of an item's key", '    secrets:\n      - source: "app-password\n- here"\n'],
+    ["a string with an escaped quote in it", '    labels:\n      note: "a note\\"\n- here"\n'],
+    ["a string with two single quotes in it", "    labels:\n      note: 'a note''\n- here'\n"],
+    ["a string that escapes the end of its line", '    labels:\n      note: "a note\\\n- here"\n'],
+    ["a string with a tag before it", '    labels:\n      note: !!str "a note\n- here"\n'],
+    ["a string in a list in brackets", '    dns_search: [a, "b\n- c"]\n'],
+    ["a string in a mapping in brackets", '    labels: { note: "a note\n- here" }\n'],
+    ["a string after a quote that is plain text", "    dns_search: [ a 'b, 'c ]\n- here' ]\n"],
+    ["a list in brackets in a mapping", '    healthcheck: { test: ["CMD", "a\n- b"] }\n'],
+    ["a string right after a colon in brackets", "    labels: {:'a}\n- b' }\n"],
+    ["a string after a question mark in brackets", "    dns_search: [a? 'b]\n- c' ]\n"],
+    ["a string right after the colons of a key in brackets", "    labels: {\"a\"::'b}\n- c' }\n"],
+  ])("fails a fifth service after a value that goes on over the next line: %s", (_case, open) => {
+    const text = changed(compose, CADDY_END, `${CADDY_END}${open}${SINK_PORT}`);
+    const line = text.split("\n").findIndex((found) => found.startsWith("- ")) + 1;
+    expect(composeProblems(text)).toContain(OPEN(COMPOSE, line - 1));
+  });
+
+  it.each([
+    ["a mapping in brackets", "{ note: a,", "name: b }"],
+    ["a mapping in brackets, whose end is in a comment", "{ note: a,#}", "name: b }"],
+    ["a mapping in brackets, whose end is in a comment after a word", "{ note: a #}", "name: b }"],
+    ["a mapping in brackets, whose end is in a comment after a string", "{ note: 'a # b' # }", "name: b }"],
+    ["a mapping in brackets, whose end is in a comment with a string", '{ note: a # "b" }', "name: b }"],
+  ])("fails a fifth service after %s, which goes on over the line of the file's name", (_case, open, end) => {
+    const text = changed(changed(compose, "\nname: nortfox\n", "\n"), CADDY_END, `${CADDY_END}    labels: ${open}\n${end}\n${SINK_PORT}`);
+    expect(composeProblems(text)).toContain(OPEN(COMPOSE, lineOf(text, `labels: ${open}`)));
+  });
+
+  // All that the guard reads here of the services, or of one of them, is for YAML the text of one label. The file has no comment and
+  // no single quote of its own then, so the string in single quotes ends where the case ends it.
+  const FOUR = '"postgres": { "build": ".." }, "migrate": { "build": ".." }, "server": { "build": ".." }, "caddy": { "build": ".." }';
+  const HIDES = `{ "mailpit": { "build": "../mailpit", "labels": { "note": '`;
+
+  it.each([
+    ["the services, up to a line that starts with a hash", [["\nservices:\n", `\nservices: ${HIDES}\n`], ["\nnetworks:\n", `\n  # ' } }, ${FOUR} }\nnetworks:\n`]], `services: ${HIDES}`],
+    ["the services, up to an item", [["\nservices:\n", `\nservices: ${HIDES}\n`], ["\nnetworks:\n", `\n  - ' } }, ${FOUR} }\nnetworks:\n`]], `services: ${HIDES}`],
+    [
+      "the server, which then has a port",
+      [["\n  server:\n", `\n  server: { "build": "..", "ports": ["4100:4100"], "labels": { "note": '\n`], ["\n  caddy:\n", "\n    # ' } }\n  caddy:\n"]],
+      `server: { "build": "..", "ports": ["4100:4100"], "labels": { "note": '`,
+    ],
+    [
+      "the server's secrets and what it waits for",
+      [["    secrets:\n      - app-password\n", "    labels:\n      - 'x\n    secrets:\n      - app-password\n"], ["service_completed_successfully\n", "service_completed_successfully\n    # '\n"]],
+      "- 'x",
+    ],
+  ] as const)("fails a string that takes in %s", (_case, changes, written) => {
+    const bare = compose
+      .split("\n")
+      .filter((line) => !/^\s*#/.test(line))
+      .join("\n")
+      .replace(/"fetch\('.*$/m, '"true"]');
+    const text = changes.reduce((before, [from, to]) => changed(before, from, to), bare);
+    expect(composeProblems(text)).toContain(OPEN(COMPOSE, lineOf(text, written)));
+  });
+
+  it.each([
+    ["a block of text", "note: |\n        - here"],
+    ["a folded block of text", "note: >-\n        - here"],
+    ["a tag alone", "note: !!null"],
+    ["brackets in brackets", "note: [[a]]"],
+    ["text after a string", 'note: "a" b'],
+    ["a key in a value", "note: a: b"],
+    ["two keys to one text in brackets", "note: { a: b: c }"],
+    ["a mapping in a list in brackets", "note: [{ a: b }]"],
+    ["a key after a question mark in brackets", "note: [? a]"],
+    ["a key with nothing after it in brackets", "note: { a: }"],
+    ["a dash alone in brackets", "note: [-]"],
+    ["a tag in brackets", "note: [!!str a]"],
+    ["text after a string in brackets", 'note: ["a" b]'],
+    ["a no-break space in plain text", "note: a\u00a0b"],
+    ["a no-break space in brackets", "note: [a\u00a0]"],
+    ["an item in an item", "- - a"],
+    ["an item whose key has a space in it", "- a note: b"],
+    ["an item whose key is in quotes", '- "note": b'],
+  ])("fails a value in a form that the guard cannot follow, though it ends on its line: %s", (_case, written) => {
+    const text = changed(compose, CADDY_END, `${CADDY_END}    labels:\n      ${written}\n`);
+    expect(composeProblems(text)).toEqual([OPEN(COMPOSE, lineOf(text, written.replace(/\n.*$/, "")))]);
+  });
+
+  // The guard finds each item that it wants on a line of its own here, and Compose gets one item in place of two.
+  it.each([
+    ["an argument of PostgreSQL's command", "      - archive_timeout=60\n", "      - -c\n      - log_error_verbosity=terse\n"],
+    ["a volume of PostgreSQL", "      - data:/var/lib/postgresql\n", "      - backups:/var/lib/pgbackrest\n"],
+    ["a secret of the server", "      - app-password\n", "      - install-key\n"],
+  ])("fails an item that stands further in than the item above it, which YAML reads as one: %s", (_case, above, item) => {
+    const text = changed(compose, `${above}${item}`, `${above}  ${item}`);
+    expect(composeProblems(text)).toContain(JOINED(COMPOSE, text.slice(0, text.indexOf(`${above}  ${item}`)).split("\n").length + 1));
+  });
+
+  // For YAML only a space or a tab before the hash makes a comment. Here the line is text, and the whole command one string with it.
+  it("fails a line that starts with a no-break space and a hash, which is no comment", () => {
+    const text = changed(compose, "    command:\n      - postgres\n", "    command:\n      \u00a0# A note.\n      - postgres\n");
+    expect(composeProblems(text)).toContain(UNREAD(COMPOSE, lineOf(text, "# A note.")));
+  });
+
+  // JavaScript's trim takes these off, and YAML keeps them. So the guard would find the value that it wants, where Compose reads another one.
+  it.each([
+    ["the command that archives the WAL", "- archive_command=pgbackrest --stanza=nortfox archive-push %p", "\u00a0"],
+    ["a log setting of PostgreSQL", "- log_parameter_max_length_on_error=0", "\u3000"],
+    ["Caddy's Dockerfile", "dockerfile: deploy/caddy/Dockerfile", "\ufeff"],
+    ["the server's database", "NORTFOX_DATABASE_URL: postgres://nortfox_app@postgres:5432/nortfox", "\u2009"],
+  ])("fails a value that ends with white space of another kind than YAML's: %s", (_case, written, end) => {
+    const text = changed(compose, `${written}\n`, `${written}${end}\n`);
+    expect(composeProblems(text)).toEqual([OPEN(COMPOSE, lineOf(text, written))]);
+  });
+
+  it.each([
+    ["plain text with quotes in it, before a comment", "plain, with a \"quote\" and 'one' # A note."],
+    ["plain text with a hash in it", "it's the hash of a#b"],
+    ["a string with two single quotes in it", "'it''s'"],
+    ["a string with an escaped quote in it", '"a \\" b"'],
+    ["a string with a hash in it", '"a # b"'],
+    ["a string in single quotes with a hash in it", "'a # b'"],
+    ["a string with a hash in it, before a comment", "\"a # b\" # A 'note'."],
+    ["a string with the signs of an anchor and an alias in it", '"a # &b *c"'],
+    ["an empty string before a comment", '"" # A note.'],
+    ["a number", "-1"],
+    ["an empty list", "[]"],
+    ["an empty mapping", "{ }"],
+    ["a list of texts", "[a, 'b', \"c, ]\"]"],
+    ["a list with a hash in a string, before a comment", "['a # b', \"c # d\"] # A note."],
+    ["a list that ends with a comma", "[a, 'b', ]"],
+    ["a mount with an option", "[/tmp:size=64m]"],
+    ["a security option", "[no-new-privileges:true]"],
+    ["a host with its address", "[a=127.0.0.1, 'b=::1']"],
+    ["a list of plain texts with a quote and a hash in them", "[it's a, b#c, -d]"],
+    ["a list of plain texts with a question mark in them", "[a?b=c, ?d, e?]"],
+    ["a list of plain texts that start with a colon", "[::1, a :b]"],
+    ["a mapping of texts", "{ a: b, c: 'd }', e: \"f\" }"],
+    ["a mapping with two words", "{ note: two words }"],
+    ["a mapping with a hash in a string", "{ note: 'a # b' }"],
+    ["a mapping with a key in quotes and one with a slash", '{ "a b": c, example.org/d: e }'],
+    ["a mapping as JSON writes it", '{"a":"b","c":"d"}'],
+  ])("passes a value in a form that the guard can follow: %s", (_case, value) => {
+    const text = changed(compose, CADDY_END, `${CADDY_END}    labels:\n      - ${value}\n      - note: ${value}\n        more: ${value}\n`);
+    expect(composeProblems(text)).toEqual([]);
+  });
+
+  it("names a fifth service once more for each port or network mode it sets", () => {
+    const text = changed(compose, "\nnetworks:\n", `\n  mailpit:\n${SINK_BUILD}    ports:\n      - "8025:8025"\n\nnetworks:\n`);
+    expect(composeProblems(text)).toEqual([
+      `deploy/compose.yaml:${String(lineOf(text, "mailpit:"))} adds the service mailpit. ${ONLY_FOUR}`,
+      expect.stringContaining("services.mailpit sets ports. Only Caddy publishes a port"),
+    ]);
+  });
+
+  it.each([
+    ["include:", "  - mailpit.yaml\n"],
+    ["include: [mailpit.yaml]", ""],
+    ["x-note:", "  mailpit: here\n"],
+  ])("fails a key of the file but name, services, networks, volumes and secrets: %s", (key, rest) => {
+    const text = changed(compose, "\nname: nortfox\n", `\nname: nortfox\n${key}\n${rest}`);
+    expect(composeProblems(text)).toEqual([
+      `deploy/compose.yaml:${String(lineOf(text, key))} sets ${key.replace(/:.*$/, "")}. The file sets name, services, networks, volumes and secrets alone, ` +
+        "and takes in no other compose file, which the guard would not read.",
+    ]);
+  });
+
+  // The guard would not see what the other service sets, such as a port.
+  it.each([
+    ["postgres", "    stop_grace_period: 2m\n", "    extends:\n      file: mailpit.yaml\n      service: base\n    stop_grace_period: 2m\n"],
+    ["migrate", '    restart: "no"\n', '    extends: { file: mailpit.yaml, service: base }\n    restart: "no"\n'],
+    ["server", "    restart: unless-stopped\n\n  # Caddy", "    extends:\n      file: mailpit.yaml\n      service: base\n    restart: unless-stopped\n\n  # Caddy"],
+    ["caddy", "    ports:\n", "    extends:\n      service: server\n    ports:\n"],
+  ])("fails a service that takes its settings from another one: %s", (service, from, to) => {
+    expect(composeProblems(changed(compose, from, to))).toEqual([
+      `deploy/compose.yaml: services.${service} sets extends, which takes in the settings of another service or file, such as a port. The guard reads each service's settings where it stands.`,
+    ]);
   });
 });
 
@@ -915,10 +1169,24 @@ describe("the dev server's proxy", () => {
 
 // deploy/README.md has an install put its brand logo files in deploy/brand-logos,
 // inside the checkout, beside the secrets. No brand logo enters the
-// repository (D51, logo policy A), so git ignores both folders.
+// repository (D51, logo policy A), so git ignores both folders. Docker
+// Compose reads deploy/.env and an override file by itself, beside
+// deploy/compose.yaml: one in the repository would change every install, and
+// no other guard reads it (issue #210).
 describe("the install's own files", () => {
-  it.each(["deploy/secrets/app-db-password", "deploy/brand-logos/google.svg"])("are ignored by git: %s", (path) => {
+  const OVERRIDES = ["compose.override.yaml", "compose.override.yml", "docker-compose.override.yaml", "docker-compose.override.yml"].map((name) => `deploy/${name}`);
+
+  it.each(["deploy/secrets/app-db-password", "deploy/brand-logos/google.svg", "deploy/.env", ...OVERRIDES])("are ignored by git: %s", (path) => {
     expect(() => execFileSync("git", ["check-ignore", "--quiet", "--no-index", path], { cwd: ROOT })).not.toThrow();
+  });
+
+  // On Windows, and on a Mac as it comes, a file is found by its name in any letter case, and so by Compose (seen on Windows).
+  it("are not in the repository in any letter case, neither deploy/.env nor an override of the compose file", () => {
+    const tracked = (paths: readonly string[]): string =>
+      execFileSync("git", ["ls-files", "--", ...paths.map((path) => `:(icase)${path}`)], { cwd: ROOT, encoding: "utf8" }).trim();
+    expect(tracked(["deploy/.env", ...OVERRIDES])).toBe("");
+    // The same question finds a file that is there, by its name in other letters.
+    expect(tracked(["deploy/Compose.YAML", ...OVERRIDES])).toBe(COMPOSE);
   });
 });
 
@@ -1116,6 +1384,34 @@ describe.each([
       `${path}:${String(line)} sets ${where}. On top of deploy/compose.yaml the test sets only its project name, ` +
         "its secrets' files, the off-site volume and, in the compose test, its logo folder and its mail sink, so it runs the install's own settings.",
     ]);
+  });
+
+  it.each([
+    ["a second document", "---\n  services:\n    migrate:\n      restart: always\n", "---"],
+    ["a key in quotes", '"networks":\n  default:\n', '"networks":'],
+  ])("fails a form of YAML that the guard cannot read: %s", (_case, rest, written) => {
+    const text = `${overlay}${rest}`;
+    expect(problemsOf(text, compose)).toEqual(expect.arrayContaining([UNREAD(path, lineOf(text, written))]));
+  });
+
+  it("fails a value that goes on over the next line", () => {
+    const text = changed(overlay, "\nsecrets:\n", '  caddy: { image: "a\n- b" }\n\nsecrets:\n');
+    expect(problemsOf(text, compose)).toContain(OPEN(path, lineOf(text, 'caddy: { image: "a')));
+  });
+
+  // The guard reads the keys of a mapping from its lines, so it would see none of these.
+  it.each([
+    ["the off-site volume", "  offsite:\n", "  offsite: { external: true }\n", "volumes.offsite"],
+    ["a secret", "\nsecrets:\n", "\nsecrets:\n  extra: { environment: OWNER }\n", "secrets.extra"],
+    ["Caddy", /\n(?: {2}caddy:\n(?: {4}.*\n)+)?((?: {2}mailpit:\n(?: {4}.*\n)+)?\nsecrets:\n)/, "\n  caddy: { command: [a] }\n$1", "services.caddy"],
+  ])("fails a mapping in brackets: %s", (_case, from, to, where) => {
+    const text = overlay.replace(from, to);
+    const key = where.split(".").at(-1) ?? "";
+    const line = text.split("\n").findIndex((found) => found.startsWith(`  ${key}: {`)) + 1;
+    expect(line).toBeGreaterThan(0);
+    expect(problemsOf(text, compose)).toContain(
+      `${path}:${String(line)} gives ${where} as a mapping in brackets. The guard reads a mapping's keys from their lines, so each key of it stands on a line of its own.`,
+    );
   });
 
   it("fails a mount on Caddy but the compose test's own logo folder", () => {
