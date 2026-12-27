@@ -36,9 +36,10 @@ export const CADDY_IMAGE_FILE = "deploy/caddy/Dockerfile";
  * the API under /v1, the OAuth endpoints among them, MCP, the API's
  * description, the OAuth discovery paths under /.well-known/ with the forms
  * that carry a path after them, the compatible API under /3 (slice 2e),
- * which answers each path there that it does not know itself, and its
- * authorization step. Every other path gets the web app's page, so a client
- * never gets the page in place of the server's answer.
+ * which answers each path there that it does not know itself, and its login:
+ * the authorization step, the token step and the revoke endpoint. Every
+ * other path gets the web app's page, so a client never gets the page in
+ * place of the server's answer.
  */
 export const SERVER_PATHS: readonly string[] = [
   "/v1",
@@ -53,6 +54,8 @@ export const SERVER_PATHS: readonly string[] = [
   "/3",
   "/3/*",
   "/oauth-v1/auth",
+  "/oauth-v1/token",
+  "/oauth-v1/revoke",
 ];
 
 /** A path of SERVER_PATHS as a pattern of RE2: its dots literal, and a last /* as the rest of a path, with no query. */
@@ -81,9 +84,14 @@ export const SERVER_MATCHER =
  * every code parameter, such as an OIDC provider's authorization code at
  * completeOidcLogin, and of every state parameter, such as the one that a
  * program or an MCP client sends a browser to log in with, and with no
- * address of the client. Caddy logs the URI and the addresses of a request
- * that it cannot pass to the server. A setup link, an invitation and an
- * authorization request travel in a path. A client's address is personal
+ * address of the client. A NortFox token there is one of the form nf?_, or an
+ * access token of the compatible API, which is a JWT. Caddy logs the URI, the
+ * headers and the addresses of a request that it cannot pass to the server.
+ * A setup link, an invitation and an authorization request travel in a path.
+ * Caddy redacts Authorization and Cookie itself. A program written for the
+ * established system's older login may still send its token and its secret in
+ * Access-Token and Client-Secret, which NortFox reads nowhere, so the log
+ * drops those two (slice 2e, plan 2.20). A client's address is personal
  * data, which NortFox keeps only in a sign-in's entries (issue 12), so the
  * log keeps neither the connection's address, the client's, nor an
  * X-Forwarded-For that the client or a proxy before Caddy sent.
@@ -96,10 +104,12 @@ export const GLOBAL_OPTIONS: readonly string[] = [
   "log default {",
   "format filter {",
   "wrap json",
-  "request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED",
+  "request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]* ${1}REDACTED",
   "request>remote_ip delete",
   "request>client_ip delete",
   "request>headers>X-Forwarded-For delete",
+  "request>headers>Access-Token delete",
+  "request>headers>Client-Secret delete",
   "}",
   "}",
 ];
@@ -1112,9 +1122,11 @@ export function caddyfileProblems(text: string): string[] {
   if (!sameLines(linesOf(options), GLOBAL_OPTIONS)) {
     problems.push(
       `${CADDYFILE}: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, ` +
-        "and log default, whose format filter wraps json, has request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED, " +
-        "and deletes request>remote_ip, request>client_ip and request>headers>X-Forwarded-For, and nothing else. " +
-        "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request, an OIDC provider's code or the state of a program's login travels in the URI, " +
+        "and log default, whose format filter wraps json, has request>uri regexp " +
+        "([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]* ${1}REDACTED, " +
+        "and deletes request>remote_ip, request>client_ip, request>headers>X-Forwarded-For, request>headers>Access-Token and request>headers>Client-Secret, and nothing else. " +
+        "Caddy logs the URI, the headers and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request, an OIDC provider's code or the state of a program's login travels in the URI, " +
+        "where a program may put its access token, a JWT, by mistake; an older program sends its token and its secret in the headers Access-Token and Client-Secret; " +
         "and a client's address is personal data, which NortFox keeps only in a sign-in's entries.",
     );
   }

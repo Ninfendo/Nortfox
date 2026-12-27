@@ -4,11 +4,12 @@
 // read of the body fails, and that is the client's failure, not the
 // server's: the server reports nothing, so anyone who drops a request
 // writes no false server failure into the log. It holds for each route that
-// reads a body: the OAuth token, revocation and registration endpoints, a
-// /v1 operation that takes one, and /mcp; for a body with a Content-Length,
-// which the route reads, and for a chunked one, which the body limit reads
-// first (/mcp has none). On the real server, through a socket that the test
-// closes once the server has taken the request and part of its body.
+// reads a body: the OAuth token, revocation and registration endpoints, the
+// token step and the revoke endpoint of the compatible API, a /v1 operation
+// that takes one, and /mcp; for a body with a Content-Length, which the route
+// reads, and for a chunked one, which the body limit reads first (/mcp and the
+// compatible API's two have none). On the real server, through a socket that
+// the test closes once the server has taken the request and part of its body.
 
 import { randomUUID } from "node:crypto";
 import { connect, type Socket } from "node:net";
@@ -35,6 +36,8 @@ const ROUTES: readonly (readonly [string, BodyRoute])[] = [
   ["the token endpoint", { path: "/v1/oauth/token", mediaType: FORM, start: "grant_type=authorization_code&code=" }],
   ["the revocation endpoint", { path: "/v1/oauth/revoke", mediaType: FORM, start: "token=" }],
   ["the registration endpoint", { path: "/v1/oauth/register", mediaType: JSON_TYPE, start: '{"client_name":"Kodassistenten","redirect_uris":["http://127.0.0.1' }],
+  ["the compatible API's token step", { path: "/oauth-v1/token", mediaType: FORM, start: "grant_type=authorization_code&code=" }],
+  ["the compatible API's revoke endpoint", { path: "/oauth-v1/revoke", mediaType: FORM, start: "token_type_hint=refresh_token&token=" }],
   ["a /v1 operation", { path: "/v1/test-vouchers", mediaType: JSON_TYPE, start: '{"description":"Kontorsmaterial","amount":"1', headers: { ...AS_PROGRAM, "idempotency-key": randomUUID() } }],
 ];
 

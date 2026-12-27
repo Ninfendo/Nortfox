@@ -402,6 +402,14 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
     },
   ],
   ["access.compatible_codes", { class: "secret", why: "It holds the hashes of the compatible API's codes. Only the lookup functions read and write it." }],
+  [
+    "access.compatible_access_tokens",
+    { class: "secret", why: "It holds the hashes of the compatible API's access tokens. Only the lookup functions read and write it." },
+  ],
+  [
+    "access.compatible_refresh_tokens",
+    { class: "secret", why: "It holds the hashes of the compatible API's refresh tokens. Only the lookup functions read and write it." },
+  ],
 ]);
 
 /** The owner's one policy on every install-wide table: every row, which the lookup functions read and write through. */

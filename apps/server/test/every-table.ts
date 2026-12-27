@@ -21,7 +21,7 @@ export const CHANNELS = ["rest", "mcp", "compatible"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
 /** What an integration acts through, which the behandlingshistorik records. */
-export const VIA_KINDS = ["api-token", "mcp-client"] as const;
+export const VIA_KINDS = ["api-token", "mcp-client", "compatible-client"] as const;
 export type ViaKind = (typeof VIA_KINDS)[number];
 
 export type Row = Record<string, unknown>;

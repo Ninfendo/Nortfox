@@ -17,7 +17,7 @@ import { newToken, tokenHash as hashOf } from "../src/auth/tokens.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
-import { expectNoTokensButChallenges, keepVerifier, parsedBody, tokensIn } from "./secrets.ts";
+import { ANY_JWT, expectNoTokensButChallenges, keepVerifier, parsedBody, tokensIn } from "./secrets.ts";
 import { TEST_ORIGIN, expectNoSecretsFromSignInApps, sendAsBrowser, signInApps, writeAs, type SignInApp } from "./sign-in.ts";
 
 /** A loopback redirect URI, where a native MCP client listens (RFC 8252). */
@@ -524,15 +524,26 @@ const REFRESH_TOKEN = /^nfr_[A-Za-z0-9_-]{43}$/;
 /** An MCP client's code, or a compatible client's (slice 2e, D17). */
 const CODE = /^(?:nfa_[A-Za-z0-9_-]{43}|nfe_[0-9a-f]{36})$/;
 
+/** A compatible client's access token, a JWT, and its refresh token (slice 2e, D17, D18). */
+const COMPATIBLE_ACCESS_TOKEN = new RegExp(`^${ANY_JWT.source}$`);
+const COMPATIBLE_REFRESH_TOKEN = /^nfh_[0-9a-f]{36}$/;
+
 /** The fields of the token endpoint's good answer, with and without a refresh token (RFC 6749, 5.1). */
 const TOKEN_ANSWER_FIELDS = ["access_token,expires_in,scope,token_type", "access_token,expires_in,refresh_token,scope,token_type"];
 
+/** Whether the value of a field is a text of a form. */
+function hasForm(value: unknown, form: RegExp): boolean {
+  return typeof value === "string" && form.test(value);
+}
+
 /**
- * Whether a body is exactly an answer that gives the MCP login's tokens: the
- * token endpoint's good answer, with an access token, a refresh token when
- * it has one, and no other token; or an approval's redirect back to the
- * client, an MCP client or a compatible one, whose one token is its one code. Any other body, and one of those
- * with a field more, another kind of token or a second token, is not.
+ * Whether a body is exactly an answer that gives a login's tokens: the token
+ * endpoint's good answer to an MCP client, with an access token, a refresh
+ * token when it has one, and no other token; the token step's to a
+ * compatible client, whose token_type is in small letters, with one of each;
+ * or an approval's redirect back to the client of either kind, whose one
+ * token is its one code. Any other body, and one of those with a field more,
+ * another kind of token or a second token, is not.
  */
 export function issuesTokens(body: string): boolean {
   const parsed = parsedBody(body);
@@ -551,12 +562,14 @@ export function issuesTokens(body: string): boolean {
     url.searchParams.delete("code");
     return codes.length === 1 && CODE.test(codes[0] ?? "") && tokensIn(url.toString()).length === 0;
   }
+  const { access_token: access, refresh_token: refreshed, token_type: type } = answer;
+  const given =
+    type === "bearer"
+      ? hasForm(access, COMPATIBLE_ACCESS_TOKEN) && hasForm(refreshed, COMPATIBLE_REFRESH_TOKEN)
+      : type === "Bearer" && hasForm(access, ACCESS_TOKEN) && (refreshed === undefined || hasForm(refreshed, REFRESH_TOKEN));
   return (
+    given &&
     TOKEN_ANSWER_FIELDS.includes(fields) &&
-    typeof answer["access_token"] === "string" &&
-    ACCESS_TOKEN.test(answer["access_token"]) &&
-    (answer["refresh_token"] === undefined || (typeof answer["refresh_token"] === "string" && REFRESH_TOKEN.test(answer["refresh_token"]))) &&
-    answer["token_type"] === "Bearer" &&
     typeof answer["expires_in"] === "number" &&
     typeof answer["scope"] === "string" &&
     tokensIn(answer["scope"]).length === 0

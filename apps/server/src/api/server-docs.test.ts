@@ -5,8 +5,9 @@
 // MCP login's documents and endpoints, the routes under /v1 that the route
 // guard pins beside the registry, there and in decision 3, the fields that
 // Apple's form POST checks, the MCP login's
-// lifetimes, the compatible API's authorization step with its texts, the
-// limit of each address, the challenge of /mcp, the limits on guessing, the lifetimes
+// lifetimes, the compatible API's authorization step with its texts, its
+// token step and its revoke endpoint with their answers, lifetimes and body
+// limit, the limit of each address, the challenge of /mcp, the limits on guessing, the lifetimes
 // and forms of the person's reset link, e-mail code and recovery code, and
 // BankID's: that an install's BankID settings give it its provider, how many
 // BankID operations refuse without one, and that the texts in the BankID app
@@ -22,6 +23,18 @@ import { describe, expect, it } from "vitest";
 import { TOKEN_LETTERS } from "../auth/tokens.ts";
 import { EMAIL_CODE_MINUTES, RESET_LINK_MINUTES, RESET_PAGE, RESET_PASSWORD } from "../mail/texts.ts";
 import { PASSWORD_CAP, PASSWORD_FREE_FAILURES, PASSWORD_MAX_DELAY_SECONDS, PASSWORD_WINDOW_MS, TOTP_CAP, TOTP_LOCK_MS, TOTP_WINDOW_MS } from "../modules/auth/limits.ts";
+import {
+  FORM_REFUSALS,
+  invalidClient,
+  invalidCode,
+  invalidRefreshToken,
+  invalidRequest,
+  revokedAnswer,
+  tokensAnswer,
+  tooLarge,
+  unsupportedGrantType,
+  usedCode,
+} from "../modules/compatible-api/login/answers.ts";
 import { REDIRECT_URI_MISMATCH, REFUSALS } from "../modules/compatible-api/login/refusals.ts";
 import { WELL_KNOWN } from "../modules/oauth/metadata.ts";
 import { LIFETIMES } from "../modules/oauth/protocol.ts";
@@ -30,6 +43,7 @@ import { mcpChallenge } from "./mcp.ts";
 import { FIELD_MAX, FORWARDED } from "./oidc-callbacks.ts";
 import { REQUEST_LIMIT } from "./rate-limit.ts";
 import { PINNED_COMPATIBLE_ROUTES, PINNED_V1_ROUTES } from "./route-guard.ts";
+import { BODY_LIMIT } from "./v1.ts";
 
 /** docs/api.md, as lines. */
 const LINES = readFileSync(new URL("../../../../docs/api.md", import.meta.url), "utf8").split(/\r?\n/);
@@ -55,6 +69,12 @@ function lineStarting(lines: readonly string[], start: string): string {
   const found = lines.filter((line) => line.startsWith(start));
   expect(found, `docs/api.md has no line, or more than one, that starts with ${start}.`).toHaveLength(1);
   return String(found[0]);
+}
+
+/** A span of time as docs/api.md writes it: an hour, or whole minutes. */
+function span(ms: number): string {
+  const minutes = ms / 60_000;
+  return minutes === 60 ? "an hour" : `${String(minutes)} minutes`;
 }
 
 describe("docs/api.md's OAuth for MCP clients", () => {
@@ -124,7 +144,7 @@ describe("docs/api.md's authorization step of the compatible API", () => {
 
   it("names exactly the endpoints under /oauth-v1 that the route guard pins, each with its method", () => {
     const pinned = PINNED_COMPATIBLE_ROUTES.map((route) => `${route.method} ${route.path}`).filter((route) => route.includes(" /oauth-v1/"));
-    expect(pinned).toEqual(["GET /oauth-v1/auth", "POST /oauth-v1/auth"]);
+    expect(pinned).toEqual(["GET /oauth-v1/auth", "POST /oauth-v1/auth", "POST /oauth-v1/token", "POST /oauth-v1/revoke"]);
     const named = names(compatible).filter((name) => /^[A-Z]+ \/oauth-v1\//.test(name));
     expect(new Set(named)).toEqual(new Set(pinned));
   });
@@ -141,9 +161,86 @@ describe("docs/api.md's authorization step of the compatible API", () => {
   });
 });
 
+describe("docs/api.md's token step and revoke endpoint of the compatible API", () => {
+  const compatible = section("## The compatible API");
+  const code = `${String(LIFETIMES.codeMinutes)} minutes`;
+  const access = span(LIFETIMES.accessTokenSeconds * 1000).replace(/^an /, "");
+  const refresh = `${String(LIFETIMES.refreshTokenDays)} days`;
+  const again = `${String(LIFETIMES.refreshReuseSeconds)} seconds`;
+  const limit = `${String(BODY_LIMIT / 1024 / 1024)} MiB`;
+
+  it("gives the lifetimes of a code, an access token and a refresh token, and how long a used refresh token is taken again", () => {
+    expect(lineStarting(compatible, "- `redirectTo` holds `code`")).toContain(`works once, for ${code})`);
+    expect(lineStarting(compatible, "| `authorization_code` | `code` |")).toContain(`within its ${code}, not used before`);
+    expect(lineStarting(compatible, "- **A code that comes back**")).toContain(`also after its ${code}.`);
+    expect(lineStarting(compatible, "- **The access token**")).toContain(`It lasts an ${access}.`);
+    expect(lineStarting(compatible, "| `refresh_token` | `refresh_token` |")).toContain(`within its ${refresh}, and either not used before or used first within the last ${again}.`);
+    const token = lineStarting(compatible, "- **The refresh token**");
+    expect(token).toContain(`It lasts ${refresh} from its own issue,`);
+    expect(token).toContain(`For ${again} after its first use it is taken again,`);
+    expect(token).toContain(`The access tokens given before a refresh last out their ${access}.`);
+    expect(lineStarting(compatible, "**The revoke endpoint.**")).toContain(`The access tokens it gave last out their ${access}.`);
+    expect(lineStarting(compatible, "- The answer is always 200")).toContain(`still taken again for the rest of its ${again}.`);
+    expect(lineStarting(compatible, "| The person approves the same client again")).toContain(`last out their ${access}, unless`);
+  });
+
+  it("gives the limit of a body, at both endpoints", () => {
+    expect(lineStarting(compatible, "**The token step.**")).toContain(`of at most ${limit}, `);
+    expect(lineStarting(compatible, "**The revoke endpoint.**")).toContain(`of at most ${limit}, `);
+    expect(lineStarting(compatible, "- The refusals are the token step's")).toContain(`a body past ${limit}, `);
+  });
+
+  it("gives the good answers: the members in their order, expires_in, the type of each, and the revoke endpoint's one body", async () => {
+    const good = tokensAnswer({ accessToken: "a", expiresIn: LIFETIMES.accessTokenSeconds, scopes: ["bookkeeping"], refreshToken: "r" });
+    const members = Object.keys((await good.json()) as Readonly<Record<string, unknown>>);
+    const line = lineStarting(compatible, "The good answer is 200");
+    expect(names([line]).slice(0, 1 + members.length + 1).filter((name) => name !== "bearer")).toEqual([good.headers.get("content-type"), ...members]);
+    expect(line).toContain(`\`expires_in\` (${String(LIFETIMES.accessTokenSeconds)})`);
+    const revoked = revokedAnswer();
+    expect(lineStarting(compatible, "- The answer is always 200")).toContain(`200 \`${await revoked.text()}\`, as \`${String(revoked.headers.get("content-type"))}\``);
+  });
+
+  it("gives each refusal of the token step in the order of its checks, with its error, its text and its type, and no other", async () => {
+    const TYPES: Readonly<Record<string, string>> = { HTML: "text/html; charset=UTF-8", plain: "text/plain;charset=UTF-8" };
+    expect(lineStarting(compatible, "`HTML` is")).toContain(`\`HTML\` is \`${String(TYPES["HTML"])}\` and \`plain\` is \`${String(TYPES["plain"])}\`.`);
+    const start = compatible.findIndex((line) => /^\| What is wrong +\| `error` +\| The text +\| The type +\|$/.test(line));
+    const rows = compatible.slice(start + 2, compatible.findIndex((line, index) => index > start && !line.startsWith("|"))).map((row) => row.split("|").map((cell) => cell.trim()));
+    const [past, ...others] = rows;
+    expect(past?.slice(1, 5)).toEqual([`A body past ${limit}`, `${String(tooLarge().status)}, with no body`, "", ""]);
+    // The order of the checks, which login/token.db.test.ts proves with requests that have two faults.
+    const answers = [
+      invalidRequest("cut"),
+      invalidClient(),
+      invalidRequest("not-a-form"),
+      invalidRequest("no-text"),
+      invalidRequest("repeated"),
+      invalidRequest("grantTypeMissing"),
+      unsupportedGrantType("<sent>"),
+      invalidRequest("codeMissing"),
+      usedCode(),
+      invalidRequest("verifierUnasked"),
+      invalidCode(),
+      invalidRequest("refreshTokenMissing"),
+      invalidRefreshToken(),
+    ];
+    const given = await Promise.all(
+      answers.map(async (answer) => {
+        const { error, error_description: text } = (await answer.json()) as { readonly error: string; readonly error_description: string };
+        return [answer.status, error, text, answer.headers.get("content-type")].join(" | ");
+      }),
+    );
+    const written = others.map(([, , error = "", text = "", type = ""]) => [400, names([error]).join(), names([text]).join(), TYPES[type]].join(" | "));
+    expect(written).toEqual(given);
+    // The list above leaves no text of FORM_REFUSALS out.
+    expect(Object.values(FORM_REFUSALS).filter((text) => !given.some((answer) => answer.includes(` | ${text} | `)))).toEqual([]);
+  });
+});
+
 describe("docs/api.md's limit of each address", () => {
-  it("counts the compatible API's authorization step", () => {
-    expect(lineStarting(section("## Signing in"), "- Each address gets")).toContain("of the compatible API's authorization step");
+  it("counts the compatible API's authorization step, and neither its token step nor its revoke endpoint", () => {
+    const line = lineStarting(section("## Signing in"), "- Each address gets");
+    expect(line).toContain("of the compatible API's authorization step");
+    expect(line).toContain("The compatible API's token step and revoke endpoint count in no such limit.");
   });
 
   it("gives the requests at once and the refill of each second", () => {
@@ -154,11 +251,6 @@ describe("docs/api.md's limit of each address", () => {
   });
 });
 
-/** A span of time as docs/api.md writes it: an hour, or whole minutes. */
-function span(ms: number): string {
-  const minutes = ms / 60_000;
-  return minutes === 60 ? "an hour" : `${String(minutes)} minutes`;
-}
 
 /** A small count as docs/api.md writes it at the start of a sentence. */
 function countWord(count: number): string {

@@ -29,6 +29,8 @@ const SERVER_PATHS = [
   "/3",
   "/3/x",
   "/oauth-v1/auth",
+  "/oauth-v1/token",
+  "/oauth-v1/revoke",
   "/v1?x=1",
   "/mcp#x",
 ];

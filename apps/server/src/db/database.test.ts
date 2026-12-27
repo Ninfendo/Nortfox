@@ -162,13 +162,14 @@ describe("a transaction in a company", () => {
   });
 });
 
-// An integration acts through an API token or an MCP client, and names it in
-// its transaction: the via (decision 2). A user and the system user name
-// none. The database refuses a write otherwise (modules/audit/via.db.test.ts),
-// and the layer refuses the transaction before any statement, a read too.
+// An integration acts through an API token, an MCP client or a compatible
+// client, and names it in its transaction: the via (decision 2). A user and
+// the system user name none. The database refuses a write otherwise
+// (modules/audit/via.db.test.ts), and the layer refuses the transaction
+// before any statement, a read too.
 describe("the via of a transaction", () => {
   const ACTOR = "4f3e2d1c-0b9a-4876-9543-210fedcba987";
-  const VIA_MISSING = new Error("An integration acts through an API token or an MCP client: its transaction names the via.");
+  const VIA_MISSING = new Error("An integration acts through an API token, an MCP client or a compatible client: its transaction names the via.");
   const VIA_NOT_ITS = new Error("Only an integration acts through a token or a client: a transaction of a user or of the system user names no via.");
 
   /** The values that each statement got, beside the fake connection. */
@@ -187,11 +188,13 @@ describe("the via of a transaction", () => {
     const { connection, values } = recording();
     const database = databaseOver(poolOf(connection), () => undefined);
     await database.write({ actorId: ACTOR, actorKind: "integration", via: { kind: "api-token", id: TOKEN }, channel: "rest" }, () => Promise.resolve(commit(1)));
+    await database.write({ actorId: ACTOR, actorKind: "integration", via: { kind: "compatible-client", id: TOKEN }, channel: "compatible" }, () => Promise.resolve(commit(1)));
     await database.read({ actorId: ACTOR, actorKind: "user", channel: "rest" }, () => Promise.resolve(commit(1)));
     await database.person("write", { actorId: ACTOR, actorKind: "system", channel: "mcp" }, () => Promise.resolve(commit(1)));
     await database.read({ channel: "mcp" }, () => Promise.resolve(commit(1)));
     expect(values.filter((sent) => sent.length > 0)).toEqual([
       ["", ACTOR, "integration", "rest", "api-token", TOKEN],
+      ["", ACTOR, "integration", "compatible", "compatible-client", TOKEN],
       ["", ACTOR, "user", "rest", "", ""],
       ["", ACTOR, "system", "mcp", "", ""],
       ["", "", "", "mcp", "", ""],

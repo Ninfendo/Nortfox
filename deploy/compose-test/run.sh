@@ -13,12 +13,12 @@
 #   with no port of its own, and Caddy in front of it, on a network with
 #   IPv6, so Docker hands an IPv6 client to Caddy with its own address;
 # - the setup command prints the first identity's link in the running stack;
-# - compatible-login.ts, with Caddy's root certificate: the compatible API
-#   under /3 answers the server's JSON through Caddy, its 2000311 with no
+# - compatible-login.ts paths, with Caddy's root certificate: the compatible
+#   API under /3 answers the server's JSON through Caddy, its 2000311 with no
 #   token and its 2000764 for a path in other letters, and its authorization
 #   step answers the server's text, while /3x, a path under /3 with a dot
-#   segment and the step's path in other letters get the web app's page, each
-#   answer with the five browser headers;
+#   segment and the login's paths in other letters get the web app's page,
+#   each answer with the five browser headers;
 # - mcp-login.ts, with Caddy's root certificate: the OAuth discovery paths
 #   answer the server's JSON through Caddy, never the web app's page, every
 #   answer over HTTPS carries the five browser headers, and an MCP client
@@ -36,14 +36,19 @@
 #   that the key does not open the check value that the install stored for
 #   the key's id;
 # - while the server is stopped, Caddy's own 502 carries the five browser
-#   headers, and Caddy's log of such a request holds no token of its path,
-#   no OIDC provider's code and no program's state of its query, and no
-#   address of the client, neither its own nor an X-Forwarded-For it sent;
-#   with its own key the server starts again;
+#   headers, and Caddy's log of such a request holds no token of its path or
+#   its query, a program's access token among them, no OIDC provider's code
+#   and no program's state, no token and no secret of a header that a program
+#   sends, and no address of the client, neither its own nor an
+#   X-Forwarded-For it sent; with its own key the server starts again;
 # - web.ts: the web app's files through Caddy, with their CSP, caching and
 #   compressed copies, the token pages' paths, the brand logos, from the
 #   made-up logo folder that this script makes, and a POST form to an OIDC
 #   callback, as Apple sends it (slice 2d, part 3b);
+# - compatible-login.ts login: a program written for the established system,
+#   which the person of mcp-login.ts registers, logs in through Caddy, from
+#   the authorization step over the code and its tokens to a read on /3, a
+#   refresh and the revoke (slice 2e, part 4b);
 # - the browser suite, apps/web/e2e, with Playwright's Chromium against the
 #   same stack: it signs in on the login page as the person that
 #   mcp-login.ts set up, with a TOTP code, and logs out; it makes companies,
@@ -140,17 +145,17 @@ expect_browser_headers() {
   echo "compose-test: ok, $1 carries the five browser headers."
 }
 
-# Sends a GET of the path $1, as it is, to Caddy at $origin, with the
-# X-Forwarded-For $2 when it is given, and prints the answer's status, then
-# each header as "name: value", one to a line. fetch resolves a dot segment
-# before it sends a request, so this goes through node:https, which sends
-# the path as it is.
+# Sends a GET of the path $1, as it is, to Caddy at $origin, with each
+# argument after it as a header, "name: value", and prints the answer's
+# status, then each header as "name: value", one to a line. fetch resolves a
+# dot segment before it sends a request, so this goes through node:https,
+# which sends the path as it is.
 raw_get() {
   node --input-type=module --eval '
 import { request } from "node:https";
-const [origin, path, forwarded] = process.argv.slice(1);
+const [origin, path, ...lines] = process.argv.slice(1);
 const { hostname, port } = new URL(origin);
-const headers = forwarded === undefined ? {} : { "x-forwarded-for": forwarded };
+const headers = Object.fromEntries(lines.map((line) => line.split(": ", 2)));
 const sent = request({ hostname, port, path, method: "GET", headers }, (answer) => {
   answer.resume();
   answer.on("end", () => {
@@ -287,7 +292,7 @@ done
 expect "the server's answer through Caddy over HTTPS" "$answers" yes
 
 step "the compatible API through Caddy."
-NORTFOX_COMPOSE_ORIGIN=$origin node --conditions=@nortfox/source "$(native "$here/compatible-login.ts")"
+NORTFOX_COMPOSE_ORIGIN=$origin node --conditions=@nortfox/source "$(native "$here/compatible-login.ts")" paths
 
 step "discovery, login and a tool call through Caddy."
 NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_SETUP_LINK=$link NORTFOX_E2E_PERSON=$(native "$work/person.json") \
@@ -353,13 +358,22 @@ provider_code="made-up-provider-code-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n
 # of the compatible API: any text, so no token's form tells it apart.
 client_id=$(made_up_token g)
 program_state="made-up-program-state-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+# A made-up access token of the compatible API, a JWT, which a program puts in
+# a query by mistake and in Authorization as it should; and the token and the
+# secret that a program written for the established system's older login still
+# sends, each in a header of its own.
+access_token="eyJ0eXAiOiJKV1QifQ.eyJ1c2VySWQiOjF9.$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+older_token="made-up-older-token-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+older_secret="made-up-older-secret-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 # A made-up address of a documentation range (RFC 5737), as a proxy before
 # Caddy would send it.
 forwarded="203.0.113.$((RANDOM % 200 + 20))"
 for path in "/v1/oauth/requests/$request_id/approve" "/v1/setup/$setup_token" "/v1/oauth/authorize?request=$request_id" \
   "/v1/auth/oidc/google/callback?code=$provider_code&state=$oidc_state" \
-  "/oauth-v1/auth?client_id=$client_id&response_type=code&state=$program_state&scope=bookkeeping"; do
-  expect "the status of a made-up token's path while the server is stopped" "$(raw_get "$path" "$forwarded" | head -n 1)" 502
+  "/oauth-v1/auth?client_id=$client_id&response_type=code&state=$program_state&scope=bookkeeping" \
+  "/3/companyinformation?access_token=$access_token&limit=1"; do
+  expect "the status of a made-up token's path while the server is stopped" \
+    "$(raw_get "$path" "x-forwarded-for: $forwarded" "authorization: Bearer $access_token" "access-token: $older_token" "client-secret: $older_secret" | head -n 1)" 502
 done
 logs=$(compose logs --no-color caddy)
 grep --quiet --fixed-strings '"uri":"/v1/oauth/requests/REDACTED/approve"' <<< "$logs" ||
@@ -368,10 +382,16 @@ grep --quiet --fixed-strings '"uri":"/v1/auth/oidc/google/callback?code=REDACTED
   fail "Caddy's log holds no line of the OIDC callback that it could not pass to the server, with its code and state replaced."
 grep --quiet --fixed-strings '"uri":"/oauth-v1/auth?client_id=REDACTED&response_type=code&state=REDACTED&scope=bookkeeping"' <<< "$logs" ||
   fail "Caddy's log holds no line of the authorization step that it could not pass to the server, with the program's state replaced."
-if grep --quiet --fixed-strings -e "$request_id" -e "$setup_token" -e "$oidc_state" -e "$provider_code" -e "$client_id" -e "$program_state" <<< "$logs"; then
-  fail "Caddy's log holds a token, a provider's code or a program's state of a request's URI."
+grep --quiet --fixed-strings '"uri":"/3/companyinformation?access_token=REDACTED&limit=1"' <<< "$logs" ||
+  fail "Caddy's log holds no line of the read that it could not pass to the server, with the program's access token replaced."
+if grep --quiet --fixed-strings -e "$request_id" -e "$setup_token" -e "$oidc_state" -e "$provider_code" -e "$client_id" -e "$program_state" -e "$access_token" <<< "$logs"; then
+  fail "Caddy's log holds a token, a provider's code or a program's state of a request."
 fi
 step "ok, Caddy's log replaces the tokens, a provider's code and a program's state of a request's URI."
+if grep --quiet --ignore-case --fixed-strings -e "$older_token" -e "$older_secret" -e "Access-Token" -e "Client-Secret" <<< "$logs"; then
+  fail "Caddy's log holds the token or the secret that a program sent in a header of its own."
+fi
+step "ok, Caddy's log holds no header with a program's token or secret."
 errors=$(grep --fixed-strings '"logger":"http.log.error"' <<< "$logs" || true)
 [[ -n "$errors" ]] || fail "Caddy's log holds no error line of the requests that it could not pass to the server."
 if grep --quiet --extended-regexp '"(remote_ip|client_ip)"' <<< "$errors"; then
@@ -397,10 +417,16 @@ expect "the server's health after a start with its own key" "$health" healthy
 step "the web app's files, the brand logos and a form callback through Caddy."
 NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_TEST_LOGOS=$(native "$work/logos") node "$(native "$here/web.ts")"
 
-# The server's limits started again with it, so the suite's sign-in has the
-# 20 requests of this machine's address.
+# The server's limits started again with it, so the login has room for its
+# sign-in. It then waits until the limit of this machine's address is full
+# again, so the browser suite's sign-in has its 20 requests too, and it keeps
+# the TOTP step that it used in the person's file.
+step "a program's whole login through Caddy."
+NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_E2E_PERSON=$(native "$work/person.json") \
+  node --conditions=@nortfox/source "$(native "$here/compatible-login.ts")" login
+
 step "the browser suite against the stack."
 (cd "$root/apps/web" && NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_E2E_PERSON=$(native "$work/person.json") NORTFOX_E2E_MAIL="http://127.0.0.1:$mail_port" \
   NODE_OPTIONS=--conditions=@nortfox/source pnpm exec playwright test --config e2e/playwright.config.ts)
 
-step "passed: the compatible API answers through Caddy, discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token and no client's address, the server refuses another install key, Caddy serves the web app and the logos, and the browser suite passes."
+step "passed: the compatible API and a program's login work through Caddy, discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token, no secret and no client's address, the server refuses another install key, Caddy serves the web app and the logos, and the browser suite passes."

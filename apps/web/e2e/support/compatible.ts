@@ -5,8 +5,9 @@
 // the world, and the spec opens its request at the established path,
 // /oauth-v1/auth, through Caddy (authorization.ts). Its redirect goes to
 // this machine, where nothing listens: the spec answers it itself. The
-// token step comes with part 4b of the slice, so a spec ends at the code.
-// Everything is made up.
+// program then redeems its code at the token step and reads the company on
+// /3, as such a program does. Neither counts in the limit of an address
+// (pace.ts). Everything is made up.
 
 import { randomUUID } from "node:crypto";
 import type { Company, NewClient, Operations } from "@nortfox/client";
@@ -33,6 +34,26 @@ export async function openProgramRequest(clientId: string, state: string): Promi
   const query = new URLSearchParams({ client_id: clientId, redirect_uri: REDIRECT_URI, scope: ASKED.join(" "), state, access_type: "offline", response_type: "code" });
   await roomFor(1);
   return openRequest(`${origin()}/oauth-v1/auth?${query.toString()}`);
+}
+
+/** The program's exchange of its code at the token step, with its secret in HTTP Basic, and the answer: its status, its content type and its body. */
+export async function redeem(program: Pick<NewClient, "clientId" | "clientSecret">, code: string): Promise<{ readonly status: number; readonly type: string | null; readonly body: Readonly<Record<string, unknown>> }> {
+  const answer = await fetch(`${origin()}/oauth-v1/token`, {
+    method: "POST",
+    headers: { authorization: `Basic ${Buffer.from(`${program.clientId}:${program.clientSecret}`, "utf8").toString("base64")}` },
+    body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: REDIRECT_URI }),
+  });
+  return { status: answer.status, type: answer.headers.get("content-type"), body: (await answer.json()) as Readonly<Record<string, unknown>> };
+}
+
+/** The name and the number of the company that an access token reads at /3/companyinformation. */
+export async function companyRead(accessToken: string): Promise<{ readonly name: unknown; readonly databaseNumber: unknown }> {
+  const answer = await fetch(`${origin()}/3/companyinformation`, { headers: { authorization: `Bearer ${accessToken}` } });
+  if (answer.status !== 200) {
+    throw new Error(`/3/companyinformation answered ${String(answer.status)} ${await answer.text()}.`);
+  }
+  const { CompanyInformation } = (await answer.json()) as { readonly CompanyInformation: { readonly CompanyName: unknown; readonly DatabaseNumber: unknown } };
+  return { name: CompanyInformation.CompanyName, databaseNumber: CompanyInformation.DatabaseNumber };
 }
 
 /** Answers the program's redirect, where nothing listens, and gives the address that the browser went to. */

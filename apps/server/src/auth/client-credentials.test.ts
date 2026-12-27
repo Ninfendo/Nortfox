@@ -7,10 +7,11 @@
 // 32 in all, about 166 bits. Each character is drawn from the 62 letters
 // and digits without bias: a random byte of 248 or more is drawn again, so
 // each of the 62 is as likely as every other. The code of its login is nfe_
-// and 36 hexadecimal digits, 40 in all, 18 random bytes.
+// and 36 hexadecimal digits, 40 in all, 18 random bytes, and its refresh
+// token nfh_ and 36.
 
 import { describe, expect, it } from "vitest";
-import { ALPHANUMERIC, drawAlphanumeric, newClientId, newClientSecret, newCompatibleCode } from "./client-credentials.ts";
+import { ALPHANUMERIC, drawAlphanumeric, newClientId, newClientSecret, newCompatibleCode, newCompatibleRefreshToken } from "./client-credentials.ts";
 import { tokenKind } from "./tokens.ts";
 
 describe("a compatible client's id and secret", () => {
@@ -25,10 +26,13 @@ describe("a compatible client's id and secret", () => {
     }
   });
 
-  it("have a code of nfe_ and 36 hexadecimal digits in small letters, which no token's form takes, each random", () => {
-    const codes = Array.from({ length: 500 }, newCompatibleCode);
+  it.each([
+    ["a code of nfe_", newCompatibleCode, /^nfe_[0-9a-f]{36}$/],
+    ["a refresh token of nfh_", newCompatibleRefreshToken, /^nfh_[0-9a-f]{36}$/],
+  ])("have %s and 36 hexadecimal digits in small letters, which no token's form takes, each random", (_what, make, form) => {
+    const codes = Array.from({ length: 500 }, make);
     for (const code of codes) {
-      expect(code).toMatch(/^nfe_[0-9a-f]{36}$/);
+      expect(code).toMatch(form);
       expect(tokenKind(code)).toBeUndefined();
     }
     expect(new Set(codes).size).toBe(500);
