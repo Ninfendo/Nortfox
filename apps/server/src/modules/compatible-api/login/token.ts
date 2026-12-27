@@ -4,7 +4,8 @@
 // trades a code, and later each refresh token, for tokens (slice 2e, Tokens;
 // plan 2.14; RFC 6749, 3.2). The program proves its client with HTTP Basic
 // before anything of its form is read (client.ts), and each answer is the
-// established one where that is known (answers.ts).
+// established one where that is known (answers.ts). A client whose service
+// account a company has activated also gets a token with its own proof alone.
 //
 // - authorization_code: the code; the redirect URI when the request named
 //   one, and then the same; and the PKCE verifier when the request sent a
@@ -21,21 +22,36 @@
 //   its own issue, and its consent live. It gives a new pair, and the tokens
 //   given before keep working. It is taken again for 60 seconds after its
 //   first use, so a program whose answer was lost can ask again (D23).
+// - client_credentials: the company's tenant id, its number, in the header
+//   TenantId. The client must have a service account there with a live
+//   consent. Any other value gets one answer, also one that is no positive
+//   32-bit integer, which asks the database nothing (D52). It gives an
+//   access token and never a refresh token, since the program can ask again
+//   at any time. A scope narrows the token to those of the consent's that it
+//   names, and one that the consent does not hold is refused, so it never
+//   widens it. The names are compared as they are: a consent may hold names
+//   of modules that NortFox does not have.
 // - Any other grant type is not supported.
 //
-// All of it runs in one lookup transaction. The step first reads the grant
-// by its hash and its client. Then it acts as the grant's person, through
-// the client, and asks the one membership function: a member who is not
-// active gets nothing, and the code or the refresh token stays unused, so it
-// works once the member is active again, while it lasts (D25). The company's
-// number, which the access token says, comes from that same answer. A
-// service account's grant names no person, so there is no membership to ask
-// for: the account is the company's, not its approver's (D26), and the
-// grant gives the company's number, which the account's row keeps. Then it
-// signs the access token (jwt.ts), and the database uses the grant and keeps
-// the two hashes in one step, under the grant's own turn, so two uses at
-// once never cross. A code that another request used in between comes back
-// from there as used.
+// All of it runs in one lookup transaction. For a code and a refresh token,
+// the step first reads the grant by its hash and its client. Then it acts as
+// the grant's person, through the client, and asks the one membership
+// function: a member who is not active gets nothing, and the code or the
+// refresh token stays unused, so it works once the member is active again,
+// while it lasts (D25). The company's number, which the access token says,
+// comes from that same answer. A service account's grant names no person, so
+// there is no membership to ask for: the account is the company's, not its
+// approver's (D26), and the grant gives the company's number, which the
+// account's row keeps. Then it signs the access token (jwt.ts), and the
+// database uses the grant and keeps the two hashes in one step, under the
+// grant's own turn, so two uses at once never cross. A code that another
+// request used in between comes back from there as used.
+//
+// The client's own credentials have no grant. The step reads the account's
+// live consent by the client and the company's number, signs the token, and
+// the database keeps its hash in one step, only while that consent still
+// lives. Whether the client still allows service accounts decides new
+// activations alone, so it is not asked here.
 
 import { newCompatibleRefreshToken } from "../../../auth/client-credentials.ts";
 import { tokenHash } from "../../../auth/tokens.ts";
@@ -43,7 +59,7 @@ import { commit, type Database, type Ending, type LookupQueryable } from "../../
 import { resolveActive } from "../../memberships/resolve.ts";
 import { isVerifier, s256Challenge } from "../../oauth/pkce.ts";
 import { LIFETIMES } from "../../oauth/protocol.ts";
-import { invalidCode, invalidRefreshToken, invalidRequest, tokensAnswer, unsupportedGrantType, usedCode } from "./answers.ts";
+import { invalidCode, invalidRefreshToken, invalidRequest, invalidScope, tokensAnswer, unknownTenant, unsupportedGrantType, usedCode } from "./answers.ts";
 import { answerClient, type ProvenClient } from "./client.ts";
 import type { FormParameters } from "./form.ts";
 import { signAccessToken, type SigningKey } from "./jwt.ts";
@@ -77,6 +93,13 @@ interface AccountGrant {
 
 /** The grant of a code (access.compatible_code_grant): whether it was used before, and whether its request sent a challenge. */
 type CodeGrant = Grant & { readonly used: boolean; readonly challenged: boolean };
+
+/** The live consent of the client's service account in a company, as the client's own credentials find it (access.compatible_service_account_consent): the account's user number, and the consent's scopes in their order. */
+interface AccountConsent {
+  readonly consent_id: string;
+  readonly user_number: number;
+  readonly scopes: readonly string[];
+}
 
 /** The columns of a grant, from either lookup function. */
 const GRANT_COLUMNS = "kind, identity_id, user_number, consent_company_id, membership_id, database_number, scopes";
@@ -203,9 +226,59 @@ async function refreshGrant(deps: TokenStepDeps, tx: LookupQueryable, client: Pr
   return commit(redeemed.rows[0]?.issued === true ? pair.answer() : invalidRefreshToken());
 }
 
+/** The largest company number, PostgreSQL's integer. */
+const TENANT_ID_MAX = 2 ** 31 - 1;
+
+/** The company's number that TenantId holds, or undefined when it holds no positive 32-bit integer. Two such headers come joined with a comma, and are none. */
+function tenantIdOf(headers: Headers): number | undefined {
+  const sent = headers.get("tenantid") ?? "";
+  const tenantId = /^[0-9]+$/.test(sent) ? Number(sent) : 0;
+  return tenantId >= 1 && tenantId <= TENANT_ID_MAX ? tenantId : undefined;
+}
+
+/** The scopes of a service account's token, in the order of its consent's: all of them when the program names none, those it names otherwise, or undefined when it names one that is not among them. */
+function narrowedScopes(held: readonly string[], form: FormParameters): readonly string[] | undefined {
+  const asked = (form.get("scope") ?? "").split(" ").filter((name) => name !== "");
+  if (asked.length === 0) {
+    return held;
+  }
+  return asked.every((name) => held.includes(name)) ? held.filter((name) => asked.includes(name)) : undefined;
+}
+
+async function accountToken(deps: TokenStepDeps, tx: LookupQueryable, client: ProvenClient, form: FormParameters, headers: Headers): Promise<Ending<Response>> {
+  const databaseNumber = tenantIdOf(headers);
+  if (databaseNumber === undefined) {
+    return commit(unknownTenant());
+  }
+  const found = await tx.query<AccountConsent>("SELECT consent_id, user_number, scopes FROM access.compatible_service_account_consent($1, $2)", [client.id, databaseNumber]);
+  const [consent] = found.rows;
+  if (consent === undefined) {
+    return commit(unknownTenant());
+  }
+  const scopes = narrowedScopes(consent.scopes, form);
+  if (scopes === undefined) {
+    return commit(invalidScope());
+  }
+  const at = deps.now();
+  const accessToken = signAccessToken(deps.signingKey(), { userNumber: consent.user_number, databaseNumber, clientId: client.client_id, scopes, at });
+  const kept = await tx.query<{ issued: boolean }>("SELECT access.issue_compatible_service_account_token($1, $2, $3, $4, $5, $6) AS issued", [
+    tokenHash(accessToken),
+    client.id,
+    consent.consent_id,
+    scopes,
+    at,
+    later(at, LIFETIMES.accessTokenSeconds * 1000),
+  ]);
+  // The consent may have ended since it was read: then the company has no service account of the client, as before it had one.
+  if (kept.rows[0]?.issued !== true) {
+    return commit(unknownTenant());
+  }
+  return commit(tokensAnswer({ accessToken, expiresIn: LIFETIMES.accessTokenSeconds, scopes }));
+}
+
 /** Takes a program's request for tokens, and answers its tokens or its refusal. */
 export function giveTokens(deps: TokenStepDeps, request: Request): Promise<Response> {
-  return answerClient(deps.database, request, (tx, client, form) => {
+  return answerClient(deps.database, request, (tx, client, form, headers) => {
     const grantType = form.get("grant_type");
     switch (grantType) {
       case undefined:
@@ -214,6 +287,8 @@ export function giveTokens(deps: TokenStepDeps, request: Request): Promise<Respo
         return codeGrant(deps, tx, client, form);
       case "refresh_token":
         return refreshGrant(deps, tx, client, form);
+      case "client_credentials":
+        return accountToken(deps, tx, client, form, headers);
       default:
         return Promise.resolve(commit(unsupportedGrantType(grantType)));
     }

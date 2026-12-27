@@ -41,10 +41,13 @@ import { purgeExpired } from "../../auth/purge.ts";
 
 const { client: INVALID_CLIENT, code: CODE_REFUSED, usedCode: CODE_USED, refreshToken: REFRESH_REFUSED } = PROGRAM_REFUSALS;
 
+const GRANT_TYPE_MISSING = invalidProgramRequest("grant_type is required: authorization_code, refresh_token or client_credentials.");
+
 function unsupported(grant: string): ProgramRefusal {
   return { type: PROGRAM_PLAIN, body: `{"error":"unsupported_grant_type","error_description":"Grant type \\"${grant}\\" not supported"}` };
 }
 
+// Client credentials, the third grant type, have a file of their own (client-credentials.db.test.ts).
 describe("the token step of the compatible API", () => {
   let db: TestDatabase;
   let app: Client;
@@ -282,7 +285,7 @@ describe("the token step of the compatible API", () => {
   });
 
   describe("the grant type", () => {
-    it.each(["foo", "client_credentials", "password", "Authorization_Code"])("%s is not supported, and the text names it", async (grant) => {
+    it.each(["foo", "password", "Authorization_Code", "Client_Credentials"])("%s is not supported, and the text names it", async (grant) => {
       await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: grant }), unsupported(grant));
     });
 
@@ -296,8 +299,8 @@ describe("the token step of the compatible API", () => {
     });
 
     it("is required, as the code and the refresh token are", async () => {
-      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, {}), invalidProgramRequest("grant_type is required: authorization_code or refresh_token."));
-      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "" }), invalidProgramRequest("grant_type is required: authorization_code or refresh_token."));
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, {}), GRANT_TYPE_MISSING);
+      await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "" }), GRANT_TYPE_MISSING);
       await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "authorization_code" }), invalidProgramRequest("code is required."));
       await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, { grant_type: "refresh_token", refresh_token: "" }), invalidProgramRequest("refresh_token is required."));
     });
@@ -385,7 +388,7 @@ describe("the token step of the compatible API", () => {
       await expectProgramRefused(await send(`grant_type=foo&a=1&a=2&b=%FF${many}`), invalidProgramRequest("The form holds more than 100 parameters."));
       await expectProgramRefused(await send("grant_type=foo&a=1&a=2&b=%FF"), invalidProgramRequest("The form must be text in UTF-8, without U+0000."));
       await expectProgramRefused(await send("a=1&a=2"), invalidProgramRequest("A parameter is given more than once."));
-      await expectProgramRefused(await send(`code=${live}&${verifier}`), invalidProgramRequest("grant_type is required: authorization_code or refresh_token."));
+      await expectProgramRefused(await send(`code=${live}&${verifier}`), GRANT_TYPE_MISSING);
       await expectProgramRefused(await send(`grant_type=foo&code=${live}&${verifier}`), unsupported("foo"));
       await expectProgramRefused(await send(`grant_type=authorization_code&${verifier}`), invalidProgramRequest("code is required."));
       await expectProgramRefused(

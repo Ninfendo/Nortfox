@@ -837,8 +837,9 @@ describe("the scan of the MCP login's answers", () => {
 
 // A compatible client's tokens (slice 2e, D17, D18): an access token, which
 // is a JWT and has no prefix of NortFox's, and a refresh token, nfh_ and 36
-// hexadecimal digits. The token step's good answer may hold one of each, and
-// nothing else may hold either. A JWT is random over hundreds of characters,
+// hexadecimal digits. The token step's good answer may hold one of each, or
+// the access token alone, as client credentials get it, and nothing else may
+// hold either. A JWT is random over hundreds of characters,
 // so it may hold another token's pattern by chance, and is read whole.
 describe("the scans and a compatible client's tokens", () => {
   const key = newSigningKey();
@@ -863,7 +864,7 @@ describe("the scans and a compatible client's tokens", () => {
 
   it("let both through in the answer that gives them, and in no other", () => {
     expect(() => {
-      scan([answer(), ""]);
+      scan([answer(), answer({ refresh_token: undefined }), ""]);
     }).not.toThrow();
     const leaks: [string[], unknown[]][] = [
       [[answer(), JSON.stringify({ message: "unauthorized", token: access })], []],
@@ -890,8 +891,11 @@ describe("the scans and a compatible client's tokens", () => {
       answer({ token_type: "Bearer" }),
       answer({ token_type: refreshed }),
       answer({ expires_in: refreshed }),
-      // Every answer of this step gives a refresh token.
-      JSON.stringify({ access_token: access, expires_in: 3600, token_type: "bearer", scope: "bookkeeping" }),
+      // The same with no refresh token, and one that is there and is none.
+      answer({ refresh_token: undefined, note: "x" }),
+      answer({ refresh_token: undefined, access_token: newToken("mcpAccess") }),
+      answer({ refresh_token: undefined, token_type: "Bearer" }),
+      answer({ refresh_token: null }),
     ]) {
       expect(() => {
         scan([leak]);

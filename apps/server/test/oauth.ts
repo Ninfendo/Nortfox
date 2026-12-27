@@ -540,10 +540,11 @@ function hasForm(value: unknown, form: RegExp): boolean {
  * Whether a body is exactly an answer that gives a login's tokens: the token
  * endpoint's good answer to an MCP client, with an access token, a refresh
  * token when it has one, and no other token; the token step's to a
- * compatible client, whose token_type is in small letters, with one of each;
- * or an approval's redirect back to the client of either kind, whose one
- * token is its one code. Any other body, and one of those with a field more,
- * another kind of token or a second token, is not.
+ * compatible client, whose token_type is in small letters, with one of each,
+ * or with an access token alone for the client's own credentials; or an
+ * approval's redirect back to the client of either kind, whose one token is
+ * its one code. Any other body, and one of those with a field more, another
+ * kind of token or a second token, is not.
  */
 export function issuesTokens(body: string): boolean {
   const parsed = parsedBody(body);
@@ -563,12 +564,11 @@ export function issuesTokens(body: string): boolean {
     return codes.length === 1 && CODE.test(codes[0] ?? "") && tokensIn(url.toString()).length === 0;
   }
   const { access_token: access, refresh_token: refreshed, token_type: type } = answer;
-  const given =
-    type === "bearer"
-      ? hasForm(access, COMPATIBLE_ACCESS_TOKEN) && hasForm(refreshed, COMPATIBLE_REFRESH_TOKEN)
-      : type === "Bearer" && hasForm(access, ACCESS_TOKEN) && (refreshed === undefined || hasForm(refreshed, REFRESH_TOKEN));
+  const [accessForm, refreshForm] = type === "bearer" ? ([COMPATIBLE_ACCESS_TOKEN, COMPATIBLE_REFRESH_TOKEN] as const) : ([ACCESS_TOKEN, REFRESH_TOKEN] as const);
   return (
-    given &&
+    (type === "bearer" || type === "Bearer") &&
+    hasForm(access, accessForm) &&
+    (refreshed === undefined || hasForm(refreshed, refreshForm)) &&
     TOKEN_ANSWER_FIELDS.includes(fields) &&
     typeof answer["expires_in"] === "number" &&
     typeof answer["scope"] === "string" &&

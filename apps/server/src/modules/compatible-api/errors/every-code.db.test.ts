@@ -25,6 +25,8 @@ import {
   REVOKE_PATH,
   TOKEN_PATH,
   approveProgram,
+  approveServiceAccount,
+  askForAccount,
   compatibleQuery,
   exchangeProgramCode,
   expectNamesNobody,
@@ -173,12 +175,15 @@ describe("every code of the compatible catalogue", () => {
   });
 });
 
-/** The programs of the login's cases, and who lets them in: one that sends no challenge, and one that must. */
+/** The programs of the login's cases, and who lets them in: one that sends no challenge, one that must, and one that allows no service accounts. */
 interface Login {
   readonly server: SignInApp;
+  /** Reads the service account that a case activates. */
+  readonly superuser: Client;
   readonly alfa: ApiCompany;
   readonly program: MadeClient;
   readonly strict: MadeClient;
+  readonly personal: MadeClient;
 }
 
 /** A request of the login, and the answer it gets: no content type is null, and no body "". */
@@ -190,7 +195,7 @@ interface LoginCase {
 }
 
 /** A request to the authorization step that gets a fixed text: `extra` changes a good query (compatibleQuery), and `raw` goes after it. */
-function step(text: string, extra: Readonly<Record<string, string | undefined>>, raw = "", which: "program" | "strict" = "program"): LoginCase {
+function step(text: string, extra: Readonly<Record<string, string | undefined>>, raw = "", which: "program" | "strict" | "personal" = "program"): LoginCase {
   return {
     send: ({ server, ...programs }) => getAuthorizationStep(server, `${compatibleQuery(programs[which].clientId, { scope: "companyinformation", ...extra })}${raw}`),
     status: 400,
@@ -205,7 +210,7 @@ const STEP_CASES: Readonly<Record<keyof typeof REFUSALS, LoginCase>> = {
   implicitGrant: step("implicit grant type not supported", { response_type: "token" }),
   stateMissing: step("The state parameter is required", { state: undefined }),
   scopeUnsupported: step("An unsupported scope was requested", { scope: "salary" }),
-  serviceAccountNotAllowed: step("Client does not allow service account", { account_type: "service" }),
+  serviceAccountNotAllowed: step("Client does not allow service account", { account_type: "service" }, "", "personal"),
   repeatedParameter: step("A parameter is given more than once: only state may be.", {}, "&scope=companyinformation"),
   responseTypeMissing: step("response_type is required, and is code.", { response_type: undefined }),
   responseTypeOther: step("response_type must be code.", { response_type: "id_token" }),
@@ -218,9 +223,9 @@ const STEP_CASES: Readonly<Record<keyof typeof REFUSALS, LoginCase>> = {
   challengeForm: step("code_challenge must be BASE64URL(SHA256(code_verifier)) without padding: 43 characters.", { code_challenge: "a".repeat(42), code_challenge_method: "S256" }),
 };
 
-/** A 400 of the token step or of the revoke endpoint, with its code and its text as the wire writes them. */
-function refused(type: typeof PROGRAM_HTML | typeof PROGRAM_PLAIN, error: string, description: string, send: LoginCase["send"]): LoginCase {
-  return { send, status: 400, type, text: `{"error":"${error}","error_description":"${description}"}` };
+/** A refusal of the token step or of the revoke endpoint, a 400 by default, with its code and its text as the wire writes them. */
+function refused(type: typeof PROGRAM_HTML | typeof PROGRAM_PLAIN, error: string, description: string, send: LoginCase["send"], status = 400): LoginCase {
+  return { send, status, type, text: `{"error":"${error}","error_description":"${description}"}` };
 }
 
 /** Posts a form to the token step, as the program. */
@@ -268,6 +273,11 @@ const LOGIN_CASES: Readonly<Record<LoginAnswer, LoginCase>> = {
     return exchangeProgramCode(server, program, code);
   }),
   invalidRefreshToken: refused(PROGRAM_HTML, "invalid_grant", "Invalid refresh token", ({ server, program }) => refreshProgram(server, program, "made-up")),
+  unknownTenant: refused(PROGRAM_PLAIN, "invalid_request", "Tenant does not exist.", ({ server, program }) => askForAccount(server, program, 2147483647), 403),
+  invalidScope: refused(PROGRAM_PLAIN, "invalid_scope", "An unsupported scope was requested", async ({ server, superuser, program, alfa }) => {
+    await approveServiceAccount(server, superuser, program, alfa, ["profile"]);
+    return askForAccount(server, program, alfa.row.database_number, { scope: "companyinformation" });
+  }),
   unsupportedGrantType: refused(PROGRAM_PLAIN, "unsupported_grant_type", String.raw`Grant type \"password\" not supported`, post({ grant_type: "password" })),
   tooLarge: { send: post("a".repeat(1024 * 1024 + 1)), status: 413, type: null, text: "" },
   "invalidRequest cut": refused(PROGRAM_PLAIN, "invalid_request", "The body ended before its end.", cutForm),
@@ -280,7 +290,7 @@ const LOGIN_CASES: Readonly<Record<LoginAnswer, LoginCase>> = {
   "invalidRequest too-many": refused(PROGRAM_PLAIN, "invalid_request", "The form holds more than 100 parameters.", post("&".repeat(100))),
   "invalidRequest no-text": refused(PROGRAM_PLAIN, "invalid_request", "The form must be text in UTF-8, without U+0000.", post("grant_type=%FF")),
   "invalidRequest repeated": refused(PROGRAM_PLAIN, "invalid_request", "A parameter is given more than once.", post("code=a&code=a")),
-  "invalidRequest grantTypeMissing": refused(PROGRAM_PLAIN, "invalid_request", "grant_type is required: authorization_code or refresh_token.", post({})),
+  "invalidRequest grantTypeMissing": refused(PROGRAM_PLAIN, "invalid_request", "grant_type is required: authorization_code, refresh_token or client_credentials.", post({})),
   "invalidRequest codeMissing": refused(PROGRAM_PLAIN, "invalid_request", "code is required.", post({ grant_type: "authorization_code" })),
   "invalidRequest refreshTokenMissing": refused(PROGRAM_PLAIN, "invalid_request", "refresh_token is required.", post({ grant_type: "refresh_token" })),
   "invalidRequest verifierUnasked": refused(
@@ -302,7 +312,14 @@ describe("every answer of the compatible API's login", () => {
     const server = signInApp(pool.database, { clock: testClock(new Date()) });
     const alfa = await apiCompany(server, { app: await db.connect("app"), owner: await db.connect("owner") }, "Testbolaget Alfa AB");
     const program = await makeProgram(server, alfa.session);
-    login = { server, alfa, program, strict: await makeProgram(server, alfa.session, { name: "Kassasystemet", pkceRequired: true }) };
+    login = {
+      server,
+      superuser: await db.admin(),
+      alfa,
+      program,
+      strict: await makeProgram(server, alfa.session, { name: "Kassasystemet", pkceRequired: true }),
+      personal: await makeProgram(server, alfa.session, { name: "Tidsystemet", serviceAccountsAllowed: false }),
+    };
   });
 
   afterAll(async () => {
@@ -329,6 +346,17 @@ describe("every answer of the compatible API's login", () => {
 
   it.each(Object.entries(LOGIN_CASES))("gives %s of the token step and the revoke endpoint through a request, byte for byte", async (_name, { send, ...wanted }) => {
     expect(await answerOf(await send(login))).toEqual({ ...wanted, cache: "no-store" });
+  });
+
+  it("gives a service account's token for the client's own credentials, byte for byte, with no refresh token", async () => {
+    const { server, superuser, program, alfa } = login;
+    await approveServiceAccount(server, superuser, program, alfa);
+    expect(await answerOf(await askForAccount(server, program, alfa.row.database_number))).toEqual({
+      status: 200,
+      type: "application/json",
+      text: '{"access_token":"<JWT>","expires_in":3600,"token_type":"bearer","scope":"companyinformation profile"}',
+      cache: "no-store",
+    });
   });
 
   it("has a request for each text and each answer", () => {
