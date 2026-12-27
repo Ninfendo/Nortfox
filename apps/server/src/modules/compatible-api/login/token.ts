@@ -21,15 +21,17 @@
 //   its own issue, and its consent live. It gives a new pair, and the tokens
 //   given before keep working. It is taken again for 60 seconds after its
 //   first use, so a program whose answer was lost can ask again (D23).
-// - Any other grant type is not supported. The client credentials of a
-//   service account come with part 5 of the slice.
+// - Any other grant type is not supported.
 //
 // All of it runs in one lookup transaction. The step first reads the grant
 // by its hash and its client. Then it acts as the grant's person, through
 // the client, and asks the one membership function: a member who is not
 // active gets nothing, and the code or the refresh token stays unused, so it
 // works once the member is active again, while it lasts (D25). The company's
-// number, which the access token says, comes from that same answer. Then it
+// number, which the access token says, comes from that same answer. A
+// service account's grant names no person, so there is no membership to ask
+// for: the account is the company's, not its approver's (D26), and the
+// grant gives the company's number, which the account's row keeps. Then it
 // signs the access token (jwt.ts), and the database uses the grant and keeps
 // the two hashes in one step, under the grant's own turn, so two uses at
 // once never cross. A code that another request used in between comes back
@@ -56,20 +58,28 @@ export interface TokenStepDeps {
   readonly signingKey: () => SigningKey;
 }
 
-/** Whom a grant acts for: its person, by id and user number, the consent's company and membership, and its scopes in the consent's order. */
-interface Grant {
+/** Whom a grant acts for: its user number, which a service account has too, its scopes in the consent's order, and the person or the service account. */
+type Grant = { readonly user_number: number; readonly scopes: readonly string[] } & (PersonGrant | AccountGrant);
+
+/** A person's: the person, and the consent's company and membership. */
+interface PersonGrant {
+  readonly kind: "user";
   readonly identity_id: string;
-  readonly user_number: number;
   readonly consent_company_id: string;
   readonly membership_id: string;
-  readonly scopes: readonly string[];
+}
+
+/** A service account's: its company's number. */
+interface AccountGrant {
+  readonly kind: "serviceAccount";
+  readonly database_number: number;
 }
 
 /** The grant of a code (access.compatible_code_grant): whether it was used before, and whether its request sent a challenge. */
-interface CodeGrant extends Grant {
-  readonly used: boolean;
-  readonly challenged: boolean;
-}
+type CodeGrant = Grant & { readonly used: boolean; readonly challenged: boolean };
+
+/** The columns of a grant, from either lookup function. */
+const GRANT_COLUMNS = "kind, identity_id, user_number, consent_company_id, membership_id, database_number, scopes";
 
 /** A new pair for a grant: its answer, and what the database keeps of it, the two hashes, the time and the two ends. */
 interface NewPair {
@@ -83,14 +93,27 @@ function later(at: Date, ms: number): Date {
   return new Date(at.getTime() + ms);
 }
 
-/** A new pair for `grant` at `at`, or undefined while the consent's membership is not its person's active one in its company. */
-async function newPair(deps: TokenStepDeps, tx: LookupQueryable, client: ProvenClient, grant: Grant, at: Date): Promise<NewPair | undefined> {
+/**
+ * The number of the company that the tokens of `grant` work in, or undefined
+ * while the consent's membership is not its person's active one there. The
+ * step acts as that person from here on, and as nobody for a service
+ * account.
+ */
+async function companyNumberOf(tx: LookupQueryable, client: ProvenClient, grant: Grant): Promise<number | undefined> {
+  if (grant.kind === "serviceAccount") {
+    return grant.database_number;
+  }
   await tx.actAs(grant.identity_id, "integration", { kind: "compatible-client", id: client.id });
   const membership = await resolveActive(tx, grant.consent_company_id);
-  if (membership?.membershipId !== grant.membership_id) {
+  return membership?.membershipId === grant.membership_id ? membership.company.databaseNumber : undefined;
+}
+
+/** A new pair for `grant` at `at`, or undefined while its person may not have one (companyNumberOf). */
+async function newPair(deps: TokenStepDeps, tx: LookupQueryable, client: ProvenClient, grant: Grant, at: Date): Promise<NewPair | undefined> {
+  const databaseNumber = await companyNumberOf(tx, client, grant);
+  if (databaseNumber === undefined) {
     return undefined;
   }
-  const { databaseNumber } = membership.company;
   const accessToken = signAccessToken(deps.signingKey(), { userNumber: grant.user_number, databaseNumber, clientId: client.client_id, scopes: grant.scopes, at });
   const refreshToken = newCompatibleRefreshToken();
   return {
@@ -119,7 +142,7 @@ async function codeGrant(deps: TokenStepDeps, tx: LookupQueryable, client: Prove
   const at = deps.now();
   const hash = tokenHash(code);
   const found = await tx.query<CodeGrant>(
-    "SELECT identity_id, user_number, consent_company_id, membership_id, scopes, used, challenged FROM access.compatible_code_grant($1, $2, $3)",
+    `SELECT ${GRANT_COLUMNS}, used, challenged FROM access.compatible_code_grant($1, $2, $3)`,
     [hash, client.id, at],
   );
   const [grant] = found.rows;
@@ -162,12 +185,7 @@ async function refreshGrant(deps: TokenStepDeps, tx: LookupQueryable, client: Pr
   const hash = tokenHash(refreshToken);
   // A token whose first use came after this is taken again.
   const windowBegan = later(at, -LIFETIMES.refreshReuseSeconds * 1000);
-  const found = await tx.query<Grant>("SELECT identity_id, user_number, consent_company_id, membership_id, scopes FROM access.compatible_refresh_grant($1, $2, $3, $4)", [
-    hash,
-    client.id,
-    windowBegan,
-    at,
-  ]);
+  const found = await tx.query<Grant>(`SELECT ${GRANT_COLUMNS} FROM access.compatible_refresh_grant($1, $2, $3, $4)`, [hash, client.id, windowBegan, at]);
   const [grant] = found.rows;
   if (grant === undefined) {
     return commit(invalidRefreshToken());

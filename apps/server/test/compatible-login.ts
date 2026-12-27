@@ -12,7 +12,9 @@
 
 import type { Client } from "pg";
 import { expect } from "vitest";
-import { addCompatibleConsent, basicHeader, makeClient, type MadeClient, type WantedClient } from "./clients.ts";
+import { newCompatibleCode } from "../src/auth/client-credentials.ts";
+import { tokenHash as hashOf } from "../src/auth/tokens.ts";
+import { addCompatibleConsent, basicHeader, clientRowIdOf, makeClient, type MadeClient, type WantedClient } from "./clients.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
@@ -194,12 +196,13 @@ export async function activateServiceAccount(app: Client, client: string, approv
   return row?.id ?? null;
 }
 
-/** Approves a request of `client` (its row's id) as `approver` at `at`: a consent, which replaces a live one, and its code. */
+/** Approves a request of `client` (its row's id) as `approver` at `at`: a consent, which replaces a live one, and its code, by the code's hash. */
 export async function approveCompatible(
   app: Client,
   client: string,
   approver: CompatibleApprover,
   request: NewCompatibleRequest = {},
+  code: Buffer = tokenHash(),
 ): Promise<Omit<CompatibleLogin, "pair">> {
   const at = request.at ?? AT;
   const { serviceAccount } = approver;
@@ -210,7 +213,6 @@ export async function approveCompatible(
     scopes: request.scopes ?? ["bookkeeping"],
     ...(serviceAccount === undefined ? {} : { kind: "serviceAccount", serviceAccountId: serviceAccount }),
   });
-  const code = tokenHash();
   const codeId = await issueCompatibleCode(app, approver.company, approver.who, opened.id, consent.id, code, at);
   if (codeId === null) {
     throw new Error("The database issued no code.");
@@ -474,6 +476,41 @@ export async function approveProgram(server: SignInApp, client: ProgramClient, a
 /** A whole login of a program: the approval of its request, and the tokens of its code. */
 export async function logInProgram(server: SignInApp, client: ProgramClient, approver: ApprovingSession, extra: Readonly<Record<string, string | undefined>> = {}): Promise<ProgramTokens> {
   return programTokensOf(await exchangeProgramCode(server, client, await approveProgram(server, client, approver, extra)));
+}
+
+/** A login of a program's service account: the account's id and number, its consent, and the tokens that its code gave. */
+export interface ServiceAccountLogin {
+  readonly id: string;
+  readonly number: number;
+  readonly consent: string;
+  readonly tokens: ProgramTokens;
+}
+
+/** A code of the service account of `client`, in clear, with the account and its consent: the activation as an approval by `approver` leaves it in the database, at the server's clock. */
+export async function approveServiceAccount(
+  server: SignInApp,
+  connections: { readonly app: Client; readonly superuser: Client },
+  client: ProgramClient,
+  approver: Omit<CompatibleApprover, "serviceAccount">,
+  scopes: readonly string[] = PROGRAM_SCOPES,
+): Promise<Omit<ServiceAccountLogin, "tokens"> & { readonly code: string }> {
+  const { app, superuser } = connections;
+  const rowId = await clientRowIdOf(superuser, client.clientId);
+  const id = await activateServiceAccount(app, rowId, approver);
+  const [account] = (await superuser.query<{ number: number }>("SELECT number FROM access.service_accounts WHERE id = $1", [id])).rows;
+  if (id === null || account === undefined) {
+    throw new Error("The activation made no service account.");
+  }
+  const code = newCompatibleCode();
+  const { consent } = await approveCompatible(app, rowId, { ...approver, serviceAccount: id }, { scopes, at: server.clock.now() }, hashOf(code));
+  return { id, number: account.number, consent, code };
+}
+
+/** A whole login of a program's service account: its activation, and the tokens that the token step gives the program for its code. */
+export async function logInServiceAccount(...given: Parameters<typeof approveServiceAccount>): Promise<ServiceAccountLogin> {
+  const [server, , client] = given;
+  const { code, ...account } = await approveServiceAccount(...given);
+  return { ...account, tokens: await programTokensOf(await exchangeProgramCode(server, client, code)) };
 }
 
 /** Sends a refresh token to the revoke endpoint, as `client` and as an established program sends it. */
