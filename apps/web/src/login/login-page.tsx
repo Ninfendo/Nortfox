@@ -7,12 +7,15 @@
 // form, with the divider "eller" between, and a failed answer leaves the form
 // alone, with no error. A refused OIDC sign-in comes back here with its code
 // alone in error, and the form shows that code's text, which names no
-// provider (#132). After the sign-in, the page reads the session, and the
-// app shows the company picker's page. Under the form, "Glömt ditt
-// lösenord?" opens the reset request and "Använd återställningskod" the
-// recovery screen (login.md, section 3). "Logga in med BankID" puts the
-// BankID view in the place of all of these (bankid/bankid-login.tsx; login.md,
-// section 4), whose file loads ahead on a phone or a tablet: a browser opens
+// provider (#132). So does a sign-in with the BankID app on this device that
+// no tab waits for any more (bankid/nonce-return.tsx), which may come back to
+// a page that is up already: another code gives another form, which shows its
+// text and takes the focus to it. After the sign-in, the page reads the
+// session, and the app shows the company picker's page. Under the form,
+// "Glömt ditt lösenord?" opens the reset request and "Använd
+// återställningskod" the recovery screen (login.md, section 3). "Logga in med
+// BankID" puts the BankID view in the place of all of these
+// (bankid/bankid-login.tsx; login.md, section 4), whose file loads ahead on a phone or a tablet: a browser opens
 // the BankID app only soon after that press, so the press must not wait for a
 // file. The view's "Avbryt" gives them back, with the focus on that button
 // and no refusal: the page has shown the one of its address already. They
@@ -74,6 +77,7 @@ export function LoginPage({ notice }: LoginPageProps) {
   const { signedIn } = useSession();
   const { online, recheck } = useOnline();
   const [params] = useSearchParams();
+  const refusedWith = params.get("error");
   const [methods, setMethods] = useState<LoginMethods | undefined>(undefined);
   const [card, setCard] = useState<Card>("form");
   const bankIdButton = useRef<HTMLButtonElement>(null);
@@ -142,7 +146,8 @@ export function LoginPage({ notice }: LoginPageProps) {
             </>
           )}
           <LoginForm
-            refusal={card === "form" ? oidcRefusalText(params.get("error")) : undefined}
+            key={card === "form" ? refusedWith : card}
+            refusal={card === "form" ? oidcRefusalText(refusedWith) : undefined}
             takesFocus={card === "form"}
             online={online}
             onSignedIn={signedIn}
