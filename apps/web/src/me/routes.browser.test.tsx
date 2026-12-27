@@ -366,12 +366,12 @@ describe("a session that cannot be read after another tab's news (issue #148, pl
     const tab = await shown();
     await open("Ändra namn");
     await userEvent.fill(field("Förnamn"), "Elina");
+    const reads = tab.getMe.mock.calls.length;
     await newsFails(tab);
     await expect.element(look()).toHaveFocus();
     expect(page.getByRole("form").elements()).toEqual([]);
     await expect.poll(reachable).toEqual([t("outside.skip"), t("outside.retry")]);
     // Nothing is read for the hidden page while nobody knows whose session it is.
-    const reads = tab.getMe.mock.calls.length;
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(tab.getMe).toHaveBeenCalledTimes(reads);
     tab.browser.fails = undefined;
@@ -394,8 +394,9 @@ describe("a session that cannot be read after another tab's news (issue #148, pl
     await userEvent.fill(password(), PASSWORD);
     await newsFails(tab);
     await expect.poll(reachable).toEqual([t("outside.skip"), t("outside.retry")]);
-    // The look is the whole page now: its button takes a press, and a screen reader reads it.
+    // The look is the whole page now: a screen reader reads it, and a press there is not held back, as it is beside a dialog that shows.
     expect(look().element().closest("[aria-hidden=true], [inert]")).toBeNull();
+    expect(look().element().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))).toBe(true);
     await expect.element(look()).toHaveFocus();
     await userEvent.keyboard("{Tab}");
     await expect.element(retry()).toHaveFocus();

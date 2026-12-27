@@ -104,6 +104,15 @@ function seenOf(look: () => string | undefined) {
   return () => [...seen];
 }
 
+/** The person's data change in another tab, and the page reads them. */
+async function readsElsewhere(server: ReturnType<typeof personServer>, change: Parameters<typeof changed>[1]) {
+  server.becomes(changed(server.me(), change));
+  const calls = server.getMe.mock.calls.length;
+  window.dispatchEvent(new Event("focus"));
+  await expect.poll(() => server.getMe.mock.calls.length).toBe(calls + 1);
+  await aWhile();
+}
+
 const mobile = () => valueOf("Mobilnummer");
 const greeting = () => page.getByText(/^Välkommen /u).element().textContent;
 /** What the row says of the code of a new address. */
@@ -292,11 +301,7 @@ describe("two changes of the same thing", () => {
     await send(server, "Mobilnummer", FIRST, 1);
     await closeDialog();
     await send(server, "Mobilnummer", SECOND, 2);
-    server.becomes(changed(server.me(), { mobile: ELSEWHERE }));
-    const calls = server.getMe.mock.calls.length;
-    window.dispatchEvent(new Event("focus"));
-    await expect.poll(() => server.getMe.mock.calls.length).toBe(calls + 1);
-    await aWhile();
+    await readsElsewhere(server, { mobile: ELSEWHERE });
     server.failReads();
     const seen = seenOf(mobile);
     server.answers[0]?.();
@@ -304,6 +309,30 @@ describe("two changes of the same thing", () => {
     await expect.poll(mobile).toBe(ELSEWHERE);
     await aWhile();
     expect(seen()).toEqual([ELSEWHERE]);
+  });
+
+  it("so does one that is what a change of this page gave, once that change was made before the next one was sent", async () => {
+    const server = slowServer();
+    await shown(server);
+    await open("Ändra mobilnummer");
+    await send(server, "Mobilnummer", FIRST, 1);
+    server.answers[0]?.();
+    await expect.poll(mobile).toBe(FIRST);
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await readsElsewhere(server, { mobile: ELSEWHERE });
+    await expect.poll(mobile).toBe(ELSEWHERE);
+    await open("Ändra mobilnummer");
+    await send(server, "Mobilnummer", SECOND, 2);
+    await closeDialog();
+    await userEvent.click(cancel());
+    await readsElsewhere(server, { mobile: FIRST });
+    await expect.poll(mobile).toBe(FIRST);
+    server.failReads();
+    const seen = seenOf(mobile);
+    server.answers[1]?.();
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    await aWhile();
+    expect(seen()).toEqual([FIRST]);
   });
 });
 
@@ -333,6 +362,30 @@ describe("a change of another thing", () => {
     await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
     await aWhile();
     expect(seen()).toEqual(["Elina Sten Kilvant / Välkommen Elina"]);
+  });
+
+  it("that was sent while a number is being taken away leaves another tab's name that the page has read since", async () => {
+    const server = slowServer();
+    await shown(server);
+    await open("Ändra mobilnummer");
+    await userEvent.click(page.getByRole("button", { name: "Ta bort mobilnummer", exact: true }));
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await userEvent.click(cancel());
+    await open("Ändra namn");
+    await send(server, "Förnamn", "Elina", 2);
+    await closeDialog();
+    await userEvent.click(cancel());
+    await readsElsewhere(server, { firstName: "Elisabet", lastName: "Sten Kilvant" });
+    await expect.poll(greeting).toBe("Välkommen Elisabet");
+    server.failReads();
+    const seen = seenOf(() => `${String(valueOf("Namn"))} / ${greeting()}`);
+    server.answers[1]?.();
+    await expect.element(notice("Namnet är sparat.")).toBeVisible();
+    await aWhile();
+    expect(seen()).toEqual(["Elisabet Sten Kilvant / Välkommen Elisabet"]);
   });
 });
 

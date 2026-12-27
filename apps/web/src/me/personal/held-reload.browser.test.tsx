@@ -5,17 +5,19 @@
 // person has typed. A file of the app that is gone after an upgrade reloads
 // the page (app/chunk-reload.tsx), and that would take it away, or cut off
 // the change that runs. So the page waits with the reload until the row or
-// the dialog has closed (useHoldsReload; issue #236). The file here is the one of the English texts, which the page
-// asks for when another tab has changed the person's language. The page
-// keeps that file once it has come, so no test lets it come. The people are
-// made up, with the test values of scripts/fixtures/test-values.txt.
+// the dialog has closed (useHoldsReload; issue #236). The file here is the
+// one of the English texts, which the page asks for when another tab has
+// changed the person's language. The page keeps that file once it has come,
+// so no test lets it come. The people are made up, with the test values of
+// scripts/fixtures/test-values.txt.
 
 import type { Me, Operations } from "@nortfox/client";
 import type { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { NO_METHODS } from "../../../test/fake-client.ts";
+import { NO_METHODS, refusal } from "../../../test/fake-client.ts";
 import { EXPIRES_AT, button, field, open, password, personServer, row } from "../../../test/personal-rows.ts";
+import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderApp } from "../../../test/render-app.tsx";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
@@ -98,6 +100,31 @@ it.each<Held>([
   expect(reload).not.toHaveBeenCalled();
   expect((holds().element() as HTMLInputElement).value).toBe(typed);
   expect(page.getByRole("alert").elements()).toEqual([]);
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => reload.mock.calls.length).toBe(1);
+});
+
+it("so it waits while the dialog is hidden with its page, since the session cannot be read (app/kept-page.tsx)", async () => {
+  const { t } = ME_TEXTS.sv;
+  const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+  const server = personServer();
+  await renderApp(server.client(withBankId), "/me");
+  await expect.poll(() => row("Personnummer")).toBeDefined();
+  await userEvent.click(button("Lägg till personnummer"));
+  await userEvent.fill(password(), "a-made-up-password");
+  server.becomes({ ...server.me(), user: { ...server.me().user, language: "en" } });
+  window.dispatchEvent(new Event("focus"));
+  await expect.poll(() => failing.mock.calls.length).toBeGreaterThan(0);
+  const reads = server.getSession.getMockImplementation();
+  server.getSession.mockImplementation(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+  anotherTabTells("company");
+  await expect.element(page.getByRole("alert").filter({ hasText: t("app.session-failed") })).toBeVisible();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(reload).not.toHaveBeenCalled();
+  server.getSession.mockImplementation(() => reads?.() ?? Promise.reject(new Error("The made-up server gives a session.")));
+  await userEvent.click(page.getByRole("button", { name: t("outside.retry"), exact: true }));
+  await expect.element(password()).toHaveValue("a-made-up-password");
+  expect(reload).not.toHaveBeenCalled();
   await userEvent.keyboard("{Escape}");
   await expect.poll(() => reload.mock.calls.length).toBe(1);
 });

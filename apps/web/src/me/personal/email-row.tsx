@@ -115,7 +115,8 @@ export function EmailRow({ session, me: { user, emailChange }, person }: EmailRo
     await readAgain();
     const waits = now().getQueryData<Me>(ME_QUERY_KEY)?.emailChange;
     const at = waits && idOf(waits);
-    if (at !== undefined && at !== id && at !== typedIn.current) {
+    // Not of the step that the code was typed in, which says it itself, nor of a new one that the person has typed in since.
+    if (at !== undefined && at !== typedIn.current) {
       setRefused({ at, text });
     }
   };

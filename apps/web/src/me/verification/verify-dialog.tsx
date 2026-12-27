@@ -140,8 +140,7 @@ export function VerifyDialog<B extends object, T, H = undefined>(props: VerifyDi
         showCloseButton={false}
         keepMounted={keepMounted}
         initialFocus={fields?.first ?? password}
-        // A dialog that is open still has left the screen with its page, and what stands there now has the focus.
-        finalFocus={() => (open ? false : finalFocus())}
+        finalFocus={finalFocus}
         className="w-[440px] max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
       >
         <VerifyForm key={open ? "open" : "closed"} dialog={props} passwordField={password} />

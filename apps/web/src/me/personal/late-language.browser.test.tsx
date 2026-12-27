@@ -3,17 +3,18 @@
 // A change of the language beside a change of the person's name (issue #148,
 // U2 and U5): each is a call of its own, and each answer holds the whole
 // person. So the page takes from each only what that change made, and the one
-// that ends last brings no old value of the other's back. This file loads the
-// English texts itself, once, as the page keeps them once they have come. The
-// person is made up.
+// that ends last brings no old value of the other's back. And the page of
+// another person, whose texts are late, shows nothing until they have come.
+// This file loads the English texts itself, once, as the page keeps them once
+// they have come. The people are made up.
 
 import type { Operations, Profile } from "@nortfox/client";
 import { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { SESSION_IN_COMPANY, deferred } from "../../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, SESSION_IN_COMPANY, deferred } from "../../../test/fake-client.ts";
 import { changed, field, open, personServer, profileOf, row, valueOf, verify } from "../../../test/personal-rows.ts";
-import { BESIDE_THE_PROFILE } from "../../../test/profile.ts";
+import { BESIDE_THE_PROFILE, anotherTabTells } from "../../../test/profile.ts";
 import { renderApp } from "../../../test/render-app.tsx";
 import { userMenuButton } from "../../../test/user-menu.ts";
 import { englishFile } from "../../app/texts.tsx";
@@ -48,8 +49,31 @@ afterEach(() => {
   document.documentElement.lang = "sv";
 });
 
+// First: the page keeps the English texts once they have come, and this test never lets them come.
+it("another person's page waits for the texts of that person's language, and shows nothing in the language of the one before", async () => {
+  const load = vi.spyOn(englishFile, "load").mockImplementation(() => new Promise(() => undefined));
+  const { client, getSession } = personServer(SESSION_IN_COMPANY);
+  await shown(client(BESIDE_THE_PROFILE));
+  await open("Ändra namn");
+  getSession.mockImplementation(() => Promise.resolve({ ...ANOTHER_IN_COMPANY, user: { ...ANOTHER_IN_COMPANY.user, language: "en" } }));
+  const names: string[] = [];
+  const observer = new MutationObserver(() => {
+    names.push(...[...document.querySelectorAll("header p")].map((one) => one.textContent));
+  });
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+  onTestFinished(() => {
+    observer.disconnect();
+  });
+  anotherTabTells("company");
+  await expect.poll(() => load.mock.calls.length).toBe(1);
+  await expect.poll(() => row("Namn")).toBeUndefined();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(names.filter((name) => name.includes("Måns"))).toEqual([]);
+  expect(document.body.textContent).not.toMatch(/Elin|Måns/u);
+});
+
 describe("a change of the language and one of the name", () => {
-  // First: the page keeps the English texts once they have come.
+  // First of these: the page keeps the English texts once they have come.
   it("a name that is saved while the English file loads stays in the greeting and the user menu when the texts come", async () => {
     const file = deferred<{ readonly en: typeof en }>();
     const load = englishFile.load;
