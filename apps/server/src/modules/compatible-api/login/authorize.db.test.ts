@@ -503,8 +503,8 @@ describe("the authorization step of the compatible API", () => {
       ["GET", `${AUTHORIZATION_PATH}/`],
       ["GET", "/OAUTH-V1/auth"],
       ["GET", "/oauth-v1"],
-      ["POST", "/oauth-v1/token"],
-      ["POST", "/oauth-v1/revoke"],
+      ["GET", "/oauth-v1/token"],
+      ["GET", "/oauth-v1/revoke"],
     ] as const) {
       const response = await server.send(`${path}?${good}`, { method, headers: preflight });
       expect(response.status, `${method} ${path}`).toBe(404);

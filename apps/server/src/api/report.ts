@@ -15,16 +15,21 @@
 //
 // It never holds a detail, a where, a hint, an internal query or a
 // statement's parameters. It takes every e-mail address that the API takes,
-// of any character that the contract's check takes, every token (nf?_...)
-// and every personnummer form (8 or 6 digits, then 4, with or without a
-// hyphen or a plus) out of what it keeps. The addresses go first, so an
-// address that holds a token's or a personnummer's form goes whole. A thrown
-// value that is not an Error is reported by its type only.
+// of any character that the contract's check takes, every token (nf?_...,
+// and a compatible client's access token, which is a JWT) and every
+// personnummer form (8 or 6 digits, then 4, with or without a hyphen or a
+// plus) out of what it keeps. The addresses go first, so an address that
+// holds a token's or a personnummer's form goes whole, and a JWT next, since
+// its signature may hold either form by chance. A thrown value that is not
+// an Error is reported by its type only.
 
 import { ATEXT, ATEXT_END, WIDE } from "@nortfox/contract";
 
 /** NortFox's tokens, and any cut piece of one. */
 const TOKEN = /nf[a-z]_[A-Za-z0-9_-]*/g;
+
+/** A JWT, whole or cut: its header and its claims, each a JSON object with a name, and its signature, all base64url. */
+const JWT = /eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]*)?/g;
 
 /** A personnummer, a coordination number or an organisation number, in any of its forms, not inside a longer run of digits. */
 const IDENTITY_NUMBER = /(?<![0-9])(?:[0-9]{8}|[0-9]{6})[-+]?[0-9]{4}(?![0-9])/g;
@@ -52,9 +57,9 @@ const EMAIL = new RegExp(
   "gu",
 );
 
-/** The text with every e-mail address, token and personnummer form taken out, the addresses first. */
+/** The text with every e-mail address, token and personnummer form taken out, the addresses first, then the JWTs. */
 export function scrub(text: string): string {
-  return text.replace(EMAIL, "[e-mail]").replace(TOKEN, "[token]").replace(IDENTITY_NUMBER, "[personnummer]");
+  return text.replace(EMAIL, "[e-mail]").replace(JWT, "[token]").replace(TOKEN, "[token]").replace(IDENTITY_NUMBER, "[personnummer]");
 }
 
 /** The fields of an error that the report names, when each is a plain text. */

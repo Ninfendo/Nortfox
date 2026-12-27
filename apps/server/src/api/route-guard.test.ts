@@ -201,12 +201,14 @@ describe("assertV1Routes", () => {
 
 
 describe("compatibleRouteProblems (plan 2.3)", () => {
-  it("pins only the catch-all of /3 and the authorization step's two methods: no other endpoint of /oauth-v1 is served yet", () => {
+  it("pins only the catch-all of /3, the authorization step's two methods, the token step and the revoke endpoint: /oauth-v1 has no other endpoint", () => {
     expect(PINNED_COMPATIBLE_ROUTES).toEqual([
       { method: "ALL", path: "/3" },
       { method: "ALL", path: "/3/*" },
       { method: "GET", path: "/oauth-v1/auth" },
       { method: "POST", path: "/oauth-v1/auth" },
+      { method: "POST", path: "/oauth-v1/token" },
+      { method: "POST", path: "/oauth-v1/revoke" },
     ]);
   });
 
@@ -229,8 +231,10 @@ describe("compatibleRouteProblems (plan 2.3)", () => {
     ["ALL", "/oauth-v1/auth"],
     ["GET", "/oauth-v1/auth/"],
     ["GET", "/oauth-v1/:endpoint"],
-    ["POST", "/oauth-v1/token"],
-    ["POST", "/oauth-v1/revoke"],
+    ["GET", "/oauth-v1/token"],
+    ["ALL", "/oauth-v1/token"],
+    ["GET", "/oauth-v1/revoke"],
+    ["ALL", "/oauth-v1/revoke"],
     ["ALL", "/oauth-v1/*"],
     ["GET", "/oauth-v1"],
   ])("names %s %s, a route under /oauth-v1 that the guard does not pin", (method, path) => {
@@ -347,13 +351,13 @@ describe("assertCompatibleRoutes", () => {
   it("throws on an app with a route under /3 or /oauth-v1 added after createApp, and names each", () => {
     const built = buildTestApp({ database: untouchedDatabase(), resolve: testResolver({}) });
     built.hono.get("/3/stray", (c) => c.text("stray"));
-    built.hono.post("/oauth-v1/token", (c) => c.text("stray"));
+    built.hono.post("/oauth-v1/introspect", (c) => c.text("stray"));
     expect(() => {
       assertCompatibleRoutes(built);
     }).toThrow(
       "The app serves routes under /3 or /oauth-v1 that are not the compatible API's:\n" +
         "- GET /3/stray is a route under /3 that is not the compatible API's catch-all.\n" +
-        "- POST /oauth-v1/token is a route under /oauth-v1 that the compatible API does not pin.",
+        "- POST /oauth-v1/introspect is a route under /oauth-v1 that the compatible API does not pin.",
     );
   });
 });

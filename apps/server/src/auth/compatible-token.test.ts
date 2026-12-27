@@ -4,19 +4,35 @@
 // through the server's own resolver. /3 reads Authorization: Bearer alone,
 // never the session cookie. A request with no bearer token, one with HTTP
 // Basic and one with only a cookie get 403 with 2000311 and capitalised
-// keys. A bearer token that names no compatible access token gets 401 with
-// {"message":"unauthorized"}, no code and no WWW-Authenticate. No compatible
-// token is live before the slice's login (part 4b), so every bearer token
-// gets the 401 here, and the database is never asked.
+// keys. A bearer token that names no live compatible access token gets 401
+// with {"message":"unauthorized"}, no code and no WWW-Authenticate. Only a
+// value in the form of such a token, a JWT, is looked up: any other names no
+// actor, and the database is not asked. The tokens of the login are in
+// modules/compatible-api/login/tokens.db.test.ts.
 
 import { describe, expect, it } from "vitest";
-import { buildTestApp, untouchedDatabase } from "../../test/api.ts";
+import { buildTestApp, emptyLookups, untouchedDatabase } from "../../test/api.ts";
 import { compatibleTokenPrincipal } from "./compatible-token.ts";
 import { SESSION_COOKIE } from "./cookies.ts";
 import { credentialResolver } from "./resolver.ts";
 
 /** 43 characters of a token's random part, made up. */
 const RANDOM = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v";
+
+/** A JWT that nobody issued. */
+const MADE_UP_JWT = "eyJhbGciOiJSUzI1NiJ9.eyJ0ZW5hbnRJZCI6MTAwMDAxfQ.c2lnbmF0dXJl";
+
+/** What the lookup of a value in a JWT's form asks the database. */
+const LOOKED_UP: readonly unknown[] = ["lookup on compatible", expect.stringContaining("access.compatible_access_token_by_token(")];
+
+const UNAUTHORIZED = {
+  status: 401,
+  headers: [
+    ["cache-control", "no-store"],
+    ["content-type", "application/json"],
+  ],
+  text: '{"message":"unauthorized"}',
+};
 
 const NO_TOKEN = '{"ErrorInformation":{"Error":1,"Message":"Kan inte logga in, access-token eller client-secret saknas.","Code":2000311}}';
 
@@ -57,18 +73,20 @@ describe("the token on /3", () => {
     ["an API token of /v1", `Bearer nft_${RANDOM}`],
     ["an MCP client's access token", `Bearer nfo_${RANDOM}`],
     ["a session's token", `Bearer nfs_${RANDOM}`],
-    ["a made-up JWT", "Bearer eyJhbGciOiJSUzI1NiJ9.eyJ0ZW5hbnRJZCI6MTAwMDAxfQ.c2lnbmF0dXJl"],
+    ["a compatible refresh token", `Bearer nfh_${"0".repeat(36)}`],
+    ["a JWT cut after its claims", `Bearer ${MADE_UP_JWT.split(".").slice(0, 2).join(".")}`],
     ["the scheme in lower case", "bearer x"],
     ["two values", "Bearer x y"],
-  ])("gives %s as the bearer token 401 with {\"message\":\"unauthorized\"}, no code and no WWW-Authenticate", async (_case, authorization) => {
-    expect(await answer({ authorization, cookie: `${SESSION_COOKIE}=nfs_${RANDOM}` })).toEqual({
-      status: 401,
-      headers: [
-        ["cache-control", "no-store"],
-        ["content-type", "application/json"],
-      ],
-      text: '{"message":"unauthorized"}',
-    });
+  ])("gives %s as the bearer token 401 with {\"message\":\"unauthorized\"}, no code and no WWW-Authenticate, and asks the database nothing", async (_case, authorization) => {
+    expect(await answer({ authorization, cookie: `${SESSION_COOKIE}=nfs_${RANDOM}` })).toEqual(UNAUTHORIZED);
+  });
+
+  it("looks a made-up JWT up, and gives it the same 401", async () => {
+    const { database, asked } = emptyLookups();
+    const { hono } = buildTestApp({ database, resolve: credentialResolver({ database, now: () => new Date("2090-03-15T10:00:00.000Z") }) });
+    const response = await hono.request("/3/companyinformation", { headers: { authorization: `Bearer ${MADE_UP_JWT}` } });
+    expect({ status: response.status, headers: [...response.headers], text: await response.text() }).toEqual(UNAUTHORIZED);
+    expect(asked).toEqual(LOOKED_UP);
   });
 });
 
@@ -84,7 +102,19 @@ describe("credentialResolver on the compatible surface", () => {
 });
 
 describe("compatibleTokenPrincipal", () => {
-  it("names no actor: no compatible token is live before the slice's login", async () => {
-    expect(await compatibleTokenPrincipal()).toBeUndefined();
+  it("looks a token up on every call, on the channel of /3, and names no actor for one that the database does not know", async () => {
+    const { database, asked } = emptyLookups();
+    const at = new Date("2090-03-15T10:00:00.000Z");
+    expect(await compatibleTokenPrincipal(database, MADE_UP_JWT, at)).toBeUndefined();
+    expect(await compatibleTokenPrincipal(database, MADE_UP_JWT, at)).toBeUndefined();
+    expect(asked).toEqual([...LOOKED_UP, ...LOOKED_UP]);
+  });
+
+  it("asks nothing for a value of another form", async () => {
+    const database = untouchedDatabase();
+    for (const token of ["", "x", `nfo_${RANDOM}`, `${MADE_UP_JWT}.x`]) {
+      expect(await compatibleTokenPrincipal(database, token, new Date("2090-03-15T10:00:00.000Z"))).toBeUndefined();
+    }
+    expect(database.asked).toEqual([]);
   });
 });

@@ -6,11 +6,13 @@
 // - expectNoTokens reads what the server gave or told: answers, problems,
 //   tool results and what the reporter received. It fails on any token of
 //   NortFox's (nf, a letter, an underscore and 43 characters), or a
-//   compatible client's secret (nfx_ and 28 letters and digits), that the
+//   compatible client's secret (nfx_ and 28 letters and digits), code,
+//   refresh token or access token, which is a JWT (slice 2e), that the
 //   test did not expect there. A login challenge in the answer of
 //   loginWithPassword is expected, a BankID order's id (nfb_) in the answer
-//   of the start that gives it, and an MCP login's code and tokens in the
-//   answer that issues each (test/oauth.ts), in that answer only; an OIDC
+//   of the start that gives it, and the code and tokens of an MCP client's or
+//   a compatible client's login in the answer that issues each
+//   (test/oauth.ts), in that answer only; an OIDC
 //   request's state (nff_) in the address that a start gives, and an MCP
 //   client's request id (nfq_) or a compatible client's (nfw_) in the
 //   consent page's address that an OIDC sign-in sends the browser back to,
@@ -89,8 +91,8 @@ import type { TestDatabase } from "./database.ts";
 /**
  * A token of any kind, anywhere in a text: nf, a letter, an underscore and
  * 43 characters, or of the compatible login (slice 2e, D17), a client's
- * secret, nfx_ and 28 letters and digits, or its code, nfe_ and 36
- * hexadecimal digits. The range takes all three, and a public client id,
+ * secret, nfx_ and 28 letters and digits, or its code or refresh token, nfe_
+ * or nfh_ and 36 hexadecimal digits. The range takes them all, and a public client id,
  * nfg_ and 8, is no secret. It has no boundary, so it finds a token written
  * straight after other characters: after another value in a log, or after
  * %2F or %3D in an encoded address. So it matches inside a longer random
@@ -102,6 +104,18 @@ import type { TestDatabase } from "./database.ts";
  * a list's cursor, whose signature is such a value, anywhere (tokensIn).
  */
 export const ANY_TOKEN = /nf[a-z]_[A-Za-z0-9_-]{28,43}/g;
+
+/**
+ * A JWT anywhere in a text, as a compatible client's access token is one
+ * (slice 2e, D18): three parts of base64url with a point between them, the
+ * first a JSON object that begins with a name. Its signature is made at
+ * random, so it may hold ANY_TOKEN by chance, and tokensIn reads it whole. A
+ * list's cursor has two parts.
+ */
+export const ANY_JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/;
+
+/** A token of any kind: a JWT whole, or one with a prefix of NortFox's. */
+const ANY = new RegExp(`${ANY_JWT.source}|${ANY_TOKEN.source}`, "g");
 
 /**
  * A list's cursor in a text, as signCursor writes it (src/api/cursor.ts):
@@ -260,7 +274,7 @@ function jsonOf(value: unknown): string | undefined {
 
 /** The tokens in a value, in the order they come, where a list's cursor is read by its form (withCursorsRead). */
 export function tokensIn(value: unknown): string[] {
-  return [...withCursorsRead(textOf(value)).matchAll(ANY_TOKEN)].map((match) => match[0]);
+  return [...withCursorsRead(textOf(value)).matchAll(ANY)].map((match) => match[0]);
 }
 
 /**

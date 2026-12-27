@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import { SCOPES, type Scope } from "@nortfox/contract";
 import type { CookieEffect } from "../../auth/cookies.ts";
 
-/** The lifetimes of the login (issue 12, OAuth for MCP clients 4; open point 9). Use extends none of them. */
+/** The lifetimes of the login, of an MCP client (issue 12, OAuth for MCP clients 4; open point 9) and of a compatible one (slice 2e). Use extends none of them. */
 export const LIFETIMES = {
   /** An authorization request, which the person's browser takes through the authorization step: 10 minutes, once. */
   requestMinutes: 10,
@@ -22,6 +22,12 @@ export const LIFETIMES = {
   accessTokenSeconds: 3600,
   /** A refresh token: 45 days from its own issue, once. */
   refreshTokenDays: 45,
+  /**
+   * How long a compatible client's refresh token is taken again after its
+   * first use: 60 seconds, NortFox's own default (slice 2e, D23), so a program
+   * whose answer was lost can ask again. An MCP client's works once.
+   */
+  refreshReuseSeconds: 60,
 } as const;
 
 /** An answer of an OAuth endpoint, before api/oauth.ts adds what every one carries. */

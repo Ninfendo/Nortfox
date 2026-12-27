@@ -12,8 +12,11 @@
 // whoever acts: the person, a system administrator, or a removal. The
 // client is named the typed way, as a sign-in's application is
 // (applicationDetails): mcp-client, with its clientId and clientName beside
-// it. A client's revocation is the person's event whatever the membership's
-// state. A deleted identity gets no event. A sign-in at a client's
+// it. A client of the compatible API is named the same way, as
+// compatible-client, when a person lets it in, when that access is revoked
+// by whoever ends it, and when a new activation takes the old one's place
+// (slice 2e, plan D46). A client's revocation is the person's event whatever
+// the membership's state. A deleted identity gets no event. A sign-in at a client's
 // authorization step names the client the same way: mcp-client for an MCP
 // client, and compatible-client for a client of the compatible API. The
 // people, the companies and the clients are made up.
@@ -22,6 +25,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, callTool, mcpClient, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { CLIENT_KINDS } from "../../../test/client-kinds.ts";
+import { logInProgram, makeProgram } from "../../../test/compatible-login.ts";
 import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import { DELETE_IDENTITY, addIdentity, asPerson } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps, logInThroughStep, mcpLogin, postForm } from "../../../test/oauth.ts";
@@ -251,6 +255,53 @@ describe("Kontoaktivitet", () => {
       ["consent-revoked", firstId],
       ["consent-given", replacingId],
     ]);
+  });
+
+  it("a compatible client's consent given, replaced and revoked is in its person's Kontoaktivitet, whoever ends it, with the client named the typed way", async () => {
+    const member = await newMember(server, { app, owner }, company);
+    const session = await sessionIn(server, member.person, company.id);
+    const program = await makeProgram(server, company.session, { name: "Orderprogrammet" });
+    const by = { session, id: company.id };
+    /** Lets the program in with `scope`, and gives the details that each event of that consent holds. */
+    const letIn = async (scope: string): Promise<Record<string, unknown>> => {
+      await logInProgram(server, program, by, { scope });
+      const { items } = await jsonOf<{ items: { id: string; client: { clientId: string } }[] }>(await getAs(server, session, "/v1/consents?limit=500"));
+      return {
+        companyId: company.id,
+        consentId: items.find((item) => item.client.clientId === program.clientId)?.id,
+        scopes: scope.split(" "),
+        ...applicationDetails({ kind: "compatible-client", clientId: program.clientId, clientName: "Orderprogrammet" }),
+      };
+    };
+    /** The events of the program in the Kontoaktivitet of `reader`'s person, the oldest first. */
+    const eventsOfProgram = async (reader: string): Promise<(readonly [string, Event["details"]])[]> =>
+      (await activityOf(reader))
+        .filter((event) => event.details["clientId"] === program.clientId)
+        .map((event) => [event.kind, event.details] as const)
+        .reverse();
+    const revokedBefore = (await kindsAtRest(company.creator.id)).filter((kind) => kind.startsWith("consent-")).length;
+
+    const first = await letIn("companyinformation profile");
+    expect(first).toMatchObject({ consentId: expect.any(String) as unknown, application: "compatible-client", clientId: program.clientId, clientName: "Orderprogrammet" });
+    const expected: (readonly [string, Event["details"]])[] = [["consent-given", first]];
+    expect(await eventsOfProgram(session)).toEqual(expected);
+    // A new activation takes the old one's place: the old one is revoked before the new one is given.
+    const second = await letIn("profile");
+    expect(second["consentId"]).not.toBe(first["consentId"]);
+    expected.push(["consent-revoked", first], ["consent-given", second]);
+    expect(await eventsOfProgram(session)).toEqual(expected);
+    // Revoked by a system administrator.
+    expect((await writeAs(server, company.session, "DELETE", `/v1/consents/${String(second["consentId"])}`, undefined)).status).toBe(204);
+    expected.push(["consent-revoked", second]);
+    expect(await eventsOfProgram(session)).toEqual(expected);
+    // Revoked by a removal: the event is still the person's, though they no longer reach the company.
+    const third = await letIn("companyinformation");
+    expect((await calls.removeUser(server, company.session, member.id)).status).toBe(204);
+    expected.push(["consent-given", third], ["consent-revoked", third]);
+    server.clock.advance(MINUTE);
+    expect(await eventsOfProgram((await signIn(server, member.person)).session)).toEqual(expected);
+    // None of them is the administrator's.
+    expect((await kindsAtRest(company.creator.id)).filter((kind) => kind.startsWith("consent-"))).toHaveLength(revokedBefore);
   });
 
   it("an MCP access token and refresh token that the client revokes are each in the person's Kontoaktivitet, whatever the membership's state", async () => {

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The via in the behandlingshistorik (issue 12, Actors 2; plan 2.11): a
-// write through an API token or from an MCP client records the person, the
-// kind integration, and the token or the client it came through. The server
-// sets nortfox.via_kind (api-token or mcp-client) and nortfox.via_id (the
-// token's id, or the client's) with the actor. An integration always names
+// write through an API token, from an MCP client or from a client of the
+// compatible API records the person, the kind integration, and the token or
+// the client it came through. The server sets nortfox.via_kind (api-token,
+// mcp-client or compatible-client) and nortfox.via_id (the token's id, or
+// the client's row's) with the actor. An integration always names
 // one, and a user and the internal system user never do: the database
 // refuses a write otherwise (actor_missing, naming the setting). A
 // transaction keeps one via, as it keeps one actor: its first write keeps
@@ -24,6 +25,7 @@ import {
   type Settings,
   type TestDatabase,
 } from "../../../test/database.ts";
+import { VIA_KINDS } from "../../../test/every-table.ts";
 import { addBooks, balanced, bookVoucher, someIntegration, someUser, writeVoucher, type Actor, type Books, type NewVoucher } from "../../../test/ledger.ts";
 
 const ANOTHER_VIA = /A transaction keeps the token or the client it acts through/;
@@ -82,7 +84,7 @@ describe("the via in the behandlingshistorik", () => {
   /** The statement that sets the via for the rest of the transaction. */
   const SWITCH = "SELECT pg_catalog.set_config('nortfox.via_kind', $1, true), pg_catalog.set_config('nortfox.via_id', $2, true)";
 
-  it.each(["api-token", "mcp-client"] as const)("records the via %s of an integration, its kind and its id, on every history row of the transaction", async (viaKind) => {
+  it.each(VIA_KINDS)("records the via %s of an integration, its kind and its id, on every history row of the transaction", async (viaKind) => {
     const who = someIntegration(randomUUID(), viaKind);
     const written = await added(() =>
       inTransaction(app, { company: books.company, ...who, channel: "rest" }, async () => {
@@ -141,7 +143,7 @@ describe("the via in the behandlingshistorik", () => {
 
   it("refuses a via kind it does not know, in any letter case or with a space", async () => {
     const before = await history();
-    for (const viaKind of ["API-token", "Api-Token", "api_token", "token", "mcp", "client", " api-token", "api-token ", "service-account", "session"]) {
+    for (const viaKind of ["API-token", "Api-Token", "api_token", "token", "mcp", "client", " api-token", "api-token ", "Compatible-Client", "compatible", "service-account", "session"]) {
       await expectRefusal(rename({ actor: randomUUID(), kind: "integration", viaKind, viaId: randomUUID() }), "actor_missing", { setting: "nortfox.via_kind" });
     }
     expect(await history()).toEqual(before);
@@ -172,6 +174,9 @@ describe("the via in the behandlingshistorik", () => {
     const client = someIntegration(randomUUID(), "mcp-client");
     await expectSwitchRefused(client, ["mcp-client", randomUUID()]);
     await expectSwitchRefused(client, ["api-token", client.viaId ?? ""]);
+    const compatible = someIntegration(randomUUID(), "compatible-client");
+    await expectSwitchRefused(compatible, ["compatible-client", randomUUID()]);
+    await expectSwitchRefused(compatible, ["mcp-client", compatible.viaId ?? ""]);
     // The same via again is the same actor.
     const kept = await added(() =>
       inTransaction(app, { company: books.company, ...token }, async () => {
@@ -269,6 +274,7 @@ describe("the via in the behandlingshistorik", () => {
       for (const [kind, viaKind, viaId] of [
         ["integration", "api-token", randomUUID()],
         ["integration", "mcp-client", randomUUID()],
+        ["integration", "compatible-client", randomUUID()],
         ["user", null, null],
         ["system", null, null],
       ] as const) {

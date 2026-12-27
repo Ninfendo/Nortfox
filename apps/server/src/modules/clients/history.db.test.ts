@@ -9,7 +9,10 @@
 // names who and when; and no role changes or deletes it. A client's
 // deletion writes its row in the registering company alone: a company that
 // activated the client gets none (the owner's choice A of 2026-12-01, open
-// point 12). The companies, the people and the programs are made up.
+// point 12). A person's own consent, given, revoked and replaced, is in the
+// person's Kontoaktivitet too, as an MCP client's is, with the application
+// compatible-client (D46); a service account's is the company's alone. The
+// companies, the people and the programs are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -180,6 +183,41 @@ describe("the entries of the compatible API's clients and consents", () => {
     expect(atOf("client-consent-given", first.id)).toEqual(new Date(first.approved_at));
     expect(atOf("client-consent-revoked", first.id)).toEqual(new Date(second.approved_at));
     expect(atOf("client-consent-revoked", second.id)).toEqual(T1);
+  });
+
+  it("writes a person's consent given and revoked in the person's Kontoaktivitet too, both of them for a replacement, and a service account's in none", async () => {
+    const made = await addCompatibleClient(app, alfa.id, alfa.asOwner, { name: "Tidprogrammet" }, T0);
+    const account = await addServiceAccount(owner, beta.id, made.row.id);
+    /** What the consents of the client wrote in a Kontoaktivitet, in order: whose, the kind and the details. */
+    const events = async (): Promise<unknown[]> => {
+      const found = await superuser.query<{ identity_id: string; kind: string; details: unknown }>(
+        "SELECT identity_id, kind, details FROM access.account_events WHERE details ->> 'clientId' = $1 ORDER BY at, id",
+        [made.row.client_id],
+      );
+      return found.rows.map((row) => [row.identity_id, row.kind, row.details]);
+    };
+    const detailsOf = (consentId: string, scopes: readonly string[]) => ({
+      companyId: beta.id,
+      consentId,
+      scopes,
+      application: "compatible-client",
+      clientId: made.row.client_id,
+      clientName: "Tidprogrammet",
+    });
+    const service = await addCompatibleConsent(app, beta.id, heddaInBeta, hedda, { clientRowId: made.row.id, kind: "serviceAccount", serviceAccountId: account.id });
+    await asMember(app, beta.id, hedda, "UPDATE access.compatible_consents SET revoked_at = $2 WHERE id = $1", [service.id, T1]);
+    expect(await events()).toEqual([]);
+
+    const first = await addCompatibleConsent(app, beta.id, heddaInBeta, hedda, { clientRowId: made.row.id, scopes: ["bookkeeping", "archive"] });
+    const second = await addCompatibleConsent(app, beta.id, heddaInBeta, hedda, { clientRowId: made.row.id, scopes: ["archive"] });
+    // Beta's owner revokes it. The event is still the person's.
+    await asMember(app, beta.id, beta.asOwner, "UPDATE access.compatible_consents SET revoked_at = $2 WHERE id = $1", [second.id, T1]);
+    expect(await events()).toEqual([
+      [hedda.actor, "consent-given", detailsOf(first.id, ["bookkeeping", "archive"])],
+      [hedda.actor, "consent-revoked", detailsOf(first.id, ["bookkeeping", "archive"])],
+      [hedda.actor, "consent-given", detailsOf(second.id, ["archive"])],
+      [hedda.actor, "consent-revoked", detailsOf(second.id, ["archive"])],
+    ]);
   });
 
   it("lets no role but the database change or delete those rows, and the app write none in another company", async () => {
