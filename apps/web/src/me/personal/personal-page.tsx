@@ -15,11 +15,12 @@ import type { ReactNode } from "react";
 import { call } from "../../api/call.ts";
 import { useClient } from "../../api/client.ts";
 import { ME_QUERY_KEY, READ_AGAIN_WITH_SESSION } from "../../app/session.tsx";
-import { ReadPlace } from "../shared/read-place.tsx";
+import { ReadPlace, type ShowMeanwhile } from "../shared/read-place.tsx";
 import { useInstallQuery, useSessionQuery } from "../shared/session-query.ts";
 import { useMeTexts } from "../texts.ts";
 import { EmailRow } from "./email-row.tsx";
 import { LanguageRow } from "./language-row.tsx";
+import { useTakeProfile } from "./me-changes.ts";
 import { MobileRow } from "./mobile-row.tsx";
 import { NameRow } from "./name-row.tsx";
 import { PinRow } from "./pin-row.tsx";
@@ -31,21 +32,29 @@ export function PersonalPage({ session }: { readonly session: Session }) {
   const methods = useInstallQuery<LoginMethods>({ queryKey: ["login-methods"], queryFn: ({ signal }) => call((options) => client.getLoginMethods(options), { signal, counts: false }) });
   return (
     <ReadPlace read={me} failedText={t("me.personal.failed")}>
-      {(data) => <Details session={session} me={data} bankId={methods.data?.bankId === true} />}
+      {(data, showMeanwhile) => <Details session={session} me={data} bankId={methods.data?.bankId === true} showMeanwhile={showMeanwhile} />}
     </ReadPlace>
   );
 }
 
-function Details({ session, me, bankId }: { readonly session: Session; readonly me: Me; readonly bankId: boolean }) {
+interface DetailsProps {
+  readonly session: Session;
+  readonly me: Me;
+  readonly bankId: boolean;
+  readonly showMeanwhile: ShowMeanwhile<Me>;
+}
+
+function Details({ session, me, bankId, showMeanwhile }: DetailsProps) {
   const { t } = useMeTexts();
+  const takeProfile = useTakeProfile(showMeanwhile);
   return (
     <>
       <CardHeading>{t("me.sections.personal")}</CardHeading>
       <Card>
-        <PinRow session={session} me={me} bankId={bankId} />
-        <NameRow session={session} user={me.user} />
-        <EmailRow session={session} me={me} />
-        <MobileRow session={session} mobile={me.mobile} />
+        <PinRow session={session} me={me} bankId={bankId} takeProfile={takeProfile} />
+        <NameRow session={session} user={me.user} takeProfile={takeProfile} />
+        <EmailRow session={session} me={me} takeProfile={takeProfile} />
+        <MobileRow session={session} mobile={me.mobile} takeProfile={takeProfile} />
       </Card>
       <CardHeading>{t("me.personal.settings")}</CardHeading>
       <Card>

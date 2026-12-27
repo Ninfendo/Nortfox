@@ -113,7 +113,7 @@ export interface SessionApi {
    * read once the choices have ended.
    */
   readonly userChanged: (user: User) => void;
-  /** "Fortsätt" of the idle warning: reads the session, and nothing else, so the server counts a call. Gives the failure, which leaves the page as it is. */
+  /** Reads the session, and nothing else: "Fortsätt" of the idle warning, so the server counts a call, and a change of the person's own data whose answer never came or may be old (me/shared/me-cache.ts). Gives the failure, which leaves the page as it is. */
   readonly keep: () => Promise<Failure | undefined>;
   /** What the tab's return asks first: `check` gets the read that the return brings, and runs it, or not. Until the function that it gives back is called. */
   readonly beforeReturn: (check: (read: () => void) => void) => () => void;

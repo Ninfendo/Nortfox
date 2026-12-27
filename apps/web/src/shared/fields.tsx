@@ -39,6 +39,10 @@ export interface TextFieldProps {
   readonly autoCapitalize?: "none" | undefined;
   /** The help text under the field, which an error takes the place of. */
   readonly hint?: string | undefined;
+  /** The id of a text of the form that describes the field, where a help text would, while nothing stands under it. */
+  readonly describedBy?: string | undefined;
+  /** Whether the field shows its value and takes no other, as while the value is on its way to the server. */
+  readonly readOnly?: boolean | undefined;
   /** What is wrong with it: in no language yet (said.ts), or as a page under /me writes it, whose words are not the first file's (me/texts.ts). */
   readonly error?: Said | string | undefined;
   readonly inputRef?: Ref<HTMLInputElement> | undefined;
@@ -47,7 +51,26 @@ export interface TextFieldProps {
   readonly after?: ReactNode;
 }
 
-export function TextField({ label, name, value, onChange, onBlur, type = "text", autoComplete, inputMode, maxLength, spellCheck, autoCapitalize, hint, error, inputRef, className = "h-10", after }: TextFieldProps) {
+export function TextField({
+  label,
+  name,
+  value,
+  onChange,
+  onBlur,
+  type = "text",
+  autoComplete,
+  inputMode,
+  maxLength,
+  spellCheck,
+  autoCapitalize,
+  hint,
+  describedBy,
+  readOnly,
+  error,
+  inputRef,
+  className = "h-10",
+  after,
+}: TextFieldProps) {
   const texts = useTexts();
   const id = useId();
   const below = error ?? hint;
@@ -67,8 +90,9 @@ export function TextField({ label, name, value, onChange, onBlur, type = "text",
           spellCheck={spellCheck}
           autoCapitalize={autoCapitalize}
           value={value}
+          readOnly={readOnly}
           aria-invalid={error !== undefined}
-          aria-describedby={below === undefined ? undefined : `${id}-below`}
+          aria-describedby={below === undefined ? describedBy : `${id}-below`}
           onChange={(event) => {
             onChange(event.target.value);
           }}

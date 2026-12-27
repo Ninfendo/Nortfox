@@ -5,16 +5,19 @@
 // looks of RowFailure (companies/row-failure.tsx), with these pages' own
 // text of a refusal (refusal-texts.ts), and in the server-failed look what
 // did not happen. The focus moves to it as it shows, but stays on its
-// "Försök igen" while that tries again and fails. A failure that a field
-// shows is not given here, and one whose look is another's, the login page's
-// after a 401 or the offline bar's, shows nothing.
+// "Försök igen" while that tries again and fails, and where the person has
+// gone from the change's form while it ran (shared/gone-from.ts). A failure
+// that a field shows is not given here, and one whose look is another's, the
+// login page's after a 401 or the offline bar's, shows nothing.
 
 import { useEffect, useRef } from "react";
 import type { Failure } from "../../api/call.ts";
 import { RowFailure } from "../../companies/row-failure.tsx";
+import { goneFrom } from "../shared/gone-from.ts";
 import { useMeTexts } from "../texts.ts";
 import { refusalText } from "./refusal-texts.ts";
 
+/** Stands in the form of its change. */
 export interface ChangeFailureProps {
   readonly failure: Failure | undefined;
   /** What did not happen, in the change's own words, such as "Ändringen är inte sparad." */
@@ -29,8 +32,9 @@ export function ChangeFailure({ failure, notDone, onRetry, busy }: ChangeFailure
   const { t } = texts;
   const place = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (place.current?.contains(document.activeElement) === false) {
-      place.current.focus();
+    const look = place.current;
+    if (look !== null && !look.contains(document.activeElement) && !goneFrom(look.closest("form"))) {
+      look.focus();
     }
   }, [failure]);
   if (failure === undefined || failure.kind === "signed-out" || failure.kind === "offline") {

@@ -156,6 +156,31 @@ describe("the new address", () => {
     expect(page.getByRole("status").elements().map((one) => one.textContent).filter((text) => text !== "")).toEqual([]);
   });
 
+  it("a dialog opened again for the address that is saved meanwhile closes, with the focus in the code's field, and one code is mailed", async () => {
+    const server = personServer();
+    const change = deferred<Profile>();
+    server.updateMe.mockImplementationOnce(() => change.promise);
+    await shown(server.client());
+    await open(CHANGE);
+    await userEvent.fill(field(LABEL), NEW);
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    // The server is slow, since it sends the mail within the call: the person closes the dialog, and asks again.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(save()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    await userEvent.fill(password(), PASSWORD);
+    server.becomes(changed(server.me(), { email: NEW }));
+    change.resolve(profileOf(server.me()));
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await expect.element(code()).toHaveFocus();
+    await give(CODE);
+    await expect.poll(() => valueOf(LABEL)).toBe(NEW);
+    expect(server.updateMe).toHaveBeenCalledTimes(1);
+  });
+
   it("an address with å, ä and ö goes as it was typed, trimmed", async () => {
     const { client, updateMe } = personServer();
     await shown(client());
@@ -254,6 +279,18 @@ describe("the code step", () => {
     expect(button(CHANGE).elements()).toEqual([]);
     expect(document.activeElement).toBe(document.body);
     expect(updateMe).not.toHaveBeenCalled();
+  });
+
+  it("the code field is described by what the row says of the code, so a screen reader reads where it went when the focus comes to the field", async () => {
+    const { client } = personServer();
+    const { shown: app } = await shown(client());
+    await sendTo(NEW);
+    await expect.element(code()).toHaveAccessibleDescription(SENT(NEW));
+    await app.unmount();
+    // On load no status says it: the person comes to the field when they like.
+    await shown(client());
+    await expect.element(code()).toHaveAccessibleDescription(WAITS(NEW));
+    expect(page.getByRole("status").elements().map((one) => one.textContent).filter((text) => text !== "")).toEqual([]);
   });
 
   it("after the right code the code step goes and the new address shows, since the cache drops emailChange, and the notice says so", async () => {
@@ -391,7 +428,8 @@ describe("the code step", () => {
     window.dispatchEvent(new Event("focus"));
     await expect.element(page.getByText(WAITS("elin.annan@example.org", later), { exact: true })).toBeVisible();
     expect(valueIn("Verifieringskod")).toBe("");
-    await expect.element(code()).not.toHaveAccessibleDescription();
+    await expect.element(code()).toHaveAccessibleDescription(WAITS("elin.annan@example.org", later));
+    await expect.element(code()).toHaveAttribute("aria-invalid", "false");
     await give(CODE);
     await expect.poll(() => valueOf(LABEL)).toBe("elin.annan@example.org");
     const keys = server.confirmPersonalEmail.mock.calls.map(([, options]) => options.idempotencyKey);
@@ -496,13 +534,13 @@ describe("the code step", () => {
     expect(new Set(keys).size).toBe(1);
   });
 
-  it("a confirmation that got no answer is read again when the person closes the row, since it may be made", async () => {
+  it("a confirmation that got no answer is read again when the person closes the row, since it may be made: the row and the picker's page show the address that the server has", async () => {
     const server = personServer(SESSION, WAITING);
     server.confirmPersonalEmail.mockImplementationOnce(() => {
       server.becomes(changeEnded(server.me(), "confirmed"));
       return Promise.reject(dropped());
     });
-    await shown(server.client());
+    await shown(server.client(BESIDE_THE_PROFILE));
     await give(CODE);
     await expect.element(button(t("outside.retry"))).toBeVisible();
     expect(server.getMe).toHaveBeenCalledTimes(1);
@@ -510,6 +548,21 @@ describe("the code step", () => {
     await expect.poll(() => valueOf(LABEL)).toBe(NEW);
     expect(server.getMe).toHaveBeenCalledTimes(2);
     expect(page.getByRole("alert").elements()).toEqual([]);
+    await userEvent.click(page.getByRole("link", { name: "Tillbaka till Välj företag", exact: true }));
+    await expect.element(page.getByText(`${SESSION.user.name}, ${NEW}`, { exact: true })).toBeVisible();
+  });
+
+  it("a confirmation that got no answer brings the picker's page the server's address too when the person leaves the pages of /me with it", async () => {
+    const server = personServer(SESSION, WAITING);
+    server.confirmPersonalEmail.mockImplementationOnce(() => {
+      server.becomes(changeEnded(server.me(), "confirmed"));
+      return Promise.reject(dropped());
+    });
+    await shown(server.client(BESIDE_THE_PROFILE));
+    await give(CODE);
+    await expect.element(button(t("outside.retry"))).toBeVisible();
+    await userEvent.click(page.getByRole("link", { name: "Tillbaka till Välj företag", exact: true }));
+    await expect.element(page.getByText(`${SESSION.user.name}, ${NEW}`, { exact: true })).toBeVisible();
   });
 
   it("a row closed while its code runs is changed all the same, and the notice says so", async () => {
@@ -525,6 +578,69 @@ describe("the code step", () => {
     answer.resolve(profileOf(server.me()));
     await expect.element(notice("Den personliga e-posten är ändrad.")).toBeVisible();
     await expect.poll(() => valueOf(LABEL)).toBe(NEW);
+  });
+
+  /** What a code that runs for long ends with, but for the right one, and what its row then says. */
+  const LATE = [
+    { how: "is wrong", ends: () => refusal(422, "verification-failed", "Made-up detail.", { pointer: "/code" }), says: "Koden stämmer inte." },
+    { how: "gets no answer", ends: () => refusal(500, "internal-error", "Made-up detail."), says: "Servern svarade inte som väntat. Ändringen är inte sparad." },
+    { how: "is one too many", ends: () => refusal(429, "too-many-attempts", "Made-up detail."), says: "För många försök. Vänta en stund och försök igen." },
+  ];
+  /** What the row's messages say, also behind an open dialog. */
+  const says = () => [...(row(LABEL)?.querySelectorAll("[role=alert]") ?? [])].map((one) => one.textContent).join();
+
+  it.each(LATE)("the focus stays in the other row where the person has gone while the code runs, when the code $how", async ({ ends, says: words }) => {
+    const server = personServer(SESSION, WAITING);
+    const answer = deferred<Profile>();
+    server.confirmPersonalEmail.mockImplementationOnce(() => answer.promise);
+    await shown(server.client());
+    await give(CODE);
+    await open("Ändra mobilnummer");
+    await userEvent.keyboard("070-174");
+    answer.reject(ends());
+    await expect.poll(says).toContain(words);
+    await aWhile();
+    await expect.element(field("Mobilnummer")).toHaveFocus();
+    await userEvent.keyboard(" 06 07");
+    expect(valueIn("Mobilnummer")).toBe("070-174 06 07");
+  });
+
+  it.each(LATE)("the focus stays in the dialog that the person has opened in another row while the code runs, when the code $how", async ({ ends, says: words }) => {
+    const server = personServer(SESSION, WAITING);
+    const answer = deferred<Profile>();
+    server.confirmPersonalEmail.mockImplementationOnce(() => answer.promise);
+    await shown(server.client());
+    await give(CODE);
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    await userEvent.keyboard(PASSWORD.slice(0, 8));
+    answer.reject(ends());
+    await expect.poll(says).toContain(words);
+    await aWhile();
+    await expect.element(password()).toHaveFocus();
+    await userEvent.keyboard(`${PASSWORD.slice(8)}{Enter}`);
+    await expect.poll(() => valueOf("Namn")).toBe("Elina Sten Kilvant");
+    expect(server.updateMe.mock.calls.map(([body]) => body.verification)).toEqual([{ password: PASSWORD }]);
+    // The code went once, and its step stands with what it says.
+    expect(server.confirmPersonalEmail).toHaveBeenCalledTimes(1);
+    expect(says()).toContain(words);
+  });
+
+  it.each(LATE)("the focus comes to what is wrong when the person has gone to no other control while the code runs, and it $how", async ({ ends, says: words }) => {
+    const server = personServer(SESSION, WAITING);
+    const answer = deferred<Profile>();
+    server.confirmPersonalEmail.mockImplementationOnce(() => answer.promise);
+    await shown(server.client());
+    await userEvent.fill(code(), CODE);
+    await userEvent.click(verifyCode());
+    // A press on the page's text gives the focus to the page's main part.
+    document.querySelector<HTMLElement>("#content")?.focus();
+    answer.reject(ends());
+    await expect.poll(says).toContain(words);
+    const at = page.getByRole("alert").filter({ hasText: words }).element();
+    await expect.poll(() => document.activeElement === code().element() || (document.activeElement?.firstElementChild === at)).toBe(true);
   });
 
   it("the focus stays where the person has gone while the code runs", async () => {
@@ -630,12 +746,22 @@ describe("the code step", () => {
     await shown(server.client());
     await expect.element(code()).toBeVisible();
     const inWindow = () => {
+      const card = row(LABEL)?.querySelector("form")?.getBoundingClientRect() ?? { left: 0, right: width };
+      for (const one of row(LABEL)?.querySelectorAll("form button, form input") ?? []) {
+        const { left, right } = one.getBoundingClientRect();
+        expect([left >= card.left, right <= card.right], one.textContent).toEqual([true, true]);
+      }
       expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
       for (const one of row(LABEL)?.querySelectorAll("button, input, p") ?? []) {
         const { left, right } = one.getBoundingClientRect();
         expect([left >= 0, right <= width], one.textContent).toEqual([true, true]);
       }
     };
+    inWindow();
+    // The look of a server that failed, with its two buttons.
+    server.confirmPersonalEmail.mockImplementationOnce(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.", { errorId: "0f1e2d3c-4b5a-4697-8877-665544332211" })));
+    await give(CODE);
+    await expect.element(button(t("outside.copy-error-id"))).toBeVisible();
     inWindow();
     server.becomes(changeEnded(server.me(), "over"));
     window.dispatchEvent(new Event("focus"));

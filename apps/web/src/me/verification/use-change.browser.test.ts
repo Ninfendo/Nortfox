@@ -4,10 +4,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderHook } from "vitest-browser-react";
-import { refusal } from "../../../test/fake-client.ts";
+import { SESSION, fakeClient, refusal } from "../../../test/fake-client.ts";
 import { held } from "../../../test/held.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
+import { ClientContext } from "../../api/client.ts";
+import { SessionProvider } from "../../app/session.tsx";
 import { useChange, type ChangeOptions } from "./use-change.ts";
 
 const PASSWORD = "made-up-password-of-elin";
@@ -27,9 +29,15 @@ type Answer = ReturnType<ReturnType<typeof held<typeof SAVED>>["answer"]>;
 const inUse = () => refusal(409, "idempotency-key-in-use", "Made-up detail of idempotency-key-in-use.");
 const wrong = () => refusal(422, "verification-failed", "Made-up detail of verification-failed.", { pointer: "/verification" });
 
+/** The reads of the session that the page has made, of which it makes the first as it loads. */
+const getSession = vi.fn(() => Promise.resolve(SESSION));
+const CLIENT = fakeClient({ getSession });
+
 /** The hook on the write `send`, on a page whose data cache is `cache`. */
 const hookOf = <I extends object, T>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient()) =>
-  renderHook(() => useChange<I, T>(send), { wrapper: ({ children }) => createElement(QueryClientProvider, { client: cache }, children) });
+  renderHook(() => useChange<I, T>(send), {
+    wrapper: ({ children }) => createElement(ClientContext, { value: CLIENT }, createElement(SessionProvider, null, createElement(QueryClientProvider, { client: cache }, children))),
+  });
 
 /** The hook on a write that answers from `answers`, one for each call: a value, or an error to throw. It gives each call's input and key. */
 async function changeOf<I extends object = Named>(...answers: readonly unknown[]) {
@@ -59,6 +67,7 @@ const holdTimers = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  getSession.mockClear();
   window.dispatchEvent(new Event("online"));
 });
 
@@ -324,23 +333,29 @@ describe("a change that ends after its view has closed", () => {
 });
 
 describe("a change that may be made though no answer came (issue #148)", () => {
-  /** How many times getMe is asked for again, in the cache of the page. */
+  /** What the page has read again since it loaded: getMe, in its cache, and the session, whose person the top bar and the user menu show. */
   const readsAgain = (cache: QueryClient) => {
     const asked = vi.spyOn(cache, "invalidateQueries");
-    return () => asked.mock.calls.map(([filters]) => filters?.queryKey);
+    return () => ({ getMe: asked.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "me").length, getSession: getSession.mock.calls.length - 1 });
   };
+  const NOTHING_READ = { getMe: 0, getSession: 0 };
+  const EACH_ONCE = { getMe: 1, getSession: 1 };
+  /** Time for a read that must not come. */
+  const aWhile = () => new Promise((resolve) => setTimeout(resolve, 50));
 
   it.each([
     ["the server failed", refusal(500, "internal-error", "Made-up.")],
     ["the network dropped it", dropped()],
-  ])("when the person gives up on it, by closing its view, getMe is read again, once: %s", async (_, failure) => {
+  ])("when the person gives up on it, by closing its view, getMe and the session are read again, once: %s", async (_, failure) => {
     const { run, cache, unmount } = await changeOf(failure);
     const read = readsAgain(cache);
     await run(NAME);
     // While the view is open, "Försök igen" settles it, with the same key.
-    expect(read()).toEqual([]);
+    expect(read()).toEqual(NOTHING_READ);
     await unmount();
-    expect(read()).toEqual([["me"]]);
+    expect(read()).toEqual(EACH_ONCE);
+    await aWhile();
+    expect(read()).toEqual(EACH_ONCE);
   });
 
   it("a refusal of the next try settles nothing: the first may be made still", async () => {
@@ -349,26 +364,56 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     await run(NAME);
     await run(NAME, true);
     await unmount();
-    expect(read()).toEqual([["me"]]);
+    expect(read()).toEqual(EACH_ONCE);
   });
 
-  it("nothing is read again after a refusal alone, after an answer, or when nothing was sent", async () => {
-    for (const answers of [[], [wrong()], [SAVED], [dropped(), SAVED]]) {
+  it("nothing is read again after a refusal alone, after an answer to the first try or to another change's, or when nothing was sent", async () => {
+    for (const answers of [[], [wrong()], [SAVED], [wrong(), SAVED]]) {
       const { run, cache, unmount } = await changeOf(...answers);
       const read = readsAgain(cache);
       for (const [index] of answers.entries()) {
         await run(NAME, index > 0);
       }
       await unmount();
-      expect(read()).toEqual([]);
+      await aWhile();
+      expect(read()).toEqual(NOTHING_READ);
+      getSession.mockClear();
     }
+  });
+
+  it("the answer to a try after it may be the first try's, from before what another tab has changed since: both are read again once the page has taken it", async () => {
+    const { run, act, result, cache, unmount } = await changeOf(dropped(), SAVED);
+    const read = readsAgain(cache);
+    await run(NAME);
+    // Not before the caller has the answer, which it puts in the cache: that would cancel the read. `run` answers here only once React has settled, which may be later.
+    let taken: unknown;
+    await act(async () => {
+      const outcome = await result.current.run(NAME, true);
+      taken = { outcome, read: read() };
+    });
+    expect(taken).toEqual({ outcome: { done: true, answer: SAVED }, read: NOTHING_READ });
+    await expect.poll(read).toEqual(EACH_ONCE);
+    await unmount();
+    await aWhile();
+    expect(read()).toEqual(EACH_ONCE);
+  });
+
+  it("another change's answer after it is the server's own of that moment, so nothing is read again", async () => {
+    const { run, cache, unmount } = await changeOf(dropped(), SAVED);
+    const read = readsAgain(cache);
+    await run(NAME);
+    await run({ ...NAME, name: "Elin Kilvant" });
+    await unmount();
+    await aWhile();
+    expect(read()).toEqual(NOTHING_READ);
   });
 
   it("a try that ends without an answer after its view has closed reads it again too, and a refused one does not", async () => {
     for (const [failure, reads] of [
-      [dropped(), [["me"]]],
-      [wrong(), []],
+      [dropped(), EACH_ONCE],
+      [wrong(), NOTHING_READ],
     ] as const) {
+      getSession.mockClear();
       const write = held<typeof SAVED>();
       const cache = new QueryClient();
       const read = readsAgain(cache);
@@ -376,7 +421,7 @@ describe("a change that may be made though no answer came (issue #148)", () => {
       const outcome = hook.result.current.run(NAME);
       await expect.poll(() => write.keys).toHaveLength(1);
       await hook.unmount();
-      expect(read()).toEqual([]);
+      expect(read()).toEqual(NOTHING_READ);
       write.answer().reject(failure);
       expect(await outcome).toEqual({ done: false, failure: undefined });
       expect(read()).toEqual(reads);
@@ -392,6 +437,27 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     });
     await unmount();
     await vi.advanceTimersByTimeAsync(5000);
-    expect(read()).toEqual([["me"]]);
+    expect(read()).toEqual(EACH_ONCE);
+  });
+
+  it("a try again whose view has closed as its answer comes reads both again after it too, since the answer may be the first try's", async () => {
+    const write = held<typeof SAVED>();
+    const cache = new QueryClient();
+    const read = readsAgain(cache);
+    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), cache);
+    await hook.act(async () => {
+      const first = hook.result.current.run(NAME);
+      await Promise.resolve();
+      write.answer().reject(dropped());
+      await first;
+    });
+    const second = hook.result.current.run(NAME, true);
+    await expect.poll(() => write.keys).toHaveLength(2);
+    // The person gives up on it: the page reads what the server has then.
+    await hook.unmount();
+    expect(read()).toEqual(EACH_ONCE);
+    write.answer().resolve(SAVED);
+    expect(await second).toEqual({ done: true, answer: SAVED });
+    await expect.poll(read).toEqual({ getMe: 2, getSession: 2 });
   });
 });

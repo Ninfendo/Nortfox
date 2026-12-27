@@ -14,6 +14,7 @@
 // scripts/fixtures/test-values.txt.
 
 import type { Me, Operations, Profile, Session } from "@nortfox/client";
+import type { Language } from "@nortfox/i18n";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -109,6 +110,25 @@ describe("a row that the person changes", () => {
     await userEvent.click(cancel());
     await expect.poll(() => valueOf("Namn")).toBe(SESSION.user.name);
     expect(updateMe).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { width: 1280, height: 800 },
+    { width: 360, height: 740 },
+  ])("a double-click on Spara opens the dialog, whose password the person then types, in a window of $width px", async ({ width, height }) => {
+    await page.viewport(width, height);
+    const { client, updateMe } = personServer();
+    await shown(client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.dblClick(save());
+    // The second press fell beside the dialog, and by now a dialog that it closed is gone.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await expect.element(dialog()).toBeVisible();
+    await expect.element(password()).toHaveFocus();
+    await userEvent.keyboard(`${PASSWORD}{Enter}`);
+    await expect.poll(() => valueOf("Namn")).toBe("Elina Sten Kilvant");
+    expect(updateMe).toHaveBeenCalledTimes(1);
   });
 
   it("Esc closes the dialog alone, and leaves the row and what was typed", async () => {
@@ -461,6 +481,21 @@ describe("Mobilnummer (U2)", () => {
     expect(updateMe).not.toHaveBeenCalled();
   });
 
+  it.each([`${MOBILE} `, ` ${MOBILE}`])("a number that was saved with a space first or last, as the recovery screen may save one, is unchanged as it stands, and without the space: %j", async (saved) => {
+    const { client, updateMe } = personServer(SESSION, { mobile: saved });
+    await shown(client());
+    for (const typed of [undefined, MOBILE]) {
+      await open("Ändra mobilnummer");
+      if (typed !== undefined) {
+        await userEvent.fill(field("Mobilnummer"), typed);
+      }
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => valueOf("Mobilnummer")).toBe(saved);
+      expect(page.getByRole("dialog").elements()).toEqual([]);
+    }
+    expect(updateMe).not.toHaveBeenCalled();
+  });
+
   it("Ta bort mobilnummer takes the emptied field's text away, and its dialog gives the focus back to it, not to the field", async () => {
     const { client, updateMe } = personServer(SESSION, { mobile: MOBILE });
     await shown(client());
@@ -665,7 +700,87 @@ describe("the page after a change (plan 2.5)", () => {
     await expect.element(dialog()).toBeVisible();
   });
 
-  it("a change that got no answer is read again when the person gives up on it, since it may be saved", async () => {
+  it("a row opened again while its change runs has the saved name once it is saved, and Spara with nothing typed just closes it", async () => {
+    const server = personServer();
+    const change = deferred<Profile>();
+    server.updateMe.mockImplementationOnce(() => change.promise);
+    await shown(server.client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(save()).toHaveFocus();
+    await userEvent.click(cancel());
+    await open("Ändra namn");
+    expect(value("Förnamn")).toBe("Elin");
+    // The last name is typed anew, and stays.
+    await userEvent.fill(field("Efternamn"), "Ek");
+    server.becomes(changed(server.me(), { firstName: "Elina", lastName: "Sten Kilvant" }));
+    change.resolve(profileOf(server.me()));
+    await expect.element(notice("Namnet är sparat.")).toBeVisible();
+    await expect.element(field("Förnamn")).toHaveValue("Elina");
+    expect(value("Efternamn")).toBe("Ek");
+    await userEvent.fill(field("Efternamn"), "Sten Kilvant");
+    await userEvent.click(save());
+    await expect.poll(() => valueOf("Namn")).toBe("Elina Sten Kilvant");
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    expect(server.updateMe).toHaveBeenCalledTimes(1);
+  });
+
+  it("a dialog opened again for the values that are saved meanwhile closes, with the focus on Ändra, and the change is made once", async () => {
+    const server = personServer();
+    const change = deferred<Profile>();
+    server.updateMe.mockImplementationOnce(() => change.promise);
+    await shown(server.client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(save()).toHaveFocus();
+    // The same name again, also when it is typed again.
+    await userEvent.fill(field("Förnamn"), " Elina ");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    await userEvent.fill(password(), PASSWORD);
+    server.becomes(changed(server.me(), { firstName: "Elina", lastName: "Sten Kilvant" }));
+    change.resolve(profileOf(server.me()));
+    await expect.element(notice("Namnet är sparat.")).toBeVisible();
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    expect(valueOf("Namn")).toBe("Elina Sten Kilvant");
+    await expect.element(button("Ändra namn")).toHaveFocus();
+    expect(document.documentElement.outerHTML).not.toContain(PASSWORD);
+    expect(server.updateMe).toHaveBeenCalledTimes(1);
+  });
+
+  it("a dialog that asks for another change than the one saved meanwhile stays, and then makes its own", async () => {
+    const server = personServer(SESSION, { mobile: MOBILE });
+    const change = deferred<Profile>();
+    server.updateMe.mockImplementationOnce(() => change.promise);
+    await shown(server.client());
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), OTHER_MOBILE);
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(save()).toHaveFocus();
+    await userEvent.click(button("Ta bort mobilnummer"));
+    await expect.element(password()).toHaveFocus();
+    server.becomes(changed(server.me(), { mobile: OTHER_MOBILE }));
+    change.resolve(profileOf(server.me()));
+    await expect.poll(() => document.querySelector("header [role=status]:not(:empty)")?.textContent).toBe("Mobilnumret är sparat.");
+    await expect.element(password()).toHaveFocus();
+    await verify();
+    await expect.poll(() => valueOf("Mobilnummer")).toBe("Inte tillagt");
+    await expect.element(button("Ändra mobilnummer")).toHaveFocus();
+    expect(server.updateMe.mock.calls.map(([body]) => body.mobile)).toEqual([OTHER_MOBILE, null]);
+  });
+
+  it("a change that got no answer is read again when the person gives up on it, since it may be saved: the row and the greeting show what the server has", async () => {
     const server = personServer();
     server.updateMe.mockImplementation((body) => {
       server.becomes(changed(server.me(), body));
@@ -678,11 +793,70 @@ describe("the page after a change (plan 2.5)", () => {
     await verify();
     await expect.element(button(t("outside.retry"))).toBeVisible();
     expect(server.getMe).toHaveBeenCalledTimes(1);
+    const sessions = server.getSession.mock.calls.length;
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => server.getMe.mock.calls.length).toBe(2);
     await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
     await userEvent.click(cancel());
     await expect.poll(() => valueOf("Namn")).toBe("Elina Sten Kilvant");
+    await expect.element(page.getByText("Välkommen Elina", { exact: true })).toBeVisible();
+    // Each is read once.
+    expect([server.getMe.mock.calls.length, server.getSession.mock.calls.length]).toEqual([2, sessions + 1]);
+  });
+
+  it("the old value typed again after such a change was saved is a change of its own, and asks for the password", async () => {
+    const server = personServer(SESSION, { mobile: MOBILE });
+    server.updateMe.mockImplementationOnce((body) => {
+      server.becomes(changed(server.me(), body));
+      return Promise.reject(dropped());
+    });
+    await shown(server.client());
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), OTHER_MOBILE);
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.element(button(t("outside.retry"))).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(2);
+    await expect.poll(() => document.querySelector("#content [data-slot=refreshing]")).toBeNull();
+    // The row stands open still, and the person wants the old number back.
+    await userEvent.fill(field("Mobilnummer"), MOBILE);
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    await expect.poll(() => valueOf("Mobilnummer")).toBe(MOBILE);
+    expect(server.updateMe.mock.calls.map(([body]) => body.mobile)).toEqual([OTHER_MOBILE, MOBILE]);
+    expect(server.me().mobile).toBe(MOBILE);
+  });
+
+  it("Försök igen, which brings the first try's answer back, leaves what another tab has changed since", async () => {
+    const server = personServer(SESSION, { mobile: MOBILE });
+    // The server keeps the first answer of each key, and gives it again (docs/api.md).
+    const answers = new Map<string, Profile>();
+    server.updateMe.mockImplementation((body, { idempotencyKey }) => {
+      const first = answers.get(idempotencyKey);
+      if (first !== undefined) {
+        return Promise.resolve(first);
+      }
+      server.becomes(changed(server.me(), body));
+      answers.set(idempotencyKey, profileOf(server.me()));
+      return Promise.reject(dropped());
+    });
+    await shown(server.client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.element(button(t("outside.retry"))).toBeVisible();
+    // Another tab then gives another first name and another number, and the person comes back to this one.
+    server.becomes(changed(server.me(), { firstName: "Ellen", lastName: "Sten Kilvant", mobile: OTHER_MOBILE }));
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+    await userEvent.click(button(t("outside.retry")));
+    await expect.element(notice("Namnet är sparat.")).toBeVisible();
+    await expect.poll(() => [valueOf("Namn"), valueOf("Mobilnummer")]).toEqual(["Ellen Sten Kilvant", OTHER_MOBILE]);
+    await expect.element(page.getByText("Välkommen Ellen", { exact: true })).toBeVisible();
+    expect(server.updateMe).toHaveBeenCalledTimes(2);
   });
 
   it("a value that another tab changed while the row stands open leaves what the person types, and shows when the row closes", async () => {
@@ -722,6 +896,60 @@ describe("the proof of a change", () => {
     const keys = updateMe.mock.calls.map(([, options]) => options.idempotencyKey);
     expect(keys[1]).toBe(keys[0]);
     expect(me()).not.toEqual(before);
+  });
+
+  it.each<readonly [Language, number, number]>([
+    ["sv", 320, 16],
+    ["sv", 320, 32],
+    ["en", 320, 32],
+    ["sv", 360, 32],
+    ["en", 360, 32],
+    ["sv", 400, 32],
+    ["sv", 768, 32],
+  ])("no look of a change that was not made is wider than the dialog, in %s at %i px with a browser font of %i px", async (language, width, font) => {
+    await setDefaultFontSize(font);
+    await page.viewport(width, 740);
+    const texts = ME_TEXTS[language];
+    const { client, updateMe } = personServer({ ...SESSION, user: { ...SESSION.user, language } }, { mobile: MOBILE });
+    await shown(client());
+    await userEvent.click(button(texts.t("me.personal.change-row", { row: texts.t("me.personal.mobile").toLowerCase() })));
+    await userEvent.click(button(texts.t("me.personal.remove-mobile")));
+    const typed = field(texts.t("login.password"));
+    await expect.element(typed).toHaveFocus();
+    /** Nothing in the dialog stands outside its form, and it scrolls no way but down. */
+    const fits = (what: string) => {
+      const popup = page.getByRole("dialog").element();
+      const right = popup.querySelector("form")?.getBoundingClientRect().right ?? 0;
+      const outside = [...popup.querySelectorAll("button, input, h2, p")].filter((one) => one.getBoundingClientRect().right > right + 0.5).map((one) => one.textContent);
+      expect({ what, wider: popup.scrollWidth - popup.clientWidth, outside }).toEqual({ what, wider: 0, outside: [] });
+    };
+    fits("as it opens");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(typed).toHaveAccessibleDescription(texts.t("me.verify.password-missing"));
+    fits("with no password");
+    await userEvent.fill(typed, PASSWORD);
+    const looks = {
+      "a wrong password": () => refusal(422, "verification-failed", "Made-up detail.", { pointer: "/verification" }),
+      "mail-not-configured": () => refusal(422, "mail-not-configured", "Made-up detail."),
+      "too-many-attempts": () => refusal(429, "too-many-attempts", "Made-up detail."),
+      "server-busy": () => refusal(503, "server-busy", "Made-up detail."),
+      "password-verification-required": () => refusal(422, "password-verification-required", "Made-up detail.", { pointer: "/verification" }),
+      "a server that failed, with its error id": () => refusal(500, "internal-error", "Made-up detail.", { errorId: "0f1e2d3c-4b5a-4697-8877-665544332211" }),
+    };
+    for (const [what, look] of Object.entries(looks)) {
+      updateMe.mockImplementationOnce(() => Promise.reject(look()));
+      const before = updateMe.mock.calls.length;
+      await userEvent.click(typed);
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => updateMe.mock.calls.length).toBe(before + 1);
+      await expect.element(page.getByRole("dialog").getByRole("alert")).toBeVisible();
+      fits(what);
+    }
+    // The words of the look's two buttons break inside them.
+    for (const name of [texts.t("outside.retry"), texts.t("outside.copy-error-id")]) {
+      const one = button(name).element();
+      expect([one.scrollWidth <= one.clientWidth, one.scrollHeight <= one.clientHeight], name).toEqual([true, true]);
+    }
   });
 
   it("in a session from a BankID login the name and the mobile number show no help text of the password alone, since BankID may verify them too", async () => {

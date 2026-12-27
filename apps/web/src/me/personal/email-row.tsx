@@ -22,16 +22,23 @@
 // operation ends a change that waits: the row shows the old address, and
 // "Ändra" starts a new one. The step then shows again on the next visit to
 // the section, or for another change.
+//
+// The code step takes the focus when it comes after a save, and its text,
+// which says where the code went, describes the field: so a screen reader
+// reads it then. The step is no dialog, so the person may go on to another
+// row while a code is checked, and a wrong one then leaves the focus there
+// (shared/gone-from.ts).
 
 import type { Me, Profile, Session } from "@nortfox/client";
 import { formatInstant, message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { CircleAlert } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useClient } from "../../api/client.ts";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { CodeField, EmailField } from "../../shared/fields.tsx";
 import { browserZone } from "../activity/when.ts";
+import { goneFrom } from "../shared/gone-from.ts";
 import { useMeCache } from "../shared/me-cache.ts";
 import { useNotices } from "../shared/notices.tsx";
 import { useMeTexts } from "../texts.ts";
@@ -39,7 +46,7 @@ import { ChangeFailure } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange, useClosed } from "../verification/use-change.ts";
 import { EditableRow, RowForm } from "./editable-row.tsx";
-import { useTakeProfile } from "./me-changes.ts";
+import type { TakeProfile } from "./me-changes.ts";
 
 const MISSING = { email: message("recovery.new-email-missing") };
 
@@ -58,9 +65,14 @@ interface Seen {
   readonly closed: boolean;
 }
 
-export function EmailRow({ session, me: { user, emailChange } }: { readonly session: Session; readonly me: Me }) {
+export interface EmailRowProps {
+  readonly session: Session;
+  readonly me: Me;
+  readonly takeProfile: TakeProfile;
+}
+
+export function EmailRow({ session, me: { user, emailChange }, takeProfile }: EmailRowProps) {
   const { t } = useMeTexts();
-  const takeProfile = useTakeProfile();
   const { say } = useNotices();
   const [seen, setSeen] = useState<Seen | undefined>(undefined);
   // The change whose code this row had sent.
@@ -78,6 +90,7 @@ export function EmailRow({ session, me: { user, emailChange } }: { readonly sess
       values={{ email: user.email }}
       missing={MISSING}
       changeOf={(values) => values}
+      takeProfile={takeProfile}
       onSaved={({ emailChange: waits }, { email }) => {
         // No code was sent when the address was the person's already.
         setSent(waits?.email === email ? idOf(waits) : undefined);
@@ -139,6 +152,7 @@ function CodeStep({ change, sentNow, onDone, onClose }: CodeStepProps) {
   const client = useClient();
   const { readAgain } = useMeCache();
   const input = useRef<HTMLInputElement>(null);
+  const textId = useId();
   const [code, setCode] = useState("");
   const [short, setShort] = useState(false);
   const { run, busy, waits, failure, online, clear } = useChange((body: { readonly code: string }, options) => client.confirmPersonalEmail(body, options));
@@ -161,7 +175,10 @@ function CodeStep({ change, sentNow, onDone, onClose }: CodeStepProps) {
       }
       onDone(outcome.answer);
     } else if (outcome.failure?.kind === "refused" && fieldText(outcome.failure.problem, "/code") !== undefined) {
-      input.current?.focus();
+      const field = input.current;
+      if (field !== null && !goneFrom(field.form)) {
+        field.focus();
+      }
       readAgain();
     }
   };
@@ -169,12 +186,13 @@ function CodeStep({ change, sentNow, onDone, onClose }: CodeStepProps) {
   return (
     <RowForm label={t("me.personal.email")} onSend={() => void submit(false)} onClose={onClose}>
       <ChangeFailure failure={wrong === undefined ? failure : undefined} notDone={t("me.verify.not-saved")} busy={busy} onRetry={() => void submit(true)} />
-      <p>{sentNow ? t("me.personal.email-sent", { address: change.email }) : t("me.personal.email-waits", { address: change.email, time: formatInstant(change.expiresAt, browserZone()) })}</p>
+      <p id={textId}>{sentNow ? t("me.personal.email-sent", { address: change.email }) : t("me.personal.email-waits", { address: change.email, time: formatInstant(change.expiresAt, browserZone()) })}</p>
       <CodeField
         label={t("recovery.email-code")}
         inputRef={input}
         value={code}
         onChange={setCode}
+        describedBy={textId}
         error={short ? t("recovery.email-code-missing") : wrong === undefined ? undefined : texts.text(wrong)}
       />
       <p role="status" className="text-sm empty:sr-only">

@@ -12,10 +12,12 @@
 // the cache loses it: another tab chose a company, whose cache is a new one,
 // or this company again, which empties getMe's answer (app/session.tsx). The
 // person is the same, and what stands on the page, such as a row half filled
-// in, must stay while its values are read again.
+// in, must stay while its values are read again. A change that is saved in
+// that while is shown over them, until the read has answered
+// (personal/me-changes.ts).
 
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { GivesFocus } from "../../app/gives-focus.tsx";
 import { Loading, Refreshing } from "../../app/loading.tsx";
 import { useReadFailure } from "../../app/read-failure.ts";
@@ -23,12 +25,15 @@ import { RowFailure } from "../../companies/row-failure.tsx";
 import { useMeTexts } from "../texts.ts";
 import { useSectionHeading } from "./section-heading.ts";
 
+/** Changes what the section shows while the cache holds no answer of the read; the next answer takes its place. */
+export type ShowMeanwhile<T> = (change: (shown: T) => T) => void;
+
 export interface ReadPlaceProps<T> {
   readonly read: UseQueryResult<T>;
   /** What did not happen, for the server-failed look of a read that has given nothing yet. */
   readonly failedText: string;
   /** What the read gave, as the section shows it. */
-  readonly children: (data: T) => ReactNode;
+  readonly children: (data: T, showMeanwhile: ShowMeanwhile<T>) => ReactNode;
 }
 
 export function ReadPlace<T>({ read, failedText, children }: ReadPlaceProps<T>) {
@@ -40,6 +45,10 @@ export function ReadPlace<T>({ read, failedText, children }: ReadPlaceProps<T>) 
   if (read.data !== undefined && read.data !== last) {
     setLast(read.data);
   }
+  const showMeanwhile = useCallback<ShowMeanwhile<T>>((change) => {
+    // The section stands on the page, so there is something that it shows.
+    setLast((shown) => change(shown as T));
+  }, []);
   const data = read.data ?? last;
   const loads = data === undefined && failure === undefined && !waits;
   return (
@@ -63,7 +72,7 @@ export function ReadPlace<T>({ read, failedText, children }: ReadPlaceProps<T>) 
         </p>
       )}
       {loads && <Loading />}
-      {data !== undefined && children(data)}
+      {data !== undefined && children(data, showMeanwhile)}
     </div>
   );
 }

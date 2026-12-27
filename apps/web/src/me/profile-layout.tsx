@@ -57,6 +57,7 @@ import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
 import type { Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
+import { LanguageLookProvider } from "./shared/language-look.ts";
 import { NoticeRegion } from "./shared/notices.tsx";
 import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
@@ -82,6 +83,7 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
   useDocumentTitle(t("me.title.section", { section: texts.text(section.name) }));
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const languageLook = useRef<HTMLDivElement>(null);
   // The section that showed last: a move to another one gives its heading focus, and the first one shows without.
   const last = useRef(section);
   useEffect(() => {
@@ -113,7 +115,7 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
           <div className="mx-auto flex w-full max-w-[960px] flex-col gap-4 px-4 pt-6">
             {!online && <OfflineBar text={t("me.page.offline")} />}
             <LogoutFailure logout={logout} disabledReason={reason} />
-            <LanguageLooks language={language} place="profile" focusAfter={heading} />
+            <LanguageLooks language={language} place="profile" focusAfter={heading} look={languageLook} />
             <NoticeRegion section={section.path} />
             <h1 className="text-2xl font-semibold">{t("me.page.title")}</h1>
           </div>
@@ -125,7 +127,9 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
               <h2 ref={heading} id={headingId} tabIndex={-1} className="text-xl font-semibold wrap-anywhere outline-none">
                 {texts.text(section.heading)}
               </h2>
-              <SectionHeadingProvider value={heading}>{children}</SectionHeadingProvider>
+              <SectionHeadingProvider value={heading}>
+                <LanguageLookProvider value={languageLook}>{children}</LanguageLookProvider>
+              </SectionHeadingProvider>
             </section>
           </main>
         </div>

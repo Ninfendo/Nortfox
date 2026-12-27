@@ -12,11 +12,16 @@
 // as they were, so it is cancelled. When the cache then holds no answer to
 // change, since another tab's news has just emptied it, getMe is read again:
 // else the section would wait for ever for the read that was cancelled.
+// Until it answers, the page shows the profile over what it showed last
+// (shared/read-place.tsx), so the saved value stands beside its notice. The
+// cache itself gets nothing: what the page showed last may be another
+// company's, with that company's permissions.
 
 import type { Me, Profile } from "@nortfox/client";
 import { useCallback } from "react";
 import { ME_QUERY_KEY, useSession } from "../../app/session.tsx";
 import { useMeCache } from "../shared/me-cache.ts";
+import type { ShowMeanwhile } from "../shared/read-place.tsx";
 
 /** Every field of a profile. The type check fails on one that the contract adds, until it stands here. */
 const PROFILE_FIELDS: Readonly<Record<keyof Profile, true>> = { user: true, personalIdentityNumber: true, mobile: true, twoStep: true, emailChange: true };
@@ -27,8 +32,11 @@ function withProfile(me: Me, profile: Profile): Me {
   return { ...others, ...profile };
 }
 
-/** Takes the profile that a change answered into the session and the cache. */
-export function useTakeProfile(): (profile: Profile) => void {
+/** Takes the profile that a change answered into the page. */
+export type TakeProfile = (profile: Profile) => void;
+
+/** Takes a profile into the session and the cache; `showMeanwhile` changes what the page shows while the cache holds no answer. */
+export function useTakeProfile(showMeanwhile: ShowMeanwhile<Me>): TakeProfile {
   const { userChanged } = useSession();
   const { now, readAgain } = useMeCache();
   return useCallback(
@@ -39,11 +47,12 @@ export function useTakeProfile(): (profile: Profile) => void {
       void cache.cancelQueries({ queryKey: ME_QUERY_KEY });
       const me = cache.getQueryData<Me>(ME_QUERY_KEY);
       if (me === undefined) {
+        showMeanwhile((shown) => withProfile(shown, profile));
         readAgain();
       } else {
         cache.setQueryData<Me>(ME_QUERY_KEY, withProfile(me, profile));
       }
     },
-    [userChanged, now, readAgain],
+    [userChanged, now, readAgain, showMeanwhile],
   );
 }

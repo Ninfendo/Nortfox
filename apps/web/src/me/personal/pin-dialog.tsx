@@ -13,6 +13,11 @@
 // there, hidden and read-only, as Chromium's guide to password forms asks
 // for. The typed number lives in this dialog's state, and goes as it closes,
 // also when the browser leaves the page (shared/secret-views.ts).
+//
+// A number that is added can never be changed, and the page hides its last
+// four digits. So the field takes no other while the number is on its way:
+// it shows the one that goes. A dialog that was closed meanwhile and opened
+// again closes once the number is added, since there is none to add then.
 
 import type { Problem, Profile, Session } from "@nortfox/client";
 import { useRef, useState } from "react";
@@ -65,7 +70,10 @@ export function PinDialog({ session, email, open, onClose, onAdded, finalFocus }
       primary={{ label: t("me.personal.pin-save") }}
       change={{ personalIdentityNumber: number ?? "" }}
       send={(change, { password }, options) => client.addPersonalIdentityNumber({ ...change, password }, options)}
-      onDone={onAdded}
+      onDone={(profile) => {
+        close();
+        onAdded(profile);
+      }}
       onRefused={({ code }) => {
         // Another tab has added a number: the row shows it, behind the dialog, which says why it adds none.
         if (code === "personal-identity-number-set") {
@@ -82,7 +90,7 @@ export function PinDialog({ session, email, open, onClose, onAdded, finalFocus }
           return number !== undefined;
         },
         takes: (problem) => ofNumber(problem) !== undefined,
-        draw: (refused) => (
+        draw: (refused, busy) => (
           <>
             <TextField
               label={t("me.personal.pin")}
@@ -92,6 +100,7 @@ export function PinDialog({ session, email, open, onClose, onAdded, finalFocus }
               className="h-10 font-num tabular-nums"
               inputRef={field}
               value={typed}
+              readOnly={busy}
               onChange={setTyped}
               onBlur={() => {
                 setTyped(number ?? typed);

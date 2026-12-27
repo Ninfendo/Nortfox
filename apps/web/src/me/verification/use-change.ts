@@ -23,7 +23,11 @@
 // A try that got no answer, as when the network dropped it, may have made
 // the change all the same. "Försök igen" settles it, with the same key. A
 // person who gives up on it closes the view instead, and the page then reads
-// getMe again, so it shows what the server has.
+// the person's data again, so it shows what the server has. The answer that
+// "Försök igen" then gets may be the first try's, from before a change that
+// another tab has made since. So the page takes it, and reads the person's
+// data again too, as after a choice of company that is tried again
+// (app/session.tsx).
 //
 // The state is the component's own. No change goes through TanStack Query's
 // mutations, whose cache would keep the password.
@@ -65,10 +69,11 @@ export interface Change<I, T> {
   readonly reset: () => void;
 }
 
-/** A change that has not ended: what it changes, as text, and its key. */
+/** A change that has not ended: what it changes, as text, its key, and whether a try with that key got no answer, so the next one may get an old one. */
 interface Kept {
   readonly what: string;
   readonly key: string;
+  unanswered: boolean;
 }
 
 const NOTHING = { done: false, failure: undefined } as const;
@@ -104,15 +109,15 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
   const kept = useRef<Kept | undefined>(undefined);
   const running = useRef(false);
   const closed = useClosed();
-  const { readAgain } = useMeCache();
+  const { readPersonAgain } = useMeCache();
   // Whether a try got no answer, and none has come since: the change may be made.
   const unsure = useRef(false);
   const settle = useCallback(() => {
     if (unsure.current) {
       unsure.current = false;
-      readAgain();
+      readPersonAgain();
     }
-  }, [readAgain]);
+  }, [readPersonAgain]);
   // The view closes.
   useEffect(() => settle, [settle]);
 
@@ -121,7 +126,7 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
       return NOTHING;
     }
     const what = whatOf(input);
-    const change = kept.current?.what === what ? kept.current : { what, key: crypto.randomUUID() };
+    const change: Kept = kept.current?.what === what ? kept.current : { what, key: crypto.randomUUID(), unanswered: false };
     kept.current = change;
     running.current = true;
     setBusy(true);
@@ -135,11 +140,18 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
           kept.current = undefined;
           unsure.current = false;
           setFailure(undefined);
+          if (change.unanswered) {
+            // In a timer, which comes once the caller has the answer and has put it in the cache: that ends a read which runs.
+            setTimeout(readPersonAgain);
+          }
           return { done: true, answer };
         } catch (error) {
           const failed = failureOf(error);
           const conflict = conflictOf(failed);
-          unsure.current ||= failed.kind !== "refused" || conflict === "idempotency-key-in-use";
+          if (failed.kind !== "refused" || conflict === "idempotency-key-in-use") {
+            unsure.current = true;
+            change.unanswered = true;
+          }
           if (closed()) {
             settle();
             return NOTHING;

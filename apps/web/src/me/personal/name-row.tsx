@@ -14,10 +14,17 @@ import { message } from "@nortfox/i18n";
 import { useNotices } from "../shared/notices.tsx";
 import { useMeTexts } from "../texts.ts";
 import { EditableRow, RowTextField } from "./editable-row.tsx";
+import type { TakeProfile } from "./me-changes.ts";
 
 const MISSING = { firstName: message("invitation.first-name-missing"), lastName: message("invitation.last-name-missing") };
 
-export function NameRow({ session, user }: { readonly session: Session; readonly user: User }) {
+export interface NameRowProps {
+  readonly session: Session;
+  readonly user: User;
+  readonly takeProfile: TakeProfile;
+}
+
+export function NameRow({ session, user, takeProfile }: NameRowProps) {
   const { t } = useMeTexts();
   const { say } = useNotices();
   const { name, firstName = "", lastName = "" } = user;
@@ -29,6 +36,7 @@ export function NameRow({ session, user }: { readonly session: Session; readonly
       missing={MISSING}
       changeOf={(names) => names}
       bankId="updateMe"
+      takeProfile={takeProfile}
       onSaved={() => {
         say(message("me.notice.name"));
       }}

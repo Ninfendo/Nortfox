@@ -6,9 +6,13 @@
 // "Avbryt" and "Spara".
 //
 // - Enter and "Spara" save, and Esc and "Avbryt" close the row and drop what
-//   was typed. A value that is as the row opened with it, but for spaces
-//   first and last, just closes the row. An empty field shows its text and
-//   takes the focus, the first of them on the page.
+//   was typed. A value that is as the page has it, but for spaces first and
+//   last, just closes the row. An empty field shows its text and takes the
+//   focus, the first of them on the page.
+// - A value may change under an open row: another tab changed it, or a
+//   change is saved whose dialog had closed. What the person has typed then
+//   stays, and is compared with the new value, and a field that they have
+//   not typed in shows the new one.
 // - Then the verification dialog (verification/verify-dialog.tsx) asks for
 //   the proof and sends the change with updateMe. A 400 at one of the row's
 //   fields closes the dialog and shows there. The dialog stands beside the
@@ -16,8 +20,10 @@
 //   stands in, and its Esc must not close the row.
 // - A saved change closes the row, and the page takes the profile that the
 //   server answered (me-changes.ts). It is saved also when the person closed
-//   the dialog while it ran. What they have typed since then stays, and is
-//   compared with what was saved.
+//   the dialog while it ran. The row then stays open when they have typed
+//   since. A dialog that they have opened again closes when it asks for what
+//   has just been saved, or the change would be made twice, and one that
+//   asks for another change stays.
 // - A saved change that is not made yet has a step of its own (`step`), such
 //   as the code of a new e-mail address: it stands in the place of the value
 //   and "Ändra" for as long as the opener gives it.
@@ -35,10 +41,11 @@ import { useClient } from "../../api/client.ts";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { useOnline } from "../../app/online.ts";
 import { TextField, type TextFieldProps } from "../../shared/fields.tsx";
+import { goneFrom } from "../shared/gone-from.ts";
 import { useMeTexts } from "../texts.ts";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { VerifyDialog, type BankIdOperation } from "../verification/verify-dialog.tsx";
-import { useTakeProfile } from "./me-changes.ts";
+import type { TakeProfile } from "./me-changes.ts";
 
 /** A row's place in its card, which measures itself in the browser's own font size (personal-page.tsx). */
 const PLACE = "p-4 wrap-anywhere";
@@ -101,12 +108,12 @@ export function RowTextField({ field, label, type, autoComplete, maxLength }: Ro
 
 /** What an open row holds. */
 interface Draft<F extends string> {
-  /** What the fields opened with, or what has been saved since: what a change is a change of. */
-  readonly from: Values<F>;
-  /** What they hold now. */
-  readonly now: Values<F>;
-  /** What is wrong with each. */
+  /** What the person has typed in the fields. One that they have not typed in shows the row's value. It is another object with each letter, so it tells whether they have typed since. */
+  readonly typed: Partial<Values<F>>;
+  /** What is wrong with each field. */
   readonly wrong: ByField<F, Text | undefined>;
+  /** The values that the verification dialog asks the proof of, while it is open. */
+  readonly asks: Values<F> | undefined;
 }
 
 export interface EditableRowProps<F extends string> {
@@ -114,7 +121,7 @@ export interface EditableRowProps<F extends string> {
   readonly label: string;
   /** What the row shows while it is closed. */
   readonly children: ReactNode;
-  /** The values that the fields open with, in the fields' order on the page. */
+  /** The values that the page has now, which the fields open with, in the fields' order on the page. */
   readonly values: Values<F>;
   /** Draws the fields. */
   readonly fields: (field: (name: F) => RowField) => ReactNode;
@@ -128,21 +135,20 @@ export interface EditableRowProps<F extends string> {
   readonly bankId?: BankIdOperation | undefined;
   /** What stands in the place of the value and "Ändra" while a saved change waits for more, such as the code of a new address. It calls `moveFocus` before it goes. */
   readonly step?: ((moveFocus: () => void) => ReactNode) | undefined;
+  readonly takeProfile: TakeProfile;
   /** The change is saved, and the page has the server's answer. */
   readonly onSaved: (profile: Profile, values: Values<F>) => void;
 }
 
 /** A row whose value the person can change. */
-export function EditableRow<F extends string>({ session, label, children, values, fields, missing, changeOf, removal, bankId, step, onSaved }: EditableRowProps<F>) {
+export function EditableRow<F extends string>({ session, label, children, values, fields, missing, changeOf, removal, bankId, step, takeProfile, onSaved }: EditableRowProps<F>) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
   const { online } = useOnline();
-  const takeProfile = useTakeProfile();
   const { row, first, moveFocus, onFocus, onBlur } = useRowFocus("input, button");
   const [draft, setDraft] = useState<Draft<F> | undefined>(undefined);
-  // The values that the dialog asks the proof of, while it is open, and what opened it.
-  const [asks, setAsks] = useState<Values<F> | undefined>(undefined);
+  // What opened the dialog.
   const opener = useRef<HTMLElement>(null);
   const changeName = useChangeName(label);
   // A file that fails must not reload the page under what the person types.
@@ -152,6 +158,9 @@ export function EditableRow<F extends string>({ session, label, children, values
   /** One thing for each field, as `of` gives it. */
   const each = <T,>(of: (name: F) => T) => Object.fromEntries(names.map((name) => [name, of(name)])) as ByField<F, T>;
   const nothing = () => undefined;
+  const same = (some: Values<F>, others: Values<F>) => names.every((name) => some[name] === others[name]);
+  /** What each field holds now. */
+  const held = each((name) => draft?.typed[name] ?? values[name]);
   /** Shows what is wrong with each field, and says whether anything is. */
   const show = (wrong: Draft<F>["wrong"]): boolean => {
     setDraft((before) => before && { ...before, wrong });
@@ -159,7 +168,7 @@ export function EditableRow<F extends string>({ session, label, children, values
   };
   const edit = () => {
     moveFocus();
-    setDraft({ from: values, now: values, wrong: each(nothing) });
+    setDraft({ typed: {}, wrong: each(nothing), asks: undefined });
   };
   const close = () => {
     moveFocus();
@@ -167,11 +176,12 @@ export function EditableRow<F extends string>({ session, label, children, values
   };
   const ask = (next: Values<F>, button: HTMLElement | null) => {
     opener.current = button;
-    setAsks(next);
+    setDraft((before) => before && { ...before, asks: next });
   };
-  const save = ({ from, now }: Draft<F>, button: HTMLElement | null) => {
-    const next = each((name) => now[name].trim());
-    if (names.every((name) => next[name] === from[name])) {
+  const save = (button: HTMLElement | null) => {
+    const next = each((name) => held[name].trim());
+    // A value may have a space of its own first or last, as a mobile number that the recovery screen saved.
+    if (same(next, each((name) => values[name].trim()))) {
       close();
     } else if (flushSync(() => show(each((name) => (next[name] === "" ? missing[name] : undefined))))) {
       wrongField(row)?.focus();
@@ -179,8 +189,8 @@ export function EditableRow<F extends string>({ session, label, children, values
       ask(next, button);
     }
   };
-  const asked = asks ?? values;
-  const sent = draft?.now;
+  const asked = draft?.asks ?? values;
+  const typed = draft?.typed;
   return (
     <>
       <div ref={row} className={cn(PLACE, draft === undefined && [COLUMNS, step === undefined ? WITH_BUTTON : WITH_VALUE])} onFocus={onFocus} onBlur={onBlur}>
@@ -203,16 +213,16 @@ export function EditableRow<F extends string>({ session, label, children, values
             <RowForm
               label={label}
               onSend={(form) => {
-                save(draft, form.querySelector<HTMLElement>("[type=submit]"));
+                save(form.querySelector<HTMLElement>("[type=submit]"));
               }}
               onClose={close}
             >
               {fields((name) => {
                 const error = draft.wrong[name];
                 return {
-                  value: draft.now[name],
+                  value: held[name],
                   onChange: (value) => {
-                    setDraft({ ...draft, now: { ...draft.now, [name]: value } });
+                    setDraft({ ...draft, typed: { ...draft.typed, [name]: value } });
                   },
                   error: error === undefined ? undefined : texts.text(error),
                 };
@@ -250,18 +260,18 @@ export function EditableRow<F extends string>({ session, label, children, values
       </div>
       <VerifyDialog
         session={session}
-        open={asks !== undefined}
+        open={draft?.asks !== undefined}
         change={changeOf(asked)}
         send={(change, verification, options) => client.updateMe({ ...change, verification }, options)}
         bankId={bankId}
         onDone={(profile) => {
           takeProfile(profile);
-          setDraft((now) => (now === undefined || now.now === sent ? undefined : { ...now, from: asked }));
+          setDraft((now) => (now === undefined || (now.asks === undefined ? now.typed === typed : same(now.asks, asked)) ? undefined : now));
           onSaved(profile, asked);
         }}
         onRefused={(problem) => show(each((name) => fieldText(problem, `/${name}`)))}
         onClose={() => {
-          setAsks(undefined);
+          setDraft((before) => before && { ...before, asks: undefined });
         }}
         finalFocus={() => wrongField(row) ?? (opener.current?.isConnected === true ? opener.current : first())}
       />
@@ -331,10 +341,9 @@ export function useRowFocus(takers: string) {
   return {
     row,
     first,
-    /** The row opens or closes, and the focus goes to what comes, but not from another control of the page, where the person has gone meanwhile. */
+    /** The row opens or closes, and the focus goes to what comes, but not from another place of the page, where the person has gone meanwhile (shared/gone-from.ts). */
     moveFocus: () => {
-      const at = document.activeElement;
-      moves.current = row.current?.contains(at) === true || !(at instanceof HTMLElement && at.tabIndex >= 0);
+      moves.current = !goneFrom(row.current);
     },
     onFocus: () => {
       inside.current = true;

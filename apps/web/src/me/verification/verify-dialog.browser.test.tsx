@@ -162,7 +162,6 @@ describe("the verification dialog", () => {
   it.each([
     ["Esc", () => userEvent.keyboard("{Escape}")],
     ["Avbryt", () => userEvent.click(cancel())],
-    ["a press outside", () => userEvent.click(document.querySelector("[data-slot=dialog-overlay]") ?? document.body, { position: { x: 4, y: 4 } })],
   ])("%s closes it and focus returns to the opener, and nothing is sent", async (_, close) => {
     const { calls, send } = write();
     const onDone = vi.fn();
@@ -173,6 +172,31 @@ describe("the verification dialog", () => {
     await expect.element(opener()).toHaveFocus();
     expect(calls).toEqual([]);
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("a press outside leaves it open, with what was typed and the focus where it was", async () => {
+    const { calls, send } = write();
+    const onClose = vi.fn();
+    await openDialog({ send, onClose });
+    await userEvent.fill(password(), PASSWORD.slice(0, 8));
+    await userEvent.click(document.querySelector("[data-slot=dialog-overlay]") ?? document.body, { position: { x: 4, y: 4 } });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await expect.element(dialog()).toBeVisible();
+    await expect.element(password()).toHaveFocus();
+    await userEvent.keyboard(`${PASSWORD.slice(8)}{Enter}`);
+    await expect.poll(() => calls).toHaveLength(1);
+    expect(calls[0]?.verification).toEqual({ password: PASSWORD });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("a press on the page takes the focus again as soon as the dialog closes, also while it fades", async () => {
+    await openDialog({ send: write().send });
+    /** Whether the browser may do with a press on the page what it always does. */
+    const free = () => document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    expect(free()).toBe(false);
+    password().element().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await expect.poll(() => document.querySelector("[data-slot=dialog-content][data-closed]"), { interval: 0 }).not.toBeNull();
+    expect(free()).toBe(true);
   });
 
   it("Enter sends the change with its verification and a key, and the answer reaches the opener as the dialog closes", async () => {
@@ -587,10 +611,10 @@ describe("a dialog with a field of its own", () => {
     await expect.element(mobile()).toHaveFocus();
     expect(page.getByRole("alert").elements()).toHaveLength(1);
     // A new value is a new change.
-    await userEvent.fill(mobile(), "070-1740601");
+    await userEvent.fill(mobile(), "070-174 06 07");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => calls).toHaveLength(2);
-    expect(calls[1]).toMatchObject({ change: { mobile: "070-1740601" }, password: PASSWORD });
+    expect(calls[1]).toMatchObject({ change: { mobile: "070-174 06 07" }, password: PASSWORD });
     expect(calls[1]?.key).not.toBe(calls[0]?.key);
   });
 });

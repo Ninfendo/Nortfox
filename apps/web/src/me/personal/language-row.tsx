@@ -7,14 +7,20 @@
 // last while the change runs, else the session's, which the change updates at
 // once, when getMe may still hold the old one. The page's header confirms the
 // change in the user menu's words, or shows why it failed, with "Försök
-// igen" (app/language-looks.tsx), so the row says nothing of its own.
+// igen" (app/language-looks.tsx), so the row says nothing of its own. The
+// row is the last of the page, and on a phone the header is above the window
+// then: why a choice made here failed gets the focus, which brings it into
+// view (docs/design/rules.md, section 9), but not from another place of the
+// page, where the person has gone meanwhile.
 
 import type { Session } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@nortfox/ui";
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { useOnline } from "../../app/online.ts";
 import { usePersonActions } from "../../app/person-actions.tsx";
+import { goneFrom } from "../shared/gone-from.ts";
+import { useLanguageLook } from "../shared/language-look.ts";
 import { useMeTexts } from "../texts.ts";
 import { Row } from "./editable-row.tsx";
 
@@ -23,18 +29,43 @@ export function LanguageRow({ session }: { readonly session: Session }) {
   const { language } = usePersonActions();
   const { online } = useOnline();
   const id = useId();
+  const row = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const look = useLanguageLook();
+  // Whether a change runs that was chosen here, and not in the look's "Försök igen", which keeps the focus.
+  const chosenHere = useRef(false);
+  const { chosen, failed } = language;
+  // Before the list has gone, so it does not take the focus back to the control.
+  useLayoutEffect(() => {
+    if (chosenHere.current && chosen === undefined) {
+      chosenHere.current = false;
+      // A quick answer comes while the list closes, with the focus in it.
+      const inList = list.current?.contains(document.activeElement) === true;
+      if (failed !== undefined && (inList || !goneFrom(row.current))) {
+        look.current?.focus();
+      }
+    }
+  }, [chosen, failed, look]);
   const items: { readonly value: Language; readonly label: string }[] = [
     { value: "sv", label: t("language.sv") },
     { value: "en", label: t("language.en") },
   ];
   return (
-    <Row label={t("user-menu.language")} control={id}>
+    <Row label={t("user-menu.language")} control={id} place={{ ref: row }}>
       {/* Offline it keeps its place in the Tab order, as a button with a reason does, and its list shows but takes no choice. */}
-      <Select items={items} value={language.chosen ?? session.user.language} onValueChange={language.choose} readOnly={!online}>
+      <Select
+        items={items}
+        value={chosen ?? session.user.language}
+        onValueChange={(value: Language) => {
+          chosenHere.current = true;
+          language.choose(value);
+        }}
+        readOnly={!online}
+      >
         <SelectTrigger id={id} className="w-full max-w-xs" aria-describedby={online ? undefined : `${id}-reason`}>
           <SelectValue />
         </SelectTrigger>
-        <SelectContent aria-label={t("user-menu.language")}>
+        <SelectContent ref={list} aria-label={t("user-menu.language")}>
           {items.map(({ value, label }) => (
             <SelectItem key={value} value={value}>
               {label}

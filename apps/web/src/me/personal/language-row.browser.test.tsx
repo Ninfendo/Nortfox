@@ -7,12 +7,12 @@
 // one place. No key on the closed control sends anything. The person is
 // made up.
 
-import type { Operations, Session } from "@nortfox/client";
+import type { Operations, Profile, Session } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { SESSION, SESSION_IN_COMPANY, refusal } from "../../../test/fake-client.ts";
-import { goOffline, goOnline } from "../../../test/online.ts";
-import { button, personServer } from "../../../test/personal-rows.ts";
+import { SESSION, SESSION_IN_COMPANY, deferred, refusal } from "../../../test/fake-client.ts";
+import { dropped, goOffline, goOnline } from "../../../test/online.ts";
+import { button, field, open, personServer } from "../../../test/personal-rows.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS } from "../../../test/profile.ts";
 import { renderApp } from "../../../test/render-app.tsx";
 import { swedishTexts } from "../../../test/swedish-texts.ts";
@@ -122,6 +122,79 @@ describe("Språk", () => {
     const keys = updateMe.mock.calls.map(([, options]) => options.idempotencyKey);
     expect(keys).toHaveLength(2);
     expect(keys[1]).toBe(keys[0]);
+  });
+
+  /** Why the last change of the language failed, at the top of the page. */
+  const why = () => page.getByRole("alert").filter({ hasText: t("user-menu.language-failed") });
+  const failed = () => refusal(500, "internal-error", t("problem.internal-error"));
+  /** What has the focus, when it is the place of a look. */
+  const focusedLook = () => (document.activeElement === document.body ? null : (document.activeElement?.firstElementChild ?? null));
+
+  it.each([
+    [320, 640],
+    [360, 740],
+    [1280, 800],
+  ])("a failed change shows why inside the window, with the focus on it, also the second time: %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    const { client, updateMe } = personServer();
+    updateMe.mockImplementation(() => Promise.reject(failed()));
+    await shown(client());
+    for (const times of [1, 2]) {
+      await choose("Engelska");
+      await expect.poll(() => updateMe.mock.calls.length).toBe(times);
+      await expect.element(why()).toBeVisible();
+      await expect.poll(focusedLook).toBe(why().element());
+      const { top, bottom } = why().element().getBoundingClientRect();
+      expect([top >= 0, bottom <= height]).toEqual([true, true]);
+      await expect.element(button("Försök igen")).not.toHaveAttribute("aria-busy", "true");
+    }
+    // "Försök igen" keeps the focus when it fails.
+    await userEvent.click(button("Försök igen"));
+    await expect.poll(() => updateMe.mock.calls.length).toBe(3);
+    await expect.element(button("Försök igen")).not.toHaveAttribute("aria-busy", "true");
+    await expect.element(button("Försök igen")).toHaveFocus();
+  });
+
+  it("the focus goes from Språk to why a change failed, also when the list has closed long before", async () => {
+    const { client, updateMe } = personServer();
+    const answer = deferred<Profile>();
+    updateMe.mockImplementationOnce(() => answer.promise);
+    await shown(client());
+    await choose("Engelska");
+    await expect.poll(() => page.getByRole("listbox").elements()).toEqual([]);
+    await expect.element(select()).toHaveFocus();
+    answer.reject(failed());
+    await expect.element(why()).toBeVisible();
+    await expect.poll(focusedLook).toBe(why().element());
+  });
+
+  it("the focus stays where the person has gone while the change runs that then fails", async () => {
+    const { client, updateMe } = personServer();
+    const answer = deferred<Profile>();
+    updateMe.mockImplementationOnce(() => answer.promise);
+    await shown(client());
+    await choose("Engelska");
+    await open("Ändra mobilnummer");
+    await expect.element(field("Mobilnummer")).toHaveFocus();
+    answer.reject(failed());
+    await expect.element(why()).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(field("Mobilnummer")).toHaveFocus();
+  });
+
+  it("a change that finds the browser offline leaves the focus on Språk, since the offline bar says why", async () => {
+    const { client, updateMe } = personServer();
+    await shown(client());
+    updateMe.mockImplementationOnce(() => {
+      goOffline();
+      return Promise.reject(dropped());
+    });
+    await choose("Engelska");
+    await expect.element(page.getByText(t("me.page.offline"), { exact: true })).toBeVisible();
+    await expect.element(select()).toHaveAccessibleDescription("Kräver anslutning");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(select()).toHaveFocus();
+    expect(why().elements()).toEqual([]);
   });
 
   it.each(["{ArrowDown}", "{ArrowUp}", "{Home}", "{End}"])("an arrow key on the closed Select sends nothing, and moving in the list it opens changes nothing: %s", async (key) => {

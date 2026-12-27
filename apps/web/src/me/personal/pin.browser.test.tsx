@@ -251,6 +251,8 @@ describe("the row (U8)", () => {
         const { left, right } = one.getBoundingClientRect();
         expect([left >= 0, right <= width, one.scrollWidth <= one.clientWidth || one.tagName !== "BUTTON"], one.textContent).toEqual([true, true, true]);
       }
+      // A dialog scrolls down in a low window, and never sideways.
+      expect(place?.scrollWidth ?? 0).toBeLessThanOrEqual(place?.clientWidth ?? 0);
     };
     inWindow(row("Personnummer"));
     await openDialog();
@@ -291,6 +293,28 @@ describe("the field (U7)", () => {
     await userEvent.fill(pin(), "900101-2385");
     await userEvent.tab();
     expect(typed(pin())).toBe("900101-2385");
+  });
+
+  it("the number cannot be edited while it is added, since it can never be changed, and can again once it is refused", async () => {
+    const { client, addPersonalIdentityNumber } = personServer();
+    const answer = deferred<Profile>();
+    addPersonalIdentityNumber.mockImplementationOnce(() => answer.promise);
+    await shown(client(withBankId));
+    await openDialog();
+    await expect.element(pin()).not.toHaveAttribute("readonly");
+    await add();
+    await expect.element(send()).toHaveAttribute("aria-busy", "true");
+    await expect.element(pin()).toHaveAttribute("readonly");
+    // The person sees the mistake just then: what is typed changes nothing, so the field shows the number that goes.
+    await userEvent.click(pin());
+    await userEvent.keyboard("{End}{Backspace}4");
+    expect(typed(pin())).toBe(PIN);
+    answer.reject(refused(422, "personal-identity-number-taken", "/personalIdentityNumber"));
+    await expect.element(pin()).toHaveAccessibleDescription("Personnumret finns redan på ett annat NortFox ID.");
+    await expect.element(pin()).not.toHaveAttribute("readonly");
+    await add(OTHER_PIN);
+    await expect.poll(dialogs).toEqual([]);
+    expect(addPersonalIdentityNumber.mock.calls.map(([body]) => body.personalIdentityNumber)).toEqual([PIN, OTHER_PIN]);
   });
 
   it.each(["900101-2385", "9001012385", "", "1990-01-01-2385", "19900101-23855"])("ten digits get an inline error, and so does any other text that has not twelve, with no call: %j", async (number) => {
@@ -539,6 +563,28 @@ describe("a number that is added", () => {
     await expect.poll(said).toBe(`${LOCKED}${NEXT_TIME}`);
     // The button went with the focus on it.
     await expect.poll(focused).toBe(VALUE);
+  });
+
+  it("a dialog opened again while the number is added closes once it is, with the focus on the value and nothing of what was typed left", async () => {
+    const server = personServer();
+    const change = deferred<Profile>();
+    server.addPersonalIdentityNumber.mockImplementationOnce(() => change.promise);
+    await shown(server.client(withBankId));
+    await openDialog();
+    await add();
+    await expect.poll(() => server.addPersonalIdentityNumber.mock.calls.length).toBe(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(button(ADD)).toHaveFocus();
+    await openDialog();
+    await userEvent.fill(password(), PASSWORD);
+    await userEvent.fill(pin(), OTHER_PIN);
+    server.becomes({ ...server.me(), personalIdentityNumber: PIN });
+    change.resolve(profileOf(server.me()));
+    await expect.element(notice(ADDED)).toBeVisible();
+    await expect.poll(dialogs).toEqual([]);
+    await expect.poll(focused).toBe(VALUE);
+    expect(held()).not.toContain(OTHER_PIN);
+    expect(server.addPersonalIdentityNumber).toHaveBeenCalledTimes(1);
   });
 
   it("one that got no answer is read again when the person gives up on it, since it may be added", async () => {

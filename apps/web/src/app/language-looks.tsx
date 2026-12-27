@@ -9,7 +9,8 @@
 // NortFox ID below its top bar, since the change may end there (issue #13,
 // I26; issue #148). A confirmation shows in one of the three alone: a person
 // who has read it in the frame does not meet it again on the picker's page,
-// nor on the way back.
+// nor on the way back. The look of a failed change can take the focus, for a
+// control far from it that brings it into view (me/personal/language-row.tsx).
 
 import { useLayoutEffect, type RefObject } from "react";
 import { RowFailure } from "../companies/row-failure.tsx";
@@ -22,9 +23,11 @@ export interface LanguageLooksProps {
   readonly place: LooksPlace;
   /** What takes the focus of "Försök igen" when that succeeds and its look goes. */
   readonly focusAfter?: RefObject<HTMLElement | null> | undefined;
+  /** The place of the look of a failed change, which takes the focus while the look shows. */
+  readonly look?: RefObject<HTMLDivElement | null> | undefined;
 }
 
-export function LanguageLooks({ language, place, focusAfter }: LanguageLooksProps) {
+export function LanguageLooks({ language, place, focusAfter, look }: LanguageLooksProps) {
   const { t } = useTexts();
   const { confirmed, failed, shownAt } = language;
   // Before the page paints: a confirmation that the other place has shown goes.
@@ -40,7 +43,10 @@ export function LanguageLooks({ language, place, focusAfter }: LanguageLooksProp
       </p>
       {failed !== undefined && (
         <GivesFocus to={focusAfter}>
-          <RowFailure failure={failed.failure} failedText={t("user-menu.language-failed")} busy={failed.retrying} onRetry={failed.retry} />
+          {/* Empty when another look says why, such as the offline bar: then it takes no place and no focus. */}
+          <div ref={look} tabIndex={-1} className="rounded-lg empty:hidden">
+            <RowFailure failure={failed.failure} failedText={t("user-menu.language-failed")} busy={failed.retrying} onRetry={failed.retry} />
+          </div>
         </GivesFocus>
       )}
     </>

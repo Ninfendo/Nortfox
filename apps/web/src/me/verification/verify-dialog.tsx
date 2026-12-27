@@ -11,9 +11,11 @@
 // since dialogs never stack.
 //
 // - The focus starts in "Lösenord", or in the change's own field, and Tab
-//   stays inside. Esc, "Avbryt" and a press outside close the dialog, and
-//   the focus goes to what the opener says: the control that opened it, or
-//   the one that stands there once the change is saved.
+//   stays inside. Esc and "Avbryt" close the dialog, and the focus goes to
+//   what the opener says: the control that opened it, or the one that stands
+//   there once the change is saved. A press outside does nothing, and leaves
+//   the focus in the field: the second half of a double-click on "Spara"
+//   falls there, and what was typed must not go with a stray one.
 // - An empty password sends nothing. A wrong one shows on the field, and a
 //   refusal with no field at the top (change-failure.tsx). A field of the
 //   opener's page, such as a name's, shows its own: the dialog closes.
@@ -34,7 +36,7 @@
 
 import type { Operations, Problem, Session, Verification } from "@nortfox/client";
 import { Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@nortfox/ui";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { PasswordField } from "../../shared/fields.tsx";
 import { useSecretView } from "../shared/secret-views.ts";
@@ -48,8 +50,8 @@ export type BankIdOperation = Parameters<Operations["startBankIdVerification"]>[
 
 /** The fields of a change that has them in its dialog. What they hold is the opener's, which drops it when the dialog closes. */
 export interface OwnFields {
-  /** Draws them, before "Lösenord"; `refused` is the refusal that one of them shows. */
-  readonly draw: (refused: Problem | undefined) => ReactNode;
+  /** Draws them, before "Lösenord"; `refused` is the refusal that one of them shows, and `busy` says that the change runs. */
+  readonly draw: (refused: Problem | undefined, busy: boolean) => ReactNode;
   /** The first of them, which has the focus when the dialog opens, and when one of them is wrong. */
   readonly first: RefObject<HTMLInputElement | null>;
   /** Whether they hold what they must, as the person sends the change; one that does not says so itself. */
@@ -84,17 +86,33 @@ export interface VerifyDialogProps<B extends object, T> {
   readonly fields?: OwnFields | undefined;
 }
 
+/** Lets a press outside the dialog take no focus. The browser would take it from the field and give it to the page's body, and what is typed next would go nowhere. */
+function keepsFocus(event: MouseEvent): void {
+  if ((event.target as Element).closest("[role=dialog]") === null) {
+    event.preventDefault();
+  }
+}
+
 export function VerifyDialog<B extends object, T>(props: VerifyDialogProps<B, T>) {
   const { open, onClose, finalFocus, fields } = props;
   const password = useRef<HTMLInputElement>(null);
   // Set while the dialog is open.
   const closes = open ? onClose : undefined;
   useSecretView(closes);
-  useHoldsReload(closes !== undefined);
+  const shows = closes !== undefined;
+  useHoldsReload(shows);
+  useEffect(() => {
+    if (shows) {
+      document.addEventListener("mousedown", keepsFocus);
+    }
+    return () => {
+      document.removeEventListener("mousedown", keepsFocus);
+    };
+  }, [shows]);
   // The key takes the form, with the password, from the document as the dialog closes, not when it has faded.
   return (
     // The dialog opens from the opener alone, so it asks for one change only: to close.
-    <Dialog open={open} onOpenChange={onClose}>
+    <Dialog open={open} onOpenChange={onClose} disablePointerDismissal>
       <DialogContent
         showCloseButton={false}
         initialFocus={fields?.first ?? password}
@@ -158,7 +176,7 @@ function VerifyForm<B extends object, T>({ dialog, passwordField }: VerifyFormPr
   return (
     <form
       noValidate
-      className="flex flex-col gap-4"
+      className="flex min-w-0 flex-col gap-4 wrap-anywhere"
       onSubmit={(event) => {
         event.preventDefault();
         // React brings the event of a form in a portal to the form that the dialog stands in, too.
@@ -178,7 +196,7 @@ function VerifyForm<B extends object, T>({ dialog, passwordField }: VerifyFormPr
           void submit(true);
         }}
       />
-      {fields?.draw(refused)}
+      {fields?.draw(refused, busy)}
       <PasswordField
         label={t("login.password")}
         autoComplete="current-password"
