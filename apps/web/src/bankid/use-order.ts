@@ -53,8 +53,9 @@
 //   goes cancels nothing: the server does so at the browser's next start.
 //
 // The order's id, its codes and its tokens stay here and in what the view
-// shows, and its nonce stays here: no storage, no history state and no data cache holds them, so the
-// calls go through call() and not through a query or a mutation.
+// shows, and its nonce stays here: no storage, no history state and no data
+// cache holds them, so the calls go through call() and not through a query or
+// a mutation.
 
 import type { BankIdLoginStatus, BankIdOrder, Operations } from "@nortfox/client";
 import { useEffect, useLayoutEffect, useState } from "react";

@@ -5,11 +5,12 @@
 // The test reads where the app went with location(): the address of what
 // the screen shows, so a move that React holds while a page's file loads
 // counts once it shows; address() has its fragment too. A test may render the
-// app twice, as two tabs of one browser: each tells its own. renderAppInHistory renders it in the browser's own
-// router instead, on the real window.history, for a test that reads
-// history.state (nowhere.ts): a memory router writes none, so a token
-// passed as router state would pass unseen there (plan 2.17). It puts the
-// test page's own address and state back when the test ends. Slices 2f and
+// app twice, as two tabs of one browser: each tells its own.
+// renderAppInHistory renders it in the browser's own router instead, on the
+// real window.history, for a test that reads history.state (nowhere.ts): a
+// memory router writes none, so a token passed as router state would pass
+// unseen there (plan 2.17). It puts the test page's own address and state
+// back when the test ends. Slices 2f and
 // 2g use it too. Each stands for a page that the browser has loaded, which
 // knows no press of a page that the same test showed before
 // (src/shared/second-click.ts).

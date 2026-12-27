@@ -15,9 +15,9 @@
 // "Glömt ditt lösenord?" opens the reset request and "Använd
 // återställningskod" the recovery screen (login.md, section 3). "Logga in med
 // BankID" puts the BankID view in the place of all of these
-// (bankid/bankid-login.tsx; login.md, section 4), whose file loads ahead on a phone or a tablet: a browser opens
-// the BankID app only soon after that press, so the press must not wait for a
-// file. The view's "Avbryt" gives them back, with the focus on that button
+// (bankid/bankid-login.tsx; login.md, section 4), whose file loads ahead on a
+// phone or a tablet: a browser opens the BankID app only soon after that
+// press, so the press must not wait for a file. The view's "Avbryt" gives them back, with the focus on that button
 // and no refusal: the page has shown the one of its address already. They
 // stand where "Avbryt" stood, so the page takes no click for half a second
 // then, which may be the second half of a double-click. The last line, in both
