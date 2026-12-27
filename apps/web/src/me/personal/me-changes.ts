@@ -25,7 +25,10 @@
 // the first one gave the page, by its answer or by a read, gives way to the
 // second one's answer. And the first one's answer changes nothing of it when
 // it comes after. This holds for the thing that a change changes. Of every
-// other thing its answer tells only what the server had then.
+// other thing its answer tells only what the server had then. The page
+// remembers of such a change what it sent, and nothing of what the page had:
+// that goes with the call, and the rest with the person's session, as the
+// cache does (personKey, app/session.tsx).
 //
 // A read of getMe that runs may hold the person as they were, so it is
 // cancelled, and made again: it may have been about to tell what another tab
@@ -36,10 +39,9 @@
 // beside its notice. The cache itself gets nothing: what the page showed last
 // may be another company's, with that company's permissions.
 
-import type { Me, Operations, Profile, Session, User } from "@nortfox/client";
+import type { Me, Profile, Session, User } from "@nortfox/client";
 import { hashKey } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef } from "react";
-import { useClient } from "../../api/client.ts";
 import { ME_QUERY_KEY, useSession } from "../../app/session.tsx";
 import { useMeCache } from "../shared/me-cache.ts";
 import type { ShowMeanwhile } from "../shared/read-place.tsx";
@@ -70,31 +72,36 @@ function isSent(sends: Sends, { emailChange, ...fields }: Fields): boolean {
   return Object.entries(sends).every(([field, value]) => (shows[field] ?? null) === value);
 }
 
-/** What the page has of the person as a change is sent: getMe's answer as it shows, and the session's person. */
-export interface PersonHad {
-  readonly me: Me;
-  readonly user: User;
+/** What the page remembers of a change until it has taken its answer. */
+interface Sent {
   /** What the change sends; none for the personnummer, which is added once. */
   readonly sends: Sends | undefined;
-  /** The changes that were sent before it, and whose answer the page had not taken. */
-  readonly earlier: readonly PersonHad[];
   /** The things that a change sent after it has given the page. */
   readonly overtaken: Set<string>;
 }
 
-/** The changes whose answer the page has not taken, for each client, which is one for each load of the page: a change outlives the section that sent it. One that was refused stays, and does no harm. */
-const running = new WeakMap<Operations, Set<PersonHad>>();
+/** What the page has of the person as a change is sent: getMe's answer as it shows, and the session's person. */
+export interface PersonHad {
+  readonly me: Me;
+  readonly user: User;
+  readonly change: Sent;
+  /** The changes that were sent before it, and whose answer the page had not taken. */
+  readonly earlier: readonly Sent[];
+}
+
+/** The changes whose answer the page has not taken, for the person signed in: a change outlives the section that sent it. One that was refused, or that got no answer, stays until the session ends. */
+const running = new WeakMap<object, Set<Sent>>();
 
 /** The person on the page, for the rows that change them. */
 export interface PersonOnPage {
   /** A change is sent: what the page has now, which useChange keeps for `takeProfile`. */
   readonly sends: (sends?: Sends) => PersonHad;
-  /** Takes the profile that a change answered into the page, which had `had` before the change. */
-  readonly takeProfile: (profile: Profile, had: PersonHad) => void;
+  /** Takes the profile that a change answered into the page, which had `had` before the change. Says whether the change is the last one of its thing: not when the page has taken the answer to one that was sent after it. */
+  readonly takeProfile: (profile: Profile, had: PersonHad) => boolean;
 }
 
 /** Whether the page takes a thing from a change's answer, when it has `now` of it, and `before` of it as the change was sent. */
-function takes({ sends, earlier, overtaken }: PersonHad, thing: string, now: Fields, before: Fields): boolean {
+function takes({ change: { sends, overtaken }, earlier }: PersonHad, thing: string, now: Fields, before: Fields): boolean {
   if (overtaken.has(thing)) {
     return false;
   }
@@ -117,33 +124,28 @@ function withProfile(me: Me, profile: Profile, had: PersonHad): Me {
 
 /** The person on the page that shows `me` in `session`; `showMeanwhile` changes what it shows while the cache holds no answer. */
 export function usePersonOnPage({ user }: Session, me: Me, showMeanwhile: ShowMeanwhile<Me>): PersonOnPage {
-  const client = useClient();
-  const { userChanged } = useSession();
+  const { userChanged, personKey } = useSession();
   const { now, readAgain } = useMeCache();
   const shown = useRef({ me, user });
   useLayoutEffect(() => {
     shown.current = { me, user };
   }, [me, user]);
   return useMemo(() => {
-    const changes = running.get(client) ?? new Set();
-    running.set(client, changes);
+    const changes = running.get(personKey()) ?? new Set();
+    running.set(personKey(), changes);
     return {
       sends: (sends) => {
-        const had: PersonHad = {
-          me: now().getQueryData<Me>(ME_QUERY_KEY) ?? shown.current.me,
-          user: shown.current.user,
-          sends,
-          earlier: [...changes],
-          overtaken: new Set(),
-        };
-        changes.add(had);
-        return had;
+        const change: Sent = { sends, overtaken: new Set() };
+        const earlier = [...changes];
+        changes.add(change);
+        return { me: now().getQueryData<Me>(ME_QUERY_KEY) ?? shown.current.me, user: shown.current.user, change, earlier };
       },
       takeProfile: (profile, had) => {
-        changes.delete(had);
-        if (had.sends !== undefined) {
+        const { sends, overtaken } = had.change;
+        changes.delete(had.change);
+        if (sends !== undefined) {
           for (const one of had.earlier) {
-            one.overtaken.add(thingOf(had.sends));
+            one.overtaken.add(thingOf(sends));
           }
         }
         userChanged(profile.user, (has) => newest(OF_USER, has, had.user, profile.user, had));
@@ -160,7 +162,8 @@ export function usePersonOnPage({ user }: Session, me: Me, showMeanwhile: ShowMe
         if (reads) {
           void readAgain();
         }
+        return sends === undefined || !overtaken.has(thingOf(sends));
       },
     };
-  }, [client, userChanged, now, readAgain, showMeanwhile]);
+  }, [userChanged, personKey, now, readAgain, showMeanwhile]);
 }

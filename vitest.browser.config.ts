@@ -15,6 +15,10 @@ import { coverageOf } from "./vitest.floors.ts";
 // shell once. Tailwind compiles the styles that a test loads, as the build
 // does.
 
+/** Ends once the clipboard is free; and what gives it back, for each page of the run that has had it. */
+let clipboardFree = Promise.resolve();
+const clipboardOf = new Map<string, () => void>();
+
 export default defineConfig({
   plugins: [tailwindcss()],
   resolve: {
@@ -59,6 +63,20 @@ export default defineConfig({
         defaultFontSize: async ({ page }, pixels: number) => {
           const session = await page.context().newCDPSession(page);
           await session.send("Page.setFontSizes", { fontSizes: { standard: pixels } });
+        },
+        // The clipboard, which every page of the browser shares, for one test at a time, though the files run side by side (test/clipboard.ts of apps/web and of packages/ui).
+        takeClipboard: async ({ sessionId }) => {
+          const before = clipboardFree;
+          const { promise, resolve } = Promise.withResolvers<undefined>();
+          // A test that is cut off while it waits gives back what it has not got.
+          clipboardFree = before.then(() => promise);
+          clipboardOf.set(sessionId, () => {
+            resolve(undefined);
+          });
+          await before;
+        },
+        giveClipboard: ({ sessionId }) => {
+          clipboardOf.get(sessionId)?.();
         },
       },
     },

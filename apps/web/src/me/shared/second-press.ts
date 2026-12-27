@@ -19,6 +19,14 @@
 // typed letter the next press is one of its own, and so is one after a press
 // that a key made, and one after a press that opened a list over its button:
 // the option that the person chooses stands there.
+//
+// Enter that is held a little too long is the same slip on the keyboard,
+// which repeats the key about 30 times a second: each of these would press
+// what the one before gave the focus to. A row would open and close again
+// and again, also one that has just been saved, and a dialog say that its
+// password is missing before anything is typed. So Enter counts once, until
+// the key has come up. No field here takes more than one line, where a held
+// Enter would mean many.
 
 import { useEffect } from "react";
 
@@ -35,7 +43,7 @@ interface Press {
   readonly at: number;
 }
 
-/** Lets the second half of a double press, and the third of a triple one, do nothing where the first half has changed what stands there, for as long as the calling component is on the page. */
+/** Lets the second half of a double press, and the third of a triple one, do nothing where the first half has changed what stands there, and so the repeats of a held Enter, for as long as the calling component is on the page. */
 export function useIgnoresSecondPress(): void {
   useEffect(() => {
     let last: Press | undefined;
@@ -56,14 +64,20 @@ export function useIgnoresSecondPress(): void {
         last = control === null || event.detail === 0 ? undefined : { control, x: event.clientX, y: event.clientY, at: event.timeStamp };
       }
     };
+    const key = (event: KeyboardEvent) => {
+      forget();
+      if (event.key === "Enter" && event.repeat) {
+        event.preventDefault();
+      }
+    };
     document.addEventListener("mousedown", press, true);
     document.addEventListener("click", press, true);
-    document.addEventListener("keydown", forget, true);
+    document.addEventListener("keydown", key, true);
     document.addEventListener("input", forget, true);
     return () => {
       document.removeEventListener("mousedown", press, true);
       document.removeEventListener("click", press, true);
-      document.removeEventListener("keydown", forget, true);
+      document.removeEventListener("keydown", key, true);
       document.removeEventListener("input", forget, true);
     };
   }, []);

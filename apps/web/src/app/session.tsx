@@ -56,7 +56,8 @@
 // answer, whichever page reads it, or reads the session again when the
 // browser is online again, until one of them has answered. An answer that
 // comes late may be from before what the tab has heard of the person since:
-// personNews counts that.
+// personNews counts that. What a page keeps of the person beside the cache
+// hangs on personKey, and so goes with the session too.
 // "Fortsätt" of the idle warning reads the session too (idle.tsx): that
 // read asks nothing else, and one that fails leaves the page as it is and
 // tells why. At the tab's return the warning goes first: past the page's
@@ -143,6 +144,14 @@ export interface SessionApi {
    * older than what the page shows.
    */
   readonly personNews: () => number;
+  /**
+   * An object that stands for the person signed in, the key of a WeakMap for
+   * what a page keeps of them beside the cache. It stays while the session
+   * cannot be read. Another person has another one, and so has the same
+   * person after a logout or the end of the session: nothing of the last
+   * one's is kept then (D19).
+   */
+  readonly personKey: () => object;
   /** Reads the session, and nothing else: "Fortsätt" of the idle warning, so the server counts a call. Gives the failure, which leaves the page as it is. */
   readonly keep: () => Promise<Failure | undefined>;
   /** What the tab's return asks first: `check` gets the read that the return brings, and runs it, or not. Until the function that it gives back is called. */
@@ -273,8 +282,14 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   // What the tab has taken last, which React shows a moment later.
   const taken = useRef(state);
   const [idleTimeout, setIdleTimeout] = useState<Session["idleTimeout"] | undefined>(undefined);
+  // The person signed in, or nobody (personKey).
+  const signedInAs = useRef({ person: "" });
   const take = useCallback((next: SessionState) => {
     taken.current = next;
+    const person = personOf(next);
+    if (person !== undefined && person !== signedInAs.current.person) {
+      signedInAs.current = { person };
+    }
     setState(next);
     setIdleTimeout(next.status === "signed-in" ? next.session.idleTimeout : undefined);
   }, []);
@@ -571,6 +586,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     reads.run("kept");
   }, [reads]);
   const personNews = useCallback(() => users.current + told.current, []);
+  const personKey = useCallback(() => signedInAs.current, []);
   const keep = useCallback(() => reads.once("kept"), [reads]);
   const beforeReturn = useCallback((check: (read: () => void) => void) => {
     returning.current = check;
@@ -615,8 +631,8 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     }
   }, [readsDone]);
   const api = useMemo(
-    () => ({ state, taken, idleTimeout, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, languageChanged, readPersonAgain, personNews, keep, beforeReturn, readsEnded }),
-    [state, idleTimeout, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, languageChanged, readPersonAgain, personNews, keep, beforeReturn, readsEnded],
+    () => ({ state, taken, idleTimeout, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, languageChanged, readPersonAgain, personNews, personKey, keep, beforeReturn, readsEnded }),
+    [state, idleTimeout, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, languageChanged, readPersonAgain, personNews, personKey, keep, beforeReturn, readsEnded],
   );
   return (
     <SessionContext value={api}>

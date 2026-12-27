@@ -4,15 +4,20 @@
 // dialog, or the code step of a new address, has closed, neither the cache
 // of the reads nor that of the writes holds a password or a code. Each
 // change of Personuppgifter is made here, and given up; the parts of slice
-// 2g that show a secret add theirs. The people are made up, with the test
+// 2g that show a secret add theirs. Once the person has logged out, the tab
+// has nothing in its memory of what the server told of them, whatever became
+// of a change (app/session.tsx, D19). The people are made up, with the test
 // values of scripts/fixtures/test-values.txt.
 
-import type { LoginMethods, Me } from "@nortfox/client";
+import type { LoginMethods, Me, Operations } from "@nortfox/client";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { NO_METHODS, SESSION } from "../../test/fake-client.ts";
+import { NO_METHODS, SESSION, refusal } from "../../test/fake-client.ts";
+import { watched } from "../../test/in-memory.ts";
+import { dropped } from "../../test/online.ts";
 import { CODE, PASSWORD, button, dialog, field, notice, open, password, personServer, row, verify } from "../../test/personal-rows.ts";
+import { ME_TEXTS } from "../../test/profile.ts";
 import { renderApp } from "../../test/render-app.tsx";
 
 const PIN = "19900101-2385";
@@ -99,4 +104,38 @@ it.each(CHANGES)("a dialog that closes with no change of $what leaves nothing of
   expect(caches()).toContain(SESSION.user.email);
   expect(caches()).not.toContain(PASSWORD);
   expect(caches()).not.toContain(PIN);
+});
+
+/** What the server says of a try of the change, or that no answer comes. */
+const TRIES: readonly { readonly what: string; readonly tries: readonly (() => Error)[] }[] = [
+  { what: "a saved change", tries: [] },
+  { what: "a wrong password", tries: [() => refusal(422, "verification-failed", "Made-up detail.", { pointer: "/verification" })] },
+  { what: "a change that got no answer", tries: [dropped] },
+];
+
+it.each(TRIES)("once the person has logged out, nothing that the server told of them is in the tab's memory, also after $what", async ({ tries }) => {
+  const server = personServer(undefined, { ...BEFORE, personalIdentityNumber: PIN });
+  const me = watched(server.me);
+  const session = watched(() => ({ ...SESSION, user: server.me().user }));
+  // Plain functions, not vi.fn's, which keep the answers that they gave.
+  const answers = [...tries];
+  const updateMe: Operations["updateMe"] = () => {
+    const failure = answers.shift()?.();
+    return failure === undefined ? Promise.resolve({ user: { ...SESSION.user }, twoStep: "new_device_90_days", mobile: "070-174 06 08" }) : Promise.reject(failure);
+  };
+  await renderApp(server.client({ getMe: me.call, getSession: session.call, updateMe, logout: () => Promise.resolve() }), "/me");
+  await expect.poll(() => row("Mobilnummer")).toBeDefined();
+  await open("Ändra mobilnummer");
+  await userEvent.fill(field("Mobilnummer"), "070-174 06 08");
+  await userEvent.keyboard("{Enter}");
+  await verify();
+  if (tries.length > 0) {
+    await expect.element(page.getByRole("dialog").getByRole("alert")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  }
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(await me.alive()).toBeGreaterThan(0);
+  await userEvent.click(button("Logga ut"));
+  await expect.element(page.getByLabelText(ME_TEXTS.sv.t("login.identifier"), { exact: true })).toBeVisible();
+  await expect.poll(async () => [await me.alive(), await session.alive()]).toEqual([0, 0]);
 });

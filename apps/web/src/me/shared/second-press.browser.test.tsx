@@ -6,7 +6,9 @@
 // as the second press comes: "Ta bort mobilnummer" under "Ändra", or
 // nothing, which takes the focus from the field. That press does nothing. A
 // person who presses the same control twice, or another one, has it at once.
-// The people are made up.
+// Enter that is held too long is one press as well, however often the
+// keyboard repeats it: each press moves the focus to a control that Enter
+// works on too. The people are made up.
 
 import type { Operations } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -15,7 +17,7 @@ import { SESSION, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { button, cancel, dialog, field, open, password, personServer, row, save, valueOf } from "../../../test/personal-rows.ts";
 import { renderApp } from "../../../test/render-app.tsx";
-import { clickAt, doubleClickAt, placeIn, tapAt, tapWithAStillFinger, type Place } from "../../../test/still-press.ts";
+import { clickAt, doubleClickAt, holdKey, placeIn, tapAt, tapWithAStillFinger, type Place } from "../../../test/still-press.ts";
 
 const MOBILE = "070-174 06 07";
 const OTHER_MOBILE = "070-174 06 08";
@@ -320,5 +322,101 @@ describe("a press that is no second half", () => {
     await expect.element(field("Mobilnummer")).toHaveFocus();
     await tapAt(place);
     await expect.element(dialog()).toBeVisible();
+  });
+});
+
+describe("Enter that is held too long", () => {
+  /** Each place that gets the focus from now on, as `focused` names it. */
+  function moves() {
+    const seen: (string | null | undefined)[] = [];
+    const note = () => seen.push(focused());
+    document.addEventListener("focusin", note);
+    onTestFinished(() => {
+      document.removeEventListener("focusin", note);
+    });
+    return seen;
+  }
+
+  /** Presses Enter, and keeps it down until the keyboard has repeated it some times, once `then` says that the page has done what the press asked. */
+  async function hold(then: () => Promise<void>) {
+    await holdKey("Enter", "down");
+    await then();
+    // An odd number: a row that opens and closes with each would end as it was before the press.
+    for (let repeats = 0; repeats < 5; repeats += 1) {
+      await holdKey("Enter", "repeat");
+      await wait(30);
+    }
+    await holdKey("Enter", "up");
+    await wait(250);
+  }
+
+  it.each([
+    { name: "Ändra namn", label: "Förnamn" },
+    { name: "Ändra personlig e-post", label: "Personlig e-post" },
+    { name: "Ändra mobilnummer", label: "Mobilnummer" },
+  ])("on $name opens the row once, with the focus in its first field", async ({ name, label }) => {
+    const { client, updateMe } = personServer(SESSION, { mobile: MOBILE });
+    await shown(client(), { width: 1280, height: 800 });
+    (button(name).element() as HTMLElement).focus();
+    const seen = moves();
+    await hold(() => expect.element(field(label)).toHaveFocus());
+    expect(seen).toEqual([label]);
+    await expect.element(field(label)).toHaveFocus();
+    expect([dialogs(), updateMe.mock.calls]).toEqual([[], []]);
+  });
+
+  it("in a field with a new value opens the dialog, which does not say yet that the password is missing", async () => {
+    const { client, updateMe } = personServer(SESSION, { mobile: MOBILE });
+    await shown(client(), { width: 1280, height: 800 });
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), OTHER_MOBILE);
+    await hold(() => expect.element(password()).toHaveFocus());
+    await expect.element(password()).toHaveFocus();
+    await expect.element(password()).not.toHaveAccessibleDescription();
+    expect(updateMe).not.toHaveBeenCalled();
+  });
+
+  it("in Lösenord saves once, and leaves the row closed, with the focus on Ändra", async () => {
+    const { client, updateMe } = personServer(SESSION, { mobile: MOBILE });
+    await shown(client(), { width: 1280, height: 800 });
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), OTHER_MOBILE);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    await userEvent.fill(password(), "made-up-password-of-elin");
+    const seen = moves();
+    await hold(() => expect.element(button("Ändra mobilnummer")).toHaveFocus());
+    expect(seen).toEqual(["Ändra mobilnummer"]);
+    expect(valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+    expect(updateMe).toHaveBeenCalledTimes(1);
+  });
+
+  it("on Språk opens its list once, and chooses nothing there", async () => {
+    const { client, updateMe } = personServer(SESSION);
+    await shown(client(), { width: 1280, height: 800 });
+    const language = page.getByRole("combobox", { name: "Språk", exact: true });
+    (language.element() as HTMLElement).focus();
+    const option = page.getByRole("option", { name: "Svenska", exact: true });
+    const seen = moves();
+    await hold(() => expect.element(option).toHaveFocus());
+    await expect.element(option).toHaveFocus();
+    expect(seen).toEqual(["Svenska"]);
+    expect(updateMe).not.toHaveBeenCalled();
+  });
+
+  it("is over once the key comes up: the next Enter counts, and so does a letter that is held in a field", async () => {
+    const { client } = personServer(SESSION, { mobile: MOBILE });
+    await shown(client(), { width: 1280, height: 800 });
+    (button("Ändra mobilnummer").element() as HTMLElement).focus();
+    await hold(() => expect.element(field("Mobilnummer")).toHaveFocus());
+    await userEvent.fill(field("Mobilnummer"), "");
+    await holdKey("KeyW", "down");
+    await holdKey("KeyW", "repeat");
+    await holdKey("KeyW", "repeat");
+    await holdKey("KeyW", "up");
+    await expect.element(field("Mobilnummer")).toHaveValue("www");
+    await holdKey("Enter", "down");
+    await holdKey("Enter", "up");
+    await expect.element(password()).toHaveFocus();
   });
 });

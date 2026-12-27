@@ -4,18 +4,20 @@
 // Personuppgifter, or a code was refused (issue #148, X6; docs/design/
 // screens/profile.md, The verification dialog): the row's "Ändra", which the
 // notice and a long value have pushed down, the code field with its error and
-// its buttons, and the number that was added. Base UI gives the focus back
-// without scrolling, and a field that has the focus already is not scrolled
-// to again, so the page does it. The windows are those of phones, and the
+// its buttons, and the number that was added. So does "Språk", the last row,
+// once its choice is saved. Base UI gives the focus back without scrolling,
+// and a control that has the focus already is not scrolled to again, so the
+// page does it. The windows are those of phones and small screens, and the
 // font the browser's own and twice as large. The people are made up.
 
-import type { Operations } from "@nortfox/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Operations, Profile } from "@nortfox/client";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { SESSION, NO_METHODS, refusal } from "../../../test/fake-client.ts";
+import { SESSION, NO_METHODS, deferred, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
-import { CODE, PASSWORD, WRONG_CODE, button, field, notice, open, password, personServer, row, valueOf, verify } from "../../../test/personal-rows.ts";
+import { CODE, PASSWORD, WRONG_CODE, button, field, notice, open, password, personServer, profileOf, row, valueOf, verify } from "../../../test/personal-rows.ts";
 import { renderApp } from "../../../test/render-app.tsx";
+import { tapWithAStillFinger } from "../../../test/still-press.ts";
 
 const PIN = "19900101-2385";
 const WITH_BANKID: Partial<Operations> = { getLoginMethods: () => Promise.resolve({ ...NO_METHODS, bankId: true }) };
@@ -292,5 +294,124 @@ describe("a personnummer that is added", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(notice("Personnumret är tillagt.")).toBeInTheDocument();
     await focusShows(() => row("Personnummer")?.querySelector("[tabindex]") ?? null);
+  });
+});
+
+describe("Språk, the last row, stands inside the window with the focus once its language is saved, when the notice comes over the page and the texts change their length", () => {
+  const select = (name: string) => page.getByRole("combobox", { name, exact: true });
+  const said = () => page.getByRole("status").filter({ hasText: "The language is English." });
+  /** Turns off what Chromium does to keep the page still under the reader, which Safari does not do. */
+  const withoutAnchoring = () => {
+    document.documentElement.style.overflowAnchor = "none";
+    onTestFinished(() => {
+      document.documentElement.style.overflowAnchor = "";
+    });
+  };
+  /** Brings the control as low in the window as the browser leaves it when Tab comes to it. */
+  const low = (control: Element) => {
+    placeAt(control, window.innerHeight - control.getBoundingClientRect().height - 2 * RING);
+  };
+
+  /** Gives the control the focus and chooses English with the keys, each once the one before has moved the focus. */
+  const chooseWithKeys = async (control: HTMLElement) => {
+    const option = (name: string) => page.getByRole("option", { name, exact: true });
+    control.focus({ preventScroll: true });
+    await userEvent.keyboard("{Enter}");
+    await expect.element(option("Svenska")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(option("Engelska")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+  };
+
+  afterEach(() => {
+    document.documentElement.lang = "sv";
+  });
+
+  it.each([
+    { width: 1280, height: 720, font: 32 },
+    { width: 1366, height: 650, font: 16 },
+    { width: 768, height: 600, font: 16 },
+  ])("chosen with the keys: $width x $height, a font of $font px", async ({ width, height, font }) => {
+    await page.viewport(width, height);
+    await setDefaultFontSize(font);
+    await shown(personServer().client(WITH_BANKID));
+    await expect.element(button("Lägg till personnummer")).toBeInTheDocument();
+    const control = select("Språk").element() as HTMLElement;
+    low(control);
+    await chooseWithKeys(control);
+    await expect.element(said()).toBeInTheDocument();
+    await focusShows(() => control);
+  });
+
+  it.each([
+    { width: 320, height: 568 },
+    { width: 375, height: 667 },
+    { width: 390, height: 664 },
+  ])("chosen with a finger, in a browser that lets the page move under the reader: $width x $height", async ({ width, height }) => {
+    withoutAnchoring();
+    await page.viewport(width, height);
+    await shown(personServer().client());
+    const control = select("Språk").element();
+    low(control);
+    await tapWithAStillFinger(control);
+    const option = page.getByRole("option", { name: "Engelska", exact: true });
+    await expect.element(option).toBeVisible();
+    await tapWithAStillFinger(option.element());
+    await expect.element(said()).toBeInTheDocument();
+    await focusShows(() => control);
+  });
+
+  /** A server whose answer to the change of the language the test gives. */
+  async function slow() {
+    withoutAnchoring();
+    await page.viewport(320, 568);
+    const server = personServer();
+    const answer = deferred<Profile>();
+    server.updateMe.mockImplementationOnce(() => answer.promise);
+    await shown(server.client());
+    const control = select("Språk").element() as HTMLElement;
+    low(control);
+    await chooseWithKeys(control);
+    await expect.poll(() => page.getByRole("listbox").elements()).toEqual([]);
+    expect(server.updateMe).toHaveBeenCalledTimes(1);
+    await expect.poll(() => document.activeElement).toBe(control);
+    const english = () => {
+      answer.resolve(profileOf({ ...server.me(), user: { ...SESSION.user, language: "en" } }));
+    };
+    return { control, english };
+  }
+
+  it("saved long after the list has closed", async () => {
+    const { control, english } = await slow();
+    low(control);
+    english();
+    await expect.element(said()).toBeInTheDocument();
+    await focusShows(() => control);
+  });
+
+  it("saved while the person has the list open again, once they have closed it", async () => {
+    const { control, english } = await slow();
+    low(control);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => page.getByRole("listbox").elements()).toHaveLength(1);
+    english();
+    await expect.poll(() => document.querySelector("header [role=status]:not(:empty)")?.textContent).toContain("The language is English.");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("listbox").elements()).toEqual([]);
+    await focusShows(() => control);
+  });
+
+  it("the page stands still for a person who has gone to another row meanwhile, and has scrolled on from there", async () => {
+    const { control, english } = await slow();
+    await open("Ändra namn");
+    await expect.element(field("Förnamn")).toHaveFocus();
+    window.scrollTo(0, 0);
+    expect([inWindow(control), inWindow(field("Förnamn").element().closest("form"))]).toEqual([false, false]);
+    const before = window.scrollY;
+    english();
+    await expect.element(said()).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.activeElement).toBe(field("First name").element());
+    expect(window.scrollY).toBe(before);
   });
 });

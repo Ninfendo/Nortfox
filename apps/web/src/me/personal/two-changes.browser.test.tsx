@@ -9,11 +9,12 @@
 // made the two in the other order. The people are made up, with the test
 // values of scripts/fixtures/test-values.txt.
 
-import type { Me, Profile } from "@nortfox/client";
+import type { Me, Profile, Session } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { SESSION, deferred, refusal } from "../../../test/fake-client.ts";
-import { CODE, EXPIRES_AT, cancel, changed, field, notice, open, personServer, profileOf, row, save, valueOf, verify } from "../../../test/personal-rows.ts";
+import { ANOTHER_IN_COMPANY, SESSION, deferred, refusal } from "../../../test/fake-client.ts";
+import { dropped } from "../../../test/online.ts";
+import { CODE, EXPIRES_AT, button, cancel, changed, field, notice, open, password, personServer, profileOf, row, save, valueOf, verify } from "../../../test/personal-rows.ts";
 import { ME_TEXTS } from "../../../test/profile.ts";
 import { renderApp } from "../../../test/render-app.tsx";
 
@@ -34,8 +35,8 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const aWhile = () => wait(250);
 
 /** A made-up server that makes each change at once, and whose answers wait on the network: `answers[0]` brings the first one's. */
-function slowServer(more: Partial<Me> = {}) {
-  const server = personServer(SESSION, { mobile: MOBILE, ...more });
+function slowServer(more: Partial<Me> = {}, session: Session = SESSION) {
+  const server = personServer(session, { mobile: MOBILE, ...more });
   const answers: (() => void)[] = [];
   const make = server.updateMe.getMockImplementation();
   server.updateMe.mockImplementation(async (body, options) => {
@@ -115,6 +116,14 @@ async function readsElsewhere(server: ReturnType<typeof personServer>, change: P
 
 const mobile = () => valueOf("Mobilnummer");
 const greeting = () => page.getByText(/^Välkommen /u).element().textContent;
+/** What the page says last of a change that is made. */
+const said = () => document.querySelector("header [role=status]:not(:empty)")?.textContent;
+/** Takes the number away with the password: the change number `which` of the page's. The row is open. */
+async function remove(server: ReturnType<typeof personServer>, which: number) {
+  await userEvent.click(button("Ta bort mobilnummer"));
+  await verify();
+  await expect.poll(() => server.updateMe.mock.calls.length).toBe(which);
+}
 /** What the row says of the code of a new address. */
 const code = () => field("Verifieringskod").elements()[0]?.closest("form")?.querySelector("p")?.textContent;
 
@@ -135,7 +144,7 @@ describe("two changes of the same thing", () => {
     await closeDialog();
     await send(server, "Mobilnummer", SECOND, 2);
     server.answers[0]?.();
-    await expect.poll(() => document.querySelector("header [role=status]:not(:empty)")?.textContent).toBe("Mobilnumret är sparat.");
+    await expect.poll(said).toBe("Mobilnumret är sparat.");
     server.readsThen(reads);
     const calls = server.getMe.mock.calls.length;
     const seen = seenOf(mobile);
@@ -270,6 +279,53 @@ describe("two changes of the same thing", () => {
     expect(seen()).toEqual([MOBILE]);
   });
 
+  it.each([
+    { what: "a number after a removal", first: remove, second: (server: ReturnType<typeof personServer>, which: number) => send(server, "Mobilnummer", SECOND, which), shows: SECOND, says: "Mobilnumret är sparat." },
+    { what: "a removal after a number", first: (server: ReturnType<typeof personServer>, which: number) => send(server, "Mobilnummer", FIRST, which), second: remove, shows: "Inte tillagt", says: "Mobilnumret är borttaget." },
+  ])("the notice too is of the change that was sent last, when the first one's answer comes after its own: $what", async ({ first, second, shows, says }) => {
+    const server = slowServer();
+    await shown(server);
+    await open("Ändra mobilnummer");
+    await first(server, 1);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await second(server, 2);
+    server.answers[1]?.();
+    await expect.poll(mobile).toBe(shows);
+    await expect.poll(said).toBe(says);
+    const seen = seenOf(() => `${String(mobile())}: ${String(said())}`);
+    const calls = server.getMe.mock.calls.length;
+    server.answers[0]?.();
+    // The page has the late answer, and asks the server which of the two holds.
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(calls + 1);
+    await aWhile();
+    expect(seen()).toEqual([`${shows}: ${says}`]);
+  });
+
+  it("a dialog that asks for the first value again stays when the first one's answer comes last, since the page does not show that value", async () => {
+    const server = slowServer();
+    await shown(server);
+    await open("Ändra mobilnummer");
+    await send(server, "Mobilnummer", FIRST, 1);
+    await closeDialog();
+    await send(server, "Mobilnummer", SECOND, 2);
+    server.answers[1]?.();
+    await expect.poll(mobile).toBe(SECOND);
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), FIRST);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    const calls = server.getMe.mock.calls.length;
+    server.answers[0]?.();
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(calls + 1);
+    await aWhile();
+    await expect.element(password()).toHaveFocus();
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.map(([body]) => body.mobile)).toEqual([FIRST, SECOND, FIRST]);
+    server.answers[2]?.();
+    await expect.poll(mobile).toBe(FIRST);
+  });
+
   it("a new address that is sent while the code of the one before is checked shows its own step", async () => {
     const server = slowServer({ emailChange: { email: A, expiresAt: EXPIRES_AT } });
     const confirmed = deferred<Profile>();
@@ -287,7 +343,7 @@ describe("two changes of the same thing", () => {
     await open("Ändra personlig e-post");
     await send(server, "Personlig e-post", B, 1);
     confirmed.resolve(profileOf(server.me()));
-    await expect.poll(() => document.querySelector("header [role=status]:not(:empty)")?.textContent).toBe("Den personliga e-posten är ändrad.");
+    await expect.poll(said).toBe("Den personliga e-posten är ändrad.");
     server.failReads();
     server.answers[0]?.();
     await expect.poll(() => String(code())).toContain(B);
@@ -364,13 +420,57 @@ describe("a change of another thing", () => {
     expect(seen()).toEqual(["Elina Sten Kilvant / Välkommen Elina"]);
   });
 
+  it("says that it is made also when its answer comes after a later change's: neither took the other's place", async () => {
+    const server = slowServer();
+    await shown(server);
+    await open("Ändra mobilnummer");
+    await remove(server, 1);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await userEvent.click(cancel());
+    await open("Ändra namn");
+    await send(server, "Förnamn", "Elina", 2);
+    server.answers[1]?.();
+    await expect.poll(said).toBe("Namnet är sparat.");
+    server.failReads();
+    server.answers[0]?.();
+    await expect.poll(said).toBe("Mobilnumret är borttaget.");
+    await expect.poll(mobile).toBe("Inte tillagt");
+    expect(valueOf("Namn")).toBe("Elina Sten Kilvant");
+  });
+
+  it("of the person who was signed in before is no change of this one's: another tab's number stays, though that person sent the same", async () => {
+    const before = personServer(SESSION, { mobile: MOBILE });
+    before.updateMe.mockImplementationOnce(() => Promise.reject(dropped()));
+    const server = slowServer({}, ANOTHER_IN_COMPANY);
+    let now: Pick<typeof server, "getSession" | "getMe" | "updateMe"> = before;
+    await renderApp(before.client({ getSession: (...of) => now.getSession(...of), getMe: (...of) => now.getMe(...of), updateMe: (...of) => now.updateMe(...of) }), "/me");
+    await open("Ändra mobilnummer");
+    await send(before, "Mobilnummer", FIRST, 1);
+    await expect.element(button(t("outside.retry"))).toBeVisible();
+    await closeDialog();
+    now = server;
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(greeting).toBe("Välkommen Måns");
+    await open("Ändra mobilnummer");
+    await send(server, "Mobilnummer", SECOND, 1);
+    await closeDialog();
+    await userEvent.click(cancel());
+    await readsElsewhere(server, { mobile: FIRST });
+    await expect.poll(mobile).toBe(FIRST);
+    server.failReads();
+    const seen = seenOf(mobile);
+    server.answers[0]?.();
+    await expect.poll(said).toBe("Mobilnumret är sparat.");
+    await aWhile();
+    expect(seen()).toEqual([FIRST]);
+  });
+
   it("that was sent while a number is being taken away leaves another tab's name that the page has read since", async () => {
     const server = slowServer();
     await shown(server);
     await open("Ändra mobilnummer");
-    await userEvent.click(page.getByRole("button", { name: "Ta bort mobilnummer", exact: true }));
-    await verify();
-    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    await remove(server, 1);
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
     await userEvent.click(cancel());

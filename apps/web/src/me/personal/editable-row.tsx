@@ -26,7 +26,9 @@
 //   the dialog while it ran. The row then stays open when they have typed
 //   since. A dialog that they have opened again closes when it asks for what
 //   has just been saved, or the change would be made twice, and one that
-//   asks for another change stays.
+//   asks for another change stays. An answer that comes after the one to a
+//   later change of the same row does and says nothing here: the row shows
+//   the later value, and its notice has been said.
 // - A saved change that is not made yet has a step of its own (`step`), such
 //   as the code of a new e-mail address: it stands in the place of the value
 //   and "Ändra" for as long as the opener gives it.
@@ -140,7 +142,7 @@ export interface EditableRowProps<F extends string> {
   /** What stands in the place of the value and "Ändra" while a saved change waits for more, such as the code of a new address. It calls `moveFocus` before it goes. */
   readonly step?: ((moveFocus: () => void) => ReactNode) | undefined;
   readonly person: PersonOnPage;
-  /** The change is saved, and the page has the server's answer. */
+  /** The change is saved, and the page has the server's answer. Not told of one that a later change of the row has overtaken. */
   readonly onSaved: (profile: Profile, values: Values<F>) => void;
 }
 
@@ -270,9 +272,10 @@ export function EditableRow<F extends string>({ session, label, children, values
         bankId={bankId}
         had={person.sends}
         onDone={(profile, had) => {
-          person.takeProfile(profile, had);
-          setDraft((now) => (now === undefined || ends(now) ? undefined : now));
-          onSaved(profile, next);
+          if (person.takeProfile(profile, had)) {
+            setDraft((now) => (now === undefined || ends(now) ? undefined : now));
+            onSaved(profile, next);
+          }
         }}
         onRefused={(problem) => show(each((name) => fieldText(problem, `/${name}`)))}
         onClose={() => {

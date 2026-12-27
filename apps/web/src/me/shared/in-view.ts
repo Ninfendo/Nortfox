@@ -4,8 +4,9 @@
 // 9; docs/design/screens/profile.md, The verification dialog). The browser
 // scrolls to a control as it gets the focus, but not where Base UI gives it
 // back as a dialog closes, nor where the control has it already and an error
-// comes under it. On a phone, or with a large font, either may be outside the
-// window, or outside the part of a dialog that shows.
+// comes under it, or the page over it grows. On a phone, or with a large
+// font, it may then be outside the window, or outside the part of a dialog
+// that shows.
 
 /**
  * Brings a control that has the focus into the window, and leaves the page

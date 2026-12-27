@@ -13,7 +13,11 @@
 // view (docs/design/rules.md, section 9), but not from another place of the
 // page, where the person has gone meanwhile, nor from the row's own list when
 // they have opened it again: its keys need the focus, and a screen reader
-// reads why all the same.
+// reads why all the same. A change that is saved leaves the focus on the row,
+// and the notice over the page and the texts of the new language may move the
+// row down, out of the window. So the control comes back into it, and does
+// so too as the list closes, which has the focus until then
+// (shared/in-view.ts).
 
 import type { Session } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
@@ -22,6 +26,7 @@ import { useId, useLayoutEffect, useRef } from "react";
 import { useOnline } from "../../app/online.ts";
 import { usePersonActions } from "../../app/person-actions.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
+import { bringIntoView } from "../shared/in-view.ts";
 import { useLanguageLook } from "../shared/language-look.ts";
 import { useListOver } from "../shared/over-page.ts";
 import { useMeTexts } from "../texts.ts";
@@ -40,13 +45,23 @@ export function LanguageRow({ session }: { readonly session: Session }) {
   // The list. One that closes has the focus in it still for a moment.
   const list = useListOver();
   const { chosen, failed } = language;
+  /** Brings the control into the window, when it has the focus: a list that has closed gives it back right after it says so. */
+  const comeBack = () => {
+    requestAnimationFrame(() => {
+      if (row.current?.contains(document.activeElement) === true) {
+        bringIntoView(document.activeElement);
+      }
+    });
+  };
   // Before the list has gone, so it does not take the focus back to the control.
   useLayoutEffect(() => {
     if (chosenHere.current && chosen === undefined) {
       chosenHere.current = false;
       // A quick answer comes while the list closes, with the focus in it.
       const inList = options.current?.contains(document.activeElement) === true;
-      if (failed !== undefined && !list.open && (inList || !goneFrom(row.current))) {
+      if (failed === undefined) {
+        comeBack();
+      } else if (!list.open && (inList || !goneFrom(row.current))) {
         look.current?.focus();
       }
     }
@@ -67,6 +82,11 @@ export function LanguageRow({ session }: { readonly session: Session }) {
         }}
         open={list.open}
         onOpenChange={list.onOpenChange}
+        onOpenChangeComplete={(opened) => {
+          if (!opened) {
+            comeBack();
+          }
+        }}
         readOnly={!online}
       >
         <SelectTrigger id={id} className="w-full max-w-xs" aria-describedby={online ? undefined : `${id}-reason`}>

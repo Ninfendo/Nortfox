@@ -15,6 +15,7 @@ import type { LoginMethods, Me, Operations, Profile, Session } from "@nortfox/cl
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { takeClipboard } from "../../../test/clipboard.ts";
 import { NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
@@ -283,6 +284,7 @@ describe("the field (U7)", () => {
     await userEvent.click(dialog().getByRole("button", { name: "Visa lösenord", exact: true }));
     await userEvent.click(password());
     await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    await takeClipboard();
     await userEvent.copy();
     await userEvent.click(pin());
     await userEvent.paste();

@@ -10,6 +10,7 @@ import { message, sv, translator } from "@nortfox/i18n";
 import { useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { takeClipboard } from "../../test/clipboard.ts";
 import { renderInLanguage } from "../../test/texts.tsx";
 import { CodeField, EmailField, PasswordField, TextField } from "./fields.tsx";
 import type { Said } from "./said.ts";
@@ -38,11 +39,12 @@ function Kept({ children }: { readonly children: (value: string, onChange: (valu
 
 const input = (label: string) => page.getByLabelText(label, { exact: true });
 
-/** Copies `text` from the text area, and pastes it into the field with the browser's own keys. */
+/** Copies `text` from the text area, and pastes it into the field with the browser's own keys. Once in a test (clipboard.ts). */
 async function paste(text: string, label: string): Promise<void> {
   const from = input(CLIPBOARD);
   await from.fill(text);
   (from.element() as HTMLTextAreaElement).select();
+  await takeClipboard();
   await userEvent.copy();
   await input(label).click();
   await userEvent.paste();

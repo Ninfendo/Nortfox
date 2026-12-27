@@ -9,7 +9,7 @@
 import type { Me, Session, User } from "@nortfox/client";
 import { useQuery } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { useChoose, type Chooser } from "../companies/choose.tsx";
@@ -128,6 +128,41 @@ describe("what the tab hears of the person", () => {
     const before = heard();
     api?.readPersonAgain();
     expect(heard()).toBeGreaterThan(before);
+  });
+});
+
+describe("what a page keeps of the person beside the cache", () => {
+  it("hangs on one object for as long as the person is signed in: over a change of their data, a choice of company and a session that could not be read", async () => {
+    const { getSession } = await tab();
+    const key = api?.personKey();
+    expect(key).toBeTypeOf("object");
+    api?.userChanged(ELINA);
+    expect(api?.personKey()).toBe(key);
+    api?.chose(SESSION_IN_B);
+    await pause();
+    expect(api?.personKey()).toBe(key);
+    getSession.mockRejectedValueOnce(failed());
+    await api?.read();
+    await expect.poll(shownStatus).toBe("failed");
+    expect(api?.personKey()).toBe(key);
+    await api?.read();
+    await expect.poll(shownStatus).toBe("signed-in");
+    expect(api?.personKey()).toBe(key);
+  });
+
+  it("goes when the session ends, also when the same person then signs in again, and when another person's session comes in its place", async () => {
+    const { getSession } = await tab();
+    const keys = [api?.personKey()];
+    api?.ended();
+    keys.push(api?.personKey());
+    await api?.read();
+    await expect.poll(person).toEqual(ELIN);
+    keys.push(api?.personKey());
+    getSession.mockResolvedValue(ANOTHER_IN_COMPANY);
+    await api?.read();
+    await expect.poll(person).toEqual(ANOTHER_IN_COMPANY.user);
+    keys.push(api?.personKey());
+    expect(new Set(keys).size).toBe(4);
   });
 });
 
