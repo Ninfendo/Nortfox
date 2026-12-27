@@ -4,9 +4,12 @@
 // "Namnet är sparat." (docs/design/rules.md, section 8; plan G25; issue
 // #148): one polite status that stays on the page (profile-layout.tsx), so a
 // screen reader reads the text that comes into it, also when the same text
-// comes again. A notice goes when the next one comes, and when the person
-// moves to another section after it has shown. One that is said where the
-// page has no status, as on the way back from a provider, waits for the
+// comes again. An open dialog hides the page behind it from a screen reader,
+// but not what has aria-live, whose value a status has without saying it: so
+// the status says it, and a notice is read also when it comes while a dialog
+// is open or closes. A notice goes when the next one comes, and when the
+// person moves to another section after it has shown. One that is said where
+// the page has no status, as on the way back from a provider, waits for the
 // section that shows next. It waits in the page's memory alone, never in the
 // history's state, and goes with the person and when they leave /me. The
 // language's own confirmation is LanguageLooks' (app/language-looks.tsx).
@@ -66,7 +69,7 @@ export function NoticeRegion({ section }: { readonly section: string }) {
     shownAt(section);
   }, [shownAt, section, notice]);
   return (
-    <p role="status" className="text-sm empty:sr-only">
+    <p role="status" aria-live="polite" className="text-sm empty:sr-only">
       {notice !== undefined && (notice.at ?? section) === section && <span key={notice.number}>{texts.text(notice.words)}</span>}
     </p>
   );

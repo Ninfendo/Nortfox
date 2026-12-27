@@ -51,10 +51,21 @@ type CloseProps =
   | { readonly closeLabel: string; readonly showCloseButton?: true | undefined }
   | { readonly closeLabel?: undefined; readonly showCloseButton: false };
 
-/** A dialog's box, in the middle of the window. In a low window, or a large zoom, it is as high as the window allows, and scrolls. */
-export function DialogContent({ className, children, closeLabel, showCloseButton, ...props }: WithClassName<DialogPrimitive.Popup.Props> & CloseProps) {
+/**
+ * A dialog's box, in the middle of the window. In a low window, or a large
+ * zoom, it is as high as the window allows, and scrolls. With keepMounted
+ * what it holds stays in the document, hidden, while the dialog is closed.
+ */
+export function DialogContent({
+  className,
+  children,
+  closeLabel,
+  showCloseButton,
+  keepMounted,
+  ...props
+}: WithClassName<DialogPrimitive.Popup.Props> & CloseProps & Pick<DialogPrimitive.Portal.Props, "keepMounted">) {
   return (
-    <DialogPrimitive.Portal>
+    <DialogPrimitive.Portal keepMounted={keepMounted}>
       <Backdrop slot="dialog-overlay" className="cn-dialog-overlay fixed inset-0 isolate z-50" />
       <DialogPrimitive.Popup
         data-slot="dialog-content"

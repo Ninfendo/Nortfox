@@ -46,8 +46,8 @@ const pin = () => dialog().getByLabelText("Personnummer", { exact: true });
 const typed = (one: ReturnType<typeof pin>) => (one.element() as HTMLInputElement).value;
 const send = () => dialog().getByRole("button", { name: "Lägg till", exact: true });
 const said = () => valueOf("Personnummer");
-/** What the page's document and its fields hold. */
-const held = () => [document.documentElement.outerHTML, ...[...document.querySelectorAll("input")].map(({ value }) => value)].join("\n");
+/** What the page and its fields hold. Not the document's head: the test runner writes numbers and ids of its own there, which hold any four digits now and then. */
+const held = () => [document.body.outerHTML, ...[...document.querySelectorAll("input")].map(({ value }) => value)].join("\n");
 /** What the element that has the focus says. */
 const focused = () => document.activeElement?.textContent;
 const dialogs = () => page.getByRole("dialog").elements();

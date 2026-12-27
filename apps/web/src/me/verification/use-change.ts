@@ -122,8 +122,8 @@ export function useClosed(): () => boolean {
   return useCallback(() => !open.current, []);
 }
 
-/** A change of the person's NortFox ID, which `send` sends with its key; `had` gives what the page has of what the answer holds, for a caller that puts the answer there. */
-export function useChange<I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, had?: () => H): Change<I, T, H> {
+/** A change of the person's NortFox ID, which `send` sends with its key; `had`, told what goes, gives what the page has of what the answer holds, for a caller that puts the answer there. */
+export function useChange<I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, had?: (input: I) => H): Change<I, T, H> {
   const { online, recheck } = useOnline();
   const [busy, setBusy] = useState(false);
   const [waits, setWaits] = useState(false);
@@ -153,7 +153,7 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
     const what = whatOf(input);
     const last = kept.current?.what === what ? kept.current : undefined;
     // Tries that were refused made nothing, so the answer is from after this moment, unless one of them got none.
-    const before = last?.unanswered === true ? last.before : { had: had?.() as H, news: news() };
+    const before = last?.unanswered === true ? last.before : { had: had?.(input) as H, news: news() };
     const change: Kept<H> = { what, key: last?.key ?? crypto.randomUUID(), unanswered: last?.unanswered ?? false, before };
     kept.current = change;
     running.current = true;

@@ -316,6 +316,24 @@ describe("a password that the dialog does not take", () => {
     expect(calls).toHaveLength(2);
   });
 
+  it("the password cannot be edited while its change runs, so what is then wrong is the password that was sent, and the field takes another after it", async () => {
+    const { calls, send, last } = write();
+    await openDialog({ send });
+    await userEvent.fill(password(), `${PASSWORD}n`);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(verify()).toHaveAttribute("aria-busy", "true");
+    const value = () => (password().element() as HTMLInputElement).value;
+    // The person sees the slip, and corrects it.
+    await userEvent.keyboard("{Backspace}{Enter}");
+    expect(value()).toBe(`${PASSWORD}n`);
+    await expect.element(password()).toHaveFocus();
+    last().reject(wrong());
+    await expect.element(password()).toHaveAccessibleDescription(t("me.verify.password-wrong"));
+    expect(value()).toBe(`${PASSWORD}n`);
+    await userEvent.keyboard("{Backspace}{Enter}");
+    await expect.poll(() => calls.map(({ verification }) => verification.password)).toEqual([`${PASSWORD}n`, PASSWORD]);
+  });
+
   it("verification-failed at /password, as a change that takes the password beside its fields gives it, shows on Lösenord too", async () => {
     const { send, last } = write();
     await openDialog({ send });

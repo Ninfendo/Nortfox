@@ -330,3 +330,231 @@ describe("the session that changes under /me", () => {
     expect(row("Namn")?.querySelector("dd")?.textContent).toBe("Måns Ek Fjällsta");
   });
 });
+
+describe("a session that cannot be read after another tab's news (issue #148, plan 2.2)", () => {
+  const MOBILE = "070-174 06 11";
+  const look = () => page.getByRole("alert").filter({ hasText: t("app.session-failed") });
+  const retry = () => page.getByRole("button", { name: t("outside.retry"), exact: true });
+  const bar = () => page.getByRole("status").filter({ hasText: t("app.session-offline") });
+  const greeting = (name: string) => page.getByText(t("me.page.welcome", { name }), { exact: true });
+  const failure = () => refusal(500, "internal-error", t("problem.internal-error"));
+
+  /** Shows a page of /me to a person in Testbolaget Lambda AB, whose session can be read until `fails` says why not. */
+  async function shown(path = "/me", more: Partial<Operations> = {}) {
+    const browser: { session: Session | undefined; fails: (() => Error) | undefined } = { session: SESSION_IN_COMPANY, fails: undefined };
+    const getSession = vi.fn<Operations["getSession"]>(() =>
+      browser.fails !== undefined ? Promise.reject(browser.fails()) : browser.session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(browser.session),
+    );
+    const getMe = vi.fn<Operations["getMe"]>(() => Promise.resolve({ ...meIn(browser.session ?? SESSION, []), mobile: MOBILE }));
+    const updateMe = vi.fn<Operations["updateMe"]>();
+    const app = await renderApp(profileClient(SESSION, { ...CALLS, getSession, getMe, updateMe, ...more }), path);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("me.page.title") })).toBeVisible();
+    return { app, browser, getSession, getMe, updateMe };
+  }
+
+  /** Another tab chooses a company, and the read of the session fails once. */
+  async function newsFails({ browser }: { readonly browser: { fails: (() => Error) | undefined } }) {
+    browser.fails = failure;
+    anotherTabTells("company");
+    await expect.element(look()).toBeVisible();
+  }
+
+  /** What stands on the page under the look, or the bar, that a person can see or reach. */
+  const reachable = () => [...document.querySelectorAll("input, button, a, [role=dialog], [role=listbox], [role=tooltip]")].filter((one) => one.checkVisibility()).map((one) => one.textContent);
+
+  it("leaves a row half filled in, which the look hides, and gives the focus back to it", async () => {
+    const tab = await shown();
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await newsFails(tab);
+    await expect.element(look()).toHaveFocus();
+    expect(page.getByRole("form").elements()).toEqual([]);
+    await expect.poll(reachable).toEqual([t("outside.skip"), t("outside.retry")]);
+    // Nothing is read for the hidden page while nobody knows whose session it is.
+    const reads = tab.getMe.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tab.getMe).toHaveBeenCalledTimes(reads);
+    tab.browser.fails = undefined;
+    tab.browser.session = SESSION_IN_B;
+    await userEvent.click(retry());
+    await expect.element(field("Förnamn")).toHaveFocus();
+    await expect.element(field("Förnamn")).toHaveValue("Elina");
+    // The page is the new company's now, and reads the person again.
+    await expect.element(page.getByRole("link", { name: "Tillbaka till Testbolaget My AB", exact: true })).toBeVisible();
+    await expect.poll(() => tab.getMe.mock.calls.length).toBe(reads + 1);
+    await expect.poll(() => row("Mobilnummer")?.querySelector("dd")?.textContent).toBe(MOBILE);
+  });
+
+  it("takes an open dialog from over the look, and gives it back with its password, whose change then goes", async () => {
+    const tab = await shown();
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), "070-174 06 15");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    await userEvent.fill(password(), PASSWORD);
+    await newsFails(tab);
+    await expect.poll(reachable).toEqual([t("outside.skip"), t("outside.retry")]);
+    // The look is the whole page now: its button takes a press, and a screen reader reads it.
+    expect(look().element().closest("[aria-hidden=true], [inert]")).toBeNull();
+    await expect.element(look()).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(retry()).toHaveFocus();
+    const reads = tab.getSession.mock.calls.length;
+    await userEvent.click(retry());
+    await expect.poll(() => tab.getSession.mock.calls.length).toBe(reads + 1);
+    await expect.element(retry()).not.toHaveAttribute("aria-busy", "true");
+    await expect.element(look()).toBeVisible();
+    tab.browser.fails = undefined;
+    await userEvent.click(retry());
+    await expect.element(page.getByRole("dialog", { name: "Verifiera din identitet", exact: true })).toBeVisible();
+    await expect.element(password()).toHaveFocus();
+    expect((password().element() as HTMLInputElement).value).toBe(PASSWORD);
+    tab.updateMe.mockImplementation(() => Promise.resolve(profileOf({ ...meIn(SESSION_IN_COMPANY, []), mobile: "070-174 06 15" })));
+    await userEvent.keyboard("{Enter}");
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    expect(tab.updateMe.mock.calls.map(([body]) => body)).toEqual([{ mobile: "070-174 06 15", verification: { password: PASSWORD } }]);
+    // It closes as ever.
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await expect.element(page.getByRole("button", { name: "Ändra mobilnummer", exact: true })).toHaveFocus();
+    expect(document.body.outerHTML).not.toContain(PASSWORD);
+  });
+
+  it("keeps both offline too, under the bar, until the browser is online again, with no press", async () => {
+    const tab = await shown();
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    await userEvent.fill(password(), PASSWORD);
+    tab.browser.fails = dropped;
+    goOffline();
+    anotherTabTells("company");
+    await expect.element(bar()).toBeVisible();
+    await expect.poll(reachable).toEqual([t("outside.skip")]);
+    tab.browser.fails = undefined;
+    goOnline();
+    await expect.element(password()).toHaveFocus();
+    expect((password().element() as HTMLInputElement).value).toBe(PASSWORD);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field("Förnamn")).toHaveValue("Elina");
+  });
+
+  it("a password in such a hidden dialog goes when the browser leaves the page", async () => {
+    const tab = await shown();
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    await userEvent.fill(password(), PASSWORD);
+    await newsFails(tab);
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect([...document.querySelectorAll("input")].map((one) => one.value)).not.toContain(PASSWORD);
+    tab.browser.fails = undefined;
+    await userEvent.click(retry());
+    await expect.element(field("Förnamn")).toHaveValue("Elina");
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+  });
+
+  it("a change whose answer comes under the look is in its row once the session has been read", async () => {
+    const tab = await shown();
+    const answer = deferred<Profile>();
+    tab.updateMe.mockImplementation(() => answer.promise);
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), "070-174 06 15");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => tab.updateMe.mock.calls.length).toBe(1);
+    await newsFails(tab);
+    answer.resolve(profileOf({ ...meIn(SESSION_IN_COMPANY, []), mobile: "070-174 06 15" }));
+    tab.getMe.mockImplementation(() => new Promise(() => undefined));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.poll(reachable).toEqual([t("outside.skip"), t("outside.retry")]);
+    tab.browser.fails = undefined;
+    await userEvent.click(retry());
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    expect(row("Mobilnummer")?.querySelector("dd")?.textContent).toBe("070-174 06 15");
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+  });
+
+  it.each([
+    ["Språk", "/me", 1280],
+    ["Avsnitt", "/me", 360],
+  ])("closes the open list of %s, which stands over the look else", async (label, path, width) => {
+    await page.viewport(width, 740);
+    const tab = await shown(path);
+    const control = page.getByRole("combobox", { name: label, exact: true });
+    await userEvent.click(control);
+    await expect.element(page.getByRole("listbox")).toBeVisible();
+    await newsFails(tab);
+    await expect.poll(reachable).toEqual([t("outside.skip"), t("outside.retry")]);
+    expect(look().element().closest("[aria-hidden=true], [inert]")).toBeNull();
+    await expect.element(look()).toHaveFocus();
+    tab.browser.fails = undefined;
+    await userEvent.click(retry());
+    await expect.element(control).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(page.getByRole("listbox").elements()).toEqual([]);
+    // The list opens again as ever.
+    await userEvent.click(control);
+    await expect.element(page.getByRole("listbox")).toBeVisible();
+  });
+
+  it("another person, whose session it then is, gets /me anew, with nothing of the first one's", async () => {
+    const tab = await shown();
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    await userEvent.fill(password(), PASSWORD);
+    await newsFails(tab);
+    tab.browser.fails = undefined;
+    tab.browser.session = ANOTHER_IN_COMPANY;
+    const theirs = deferred<Me>();
+    tab.getMe.mockImplementation(() => theirs.promise);
+    await userEvent.click(retry());
+    await expect.element(greeting("Måns")).toBeVisible();
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    expect(document.querySelectorAll("form, input")).toHaveLength(0);
+    expect(document.body.textContent).not.toContain(MOBILE);
+    expect(document.body.textContent).not.toContain("Elin");
+    theirs.resolve(meIn(ANOTHER_IN_COMPANY, []));
+    await expect.poll(() => row("Namn")?.querySelector("dd")?.textContent).toBe("Måns Ek Fjällsta");
+  });
+
+  it("nobody, when the session has ended, gets the login page, with nothing of the first one's", async () => {
+    const tab = await shown("/me", { getLoginMethods: () => Promise.resolve(NO_METHODS) });
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await newsFails(tab);
+    tab.browser.fails = undefined;
+    tab.browser.session = undefined;
+    await userEvent.click(retry());
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+    expect(tab.app.location()).toBe("/login");
+    expect(document.body.textContent).not.toContain("Elin");
+    expect([...document.querySelectorAll("input")].map((one) => one.value)).not.toContain("Elina");
+  });
+
+  it("Kontoaktivitet, which holds nothing to lose, is read anew then, and not under the look", async () => {
+    const listMyActivity = vi.fn<Operations["listMyActivity"]>(() => Promise.resolve({ events: [] }));
+    const tab = await shown("/me/activity", { listMyActivity });
+    await expect.poll(() => listMyActivity.mock.calls.length).toBe(1);
+    await newsFails(tab);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(listMyActivity).toHaveBeenCalledTimes(1);
+    tab.browser.fails = undefined;
+    await userEvent.click(retry());
+    await expect.element(page.getByText(t("me.activity.none"), { exact: true })).toBeVisible();
+    expect(listMyActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it("the look stands alone when the first read of the session fails", async () => {
+    const getSession = vi.fn<Operations["getSession"]>(() => Promise.reject(failure()));
+    await renderApp(profileClient(SESSION, { getSession }), "/me");
+    await expect.element(look()).toBeVisible();
+    expect(document.querySelectorAll("[hidden] h1")).toHaveLength(0);
+    getSession.mockImplementation(() => Promise.resolve(SESSION));
+    await userEvent.click(retry());
+    await expect.poll(() => row("Namn")).toBeDefined();
+  });
+});

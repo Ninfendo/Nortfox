@@ -321,6 +321,25 @@ describe("the code step", () => {
     expect(getSession).toHaveBeenCalledTimes(before);
   });
 
+  it("the code cannot be edited while it is checked, so what is then wrong is the code that was sent, and the field takes another after it", async () => {
+    const server = personServer(SESSION, WAITING);
+    const answer = deferred<Profile>();
+    server.confirmPersonalEmail.mockImplementationOnce(() => answer.promise);
+    await shown(server.client());
+    await give(WRONG_CODE);
+    await expect.element(verifyCode()).toHaveAttribute("aria-busy", "true");
+    // The person sees the slip, and corrects it.
+    await userEvent.keyboard("{Backspace}5{Enter}");
+    expect(valueIn("Verifieringskod")).toBe(WRONG_CODE);
+    await expect.element(code()).toHaveFocus();
+    answer.reject(refusal(422, "verification-failed", "Made-up detail.", { pointer: "/code" }));
+    await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
+    expect(valueIn("Verifieringskod")).toBe(WRONG_CODE);
+    await userEvent.keyboard("{Backspace}5{Enter}");
+    await expect.poll(() => valueOf(LABEL)).toBe(NEW);
+    expect(codeSent(server.confirmPersonalEmail.mock.calls)).toEqual([{ code: WRONG_CODE }, { code: CODE }]);
+  });
+
   it("a wrong code on its field: nothing changes, getMe is read again, and the right code then goes with the same key", async () => {
     const { client, confirmPersonalEmail, getMe, me } = personServer(SESSION, WAITING);
     await shown(client());
@@ -463,6 +482,85 @@ describe("the code step", () => {
     await expect.element(code()).toHaveAccessibleDescription(WAITS(email, later));
     answer.resolve(profileOf(changeEnded(server.me(), "confirmed")));
     await expect.poll(() => valueOf(LABEL)).toBe(email);
+  });
+
+  describe("the old code of a change that was begun again elsewhere, whose refusal comes once the page has read the new change", () => {
+    const later = "2026-12-30T10:31:00.000Z";
+    const other = "elin.annan@example.org";
+    const wrong = () => refusal(422, "verification-failed", "Made-up detail.", { pointer: "/code" });
+
+    /** Sends a code whose answer waits, and reads the new change meanwhile, as when the tab comes back. Gives what brings the refusal. */
+    async function readFirst(server = personServer(SESSION, WAITING)) {
+      const answer = deferred<Profile>();
+      server.confirmPersonalEmail.mockImplementationOnce(() => answer.promise);
+      await shown(server.client());
+      await give(WRONG_CODE);
+      await expect.poll(() => server.confirmPersonalEmail.mock.calls.length).toBe(1);
+      server.becomes(changed(server.me(), { email: other }, later));
+      window.dispatchEvent(new Event("focus"));
+      return {
+        server,
+        refuse: () => {
+          answer.reject(wrong());
+        },
+      };
+    }
+
+    it("says that the code was wrong on the field of the new change's step, until the next try", async () => {
+      const { server, refuse } = await readFirst();
+      await expect.element(page.getByText(WAITS(other, later), { exact: true })).toBeVisible();
+      expect(valueIn("Verifieringskod")).toBe("");
+      await expect.element(code()).toHaveAttribute("aria-invalid", "false");
+      refuse();
+      await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
+      await expect.element(code()).toHaveAttribute("aria-invalid", "true");
+      await expect.element(code()).toHaveFocus();
+      await give(CODE);
+      await expect.poll(() => valueOf(LABEL)).toBe(other);
+      expect(codeSent(server.confirmPersonalEmail.mock.calls)).toEqual([{ code: WRONG_CODE }, { code: CODE }]);
+    });
+
+    it.each([
+      ["begun to type", "4173", false],
+      ["typed and sent", CODE, true],
+    ])("says nothing of a code that the person has %s in the new step meanwhile", async (_what, typed, sends) => {
+      const { server, refuse } = await readFirst();
+      await expect.element(page.getByText(WAITS(other, later), { exact: true })).toBeVisible();
+      const answer = deferred<Profile>();
+      server.confirmPersonalEmail.mockImplementationOnce(() => answer.promise);
+      await userEvent.fill(code(), typed);
+      if (sends) {
+        await userEvent.keyboard("{Enter}");
+        await expect.poll(() => server.confirmPersonalEmail.mock.calls.length).toBe(2);
+      }
+      const reads = server.getMe.mock.calls.length;
+      refuse();
+      // The refusal has been heard: the page has read whether the change waits still.
+      await expect.poll(() => server.getMe.mock.calls.length).toBe(reads + 1);
+      await aWhile();
+      await expect.element(code()).toHaveAttribute("aria-invalid", "false");
+      expect(page.getByRole("alert").elements()).toEqual([]);
+      expect(valueIn("Verifieringskod")).toBe(typed);
+    });
+
+    it("says nothing when the person closed the old step before the refusal came", async () => {
+      const server = personServer(SESSION, WAITING);
+      const answer = deferred<Profile>();
+      server.confirmPersonalEmail.mockImplementationOnce(() => answer.promise);
+      await shown(server.client());
+      await give(WRONG_CODE);
+      await expect.poll(() => server.confirmPersonalEmail.mock.calls.length).toBe(1);
+      await userEvent.click(cancel());
+      await expect.poll(() => valueOf(LABEL)).toBe(OLD);
+      const reads = server.getMe.mock.calls.length;
+      server.becomes(changed(server.me(), { email: other }, later));
+      answer.reject(wrong());
+      await aWhile();
+      expect(server.getMe).toHaveBeenCalledTimes(reads);
+      window.dispatchEvent(new Event("focus"));
+      await expect.element(page.getByText(WAITS(other, later), { exact: true })).toBeVisible();
+      await expect.element(code()).toHaveAttribute("aria-invalid", "false");
+    });
   });
 
   it("the text of such a wrong code stands inside the window with its field, also when a longer address pushes both down", async () => {
@@ -841,7 +939,8 @@ describe("the code step", () => {
     await expect.element(notice("Den personliga e-posten är ändrad.")).toBeVisible();
     for (const secret of [PASSWORD, CODE]) {
       await expectNowhere(secret);
-      expect(document.documentElement.outerHTML).not.toContain(secret);
+      // Not the whole document: in its head the test runner writes numbers and ids of its own, which hold any digits.
+      expect(document.body.outerHTML).not.toContain(secret);
       expect([...document.querySelectorAll("input")].map((one) => one.value)).not.toContain(secret);
     }
   });

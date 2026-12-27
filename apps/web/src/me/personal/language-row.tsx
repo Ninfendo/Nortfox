@@ -23,6 +23,7 @@ import { useOnline } from "../../app/online.ts";
 import { usePersonActions } from "../../app/person-actions.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
 import { useLanguageLook } from "../shared/language-look.ts";
+import { useListOver } from "../shared/over-page.ts";
 import { useMeTexts } from "../texts.ts";
 import { Row } from "./editable-row.tsx";
 
@@ -32,20 +33,20 @@ export function LanguageRow({ session }: { readonly session: Session }) {
   const { online } = useOnline();
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
-  const list = useRef<HTMLDivElement>(null);
+  const options = useRef<HTMLDivElement>(null);
   const look = useLanguageLook();
   // Whether a change runs that was chosen here, and not in the look's "Försök igen", which keeps the focus.
   const chosenHere = useRef(false);
-  // Whether the list is open. One that closes has the focus in it still for a moment.
-  const listOpen = useRef(false);
+  // The list. One that closes has the focus in it still for a moment.
+  const list = useListOver();
   const { chosen, failed } = language;
   // Before the list has gone, so it does not take the focus back to the control.
   useLayoutEffect(() => {
     if (chosenHere.current && chosen === undefined) {
       chosenHere.current = false;
       // A quick answer comes while the list closes, with the focus in it.
-      const inList = list.current?.contains(document.activeElement) === true;
-      if (failed !== undefined && !listOpen.current && (inList || !goneFrom(row.current))) {
+      const inList = options.current?.contains(document.activeElement) === true;
+      if (failed !== undefined && !list.open && (inList || !goneFrom(row.current))) {
         look.current?.focus();
       }
     }
@@ -64,15 +65,14 @@ export function LanguageRow({ session }: { readonly session: Session }) {
           chosenHere.current = true;
           language.choose(value);
         }}
-        onOpenChange={(open) => {
-          listOpen.current = open;
-        }}
+        open={list.open}
+        onOpenChange={list.onOpenChange}
         readOnly={!online}
       >
         <SelectTrigger id={id} className="w-full max-w-xs" aria-describedby={online ? undefined : `${id}-reason`}>
           <SelectValue />
         </SelectTrigger>
-        <SelectContent ref={list} aria-label={t("user-menu.language")}>
+        <SelectContent ref={options} aria-label={t("user-menu.language")}>
           {items.map(({ value, label }) => (
             <SelectItem key={value} value={value}>
               {label}

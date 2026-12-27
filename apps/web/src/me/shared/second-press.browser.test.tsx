@@ -31,12 +31,32 @@ const focused = () => {
   return at instanceof HTMLInputElement ? at.labels?.[0]?.textContent : (at?.getAttribute("aria-label") ?? at?.textContent);
 };
 
-/** Two taps of a finger, the second one `apart` ms after the first, however long the page takes with the first one. */
-async function twoTaps(place: Place, apart: number, second: Place = place) {
-  const first = tapAt(place);
+/**
+ * Two presses, the second one `apart` ms after the first, however long the
+ * page takes with the first one. Their events tell of just that time: on a
+ * computer with much to do the second one is sent later than that, and would
+ * be a press of its own.
+ */
+async function twoPresses(apart: number, first: (at: number) => Promise<void>, second: (at: number) => Promise<void>) {
+  // When the first press was, and how long after it the second one.
+  const times: number[] = [];
+  const note = (event: PointerEvent) => times.push(event.timeStamp - (times[0] ?? 0));
+  window.addEventListener("pointerdown", note, true);
+  const at = Date.now();
+  const pressed = first(at);
   await wait(apart);
-  await Promise.all([first, tapAt(second)]);
+  await Promise.all([pressed, second(at + apart)]);
+  window.removeEventListener("pointerdown", note, true);
+  expect(times).toEqual([expect.any(Number), expect.closeTo(apart, 0)]);
 }
+
+/** Two taps of a finger, the second one `apart` ms after the first. */
+const twoTaps = (place: Place, apart: number, second: Place = place) =>
+  twoPresses(
+    apart,
+    (at) => tapAt(place, at),
+    (at) => tapAt(second, at),
+  );
 
 /** Shows Personuppgifter in a window of the given size, and brings `control` to its middle, where a page would scroll to it. */
 async function shown(client: Operations, { width, height, font = 16 }: { readonly width: number; readonly height: number; readonly font?: number }) {
@@ -100,57 +120,60 @@ describe("a double press on Ändra", () => {
     const { client } = personServer(SESSION, { mobile: MOBILE });
     await shown(client(), { width: 360, height: 740 });
     const { x, y } = placeIn(inTheMiddle("Ändra mobilnummer"), 0.6);
-    const first = clickAt({ x, y });
-    await wait(apart);
-    await Promise.all([first, clickAt({ x: x + beside, y: y + beside }, count)]);
+    await twoPresses(
+      apart,
+      (at) => clickAt({ x, y }, 1, at),
+      (at) => clickAt({ x: x + beside, y: y + beside }, count, at),
+    );
     await aWhile();
     expect(dialogs()).toEqual([]);
     await expect.element(field("Mobilnummer")).toHaveFocus();
   });
 
-  it.each([
-    { width: 360, height: 740, font: 16 },
-    { width: 1280, height: 800, font: 24 },
-    { width: 768, height: 1024, font: 32 },
-  ])("leaves the focus in the first field of each row, where what is typed goes: a mouse, $width px, a font of $font px", async (size) => {
+  // Each row is a case of its own, since each waits for what must not come.
+  it.each(
+    [
+      { width: 360, height: 740, font: 16 },
+      { width: 1280, height: 800, font: 24 },
+      { width: 768, height: 1024, font: 32 },
+    ].flatMap((size) =>
+      [
+        { name: "Ändra namn", label: "Förnamn" },
+        { name: "Ändra personlig e-post", label: "Personlig e-post" },
+        { name: "Ändra mobilnummer", label: "Mobilnummer" },
+      ].map((one) => ({ ...size, ...one })),
+    ),
+  )("leaves the focus in the first field of the row, where what is typed goes: $name, a mouse, $width px, a font of $font px", async ({ name, label, ...size }) => {
     const { client, updateMe } = personServer(SESSION, { mobile: MOBILE });
     await shown(client(), size);
-    for (const [name, label] of [
-      ["Ändra namn", "Förnamn"],
-      ["Ändra personlig e-post", "Personlig e-post"],
-      ["Ändra mobilnummer", "Mobilnummer"],
-    ] as const) {
-      for (const down of [0.3, 0.8]) {
-        await doubleClickAt(placeIn(inTheMiddle(name), down));
-        await aWhile();
-        expect([name, down, dialogs().length, focused()]).toEqual([name, down, 0, label]);
-        await userEvent.keyboard("9");
-        await expect.poll(() => (field(label).element() as HTMLInputElement).value).toContain("9");
-        await userEvent.keyboard("{Escape}");
-        await expect.element(button(name)).toHaveFocus();
-      }
+    for (const down of [0.3, 0.8]) {
+      await doubleClickAt(placeIn(inTheMiddle(name), down));
+      await aWhile();
+      expect([down, dialogs().length, focused()]).toEqual([down, 0, label]);
+      await userEvent.keyboard("9");
+      await expect.poll(() => (field(label).element() as HTMLInputElement).value).toContain("9");
+      await userEvent.keyboard("{Escape}");
+      await expect.element(button(name)).toHaveFocus();
     }
     expect(updateMe).not.toHaveBeenCalled();
   });
 });
 
 describe("a double press on what closes a row or a dialog", () => {
-  it.each([
-    { width: 360, height: 740 },
-    { width: 1280, height: 800 },
-  ])("Avbryt, and Spara with an unchanged value, leave the focus on Ändra, and the other rows closed: $width px", async (size) => {
+  it.each(
+    [
+      { width: 360, height: 740 },
+      { width: 1280, height: 800 },
+    ].flatMap((size) => ["Ändra namn", "Ändra personlig e-post", "Ändra mobilnummer"].flatMap((name) => ["Avbryt", "Spara"].map((closes) => ({ ...size, name, closes })))),
+  )("Avbryt, and Spara with an unchanged value, leave the focus on Ändra, and the other rows closed: $name, $closes, $width px", async ({ name, closes, ...size }) => {
     const { client } = personServer(SESSION, { mobile: MOBILE });
     await shown(client(), size);
-    for (const name of ["Ändra namn", "Ändra personlig e-post", "Ändra mobilnummer"]) {
-      for (const closes of ["Avbryt", "Spara"]) {
-        await userEvent.click(inTheMiddle(name));
-        await expect.poll(() => document.querySelectorAll("#content form").length).toBe(1);
-        await aWhile();
-        await doubleClickAt(placeIn(inTheMiddle(closes)));
-        await aWhile();
-        expect([name, closes, document.querySelectorAll("#content form").length, focused()]).toEqual([name, closes, 0, name]);
-      }
-    }
+    await userEvent.click(inTheMiddle(name));
+    await expect.poll(() => document.querySelectorAll("#content form").length).toBe(1);
+    await aWhile();
+    await doubleClickAt(placeIn(inTheMiddle(closes)));
+    await aWhile();
+    expect([document.querySelectorAll("#content form").length, focused()]).toEqual([0, name]);
   });
 
   it.each(PHONES)("Avbryt of the dialog leaves the row under it open, with what was typed: $width px", async (size) => {

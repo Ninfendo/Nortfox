@@ -61,6 +61,7 @@ import type { Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
 import { LanguageLookProvider } from "./shared/language-look.ts";
 import { NoticeRegion } from "./shared/notices.tsx";
+import { useListOver } from "./shared/over-page.ts";
 import { useIgnoresSecondPress } from "./shared/second-press.ts";
 import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
@@ -209,7 +210,7 @@ function SideMenu({ section, sections }: SideMenuProps) {
         focused.current = event.target === document.activeElement;
       }}
     >
-      {narrow ? <SectionSelect section={section} sections={sections} /> : <SectionLinks section={section} sections={sections} />}
+      {narrow ? <SectionSelect key={section.path} section={section} sections={sections} /> : <SectionLinks section={section} sections={sections} />}
     </nav>
   );
 }
@@ -237,7 +238,7 @@ function SectionLinks({ section, sections }: SideMenuProps) {
 /**
  * "Avsnitt", the side menu under 768 px. A choice moves to the section, whose
  * heading takes focus, and the list that closes leaves it there. Each section
- * has a Select of its own, so a list that stands open while the browser's
+ * has one of its own (its key), so a list that stands open while the browser's
  * Back brings another section goes with the one before.
  */
 function SectionSelect({ section, sections }: SideMenuProps) {
@@ -245,10 +246,19 @@ function SectionSelect({ section, sections }: SideMenuProps) {
   const { t } = texts;
   const go = useGo();
   const id = useId();
+  const list = useListOver();
   return (
     <Field>
       <FieldLabel htmlFor={id}>{t("me.page.section")}</FieldLabel>
-      <Select key={section.path} items={sections.map(({ path, name }) => ({ value: path, label: texts.text(name) }))} value={section.path} onValueChange={(path: Section["path"]) => { go(path); }}>
+      <Select
+        items={sections.map(({ path, name }) => ({ value: path, label: texts.text(name) }))}
+        value={section.path}
+        onValueChange={(path: Section["path"]) => {
+          go(path);
+        }}
+        open={list.open}
+        onOpenChange={list.onOpenChange}
+      >
         <SelectTrigger id={id} className="w-full">
           <SelectValue />
         </SelectTrigger>

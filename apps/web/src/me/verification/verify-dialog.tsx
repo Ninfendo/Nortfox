@@ -27,6 +27,9 @@
 //   may be made: the opener is then told of it still.
 // - A file of the app that fails while the dialog is open reloads the page
 //   only once it has closed (app/chunk-reload.tsx).
+// - When the session cannot be read after another tab's news, the dialog
+//   leaves the screen with its page, and comes back with it and with what was
+//   typed (shared/over-page.ts).
 // - The typed password lives in the form's state. The form goes as the
 //   dialog closes, also when the browser leaves the page
 //   (shared/secret-views.ts), and an empty one stands in its place while the
@@ -43,6 +46,7 @@ import { flushSync } from "react-dom";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { PasswordField } from "../../shared/fields.tsx";
 import { bringIntoView, focusWrong } from "../shared/in-view.ts";
+import { useDialogOver } from "../shared/over-page.ts";
 import { useSecretView } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure } from "./change-failure.tsx";
@@ -74,7 +78,7 @@ export interface VerifyDialogProps<B extends object, T, H = undefined> {
   /** The change's operation, when BankID may verify it too; without one only the password may. */
   readonly bankId?: BankIdOperation | undefined;
   /** What the page has of what the answer holds, asked as the change is sent: onDone gets it back, since an answer that comes late may be older than what the page has then (use-change.ts). */
-  readonly had?: (() => H) | undefined;
+  readonly had?: ((change: B) => H) | undefined;
   /** The change is made. The dialog has closed, or closed before the answer came. */
   readonly onDone: (answer: T, had: H) => void;
   /** Whether the opener shows this refusal itself, on a field of its page. The dialog then closes. */
@@ -105,8 +109,9 @@ export function VerifyDialog<B extends object, T, H = undefined>(props: VerifyDi
   // Set while the dialog is open.
   const closes = open ? onClose : undefined;
   useSecretView(closes);
-  const shows = closes !== undefined;
-  useHoldsReload(shows);
+  const isOpen = closes !== undefined;
+  useHoldsReload(isOpen);
+  const { shows, keepMounted } = useDialogOver(isOpen);
   useEffect(() => {
     if (shows) {
       document.addEventListener("mousedown", keepsFocus);
@@ -119,7 +124,7 @@ export function VerifyDialog<B extends object, T, H = undefined>(props: VerifyDi
   return (
     // The dialog opens from the opener alone, so it asks for one change only: to close.
     <Dialog
-      open={open}
+      open={shows}
       onOpenChange={onClose}
       onOpenChangeComplete={(opened) => {
         // The control gets the focus as the dialog leaves the document, right after this.
@@ -133,8 +138,10 @@ export function VerifyDialog<B extends object, T, H = undefined>(props: VerifyDi
     >
       <DialogContent
         showCloseButton={false}
+        keepMounted={keepMounted}
         initialFocus={fields?.first ?? password}
-        finalFocus={finalFocus}
+        // A dialog that is open still has left the screen with its page, and what stands there now has the focus.
+        finalFocus={() => (open ? false : finalFocus())}
         className="w-[440px] max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
       >
         <VerifyForm key={open ? "open" : "closed"} dialog={props} passwordField={password} />
@@ -155,7 +162,7 @@ function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFor
   const { t } = texts;
   const [password, setPassword] = useState("");
   const [missing, setMissing] = useState(false);
-  const { run, busy, waits, failure, online, clear } = useChange((input: { readonly change: B; readonly password: string }, options) => send(input.change, { password: input.password }, options), had);
+  const { run, busy, waits, failure, online, clear } = useChange((input: { readonly change: B; readonly password: string }, options) => send(input.change, { password: input.password }, options), had && (({ change: goes }) => had(goes)));
   const closed = useClosed();
 
   /** What a refusal says of "Lösenord", in the change's verification or beside its fields. Other refusals point at the verification too, and say nothing of the password. */
@@ -227,6 +234,7 @@ function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFor
         autoComplete="current-password"
         inputRef={passwordField}
         value={password}
+        readOnly={busy}
         onChange={setPassword}
         hint={session.method === "bankid" && bankId === undefined ? t("me.verify.password-only") : undefined}
         error={missing ? t("me.verify.password-missing") : wrong === undefined ? undefined : texts.text(wrong)}

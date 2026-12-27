@@ -72,7 +72,7 @@ export function PinDialog({ session, email, open, onClose, person, onAdded, fina
       primary={{ label: t("me.personal.pin-save") }}
       change={{ personalIdentityNumber: number ?? "" }}
       send={(change, { password }, options) => client.addPersonalIdentityNumber({ ...change, password }, options)}
-      had={person.now}
+      had={() => person.sends()}
       onDone={(profile, had) => {
         close();
         person.takeProfile(profile, had);

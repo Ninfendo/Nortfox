@@ -49,20 +49,30 @@ export async function tapWithAStillFinger(element: Element): Promise<void> {
   await tapAt(placeIn(element));
 }
 
-/** A finger taps a place of the window, whatever stands there. */
-export async function tapAt(place: Place): Promise<void> {
+/**
+ * The time that the events of a press tell of, when the test gives one: `at`
+ * is in milliseconds since 1970, as Date.now() has it. Without it they tell
+ * when the browser takes them, which is late on a computer with much to do.
+ */
+const timeOf = (at: number | undefined) => (at === undefined ? {} : { timestamp: at / 1000 });
+
+/** A finger taps a place of the window, whatever stands there, at the time `at` or now. */
+export async function tapAt(place: Place, at?: number): Promise<void> {
   await send("Input.dispatchTouchEvent", [
-    { type: "touchStart", touchPoints: [place] },
-    { type: "touchEnd", touchPoints: [] },
+    { type: "touchStart", touchPoints: [place], ...timeOf(at) },
+    { type: "touchEnd", touchPoints: [], ...timeOf(at) },
   ]);
 }
 
 /** The parts of a mouse's click at a place of the window, which the browser counts as the first or the second of a double-click. */
 const clickOf = (place: Place, clickCount: 1 | 2) => ["mousePressed", "mouseReleased"].map((type) => ({ type, button: "left", clickCount, pointerType: "mouse", ...place }));
 
-/** A mouse that has not moved clicks a place of the window, whatever stands there. `count` is 2 for the second half of what the system takes for a double-click. */
-export async function clickAt(place: Place, count: 1 | 2 = 1): Promise<void> {
-  await send("Input.dispatchMouseEvent", clickOf(place, count));
+/** A mouse that has not moved clicks a place of the window, whatever stands there, at the time `at` or now. `count` is 2 for the second half of what the system takes for a double-click. */
+export async function clickAt(place: Place, count: 1 | 2 = 1, at?: number): Promise<void> {
+  await send(
+    "Input.dispatchMouseEvent",
+    clickOf(place, count).map((part) => ({ ...part, ...timeOf(at) })),
+  );
 }
 
 /** A mouse that has not moved clicks a place of the window twice, as fast as a double-click: the browser counts the second click as one. */

@@ -11,7 +11,8 @@
 //
 // The pages are the person's: a company that another tab chooses leaves them
 // as they stand, and changes the cache under them (shared/session-query.ts).
-// Kontoaktivitet, which holds nothing to lose, is mounted anew then.
+// Kontoaktivitet, which holds nothing to lose, is mounted anew then, also
+// when the session could not be read at first.
 //
 // The operator's links are read here, above the choice of a section, once
 // for the whole visit, since they change only when the server starts again.
@@ -31,6 +32,7 @@ import { matchPath, useLocation } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { GoTo } from "../app/go.tsx";
+import { useCovered } from "../app/kept-page.tsx";
 import { keyOf } from "../app/session.tsx";
 import { AboutPage } from "./about/about-page.tsx";
 import { ActivityPage } from "./activity/activity-page.tsx";
@@ -42,10 +44,19 @@ import { NoticesProvider } from "./shared/notices.tsx";
 import { useInstallQuery } from "./shared/session-query.ts";
 import { TermsPage } from "./terms/terms-page.tsx";
 
+/** What goes while the page is hidden, since the session could not be read, and is mounted anew once it shows again. */
+function Anew({ children }: { readonly children: ReactNode }) {
+  return useCovered() ? null : children;
+}
+
 /** What each section shows under its heading. */
 const PAGES = {
   "/me": (session) => <PersonalPage session={session} />,
-  "/me/activity": (session) => <ActivityPage key={keyOf(session)} />,
+  "/me/activity": (session) => (
+    <Anew>
+      <ActivityPage key={keyOf(session)} />
+    </Anew>
+  ),
   "/me/privacy": (_, links) => <PrivacyPage links={links} />,
   "/me/terms": (_, links) => <TermsPage links={links} />,
   "/me/about": () => <AboutPage />,

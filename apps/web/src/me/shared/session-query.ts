@@ -10,14 +10,21 @@
 // its own for each cache: the new one's read starts at once. A component
 // that holds nothing to lose may use useQuery, with the session's key as its
 // own (keyOf).
+//
+// When the session cannot be read after such a choice, the pages stay too,
+// hidden (app/kept-page.tsx), over an empty cache that is nobody's. Nothing
+// is read into that one: whose session it is comes first.
 
 import { QueryObserver, notifyManager, useQueryClient, type QueryObserverOptions, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCovered } from "../../app/kept-page.tsx";
 
 /** The read of `options` in the cache that the session has now. The options say what is read, and are taken once for each cache. */
 export function useSessionQuery<T>(options: QueryObserverOptions<T>): UseQueryResult<T> {
   const cache = useQueryClient();
-  const observer = useMemo(() => new QueryObserver<T>(cache, options), [cache]);
+  const covered = useCovered();
+  // The page is covered, and shows again, with another cache each time.
+  const observer = useMemo(() => new QueryObserver<T>(cache, covered ? { ...options, enabled: false } : options), [cache]);
   const subscribe = useCallback((changed: () => void) => observer.subscribe(notifyManager.batchCalls(changed)), [observer]);
   return useSyncExternalStore(subscribe, () => observer.getCurrentResult());
 }

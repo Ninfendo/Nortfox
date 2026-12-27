@@ -38,7 +38,7 @@
 //   as "Ta bort mobilnummer", or nothing that takes a focus. The page keeps
 //   the second half from both (shared/second-press.ts).
 
-import type { Operations, Profile, Session } from "@nortfox/client";
+import type { Profile, Session } from "@nortfox/client";
 import type { AnyTextKey, Message } from "@nortfox/i18n";
 import { Button, cn } from "@nortfox/ui";
 import { useLayoutEffect, useRef, useState, type ComponentProps, type FocusEvent, type ReactNode, type RefObject } from "react";
@@ -52,7 +52,7 @@ import { focusWrong } from "../shared/in-view.ts";
 import { useMeTexts } from "../texts.ts";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { VerifyDialog, type BankIdOperation } from "../verification/verify-dialog.tsx";
-import type { PersonOnPage } from "./me-changes.ts";
+import type { PersonChange, PersonOnPage } from "./me-changes.ts";
 
 /** A row's place in its card, which measures itself in the browser's own font size (personal-page.tsx). */
 const PLACE = "p-4 wrap-anywhere";
@@ -99,9 +99,6 @@ export type Values<F extends string> = ByField<F, string>;
 
 /** A text of the pages of /me, in no language yet. */
 type Text = Message<AnyTextKey>;
-
-/** A change of the person's data, without its verification. */
-export type PersonChange = Omit<Parameters<Operations["updateMe"]>[0], "verification">;
 
 /** The part of a text field that the row holds. */
 export type RowField = Pick<TextFieldProps, "value" | "onChange" | "error">;
@@ -271,7 +268,7 @@ export function EditableRow<F extends string>({ session, label, children, values
         change={changeOf(next)}
         send={(change, verification, options) => client.updateMe({ ...change, verification }, options)}
         bankId={bankId}
-        had={person.now}
+        had={person.sends}
         onDone={(profile, had) => {
           person.takeProfile(profile, had);
           setDraft((now) => (now === undefined || ends(now) ? undefined : now));
