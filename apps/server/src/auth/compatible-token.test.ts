@@ -10,8 +10,10 @@
 // actor, and the database is not asked. The tokens of the login are in
 // modules/compatible-api/login/tokens.db.test.ts.
 
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { buildTestApp, emptyLookups, untouchedDatabase } from "../../test/api.ts";
+import type { Channel, Database, LookupQueryable, LookupWork } from "../db/database.ts";
 import { compatibleTokenPrincipal } from "./compatible-token.ts";
 import { SESSION_COOKIE } from "./cookies.ts";
 import { credentialResolver } from "./resolver.ts";
@@ -108,6 +110,43 @@ describe("compatibleTokenPrincipal", () => {
     expect(await compatibleTokenPrincipal(database, MADE_UP_JWT, at)).toBeUndefined();
     expect(await compatibleTokenPrincipal(database, MADE_UP_JWT, at)).toBeUndefined();
     expect(asked).toEqual([...LOOKED_UP, ...LOOKED_UP]);
+  });
+
+  // The one membership function also needs an active identity, so only a lookup that gives the status by itself shows the token's own check.
+  // "locked" stands for any status that is not active, such as one a later release adds.
+  it.each([["deleted"], ["locked"]])("names no actor when the person of the token's consent has an identity that is %s, and goes no further than the lookup", async (status) => {
+    const asked: string[] = [];
+    const row = {
+      token_id: randomUUID(),
+      kind: "user",
+      identity_id: randomUUID(),
+      status,
+      consent_id: randomUUID(),
+      consent_company_id: randomUUID(),
+      membership_id: randomUUID(),
+      service_account_id: null,
+      account_number: null,
+      compatible_client_id: randomUUID(),
+      client_id: "nfg_AbCd1234",
+      client_name: "Orderprogrammet",
+      scopes: ["companyinformation"],
+      language: "sv",
+    };
+    const further = (what: string) => (): Promise<never> => Promise.reject(new Error(`The token names no actor, and the lookup went on to ${what}.`));
+    const tx = {
+      query: (text: string) => {
+        asked.push(text);
+        return Promise.resolve({ rows: [row] });
+      },
+      actAs: further("actAs"),
+      enter: further("enter"),
+    } as unknown as LookupQueryable;
+    const database: Database = {
+      ...untouchedDatabase(),
+      lookup: async <T>(_channel: Channel, work: LookupWork<T>): Promise<T> => (await work(tx)).value,
+    };
+    expect(await compatibleTokenPrincipal(database, MADE_UP_JWT, new Date("2090-03-15T10:00:00.000Z"))).toBeUndefined();
+    expect(asked).toEqual([expect.stringContaining("access.compatible_access_token_by_token(")]);
   });
 
   it("asks nothing for a value of another form", async () => {

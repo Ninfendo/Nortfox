@@ -15,10 +15,10 @@
 //   consent's person, an integration through the client, in the consent's
 //   company (auth/mcp-token.ts). Any other value names no actor there.
 // - On the compatible API, /3, never the cookie either: only a bearer token
-//   that is a compatible access token, which names its consent's person, an
-//   integration through the client, in the consent's company
-//   (auth/compatible-token.ts). Any other value names no actor there, an API
-//   token's and an MCP token's too.
+//   that is a compatible access token, which names its consent's person, or
+//   its consent's service account, an integration through the client, in
+//   the consent's company (auth/compatible-token.ts). Any other value names
+//   no actor there, an API token's and an MCP token's too.
 //
 // The session is looked up on every request, by its token's hash, in one
 // lookup transaction before the request's own (Database.lookup). An ended
@@ -60,8 +60,9 @@
 // lookup runs no query of its own for it, and a session in no company never
 // sets its person in the lookup.
 
-import { PROGRAMS, type Program, type Session } from "@nortfox/contract";
-import type { ContextResolver, Principal, SecondStep, SessionCredential, SignInMethod } from "../api/context.ts";
+import { PROGRAMS, type Operation, type Program, type Session } from "@nortfox/contract";
+import type { ContextResolver, PersonPrincipal, SecondStep, SessionCredential, SignInMethod } from "../api/context.ts";
+import { operationRightsOf } from "../api/operation.ts";
 import { commit, type Database, type LookupQueryable, type Queryable } from "../db/database.ts";
 import { apiTokenPrincipal, bearerToken, lookedUpLanguage } from "./api-token.ts";
 import { resolveActive, type CompanyAccess } from "../modules/memberships/resolve.ts";
@@ -268,7 +269,7 @@ async function judge(tx: LookupQueryable, session: SessionRow, at: Date, actAs: 
 }
 
 /** The resolver of the browser's sessions on /v1, for a request without a bearer token. */
-function sessionResolver(options: SessionResolverOptions): (request: Request) => Promise<Principal | undefined> {
+function sessionResolver(options: SessionResolverOptions): (request: Request) => Promise<PersonPrincipal | undefined> {
   const { database, now } = options;
   return async (request) => {
     const token = sessionToken(request);
@@ -305,7 +306,7 @@ function sessionResolver(options: SessionResolverOptions): (request: Request) =>
           await seeSession(tx, session.session_id, at, verdict.idleMinutes, verdict.company?.membershipId ?? null);
         }
       }
-      const principal: Principal = {
+      const principal: PersonPrincipal = {
         personId: session.identity_id,
         actorKind: "user",
         credential: {
@@ -325,14 +326,20 @@ function sessionResolver(options: SessionResolverOptions): (request: Request) =>
   };
 }
 
+export interface CredentialResolverOptions extends SessionResolverOptions {
+  /** The operations that the server serves, by which a service account's scopes give its permissions: the contract's registry when it is left out. */
+  readonly registry?: readonly Operation[];
+}
+
 /**
  * The server's resolver: on /v1, an API token for a request with a bearer
  * token, whose cookie it never reads, and the browser's session for any
  * other; on /mcp, an MCP client's access token, and nothing else; on /3, a
  * compatible access token, and nothing else.
  */
-export function credentialResolver(options: SessionResolverOptions): ContextResolver {
+export function credentialResolver(options: CredentialResolverOptions): ContextResolver {
   const sessions = sessionResolver(options);
+  const rights = options.registry === undefined ? undefined : operationRightsOf(options.registry);
   return (request, surface) => {
     if (!carriesBearer(request.headers)) {
       // /mcp and /3 never read the cookie: a request there without a bearer token names no actor.
@@ -348,7 +355,7 @@ export function credentialResolver(options: SessionResolverOptions): ContextReso
       case "mcp":
         return mcpTokenPrincipal(options.database, token, options.now());
       case "compatible":
-        return compatibleTokenPrincipal(options.database, token, options.now());
+        return compatibleTokenPrincipal(options.database, token, options.now(), rights);
     }
   };
 }

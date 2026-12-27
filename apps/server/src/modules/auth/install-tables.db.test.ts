@@ -137,6 +137,13 @@ describe("the install-wide tables", () => {
       // The internal system user is nobody's person, and an actor without a kind is none.
       expect(await seen(table, { actor: alva, kind: "system" })).toEqual([]);
       expect(await seen(table, { actor: alva })).toEqual([]);
+      // A service account is nobody's person either, also in a company and if its id were a person's.
+      for (const viaId of [undefined, randomUUID()]) {
+        const service = { actor: alva, kind: "integration", viaKind: "service-account", ...(viaId === undefined ? {} : { viaId }) };
+        expect(await seen(table, service)).toEqual([]);
+        expect(await seen(table, { ...service, company })).toEqual([]);
+      }
+      expect(await seen(table, { actor: alva, kind: "integration", viaKind: "compatible-client", viaId: randomUUID() })).toEqual([alva]);
     },
   );
 

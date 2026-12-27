@@ -22,15 +22,19 @@
 //   when it names one (current); the one that a field of its input names,
 //   where the one membership function gives the person's active membership,
 //   in the same transaction (input); or the one it makes, whose id the
-//   database layer picks (new).
+//   database layer picks (new). A service account of a compatible client is
+//   nobody's person, so such an operation answers one only where its handler
+//   says how (PersonOptions.serviceAccount), as getMe does: a read in the
+//   account's company. Any other is a fault of the server for it.
 // - person-list: a signed-in person's list, in no company. Its cursors are
-//   the person's own.
+//   the person's own. No service account has one.
 // - data and list: an operation with a permission, in the credential's
-//   company. One transaction in that company, with the clock and the
-//   services, such as the install's mail. A write's handler may queue work
-//   for after its commit, such as an invitation's mail: it goes to the queue
-//   for work after the answer once the transaction has committed, and a
-//   transaction that rolls back or fails drops it.
+//   company, for a person or a service account. One transaction in that
+//   company, with the clock and the services, such as the install's mail. A
+//   write's handler may queue work for after its commit, such as an
+//   invitation's mail: it goes to the queue for work after the answer once
+//   the transaction has committed, and a transaction that rolls back or
+//   fails drops it.
 //
 // The runner's steps, in this order:
 //
@@ -44,7 +48,8 @@
 //    company, and an actor without the operation's permission 403
 //    permission-missing. Nothing of the input is read, and the database is
 //    not asked. A principal whose company access the one membership function
-//    did not give is a fault of the server.
+//    did not give, nor the entry of its own service account, is a fault of
+//    the server.
 // 3. The input: a list's limit by the paging rule, then the path parameters,
 //    the query and the body by the operation's schemas, with the problems the
 //    surface's reader found, and a write's idempotency key when the
@@ -164,9 +169,21 @@ import type { CookieEffect } from "../auth/cookies.ts";
 import type { InstallKey } from "../auth/install-key.ts";
 import { ServerBusy, type PasswordHasher } from "../auth/password.ts";
 import { commit, rollBack, type Channel, type CompanySettings, type Database, type Ending, type PersonSettings, type Queryable, type TransactionSettings } from "../db/database.ts";
-import { CompanyAccess, resolveActive, type ResolvedMembership } from "../modules/memberships/resolve.ts";
+import { CompanyAccess, ServiceAccess, resolveActive, type ResolvedMembership } from "../modules/memberships/resolve.ts";
 import type { AfterAnswerTask } from "./after-answer.ts";
-import { actorOf, isToken, type CompanyContext, type Credential, type Principal, type RequestContext } from "./context.ts";
+import {
+  actorOf,
+  isServiceAccount,
+  isToken,
+  type CompanyContext,
+  type Credential,
+  type PersonCompanyContext,
+  type PersonContext,
+  type PersonPrincipal,
+  type Principal,
+  type RequestContext,
+  type ServiceContext,
+} from "./context.ts";
 import { readCursor, signCursor, type CursorScope } from "./cursor.ts";
 import {
   checkKey,
@@ -333,6 +350,17 @@ export function operationRightsOf(registry: readonly Operation[]): readonly Oper
   return registry.map(({ "x-nortfox": { scope, permission } }) => ({ scope, permission }));
 }
 
+/**
+ * The permissions that the operations under `scopes` need, each once and in
+ * order: what a service account holds in its company, as no role gives it
+ * any (plan 2.17, D26). An operation that every signed-in caller may call,
+ * or anyone, names none.
+ */
+export function permissionsUnder(rights: readonly OperationRights[], scopes: ReadonlySet<string>): string[] {
+  const needed = rights.filter(({ scope, permission }) => scope !== null && scopes.has(scope) && ![PUBLIC, NONE, SIGNED_IN].includes(permission));
+  return [...new Set(needed.map(({ permission }) => permission))].sort();
+}
+
 /** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID and OIDC providers, its operator's links, its public origin, the appearance's theme data, and the rights of the operations it serves. */
 export interface Services {
   /** The one wrapper of passwords (auth/password.ts). */
@@ -378,8 +406,8 @@ export interface PublicCall {
 
 /** What a handler of an operation that runs before sign-in gets besides its input. It opens its own transactions. */
 export interface NoneCall {
-  /** The principal, when the request carries a credential. */
-  readonly principal: Principal | undefined;
+  /** The person of a session, when the request carries one. */
+  readonly principal: PersonPrincipal | undefined;
   readonly database: Database;
   readonly services: Services;
   /**
@@ -424,7 +452,7 @@ export function newCompanyId(company: PersonCompany): string {
 
 /** What a handler of a signed-in person's operation gets besides its input. */
 export interface PersonCall<Checked = undefined> {
-  readonly context: RequestContext;
+  readonly context: PersonContext;
   /** The request's transaction, as the person, in the company that `company` names, or in none. */
   readonly tx: Queryable;
   /** The company the call works in. */
@@ -441,12 +469,23 @@ export interface PersonCall<Checked = undefined> {
 }
 
 /**
+ * What a service account's call of a signed-in person's operation gives the
+ * answer that the handler has for it (PersonOptions.serviceAccount): the
+ * account's context, and the request's transaction, as the account, in its
+ * company.
+ */
+export interface ServiceAccountCall {
+  readonly context: ServiceContext;
+  readonly tx: Queryable;
+}
+
+/**
  * What the check of a signed-in person's write gets (PersonOptions): the
  * database, whose transactions it opens itself, before the call's own and
  * while the call holds no connection, and what a handler gets besides.
  */
 export interface CheckCall {
-  readonly context: RequestContext;
+  readonly context: PersonContext;
   readonly database: Database;
   readonly services: Services;
   readonly request: RequestFacts;
@@ -459,7 +498,7 @@ export interface CheckCall {
 
 /** What a handler of a signed-in person's list gets besides its input: the page, in the person's transaction in no company. */
 export interface PersonListCall {
-  readonly context: RequestContext;
+  readonly context: PersonContext;
   readonly tx: Queryable;
   readonly page: PageRequest;
 }
@@ -550,7 +589,7 @@ export interface WriteOptions<In> {
  * first, with no check: that call passed it, and the key's fingerprint holds
  * the same request.
  */
-export interface PersonOptions<In, Checked> extends WriteOptions<In> {
+export interface PersonOptions<In, Checked, Out = never> extends WriteOptions<In> {
   readonly check?: (call: CheckCall, input: In) => Promise<Answer<Checked>>;
   /**
    * The hook after a refusal: it runs once the call's transaction has rolled
@@ -567,6 +606,13 @@ export interface PersonOptions<In, Checked> extends WriteOptions<In> {
    * another call holds, or a stored answer. An error of it is thrown on.
    */
   readonly afterRefusal?: (call: CheckCall, input: In, refusal: Refusal, checked: Checked) => Promise<void>;
+  /**
+   * What the operation answers a service account of a compatible client,
+   * which is nobody's person: a read in the account's company, with no check
+   * before it. Without this, a service account that reaches the operation is
+   * a fault of the server, so no handler takes one for a person by mistake.
+   */
+  readonly serviceAccount?: (call: ServiceAccountCall, input: In) => Promise<Answer<Out>>;
 }
 
 /** The handler of a signed-in person's operation, in the person's transaction. */
@@ -580,6 +626,8 @@ export interface PersonHandler {
   readonly check?: ((call: CheckCall, input: AnyInput) => Promise<Answer<unknown>>) | undefined;
   /** The hook that runs after a refusal of the call's transaction (PersonOptions). */
   readonly afterRefusal?: ((call: CheckCall, input: AnyInput, refusal: Refusal, checked: unknown) => Promise<void>) | undefined;
+  /** What the operation answers a service account, when it does (PersonOptions). */
+  readonly serviceAccount?: ((call: ServiceAccountCall, input: AnyInput) => Promise<Answer<unknown>>) | undefined;
 }
 
 /** The handler of an operation that reads or writes data, in the request's transaction. */
@@ -658,9 +706,13 @@ export function handleNone<Op extends Operation>(operation: Op, run: (call: None
 export function handlePerson<Op extends Operation, Checked = undefined>(
   operation: Op,
   run: (call: PersonCall<Checked>, input: InputOf<Op>) => Promise<Answer<OutputOf<Op>>>,
-  options: PersonOptions<InputOf<Op>, Checked> = {},
+  options: PersonOptions<InputOf<Op>, Checked, OutputOf<Op>> = {},
 ): PersonHandler {
   expectKind(operation, "person");
+  const { writes, company } = operation["x-nortfox"];
+  if (options.serviceAccount !== undefined && (writes || company !== "current" || options.check !== undefined)) {
+    throw new Error(`${operation.operationId} may answer a service account only as a read in the credential's company, with no check before it.`);
+  }
   return {
     kind: "person",
     operation,
@@ -668,6 +720,7 @@ export function handlePerson<Op extends Operation, Checked = undefined>(
     turn: options.turn as PersonHandler["turn"],
     check: options.check as PersonHandler["check"],
     afterRefusal: options.afterRefusal as PersonHandler["afterRefusal"],
+    serviceAccount: options.serviceAccount as PersonHandler["serviceAccount"],
   };
 }
 
@@ -789,6 +842,16 @@ export interface RunnerDeps {
 
 const MADE_ELSEWHERE = "The principal's company access was not made from the one membership function's answer (modules/memberships/resolve.ts).";
 
+/** Whether the principal's company access is its own: a person's from the one membership function, or none; and a service account's from the entry of that account. */
+function holdsItsAccess(principal: Principal): boolean {
+  if (isServiceAccount(principal)) {
+    // The type allows only the account's access, and a caller past the type gets a throw.
+    const company: unknown = principal.company;
+    return company instanceof ServiceAccess && company.serviceAccountId === principal.serviceAccountId;
+  }
+  return principal.company === undefined || principal.company instanceof CompanyAccess;
+}
+
 /**
  * The refusal for a principal that may not call the operation, or undefined
  * when it may. The surfaces call it before they read any part of a request.
@@ -804,12 +867,13 @@ const MADE_ELSEWHERE = "The principal's company access was not made from the one
  * so it passes for a token too, and its handler sees no token (runNone).
  *
  * A principal's company access is made only from a membership that the one
- * membership function gave (modules/memberships/resolve.ts). Any other, such
- * as a plain object, is a fault of the server: authorize throws, for every
+ * membership function gave, or for a service account from the entry of its
+ * own access token (modules/memberships/resolve.ts). Any other, such as a
+ * plain object, is a fault of the server: authorize throws, for every
  * operation, and the surface answers 500.
  */
 export function authorize(operation: Operation, principal: Principal | undefined): Refusal | undefined {
-  if (principal?.company !== undefined && !(principal.company instanceof CompanyAccess)) {
+  if (principal !== undefined && !holdsItsAccess(principal)) {
     throw new Error(MADE_ELSEWHERE);
   }
   const { permission, scope } = operation["x-nortfox"];
@@ -1258,21 +1322,27 @@ function noQueue(): never {
   throw new Error("The surface gave this call no queue for work after its answer.");
 }
 
-/** The context of a signed-in person's operation. authorize has refused a call without one. */
-function personContext(operation: Operation, context: RequestContext | undefined): RequestContext {
+/** The context of a signed-in person's operation. authorize has refused a call without one, and a service account's is a fault of the server. */
+function personContext(operation: Operation, context: RequestContext | undefined): PersonContext {
   if (context === undefined) {
     throw new Error(`${operation.operationId} needs a signed-in person, and the call names none.`);
+  }
+  if (isServiceAccount(context)) {
+    throw new Error(`${operation.operationId} needs a signed-in person, and a service account called it.`);
   }
   return context;
 }
 
 /** The context of an operation in the credential's company. authorize has refused a call without one. */
 function companyContext(operation: Operation, context: RequestContext | undefined): CompanyContext {
-  const company = context?.company;
-  if (context === undefined || company === undefined) {
+  if (context?.company === undefined) {
     throw new Error(`${operation.operationId} works in the credential's company, and the call names none.`);
   }
-  return { ...context, company };
+  if (isServiceAccount(context)) {
+    return context;
+  }
+  const person: PersonCompanyContext = { ...context, company: context.company };
+  return person;
 }
 
 /**
@@ -1283,7 +1353,7 @@ function companyContext(operation: Operation, context: RequestContext | undefine
 async function runNone(handler: NoneHandler, call: OperationCall, input: AnyInput, later: Later, deps: RunnerDeps): Promise<Outcome> {
   const { context } = call;
   const noneCall: NoneCall = {
-    principal: context === undefined || isToken(context.credential) ? undefined : context,
+    principal: context === undefined || isServiceAccount(context) || isToken(context.credential) ? undefined : context,
     database: deps.database,
     services: deps.services,
     channel: "rest",
@@ -1359,7 +1429,7 @@ function inputFrame(settings: PersonSettings, field: string, companyId: unknown,
  * company: another of its person's gets the answer of a company that does
  * not exist, before the database is asked (plan 2.3).
  */
-function inTokenCompany(context: RequestContext, companyId: unknown): boolean {
+function inTokenCompany(context: PersonContext, companyId: unknown): boolean {
   return !isToken(context.credential) || String(companyId).toLowerCase() === context.company?.companyId.toLowerCase();
 }
 
@@ -1401,7 +1471,7 @@ function keyViaOf(credential: Credential): KeyVia | undefined {
  * company, so the token's company does not keep it apart from the person's
  * other credentials, and a token never replays what they stored.
  */
-function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCall, later: Later, request: RequestFacts, deps: RunnerDeps): Promise<Outcome> {
+function runPerson(handler: PersonHandler, context: PersonContext, read: ReadCall, later: Later, request: RequestFacts, deps: RunnerDeps): Promise<Outcome> {
   const { operation, check, afterRefusal } = handler;
   const { input, key } = read;
   const source = operation["x-nortfox"].company;
@@ -1449,10 +1519,19 @@ function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCa
 }
 
 /**
+ * Runs a signed-in person's operation for a service account, by the answer
+ * that its handler has for one: a read as the account, in its company.
+ */
+function runServiceAccount(operation: Operation, answer: NonNullable<PersonHandler["serviceAccount"]>, context: ServiceContext, input: AnyInput, deps: RunnerDeps): Promise<Outcome> {
+  const settings: CompanySettings = { company: context.company, ...actorOf(context), channel: context.channel };
+  return runFramed(operation, settingsFrame(settings, (tx) => answer({ context, tx }, input), deps), undefined, deps);
+}
+
+/**
  * Runs a signed-in person's list: one page, in a read as the person in no
  * company. Its cursor belongs to the person, so another person's is refused.
  */
-function runPersonList(handler: PersonListHandler, context: RequestContext, input: AnyInput, deps: RunnerDeps): Promise<Outcome> {
+function runPersonList(handler: PersonListHandler, context: PersonContext, input: AnyInput, deps: RunnerDeps): Promise<Outcome> {
   const { operation } = handler;
   const scope: CursorScope = { operationId: operation.operationId, companyId: "", personId: context.personId };
   const page = pageRequest(input.query, scope, deps.cursorKey);
@@ -1476,7 +1555,8 @@ function runPersonList(handler: PersonListHandler, context: RequestContext, inpu
 function runData(handler: DataHandler | ListHandler, context: CompanyContext, read: ReadCall, later: Later, offset: bigint | undefined, deps: RunnerDeps): Promise<Outcome> {
   const { operation } = handler;
   const { input, key } = read;
-  const settings: TransactionSettings = { company: context.company, ...actorOf(context), channel: context.channel };
+  const actor = actorOf(context);
+  const settings: TransactionSettings = { company: context.company, ...actor, channel: context.channel };
   if (handler.kind === "list") {
     const scope: CursorScope = { operationId: operation.operationId, companyId: context.company.companyId };
     const page = pageRequest(input.query, scope, deps.cursorKey, offset);
@@ -1496,7 +1576,7 @@ function runData(handler: DataHandler | ListHandler, context: CompanyContext, re
   const { afterCommit, handOn } = afterCommitQueue(later);
   const run = (tx: Queryable): Promise<Answer<unknown>> => handler.run({ context, tx, now: deps.now, services: deps.services, afterCommit }, input);
   const frame = handOn(inTurn(handler.turn?.(input), context.company.companyId, settingsFrame(settings, run, deps), deps));
-  const keyed = key === undefined ? undefined : { actorId: context.personId, input, key, ...keysFor(operation, context.company.companyId) };
+  const keyed = key === undefined ? undefined : { actorId: actor.actorId, input, key, ...keysFor(operation, context.company.companyId) };
   return runFramed(operation, frame, keyed, deps);
 }
 
@@ -1529,6 +1609,9 @@ export async function runOperation(handler: Handler, call: OperationCall, deps: 
     case "none":
       return runNone(handler, call, read.value.input, later, deps);
     case "person":
+      if (handler.serviceAccount !== undefined && context !== undefined && isServiceAccount(context)) {
+        return runServiceAccount(operation, handler.serviceAccount, context, read.value.input, deps);
+      }
       return runPerson(handler, personContext(operation, context), read.value, later, call.request ?? {}, deps);
     case "person-list":
       return runPersonList(handler, personContext(operation, context), read.value.input, deps);

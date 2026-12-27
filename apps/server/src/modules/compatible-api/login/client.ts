@@ -49,8 +49,8 @@ async function provenClient(tx: Queryable, sent: SentCredentials): Promise<Prove
   return found.rows[0];
 }
 
-/** The work of an endpoint for a client that proved itself, with the form it sent. */
-export type ClientWork = (tx: LookupQueryable, client: ProvenClient, form: FormParameters) => Promise<Ending<Response>>;
+/** The work of an endpoint for a client that proved itself, with the form and the headers it sent. */
+export type ClientWork = (tx: LookupQueryable, client: ProvenClient, form: FormParameters, headers: Headers) => Promise<Ending<Response>>;
 
 /**
  * Answers a form that a client sent, by `work`, in one lookup transaction on
@@ -75,6 +75,6 @@ export async function answerClient(database: Database, request: Request, work: C
       return commit(invalidClient());
     }
     const form = formOf(request.headers.get("content-type"), body.bytes);
-    return typeof form === "string" ? commit(invalidRequest(form)) : work(tx, client, form);
+    return typeof form === "string" ? commit(invalidRequest(form)) : work(tx, client, form, request.headers);
   });
 }

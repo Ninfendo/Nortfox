@@ -26,7 +26,7 @@
 //   tokens. The database stamps who revoked it.
 
 import { SCOPES, createApiToken, listApiTokens, revokeApiToken, type ApiToken } from "@nortfox/contract";
-import type { CompanyContext } from "../../api/context.ts";
+import { contextOfPerson, type CompanyContext } from "../../api/context.ts";
 import { credentialEnded, handleData, handleList, ok, refused } from "../../api/operation.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { BANKID_SESSION_NOT_ALLOWED, fromBankIdLogin } from "../auth/sign-in.ts";
@@ -52,16 +52,17 @@ function apiTokenOf(row: TokenRow): ApiToken {
 
 /** The person whose tokens the actor reaches: their own, or null for every one of the company with tokens:all. */
 function ownerOf(context: CompanyContext): string | null {
-  return context.company.permissions.includes("tokens:all") ? null : context.personId;
+  const { company, personId } = contextOfPerson(context);
+  return company.permissions.includes("tokens:all") ? null : personId;
 }
 
 export const createApiTokenHandler = handleData(createApiToken, async ({ context, tx }, { body }) => {
   if (fromBankIdLogin(context.credential)) {
     return refused(BANKID_SESSION_NOT_ALLOWED);
   }
-  const { company } = context;
+  const { company, personId } = contextOfPerson(context);
   // The membership stays the person's active one until the commit, or the session that chose it has ended.
-  if ((await holdActive(tx, company.membershipId, context.personId)) === undefined) {
+  if ((await holdActive(tx, company.membershipId, personId)) === undefined) {
     return credentialEnded();
   }
   const token = newToken("apiToken");

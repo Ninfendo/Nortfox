@@ -6,8 +6,10 @@
 // state that goes back to the program as it came, and the scopes asked, each
 // one that the client is registered for. It may name the client's redirect
 // URI, which must be the registered one character for character,
-// access_type=offline, and a PKCE challenge, which must have the method S256
-// and which a client that requires PKCE must send (RFC 7636).
+// access_type=offline, account_type=service, which asks for the company's
+// service account of a client that allows them, and a PKCE challenge, which
+// must have the method S256 and which a client that requires PKCE must send
+// (RFC 7636).
 //
 // The step checks a request in a fixed order, and its first fault is the
 // answer: 400 with a fixed text in the browser, which goes nowhere, since
@@ -26,16 +28,19 @@
 //   (D22).
 // - A parameter with no value counts as one that was not sent (RFC 6749,
 //   3.1).
-// - account_type=service is refused for every client: the consent of a
-//   service account comes with part 5 of the slice (D53).
+// - account_type=service is refused for a client that does not allow
+//   service accounts (D53). Who may activate one is judged at the approval,
+//   in the company that the person picks (modules/oauth/
+//   authorization-step.ts).
 //
 // A good request is stored for 10 minutes as a request token's hash (nfw_),
 // bound to a new login cookie (nfl_, auth/cookies.ts), and the browser goes
 // to the web app's page /oauth/authorize?request=<token>, as for an MCP
 // client (modules/oauth/authorize.ts). One login cookie serves a browser, so
 // a later request there takes the place of an earlier one. The request keeps
-// the scopes in the order asked, each once, and whether the program named
-// its redirect URI, which the token step then wants again (RFC 6749, 4.1.3).
+// the scopes in the order asked, each once, whether it is for a service
+// account, and whether the program named its redirect URI, which the token
+// step then wants again (RFC 6749, 4.1.3).
 // Nothing is stored for a request that is refused.
 
 import { setCookieHeader } from "../../../auth/cookies.ts";
@@ -65,7 +70,11 @@ interface LiveClient {
   readonly redirect_uri: string;
   readonly scopes: readonly string[];
   readonly pkce_required: boolean;
+  readonly service_accounts_allowed: boolean;
 }
+
+/** The one account type that a request may name: the client's service account in a company. */
+const SERVICE = "service";
 
 /** What a good request asks for, past its client. */
 interface Asked {
@@ -73,6 +82,8 @@ interface Asked {
   readonly redirectUri: string | null;
   readonly state: string;
   readonly scopes: readonly string[];
+  /** The account that the program asks for, or null for the person's own login. */
+  readonly accountType: typeof SERVICE | null;
   readonly challenge: string | null;
 }
 
@@ -152,17 +163,20 @@ function scopesOf(sent: SentParameters, client: LiveClient): Checked<readonly st
   return scopes.every((name) => client.scopes.includes(name)) ? passes(scopes) : refuses(REFUSALS.scopeUnsupported);
 }
 
-/** The answer to an access_type or an account_type that the step does not take, or undefined. */
-function typesRefused(sent: SentParameters): Response | undefined {
+/** The account type, after the access type, which must be offline when it is sent: null when none was sent, and service only for a client that allows it. */
+function accountTypeOf(sent: SentParameters, client: LiveClient): Checked<typeof SERVICE | null> {
   const accessType = valueOf(sent, "access_type");
   if (accessType !== undefined && accessType !== "offline") {
-    return shown(REFUSALS.accessTypeOther);
+    return refuses(REFUSALS.accessTypeOther);
   }
   const accountType = valueOf(sent, "account_type");
   if (accountType === undefined) {
-    return undefined;
+    return passes(null);
   }
-  return shown(accountType === "service" ? REFUSALS.serviceAccountNotAllowed : REFUSALS.accountTypeOther);
+  if (accountType !== SERVICE) {
+    return refuses(REFUSALS.accountTypeOther);
+  }
+  return client.service_accounts_allowed ? passes(SERVICE) : refuses(REFUSALS.serviceAccountNotAllowed);
 }
 
 /** The PKCE challenge, or null when the program sent none and its client requires none. */
@@ -195,15 +209,15 @@ function askedOf(sent: SentParameters, client: LiveClient): Checked<Asked> {
   if (!scopes.ok) {
     return scopes;
   }
-  const refusal = typesRefused(sent);
-  if (refusal !== undefined) {
-    return { ok: false, refusal };
+  const accountType = accountTypeOf(sent, client);
+  if (!accountType.ok) {
+    return accountType;
   }
   const challenge = challengeOf(sent, client);
   if (!challenge.ok) {
     return challenge;
   }
-  return passes({ redirectUri: redirectUri.value, state: state.value, scopes: scopes.value, challenge: challenge.value });
+  return passes({ redirectUri: redirectUri.value, state: state.value, scopes: scopes.value, accountType: accountType.value, challenge: challenge.value });
 }
 
 /** Takes a browser's authorization request, and answers where the browser goes next, or what it shows. */
@@ -220,7 +234,7 @@ export async function authorizeCompatible(deps: AuthorizationDeps, url: URL): Pr
     return unknownClient();
   }
   return deps.database.write({ channel: "compatible" }, async (tx) => {
-    const found = await tx.query<LiveClient>("SELECT id, redirect_uri, scopes, pkce_required FROM access.compatible_client_by_id($1)", [clientId]);
+    const found = await tx.query<LiveClient>("SELECT id, redirect_uri, scopes, pkce_required, service_accounts_allowed FROM access.compatible_client_by_id($1)", [clientId]);
     const [client] = found.rows;
     if (client === undefined) {
       return rollBack(unknownClient());
@@ -229,7 +243,7 @@ export async function authorizeCompatible(deps: AuthorizationDeps, url: URL): Pr
     if (!asked.ok) {
       return rollBack(asked.refusal);
     }
-    const { redirectUri, state, scopes, challenge } = asked.value;
+    const { redirectUri, state, scopes, accountType, challenge } = asked.value;
     const request = newToken("compatibleRequest");
     const binding = newToken("login");
     const at = deps.now();
@@ -240,7 +254,7 @@ export async function authorizeCompatible(deps: AuthorizationDeps, url: URL): Pr
       scopes,
       state,
       challenge,
-      null,
+      accountType,
       tokenHash(binding),
       at,
       new Date(at.getTime() + LIFETIMES.requestMinutes * 60_000),

@@ -12,6 +12,10 @@
 //   the person's membership ended. The migration ends those, as the internal
 //   system user, with their entries, and touches no other consent and no
 //   history row.
+// - The service accounts. Before it, an account did not hold its company's
+//   number, and its code gave nothing. The migration gives each account the
+//   number of its own company, touches nothing else, and what waited works:
+//   a person's tokens, and a service account's code.
 //
 // The companies, the people and the programs are made up.
 
@@ -19,7 +23,16 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { addCompatibleClient, addCompatibleConsent, addServiceAccount } from "../../../../test/clients.ts";
-import { approveCompatible, compatibleCodeGrant } from "../../../../test/compatible-login.ts";
+import {
+  activateServiceAccount,
+  approveCompatible,
+  compatibleAccessOf,
+  compatibleCodeGrant,
+  logInCompatible,
+  redeemCompatibleCode,
+  redeemCompatibleRefresh,
+  somePair,
+} from "../../../../test/compatible-login.ts";
 import { emptyDatabase, type TestDatabase } from "../../../../test/database.ts";
 import { addIdentity, anonymously, later, tokenHash } from "../../../../test/identities.ts";
 import { aCompany, addMembership, asMember, changeMembership, type Company } from "../../../../test/memberships.ts";
@@ -47,6 +60,29 @@ const databases: TestDatabase[] = [];
 afterEach(async () => {
   await Promise.all(databases.splice(0).map((db) => db.close()));
 });
+
+/** An install in use: its connections, and its upgrade to the last migration. */
+interface Install {
+  readonly owner: Client;
+  readonly app: Client;
+  readonly superuser: Client;
+  /** Runs the migrations that wait, and gives their names. */
+  readonly upgrade: () => Promise<string[]>;
+  /** The names of the migrations that wait. */
+  readonly added: string[];
+}
+
+/** An install migrated to just before the migration whose name ends with `name`. */
+async function anInstallBefore(name: string): Promise<Install> {
+  const db = await emptyDatabase();
+  databases.push(db);
+  const owner = await db.connect("owner");
+  const all = readMigrations();
+  const place = all.findIndex((migration) => migration.name.endsWith(name));
+  expect(place).toBeGreaterThan(0);
+  await migrate(owner, all.slice(0, place));
+  return { owner, app: await db.connect("app"), superuser: await db.admin(), upgrade: () => migrate(owner, all), added: all.slice(place).map((migration) => migration.name) };
+}
 
 describe("the migration of the compatible requests on an install in use", () => {
   it("keeps every sign-in that waits, with the MCP client's request it serves, and touches no history", async () => {
@@ -117,17 +153,7 @@ describe("the migration of the compatible requests on an install in use", () => 
 });
 
 describe("the migration of the compatible tokens on an install in use", () => {
-  /** An install migrated to just before the tokens, and the migrations. */
-  async function anInstall(): Promise<{ owner: Client; app: Client; superuser: Client; upgrade: () => Promise<string[]>; added: string[] }> {
-    const db = await emptyDatabase();
-    databases.push(db);
-    const owner = await db.connect("owner");
-    const all = readMigrations();
-    const place = all.findIndex((migration) => migration.name.endsWith("_compatible_tokens.sql"));
-    expect(place).toBeGreaterThan(0);
-    await migrate(owner, all.slice(0, place));
-    return { owner, app: await db.connect("app"), superuser: await db.admin(), upgrade: () => migrate(owner, all), added: all.slice(place).map((migration) => migration.name) };
-  }
+  const anInstall = (): Promise<Install> => anInstallBefore("_compatible_tokens.sql");
 
   /** A person who gives a consent of a client in a company, and then what becomes of the membership. */
   interface Case {
@@ -293,5 +319,79 @@ describe("the migration of the compatible tokens on an install in use", () => {
     const before = [await rowsOf(superuser, "audit.history"), await rowsOf(superuser, "access.events"), await rowsOf(superuser, "access.account_events")];
     expect(await upgrade()).toEqual(added);
     expect([await rowsOf(superuser, "audit.history"), await rowsOf(superuser, "access.events"), await rowsOf(superuser, "access.account_events")]).toEqual(before);
+  });
+});
+
+describe("the migration of the service accounts on an install in use", () => {
+  /** The tables that the migration leaves as they are. */
+  const KEPT = [
+    "access.compatible_clients",
+    "access.compatible_requests",
+    "access.compatible_consents",
+    "access.compatible_codes",
+    "access.compatible_access_tokens",
+    "access.compatible_refresh_tokens",
+    "access.events",
+    "access.account_events",
+    "audit.history",
+  ] as const;
+
+  it("gives each account the number of its own company, changes no other row and no history, and keeps the consents, the codes and the tokens at work", async () => {
+    const { owner, app, superuser, upgrade, added } = await anInstallBefore("_service_accounts.sql");
+    const alfa = await aCompany(app, "Testbolaget Alfa AB");
+    const beta = await aCompany(app, "Testbolaget Beta AB");
+    const gamma = await aCompany(app, "Testbolaget Gamma AB");
+    const program = (await addCompatibleClient(app, alfa.id, alfa.asOwner, { name: "Lönesystemet" }, T0)).row;
+    const other = (await addCompatibleClient(app, beta.id, beta.asOwner, { name: "Kassasystemet" }, T0)).row;
+    const numbers = new Map<string, number>();
+    const inBeta = await addServiceAccount(owner, beta.id, program.id);
+    numbers.set(inBeta.id, beta.row.database_number);
+    numbers.set((await addServiceAccount(owner, alfa.id, program.id)).id, alfa.row.database_number);
+    numbers.set((await addServiceAccount(owner, beta.id, other.id)).id, beta.row.database_number);
+    // Alfa's owner logged the program in, and Beta's activated its service account there, whose code waits.
+    const person = await logInCompatible(app, program.id, { company: alfa.id, membership: alfa.membership, who: alfa.asOwner });
+    const service = await approveCompatible(app, program.id, { company: beta.id, membership: beta.membership, who: beta.asOwner, serviceAccount: inBeta.id });
+    expect(await compatibleCodeGrant(app, program.id, service.code)).toEqual([]);
+
+    const accounts = await rowsOf(superuser, "access.service_accounts");
+    expect(accounts).toHaveLength(3);
+    const kept = async (): Promise<Record<string, unknown>[][]> => {
+      const found: Record<string, unknown>[][] = [];
+      for (const table of KEPT) {
+        found.push(await rowsOf(superuser, table));
+      }
+      return found;
+    };
+    const before = await kept();
+    expect(before.map((rows) => rows.length > 0)).toEqual(KEPT.map(() => true));
+
+    expect(await upgrade()).toEqual(added);
+    expect(await tableGuardProblems(owner)).toEqual([]);
+    expect(await rowsOf(superuser, "access.service_accounts")).toEqual(accounts.map((row) => ({ ...row, database_number: numbers.get(String(row["id"])) })));
+    expect(await kept()).toEqual(before);
+
+    // The person's tokens go on, and the service account's code gives tokens now.
+    expect(await compatibleAccessOf(app, person.pair.access)).toMatchObject([{ kind: "user", identity_id: alfa.owner, service_account_id: null }]);
+    expect(await redeemCompatibleRefresh(app, program.id, person.pair.refresh)).toBe(true);
+    expect(await compatibleCodeGrant(app, program.id, service.code)).toMatchObject([
+      { kind: "serviceAccount", identity_id: null, user_number: inBeta.number, database_number: beta.row.database_number, used: false },
+    ]);
+    const pair = somePair();
+    expect(await redeemCompatibleCode(app, program.id, service.code, pair)).toBe("issued");
+    expect(await compatibleAccessOf(app, pair.access)).toMatchObject([{ kind: "serviceAccount", service_account_id: inBeta.id, consent_id: service.consent }]);
+    // An activation after the upgrade finds the account that is there, and makes one where there is none.
+    expect(await activateServiceAccount(app, program.id, { company: beta.id, membership: beta.membership, who: beta.asOwner })).toBe(inBeta.id);
+    const made = await activateServiceAccount(app, program.id, { company: gamma.id, membership: gamma.membership, who: gamma.asOwner });
+    expect((await owner.query("SELECT database_number FROM access.service_accounts WHERE id = $1", [made])).rows).toEqual([{ database_number: gamma.row.database_number }]);
+  });
+
+  it("changes nothing on an install that has none, and leaves no company set on the connection", async () => {
+    const { owner, app, superuser, upgrade, added } = await anInstallBefore("_service_accounts.sql");
+    await aCompany(app, "Testbolaget Alfa AB");
+    const history = await rowsOf(superuser, "audit.history");
+    expect(await upgrade()).toEqual(added);
+    expect(await rowsOf(superuser, "audit.history")).toEqual(history);
+    expect(await rowsOf(superuser, "access.service_accounts")).toEqual([]);
+    expect((await owner.query("SELECT COALESCE(pg_catalog.current_setting('nortfox.company_id', true), '') AS company")).rows).toEqual([{ company: "" }]);
   });
 });

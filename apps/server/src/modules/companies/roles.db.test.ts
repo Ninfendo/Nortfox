@@ -192,6 +192,7 @@ const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
 const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
   nortfox_app: [
     "access.accept_invitation_as_new",
+    "access.activate_service_account",
     "access.active_membership",
     "access.api_token_by_token",
     "access.bankid_login_order",
@@ -214,6 +215,7 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.compatible_consent_clients",
     "access.compatible_refresh_grant",
     "access.compatible_request_by_token",
+    "access.compatible_service_account_consent",
     "access.complete_bankid_login",
     "access.complete_bankid_verification",
     "access.complete_setup",
@@ -237,6 +239,7 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.install_key",
     "access.invitation_by_token",
     "access.issue_compatible_code",
+    "access.issue_compatible_service_account_token",
     "access.issue_invitation_link",
     "access.issue_oauth_code",
     "access.issue_reset_token",

@@ -37,7 +37,23 @@ const SESSION_COLUMNS = [
 ];
 const API_TOKEN_COLUMNS = ["token_id", "identity_id", "status", "token_company_id", "membership_id", "scopes"];
 const ACCESS_TOKEN_COLUMNS = ["token_id", "identity_id", "status", "consent_id", "consent_company_id", "membership_id", "oauth_client_id", "client_id", "client_name", "scopes"];
-const COMPATIBLE_TOKEN_COLUMNS = ACCESS_TOKEN_COLUMNS.map((column) => (column === "oauth_client_id" ? "compatible_client_id" : column));
+/** A compatible token is a person's or a service account's, so its row says which, and holds the account's columns too. */
+const COMPATIBLE_TOKEN_COLUMNS = [
+  "token_id",
+  "kind",
+  "identity_id",
+  "status",
+  "consent_id",
+  "consent_company_id",
+  "membership_id",
+  "service_account_id",
+  "account_number",
+  "database_number",
+  "compatible_client_id",
+  "client_id",
+  "client_name",
+  "scopes",
+];
 
 /** The start of the statement that a lookup's actAs sends: it sets the person, and no company. */
 const SET_PERSON = "SELECT pg_catalog.set_config('nortfox.actor_id'";

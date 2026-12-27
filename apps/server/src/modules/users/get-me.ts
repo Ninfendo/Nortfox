@@ -21,10 +21,17 @@
 // no personnummer, no mobile number, no e-mail change and no links (issue
 // 12, "Who acts" 4): a program gets only what it needs to know whom it acts
 // for.
+//
+// A service account of a compatible client is nobody's person (issue 14,
+// "The compatible endpoints"; plan 2.17, D39): getMe gives the account as the
+// user, with its own number and its client's name as the name, its company and
+// the permissions that its token's scopes give. It has no e-mail address, no
+// language of its own, no two-step choice and no membership. Its token works
+// on the compatible API alone.
 
-import { getMe, type OidcLink } from "@nortfox/contract";
+import { getMe, type Me, type OidcLink } from "@nortfox/contract";
 import { isToken } from "../../api/context.ts";
-import { handlePerson, ok } from "../../api/operation.ts";
+import { handlePerson, ok, type Answer, type ServiceAccountCall } from "../../api/operation.ts";
 import type { Queryable } from "../../db/database.ts";
 import type { OidcProviders } from "../auth/oidc.ts";
 import { readCompany } from "../companies/get-company.ts";
@@ -54,12 +61,23 @@ async function readLinks(tx: Queryable, oidc: OidcProviders): Promise<OidcLink[]
   });
 }
 
-export const getMeHandler = handlePerson(getMe, async ({ context, tx, company, now, services }) => {
-  const at = now();
-  const me = isToken(context.credential) ? forToken(await readMe(tx, context.personId)) : { ...(await readProfile(tx, context.personId, at)), oidcLinks: await readLinks(tx, services.oidc) };
-  if (company.kind !== "current") {
-    return ok({ ...me, permissions: [] });
-  }
-  const { access } = company;
-  return ok({ ...me, company: await readCompany(tx), membership: await readMembership(tx, access.membershipId, at), permissions: [...access.permissions] });
-});
+/** What getMe answers a service account. The name comes with the token: another company may have registered the client, whose row this company never reads. */
+async function meOfServiceAccount({ context, tx }: ServiceAccountCall): Promise<Answer<Me>> {
+  const { serviceAccountId, serviceAccountNumber, credential, company, language } = context;
+  const user = { id: serviceAccountId, name: credential.clientName, email: "", number: serviceAccountNumber, language };
+  return ok({ user, company: await readCompany(tx), permissions: [...company.permissions] });
+}
+
+export const getMeHandler = handlePerson(
+  getMe,
+  async ({ context, tx, company, now, services }) => {
+    const at = now();
+    const me = isToken(context.credential) ? forToken(await readMe(tx, context.personId)) : { ...(await readProfile(tx, context.personId, at)), oidcLinks: await readLinks(tx, services.oidc) };
+    if (company.kind !== "current") {
+      return ok({ ...me, permissions: [] });
+    }
+    const { access } = company;
+    return ok({ ...me, company: await readCompany(tx), membership: await readMembership(tx, access.membershipId, at), permissions: [...access.permissions] });
+  },
+  { serviceAccount: meOfServiceAccount },
+);
