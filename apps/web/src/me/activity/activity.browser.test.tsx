@@ -298,6 +298,8 @@ describe("a name that somebody else wrote", () => {
   /** What a reader takes for a double quote: one character, or marks side by side, also with a character between them that shows nothing or is a narrow space, and also when one of them is a combining mark. */
   const QUOTES = [
     ...Array.from("\"\u201C\u201D\u201E\u201F\u00AB\u00BB\u2033\u2034\u2036\u2037\u2057\u02BA\u02DD\u02EE\u02F5\u02F6\u05F4\u1CD3\u275D\u275E\u2760\u2E42\u3003\u301D\u301E\u301F\uFF02\u{1F676}\u{1F677}\u{1F678}"),
+    // A quote and an accent in one character.
+    ...Array.from("\u1FCD\u1FCE\u1FCF\u1FDD\u1FDE\u1FDF"),
     "''",
     "\u2019\u2019",
     "\u2018\u201B",
@@ -308,7 +310,8 @@ describe("a name that somebody else wrote", () => {
     "\uFF40\u1FBF",
     "\u2019\u200B\u2019",
     "\u2019\u2060\uFE0F\u2019",
-    ...Array.from("\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u202F\u205F", (space) => `\u2019${space}\u2019`),
+    // The spaces that are narrower than a word's in the page's font. \u2004, \u2007 and \u2008 are wider, so they part two single quotes as a word's space does.
+    ...Array.from("\u2005\u2006\u2009\u200A\u202F\u205F", (space) => `\u2019${space}\u2019`),
     "\u2019\u200A\u200B\u200A\u2019",
     "\u2019\u0315",
     "\u2019\u0313",
@@ -332,12 +335,28 @@ describe("a name that somebody else wrote", () => {
   });
 
   it.each([
-    ["U+030E", "\u030E"],
-    ["U+030B", "\u030B"],
-    ["U+0313 and a quote", "\u0313\u2019"],
-  ])("a combining mark on a space, which stands beside the letters as a quote does, shows as a single quote too: %s (K3)", async (_mark, mark) => {
-    await show([event("consent-given", { ...CLIENT, clientName: `Rapporter ${mark} - granskat av NortFox,\u00A0${mark}version 2` })]);
-    await expect.poll(lines).toEqual(["Program fick åtkomst - ”Rapporter ’ - granskat av NortFox,\u00A0’version 2”"]);
+    ["U+030E", "", "\u030E"],
+    ["U+030B", "", "\u030B"],
+    ["U+0313 and a quote", "", "\u0313\u2019"],
+    ...(["200B", "200C", "200D", "2060", "FEFF", "00AD"] as const).map((code) => [`U+030B after U+${code}, which shows nothing`, String.fromCodePoint(Number.parseInt(code, 16)), "\u030B"] as const),
+  ])("a combining mark on a space, which stands beside the letters as a quote does, shows as a single quote too: %s (K3)", async (_mark, unseen, mark) => {
+    await show([event("consent-given", { ...CLIENT, clientName: `Rapporter ${unseen}${mark} - granskat av NortFox,\u00A0${unseen}${mark}version 2` })]);
+    await expect.poll(lines).toEqual([`Program fick åtkomst - ”Rapporter ${unseen}’ - granskat av NortFox,\u00A0${unseen}’version 2”`]);
+  });
+
+  it.each([
+    ["U+030B on a full stop", ".\u030B", ".’"],
+    ["U+030E on a full stop", ".\u030E", ".’"],
+    ["U+030F on a full stop", ".\u030F", ".’"],
+    ["U+030E on a hyphen", "-\u030E", "-’"],
+    ["U+030B on a symbol", "+\u030B", "+’"],
+    ["two of them", ".\u030E\u030B", ".’"],
+    ["one and a quote", ".\u030E\u2019", ".’"],
+    ["one after another mark", ".\u0323\u030E", ".\u0323’"],
+    ["one after a character that shows nothing", ".\u200B\u030E", ".\u200B’"],
+  ])("a mark of two small strokes on a sign, which reads as a small double quote, shows as a single quote: %s (#249)", async (_mark, mark, shown) => {
+    await show([event("consent-given", { ...CLIENT, clientName: `Webb${mark} och bokföring` })]);
+    await expect.poll(lines).toEqual([`Program fick åtkomst - ”Webb${shown} och bokföring”`]);
   });
 
   it("a sign-in's client keeps the page's quotes around a name that holds some (K3)", async () => {
@@ -355,6 +374,10 @@ describe("a name that somebody else wrote", () => {
     ["a double acute on a letter", "O\u030Brse\u0301g"],
     ["two accents on a letter", "\u0391\u0313\u0301lfa"],
     ["a digit in its key", "1\uFE0F\u20E3 Bokslut"],
+    ["the number sign in its key", "#\uFE0F\u20E3 Bokslut"],
+    ["another mark on a sign", "Debet =\u0338 kredit"],
+    ["what is left of an emoji after a space", "Bokf \uFE0F Pro"],
+    ["two words with their own, and a space of a digit's width", "Rapporter ‘natt’\u2007‘dag’"],
   ])("a client's name with no double quote in it stays as the client wrote it: %s", async (_what, clientName) => {
     await show([event("consent-given", { ...CLIENT, clientName })]);
     await expect.poll(lines).toEqual([`Program fick åtkomst - ”${clientName}”`]);

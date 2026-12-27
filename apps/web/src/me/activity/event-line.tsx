@@ -33,17 +33,22 @@ const nothing: ThingOf = () => undefined;
 /**
  * The marks that a reader takes for a double quote: Unicode's quotation
  * marks and their ornaments, and the marks that its list of look-alikes (UTS
- * 39) gives for one. That list's letters of other scripts are left alone.
+ * 39) gives for one, with the six that hold a quote and an accent in one
+ * character. That list's letters of other scripts are left alone.
  */
-const DOUBLE = "\"\\u00AB\\u00BB\\u02BA\\u02DD\\u02EE\\u02F5\\u02F6\\u05F4\\u1CD3\\u201C-\\u201F\\u2033\\u2034\\u2036\\u2037\\u2057\\u275D\\u275E\\u2760\\u2E42\\u3003\\u301D-\\u301F\\uFF02\\u{1F676}-\\u{1F678}";
+const DOUBLE = "\"\\u00AB\\u00BB\\u02BA\\u02DD\\u02EE\\u02F5\\u02F6\\u05F4\\u1CD3\\u1FCD-\\u1FCF\\u1FDD-\\u1FDF\\u201C-\\u201F\\u2033\\u2034\\u2036\\u2037\\u2057\\u275D\\u275E\\u2760\\u2E42\\u3003\\u301D-\\u301F\\uFF02\\u{1F676}-\\u{1F678}";
 /** The same for a single one, of which two side by side read as a double one. The first is a combining mark, the comma at the end of the letter before it. */
 const SINGLE = "\\u0315'`\\u00B4\\u02B9\\u02BB-\\u02BE\\u02C8\\u02CA\\u02CB\\u02F4\\u0374\\u0384\\u055A\\u055B\\u055D\\u05F3\\u07F4\\u07F5\\u1FBD\\u1FBF\\u1FEF\\u1FFD\\u1FFE\\u2018-\\u201B\\u2032\\u2035\\u2039\\u203A\\u275B\\u275C\\u275F\\u2CFF\\uA78B\\uA78C\\uFF07\\uFF40";
-/** What leaves two marks side by side: a character that shows nothing, or a space narrower than a word's. */
-const BETWEEN = "\\p{Default_Ignorable_Code_Point}\\u2004-\\u200A\\u202F\\u205F";
-/** A combining mark with no letter under it, which stands in its space as a quote does. */
-const ON_A_SPACE = "(?<=\\p{Zs})\\p{M}";
+/** A character that shows nothing. */
+const UNSEEN = "\\p{Default_Ignorable_Code_Point}";
+/** What leaves two marks side by side: a character that shows nothing, or a space narrower than a word's in the page's font. */
+const BETWEEN = `${UNSEEN}\\u2005\\u2006\\u2009\\u200A\\u202F\\u205F`;
+/** A combining mark that shows, with no letter under it: it stands in its space as a quote does. */
+const ON_A_SPACE = `(?!${UNSEEN})\\p{M}(?<=\\p{Zs}${UNSEEN}*\\p{M})`;
+/** A combining mark of two small strokes on a sign, as on a full stop, where it reads as a small double quote. On a letter it is an accent, and another mark on a sign, as in an emoji, is no quote. */
+const ON_A_SIGN = `(?<=[\\p{P}\\p{S}][\\p{M}${UNSEEN}]*)[\\u030B\\u030E\\u030F]`;
 /** What reads as a double quote: marks side by side, of which the later ones may be combining ones, or one double one. */
-const DOUBLE_QUOTE = new RegExp(`(?:[${SINGLE}${DOUBLE}]|${ON_A_SPACE})(?:[${BETWEEN}]*[${SINGLE}${DOUBLE}\\p{M}])+|[${DOUBLE}]|${ON_A_SPACE}`, "gu");
+const DOUBLE_QUOTE = new RegExp(`(?:[${SINGLE}${DOUBLE}]|${ON_A_SPACE}|${ON_A_SIGN})(?:[${BETWEEN}]*[${SINGLE}${DOUBLE}\\p{M}])+|[${DOUBLE}]|${ON_A_SPACE}|${ON_A_SIGN}`, "gu");
 
 /** A client's name, in quotes, which are the line's only double ones: one in the name shows as a single quote, as a quote inside a quote is written. */
 const client: ThingOf = ({ clientName }, { texts }) =>
