@@ -41,6 +41,9 @@ async function typeNumber(page: Page, number: string): Promise<void> {
   await expect(pinOf(page)).toHaveValue(number);
 }
 
+/** The HTML of the page without the person's address, whose random part may hold any four digits. */
+const htmlWithout = async (page: Page, email: string) => (await page.content()).replaceAll(email, "");
+
 test("a number from the list and the password in one dialog, then its date and four dots, locked with its reason; a wrong password first adds none (U6, V1)", async ({ page }) => {
   const someone = await signInNewPerson(page, "Vera Ek", "vera.ek");
   const client = await clientOf(page);
@@ -59,7 +62,7 @@ test("a number from the list and the password in one dialog, then its date and f
   await expect(value).toHaveText(`${shown(ADDED)}${t("me.personal.pin-locked")}${t("me.personal.pin-added")}`);
   await expect(value.locator(":focus")).toHaveText(shown(ADDED));
   await expect(rowOf(page, PIN).locator("button, a, input")).toHaveCount(0);
-  expect(await page.content()).not.toContain(ADDED.slice(-4));
+  expect(await htmlWithout(page, someone.email)).not.toContain(ADDED.slice(-4));
   expect((await client.getMe()).personalIdentityNumber).toBe(ADDED);
   expect(writes).toEqual([WRONG_PASSWORD, someone.password].map((password) => ({ call: "POST /v1/me/personal-identity-number", body: { personalIdentityNumber: ADDED, password } })));
 
@@ -69,7 +72,7 @@ test("a number from the list and the password in one dialog, then its date and f
   await showsPersonal(page);
   await expect(value).toHaveText(`${shown(ADDED)}${t("me.personal.pin-locked")}`);
   await expect(rowOf(page, PIN).locator("button, a, input")).toHaveCount(0);
-  expect(await page.content()).not.toContain(ADDED.slice(-4));
+  expect(await htmlWithout(page, someone.email)).not.toContain(ADDED.slice(-4));
   await page.setViewportSize({ width: 320, height: 800 });
   expect(await sidewaysScrollers(page)).toEqual([]);
   await expectNoAxeViolations(page);

@@ -163,6 +163,9 @@ describe("the key of a change", () => {
     await renderInLanguage("sv", <Address client={client} />);
     await save();
     await verify();
+    // The dialog gives the focus back as it goes, a frame or more after the code step has come: Enter before that would press the button that opened it.
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: t("me.personal.settings"), exact: true })).toHaveFocus();
     await userEvent.fill(code(), "123457");
     await userEvent.keyboard("{Enter}");
     await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");

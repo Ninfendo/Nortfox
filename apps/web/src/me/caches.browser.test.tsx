@@ -19,7 +19,7 @@ const PIN = "19900101-2385";
 const BANKID: LoginMethods = { ...NO_METHODS, bankId: true };
 
 /** The person before the change, with a mobile number that can go. */
-const BEFORE: Partial<Me> = { mobile: "070-555 01 02" };
+const BEFORE: Partial<Me> = { mobile: "070-174 06 07" };
 
 /** What every cache that the app has made holds: of each read what it was asked for and its answer, and of each write all. */
 function cached(clients: readonly unknown[]): string {
@@ -36,7 +36,7 @@ const changes = (name: string, label: string, to: string) => async () => {
 
 const CHANGES = [
   { what: "the name", asks: changes("Ändra namn", "Förnamn", "Elina"), said: "Namnet är sparat.", kept: "Elina" },
-  { what: "the mobile number", asks: changes("Ändra mobilnummer", "Mobilnummer", "070-555 03 04"), said: "Mobilnumret är sparat.", kept: "070-555 03 04" },
+  { what: "the mobile number", asks: changes("Ändra mobilnummer", "Mobilnummer", "070-174 06 08"), said: "Mobilnumret är sparat.", kept: "070-174 06 08" },
   {
     what: "the mobile number that goes",
     asks: async () => {
