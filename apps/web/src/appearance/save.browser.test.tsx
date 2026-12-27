@@ -7,14 +7,15 @@
 // changed is this window's: the rest of the values are the newest that it
 // has read, and a read that runs as the 400 ms end is waited for, so a
 // change saves nothing old over another window's save, also in the frame of
-// another company, and once the person has left the frame (#253). A choice
-// that waits is sent at once when the tab goes. The status line of the panel's header, and of the page,
-// says Sparar., Sparat., or that it could not save, and then the next change
-// tries again. A value that the server
-// refuses shows its error on its own control. "Återställ" shows the default
-// at once and takes the person's own values away, after a save that runs
-// and in place of a change that waits. The wait itself, the queue and the
-// moves to other companies are frame/shortcuts.browser.test.tsx's.
+// another company, once the person has left the frame, and when the save
+// before it answers late (#253). A choice that waits is sent at once when
+// the tab goes. The status line of the panel's header, and of the page, says
+// Sparar., Sparat., or that it could not save, and then the next change
+// tries again. A value that the server refuses shows its error on its own
+// control. "Återställ" shows the default at once and takes the person's own
+// values away, after a save that runs and in place of a change that waits.
+// The wait itself, the queue and the moves to other companies are
+// frame/shortcuts.browser.test.tsx's.
 
 import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { APPEARANCE_SETTINGS, DEFAULT_APPEARANCE } from "@nortfox/engine";
@@ -313,6 +314,14 @@ describe("a choice in the theme switcher", () => {
       await page.getByRole("option", { name: new RegExp(`^${COMPANY_B.name}`, "u") }).click();
       await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`, "u") })).toBeVisible();
     },
+    // The server takes the choice anew, and the cache stays (session.tsx): the return's read of the session, whose answer comes after that, is dropped.
+    "picks the same company": async () => {
+      await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }).click();
+      const same = page.getByRole("option", { name: new RegExp(`^${COMPANY.name}`, "u") });
+      await same.click();
+      // The switcher closes once the choice has its answer.
+      await expect.element(same).not.toBeInTheDocument();
+    },
   } as const;
   type Leave = keyof typeof LEAVES;
 
@@ -333,9 +342,9 @@ describe("a choice in the theme switcher", () => {
       getMyAppearance.mockImplementationOnce(() => new Promise(() => undefined));
     }
     let choosing = Promise.resolve();
-    const selectCompany = vi.fn<() => Promise<Session>>(async () => {
+    const selectCompany = vi.fn<(choice: { readonly companyId: string }) => Promise<Session>>(async ({ companyId }) => {
       await choosing;
-      company = SESSION_IN_B;
+      company = companyId === COMPANY.id ? SESSION_IN_COMPANY : SESSION_IN_B;
       return company;
     });
     /** Makes the next choice of a company wait for the test. */
@@ -379,6 +388,90 @@ describe("a choice in the theme switcher", () => {
     expect(server.updateMyAppearance).toHaveBeenCalledTimes(1);
   });
 
+  /** A server whose first save answers when the test says, though it holds that save's values at once. */
+  function serverWithSlowSave() {
+    const held = serverWithHeldReads(ownAppearance({}));
+    const saving = deferred<MyAppearance>();
+    held.updateMyAppearance.mockImplementationOnce(() => saving.promise);
+    return { ...held, saving };
+  }
+  /** What another window made of the first save's values. */
+  const OTHERS = ownAppearance({ mode: "dark", style: "vega" });
+
+  it.each(["the session", "the values"] as const)("keeps what another window saved when the change before it is still saving at the window's return, and its answer comes while the return's read of %s runs (#253)", async (slow) => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowSave();
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.poll(() => server.sent().length).toBe(1);
+    await option("Hörn", "Små").click();
+    wait.end();
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => server.getSession.mock.calls.length).toBe(2);
+    if (slow === "the values") {
+      server.session.resolve(SESSION_IN_COMPANY);
+      await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    }
+    server.saving.resolve(ownAppearance({ mode: "dark" }));
+    await pause();
+    expect(server.sent()).toHaveLength(1);
+    await expect.element(status()).toHaveTextContent("Sparar.");
+    server.session.resolve(SESSION_IN_COMPANY);
+    server.read.resolve(OTHERS);
+    await expect.poll(() => server.sent().slice(1)).toEqual([{ ...DEFAULT_APPEARANCE, mode: "dark", style: "vega", radius: "small" }]);
+    await expect.element(status()).toHaveTextContent("Sparat.");
+  });
+
+  it.each(["has brought it", "runs"])("keeps what another window saved when a save's answer comes late, once the return's read of the values %s (#253)", async (read) => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowSave();
+    // Each read after the return's own gives what the server holds.
+    const again = () => pause().then(() => OTHERS);
+    await pageFor(server);
+    server.getMyAppearance.mockImplementationOnce(() => server.read.promise).mockImplementation(again);
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.poll(() => server.sent().length).toBe(1);
+    window.dispatchEvent(new Event("focus"));
+    server.session.resolve(SESSION_IN_COMPANY);
+    await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    if (read === "has brought it") {
+      server.read.resolve(OTHERS);
+      await expect.element(option("Stil", "Vega")).toBeChecked();
+    }
+    // What the page shows as the chosen style from now on.
+    const vega = option("Stil", "Vega").element();
+    const checked: (string | null)[] = [];
+    const seen = new MutationObserver(() => {
+      checked.push(vega.getAttribute("aria-checked"));
+    });
+    seen.observe(vega, { attributes: true, attributeFilter: ["aria-checked"] });
+    server.saving.resolve(ownAppearance({ mode: "dark" }));
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    await option("Hörn", "Små").click();
+    wait.end();
+    await expect.poll(() => server.sent().slice(1)).toEqual([{ ...DEFAULT_APPEARANCE, mode: "dark", style: "vega", radius: "small" }]);
+    await expect.element(option("Stil", "Vega")).toBeChecked();
+    seen.disconnect();
+    // It never went back to the style from before the other window's save.
+    expect(checked).toEqual(read === "has brought it" ? [] : ["true"]);
+    // The values were read once more after the save's answer, which may be older than what the window had read.
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads nothing again after a save when the window read nothing meanwhile", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({}));
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    await pause();
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(1);
+    await expect.element(option("Läge", "Mörkt")).toBeChecked();
+  });
+
   it("keeps what another window saved when the session's answer comes while the choice of another company runs, which has it read again (#253)", async () => {
     const wait = holdSaveWait();
     const server = serverWithSlowReturn("the session");
@@ -413,6 +506,24 @@ describe("a choice in the theme switcher", () => {
     await LEAVES["opens Hantera NortFox ID"]();
     await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
     expect(server.getMyAppearance).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps what another window saved when another window has picked another company once the person has left the frame, so nothing has read the values there (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReturn("the session");
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    await LEAVES["opens Hantera NortFox ID"]();
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "company" });
+    other.close();
+    await expect.poll(() => server.getSession.mock.calls.length).toBe(2);
+    server.session.resolve(SESSION_IN_B);
+    await expect.element(page.getByRole("link", { name: `Tillbaka till ${COMPANY_B.name}` })).toBeVisible();
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(1);
+    wait.end();
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(2);
   });
 
   it("asks for the values once, and saves over those that the window has, when they cannot be read once the person has left the frame (#253)", async () => {

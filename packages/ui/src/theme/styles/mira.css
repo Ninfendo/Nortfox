@@ -18,5 +18,22 @@
     .cn-select-item {
       @apply pr-8;
     }
+
+    /*
+     * The border of a field with an error, in --destructive-ink in both
+     * modes (docs/design/rules.md, section 3; #228): Mira's own is at half
+     * in dark, where it is under 3:1.
+     */
+    .cn-input,
+    .cn-select-trigger,
+    .cn-textarea,
+    .cn-checkbox,
+    .cn-radio-group-item {
+      @apply aria-invalid:border-destructive-ink dark:aria-invalid:border-destructive-ink;
+    }
+
+    .cn-input-group {
+      @apply has-[[data-slot][aria-invalid=true]]:border-destructive-ink dark:has-[[data-slot][aria-invalid=true]]:border-destructive-ink;
+    }
   }
 }

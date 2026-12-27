@@ -247,7 +247,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           setActive(undefined);
         }}
         onKeyDown={onKey}
-        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm placeholder:text-muted-foreground aria-invalid:border-destructive"
+        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm placeholder:text-muted-foreground aria-invalid:border-destructive-ink"
       />
       <FieldError id={`${id}-error`} className="px-2">
         {queryProblem}

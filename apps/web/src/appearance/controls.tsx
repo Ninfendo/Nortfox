@@ -113,7 +113,7 @@ function Setting({ heading, level, of, chosen, note, error, locked, children }: 
         children({ labelledBy, describedBy, invalid: error === undefined ? undefined : true })
       ) : (
         <div role="group" tabIndex={-1} aria-labelledby={labelledBy} aria-describedby={describedBy} className="rounded-md">
-          <p className="flex min-h-8 items-center gap-2 rounded-md bg-muted px-3 py-1 text-sm">
+          <p className="flex min-h-8 items-center gap-2 rounded-md bg-muted px-3 py-1 text-sm wrap-anywhere">
             <Lock aria-hidden className="size-4 shrink-0" />
             {locked}
           </p>

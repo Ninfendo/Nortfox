@@ -742,8 +742,10 @@ describe("the side panel", () => {
     await expect.element(option("Läge", "Ljust")).toHaveFocus();
   });
 
-  it.each([50, 300])("has focus on its Stäng under 768 px also when the user menu goes %i ms after the choice, once the panel has taken focus (#264)", async (after) => {
-    await page.viewport(683, 768);
+  it.each(
+    ([[683, 50], [683, 300], [1280, 300]] as const).flatMap(([width, after]) => [t("appearance.title"), t("user-menu.shortcuts")].map((opens) => ({ opens, width, after }))),
+  )("has focus on its Stäng, as Kortkommandon has, also when the user menu goes $after ms after the choice of $opens, once that has taken focus, at $width px (#264)", async ({ opens, width, after }) => {
+    await page.viewport(width, 768);
     const slow = new CSSStyleSheet();
     slow.replaceSync(`[data-slot=dropdown-menu-content][data-closed] { transition: opacity ${String(after)}ms !important; opacity: 0.5 !important; }`);
     document.adoptedStyleSheets.push(slow);
@@ -761,13 +763,16 @@ describe("the side panel", () => {
     onTestFinished(() => {
       document.removeEventListener("focusin", listen);
     });
-    await page.getByRole("menuitem", { name: t("appearance.title") }).click();
-    await expect.element(closePanel()).toHaveFocus();
+    await page.getByRole("menuitem", { name: startOfName(opens) }).click();
+    const close = page.getByRole("dialog", { name: opens, exact: true }).getByRole("button", { name: t("dialog.close"), exact: true });
+    await expect.element(close).toHaveFocus();
     // The menu's end moves focus, if at all, right after the menu has gone.
     await expect.poll(() => menu.isConnected).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    await expect.element(closePanel()).toHaveFocus();
-    expect(focused).not.toContain(t("frame.open-menu"));
+    await expect.element(close).toHaveFocus();
+    // Nor did it go to what opened the menus and back.
+    const reached = focused.indexOf(t("dialog.close"));
+    expect(focused.slice(reached).filter((name) => name !== t("dialog.close"))).toEqual([]);
   });
 
   it("closes when the window goes under 768 px while Kortkommandon is open over it, so no dialog stands under another", async () => {
@@ -920,11 +925,17 @@ describe("the page Mitt utseende", () => {
   });
 
   it.each(
-    ([["the default look", {}, "style-nova"], ["Sera with JetBrains Mono", { style: "sera", body: "jetbrains-mono" }, "style-sera"]] as const).flatMap(([look, saved, className]) => ([768, 780, 800] as const).map((width) => ({ look, saved, className, width }))),
-  )("scrolls sideways nowhere, and ends every word and control inside its column, beside the open menu at $width px with a default font of 32 px, in $look (#252)", async ({ saved, className, width }) => {
+    ([
+      ["the default look", "sv", {}, "style-nova"],
+      ["Sera with JetBrains Mono", "sv", { style: "sera", body: "jetbrains-mono" }, "style-sera"],
+      ["Sera with JetBrains Mono, in English", "en", { style: "sera", body: "jetbrains-mono" }, "style-sera"],
+    ] as const).flatMap(([look, language, saved, className]) => ([768, 780, 800] as const).map((width) => ({ look, language, saved, className, width }))),
+  )("scrolls sideways nowhere, and ends every word and control inside its column, beside the open menu at $width px with a default font of 32 px, in $look (#252)", async ({ language, saved, className, width }) => {
     await setDefaultFontSize(32);
     try {
-      await show("Mitt utseende", ownAppearance(saved));
+      const server = appearanceServer(ownAppearance(saved), { getSession: () => Promise.resolve({ ...SESSION_IN_COMPANY, user: { ...SESSION_IN_COMPANY.user, language } }) });
+      await renderApp(server.client, PAGE);
+      await expect.element(page.getByRole("radiogroup", { name: { sv: "Läge", en: en["appearance.setting.mode"] }[language], exact: true })).toBeVisible();
       await page.viewport(width, 800);
       await expect.poll(() => document.documentElement.clientWidth).toBe(width);
       await expect.poll(() => document.documentElement.classList.contains(className), { timeout: 10_000 }).toBe(true);

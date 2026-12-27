@@ -15,7 +15,11 @@
 // - A colour that stands on several surfaces, as the focus ring does (#207)
 //   and a field's border (#228), has a pair for each, and they are adjusted
 //   together: the colour goes one way until every one of them holds, since a
-//   move for one surface can bring it too near another.
+//   move for one surface can bring it too near another. A field's own fill
+//   is a surface of the ring too, since a control can stand inside a field,
+//   as "Visa lösenord" does: a part of --input, by the style and the mode
+//   (FIELD_FILL), over what the field stands on. It is made once --input is
+//   adjusted, so it is the fill that shows.
 // - The text pairs of the design README's rule 5 are checked and never
 //   adjusted: their failure refuses the theme.
 // - The theme colour pairs (primary and sidebar-primary, each with its
@@ -26,6 +30,7 @@
 //   paints the sidebar at 70 % over it, as shadcn's menu of glass does, so
 //   the pairs over the sidebar are checked over that blend.
 
+import type { Style } from "./catalogue.ts";
 import { blendOver, contrastRatio, formatOklch, oklchOf, parseOklch, relativeLuminance, srgbOf, type Oklch, type Rgb } from "./colour.ts";
 
 /** A mode's tokens: each name with its CSS value, an oklch colour but the radius. */
@@ -55,6 +60,24 @@ export const MARGIN = 0.05;
 /** A menu of glass shows the sidebar at this alpha over the page, as shadcn's bg-popover/70 does. */
 export const TRANSLUCENT_MENU_ALPHA = 0.7;
 
+const fill = (light: number, dark: number) => ({ light, dark });
+
+/**
+ * The part of --input that each style fills a field with, in each mode, as
+ * its file does with bg-input/30 (.cn-input and .cn-input-group). A test of
+ * packages/ui holds the two equal.
+ */
+export const FIELD_FILL: Readonly<Record<Style, Readonly<Record<"light" | "dark", number>>>> = {
+  vega: fill(0, 0.3),
+  nova: fill(0, 0.3),
+  maia: fill(0.3, 0.3),
+  lyra: fill(0, 0.3),
+  mira: fill(0.2, 0.3),
+  luma: fill(0.5, 0.5),
+  sera: fill(0, 0),
+  rhea: fill(0.5, 0.5),
+};
+
 const adjusted = (foreground: string, background: string, minimum: number, adjust: "foreground" | "background" = "foreground"): ContrastPair => ({
   foreground,
   background,
@@ -63,13 +86,18 @@ const adjusted = (foreground: string, background: string, minimum: number, adjus
 });
 const text = (foreground: string, background: string): ContrastPair => ({ foreground, background, minimum: 4.5, adjust: "none" });
 
+/** Where a field stands: on the page, on a card, and on a popup, a dialog and a side panel. */
+const FIELD_SURFACES = ["background", "card", "popover"];
+
+/** The token of a field's own fill where the field stands on `surface`, which adjustTokens derives. */
+const fieldOn = (surface: string): string => `field-on-${surface}`;
+
 /** Every pair, the adjusted ones in the order they are adjusted, then the text pairs. */
 export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   adjusted("muted-foreground", "muted", 4.5),
-  // A field stands on the page, on a card, and on a popup, a dialog and a side panel.
-  ...["background", "card", "popover"].map((surface) => adjusted("input", surface, 3)),
-  // The one ring of the app: a control can also stand on a muted surface, in the sidebar and in a status's look.
-  ...["background", "card", "popover", "muted", "sidebar", "destructive-tint", "ok-tint", "warning-tint"].map((surface) => adjusted("ring", surface, 3)),
+  ...FIELD_SURFACES.map((surface) => adjusted("input", surface, 3)),
+  // The one ring of the app: a control can also stand on a muted surface, in the sidebar, in a status's look and inside a field.
+  ...[...FIELD_SURFACES, "muted", "sidebar", "destructive-tint", "ok-tint", "warning-tint", ...FIELD_SURFACES.map(fieldOn)].map((surface) => adjusted("ring", surface, 3)),
   ...[1, 2, 3, 4, 5].map((index) => adjusted(`chart-${String(index)}`, "card", 3)),
   adjusted("primary-foreground", "primary", 4.5),
   adjusted("sidebar-primary-foreground", "sidebar-primary", 4.5),
@@ -194,16 +222,12 @@ function moveOneWay(colour: Oklch, ratioAt: RatioAt, target: number, up: boolean
 
 /** The colour with the least move one way at which every pair holds; undefined when that way cannot. Each step passes a surface, so a surface behind it stays passed. */
 function moveForAll(colour: Oklch, pairs: readonly Moving[], up: boolean): Oklch | undefined {
-  let moved: Oklch | undefined = colour;
-  while (moved !== undefined) {
-    const at: Oklch = moved;
-    const failing = pairs.find((pair) => pair.ratioAt(at) < pair.minimum);
-    if (failing === undefined) {
-      return at;
-    }
-    moved = moveOneWay(at, failing.ratioAt, failing.minimum + MARGIN, up);
+  const failing = pairs.find((pair) => pair.ratioAt(colour) < pair.minimum);
+  if (failing === undefined) {
+    return colour;
   }
-  return undefined;
+  const moved = moveOneWay(colour, failing.ratioAt, failing.minimum + MARGIN, up);
+  return moved && moveForAll(moved, pairs, up);
 }
 
 /** A pair's ratio by the colour that it moves. */
@@ -240,14 +264,22 @@ function movedValue(tokens: Tokens, pairs: readonly AdjustedPair[], glassMenu: b
 /**
  * The tokens after the AA adjustment: each colour that adjusted pairs move,
  * in order, so each sees what the ones before it left. A text pair is never
- * moved. `glassMenu` says whether the menu is of glass in this mode.
+ * moved. `glassMenu` says whether the menu is of glass in this mode, and
+ * `fieldFill` is the part of --input that the style fills a field with,
+ * whose colour on each surface comes with the tokens.
  */
-export function adjustTokens(tokens: Tokens, glassMenu: boolean): Tokens {
+export function adjustTokens(tokens: Tokens, glassMenu: boolean, fieldFill: number): Tokens {
   const result: Record<string, string> = { ...tokens };
   for (const [token, pairs] of ADJUSTMENTS) {
     const value = remember(adjustments, pairs.map((pair) => keyOf(result, pair, glassMenu)).join("|"), () => movedValue(result, pairs, glassMenu));
     if (value !== null) {
       result[token] = value;
+    }
+    if (token === "input") {
+      const input = colourOf(result, token);
+      for (const surface of FIELD_SURFACES) {
+        result[fieldOn(surface)] = formatOklch(oklchOf(blendOver({ ...input, alpha: input.alpha * fieldFill }, srgbOf(colourOf(result, surface)))));
+      }
     }
   }
   return result;

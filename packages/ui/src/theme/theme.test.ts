@@ -7,9 +7,10 @@
 // which the page paints over the sidebar as it is, a menu of glass too. The
 // engine checks that share's contrast in every shipped combination
 // (packages/engine/src/appearance/every-theme.test.ts), so the two must be
-// one share.
+// one share. So must the part of --input that each style fills a field with,
+// on which the engine holds the focus ring of a control inside a field.
 
-import { SIDEBAR_SECONDARY_ALPHA } from "@nortfox/engine";
+import { FIELD_FILL, SIDEBAR_SECONDARY_ALPHA, STYLES } from "@nortfox/engine";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -39,5 +40,29 @@ describe("theme.css", () => {
     const ring = theme.search(/ {2}:focus-visible \{\n {4}outline: 2px solid var\(--ring\);\n {4}outline-offset: 2px;\n {2}\}\n\}/u);
     expect(base).toBeGreaterThan(0);
     expect(ring).toBeGreaterThan(base);
+  });
+});
+
+describe("the eight styles", () => {
+  /** The utilities that a style's file gives the class `name` by itself. */
+  const utilitiesOf = (style: string, name: string): string[] => {
+    const css = readFileSync(new URL(`../../vendor/shadcn/style-${style}.css`, import.meta.url), "utf8");
+    return new RegExp(`\\.${name} \\{\\s+@apply ([^;]+);`, "u").exec(css)?.[1]?.split(/\s+/u) ?? [];
+  };
+  /** The part of --input in the fill that the utilities with this variant give; undefined when they give no fill. */
+  const fillOf = (utilities: readonly string[], variant: "" | "dark:"): number | undefined => {
+    const fill = utilities.find((one) => one.startsWith(`${variant}bg-input/`));
+    return fill === undefined ? undefined : Number(fill.slice(`${variant}bg-input/`.length)) / 100;
+  };
+
+  it.each(STYLES)("%s fills a field with the part of --input that the engine holds the focus ring on (#207)", (style) => {
+    for (const name of ["cn-input", "cn-input-group"]) {
+      const utilities = utilitiesOf(style, name);
+      expect(utilities, name).toContain("border");
+      const light = fillOf(utilities, "") ?? 0;
+      expect({ light, dark: fillOf(utilities, "dark:") ?? light }, name).toEqual(FIELD_FILL[style]);
+    }
+    // NortFox's own rules over the style's change no fill.
+    expect(readFileSync(new URL(`styles/${style}.css`, import.meta.url), "utf8")).not.toMatch(/\bbg-/u);
   });
 });

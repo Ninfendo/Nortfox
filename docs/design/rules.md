@@ -223,7 +223,7 @@ Dialogs never stack, but for the warning before the idle sign-out, which comes o
 
 ## 9. Keyboard and focus
 
-- **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against each surface that a control sits on: the page, a card, a popover, the muted and the tinted surfaces and the sidebar ([theming.md](theming.md#aa-adjustments)). One colour in the whole app. Global `:focus-visible` rule. Never removed.
+- **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against each surface that a control sits on: the page, a card, a popover, the muted and the tinted surfaces, the sidebar, and a field's own fill, for a control inside a field ([theming.md](theming.md#aa-adjustments)). One colour in the whole app. Global `:focus-visible` rule. Never removed.
 - Every page starts with a `Hoppa till innehållet` skip link.
 - Tab order equals visual order, unless the screen spec gives a measured Tab path.
 - One-key shortcuts (one character with no modifier: `?`, `/`, `N`) only fire when focus is not in a field, and only while the person's switch `Kortkommandon med en tangent` is on (WCAG 2.1.4). It is on by default and sits in the Kortkommandon dialog ([app-shell.md](app-shell.md#kortkommandon)). `Ctrl K`, `Ctrl Enter` and `Esc` do not obey it.

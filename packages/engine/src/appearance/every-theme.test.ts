@@ -8,8 +8,9 @@
 // names its combination.
 
 import { describe, expect, it } from "vitest";
-import { BASE_COLOURS, DEFAULT_APPEARANCE, HUES, MENU_ACCENTS, MENU_COLOURS } from "./catalogue.ts";
-import { SIDEBAR_SECONDARY_ALPHA, pairRatio, sidebarSecondaryRatio } from "./contrast.ts";
+import { BASE_COLOURS, DEFAULT_APPEARANCE, HUES, MENU_ACCENTS, MENU_COLOURS, STYLES } from "./catalogue.ts";
+import { blendOver, contrastRatio, parseOklch, srgbOf } from "./colour.ts";
+import { FIELD_FILL, SIDEBAR_SECONDARY_ALPHA, pairRatio, sidebarSecondaryRatio } from "./contrast.ts";
 import { contrastFailures, resolveAppearance } from "./resolve.ts";
 
 describe("every shipped colour combination", () => {
@@ -71,37 +72,52 @@ describe("a link", () => {
 // surface that a control sits on (#207, #228; docs/design/README.md, rule
 // 5). The sidebar is as its menu paints it: of glass, a blend with the page.
 // In light the inverted glass is a mid grey, on which a ring that holds on
-// the white page too is close to black.
+// the white page too is close to black. A control can also stand inside a
+// field, as "Visa lösenord" does, and most styles fill a field with a part
+// of --input, so the ring holds on that fill too, in each style: the fill is
+// computed here as the browser paints it, and not taken from the tokens. A
+// field with an error has its border in --destructive-ink. The adjustment
+// holds that on the error's tint alone; this test holds it where a field
+// stands.
 
-describe("the focus ring and a field's border", () => {
+describe("the focus ring and a field's border, also that of an error", () => {
+  const FIELD_SURFACES = ["background", "card", "popover"];
   const SURFACES = {
-    ring: ["background", "card", "popover", "muted", "accent", "sidebar", "destructive-tint", "ok-tint", "warning-tint"],
-    input: ["background", "card", "popover"],
-  } as const;
+    ring: [...FIELD_SURFACES, "muted", "accent", "sidebar", "destructive-tint", "ok-tint", "warning-tint"],
+    input: FIELD_SURFACES,
+    "destructive-ink": FIELD_SURFACES,
+  };
 
-  it("hold 3:1 on every surface that a control sits on, in every shipped base colour, theme colour, menu and mode", { timeout: 60_000 }, () => {
+  it.each(STYLES)("hold 3:1 on every surface that a control sits on, in every shipped base colour, theme colour, menu and mode, in the style %s", { timeout: 60_000 }, (style) => {
     const failures: string[] = [];
     let checked = 0;
     for (const base of BASE_COLOURS) {
       for (const accent of [base, ...HUES]) {
         for (const menu of MENU_COLOURS) {
-          const resolved = resolveAppearance({ ...DEFAULT_APPEARANCE, base, accent, menu, mode: "system" });
+          const resolved = resolveAppearance({ ...DEFAULT_APPEARANCE, style, base, accent, menu, mode: "system" });
           for (const mode of resolved.modes) {
             const { tokens, menu: shown } = resolved[mode];
+            const colourOf = (token: string) => parseOklch(tokens[token] ?? "");
+            const hold = (token: string, surface: string, ratio: number) => {
+              checked += 1;
+              if (ratio < 3) {
+                failures.push(`${base}/${accent}/${menu}/${mode}: ${token} on ${surface} is ${ratio.toFixed(3)}`);
+              }
+            };
             for (const [token, surfaces] of Object.entries(SURFACES)) {
               for (const surface of surfaces) {
-                const ratio = pairRatio(tokens, { foreground: token, background: surface }, shown.endsWith("-translucent"));
-                checked += 1;
-                if (ratio < 3) {
-                  failures.push(`${base}/${accent}/${menu}/${mode}: ${token} on ${surface} is ${ratio.toFixed(3)}`);
-                }
+                hold(token, surface, pairRatio(tokens, { foreground: token, background: surface }, shown.endsWith("-translucent")));
               }
+            }
+            for (const surface of FIELD_SURFACES) {
+              const field = blendOver({ ...colourOf("input"), alpha: FIELD_FILL[style][mode] }, srgbOf(colourOf(surface)));
+              hold("ring", `a field on ${surface}`, contrastRatio(srgbOf(colourOf("ring")), field));
             }
           }
         }
       }
     }
-    expect(checked).toBe(7 * 18 * 4 * 2 * 12);
+    expect(checked).toBe(7 * 18 * 4 * 2 * 18);
     expect(failures.slice(0, 20)).toEqual([]);
     expect(failures).toHaveLength(0);
   });

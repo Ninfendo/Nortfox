@@ -119,7 +119,7 @@ describe("Button", () => {
     await expect.poll(tip).toBeNull();
   });
 
-  it("shows its reason under it where the caller asks for it there, and over it where the window has no room under (#257)", async () => {
+  it("shows its reason under it where the caller asks for it there, nearer to it in a low window, and over it where the window has no room under (#257)", async () => {
     await page.viewport(360, 640);
     const shownIn = (top: number) => (
       <div style={{ paddingTop: top }}>
@@ -132,6 +132,12 @@ describe("Button", () => {
     const element = page.getByRole("button", { name: LABEL }).element();
     await userEvent.tab();
     await expect.poll(() => (tip()?.getBoundingClientRect().top ?? 0) - element.getBoundingClientRect().bottom).toBeCloseTo(6, 0);
+    // Room for the tooltip and 2 px more: it stands at the window's edge, and covers nothing of the button.
+    const { height } = tip()?.getBoundingClientRect() ?? { height: 0 };
+    await rerender(shownIn(640 - height - 2 - element.getBoundingClientRect().height));
+    window.dispatchEvent(new Event("resize"));
+    await expect.poll(() => tip()?.getBoundingClientRect().bottom).toBeCloseTo(640, 0);
+    expect((tip()?.getBoundingClientRect().top ?? 0) - element.getBoundingClientRect().bottom).toBeCloseTo(2, 0);
     await rerender(shownIn(600));
     window.dispatchEvent(new Event("resize"));
     await expect.poll(() => element.getBoundingClientRect().top - (tip()?.getBoundingClientRect().bottom ?? 0)).toBeCloseTo(6, 0);

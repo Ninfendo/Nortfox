@@ -22,6 +22,7 @@ Derived values (computed from the tokens above, never set by a theme):
 | `--destructive-tint`, `--destructive-ink` | AA-safe tint and text of `destructive` |
 | `--destructive-solid` | `destructive`; darkened in dark mode so white text holds 4.5:1 |
 | `--link` | `primary`, adjusted to 4.5:1 on `background` and on `popover` |
+| `--field-on-background`, `--field-on-card`, `--field-on-popover` | A field's own fill as it shows on that surface: `input` at the style's share over it, which differs by style and by mode, or the surface itself where the style fills no field. For the check of `ring` alone; no screen paints with them |
 | `--nav-active-bg`, `--nav-active-fg` | `sidebar-accent` pair (menu accent subtle) or `sidebar-primary` pair (bold) |
 | `--font-sans`, `--font-heading`, `--font-num` | Body font, heading font, number font (Inter when the body font has no tabular digits) |
 | `--radius-sm/md/lg/xl`, `--radius-control` | From `radius`; `--radius-control` is fully round in pill styles |
@@ -37,14 +38,14 @@ Applied in place to every theme, imported ones included. The value keeps its hue
 |---|---|
 | `muted-foreground` on `muted` | 4.5:1 |
 | `input`, a field's border, on `background`, `card` and `popover` | 3:1 |
-| `ring` on each surface that a control sits on: `background`, `card`, `popover`, `muted`, `sidebar`, `destructive-tint`, `ok-tint` and `warning-tint` | 3:1 |
+| `ring` on each surface that a control sits on: `background`, `card`, `popover`, `muted`, `sidebar`, `destructive-tint`, `ok-tint` and `warning-tint`, and, for a control inside a field, such as `Visa lösenord`, `--field-on-background`, `--field-on-card` and `--field-on-popover` | 3:1 |
 | `--link` on `background`, and on `popover`, which a popup and the side panel paint | 4.5:1 |
 | `destructive-ink` on `destructive-tint` (and ok, warning) | 4.5:1 |
 | `chart-1` … `chart-5` on `card` | 3:1 |
 | `primary` against `primary-foreground` (theme colours) | 4.5:1 |
 | `sidebar-primary` against `sidebar-primary-foreground` (the bold menu accent) | 4.5:1 |
 
-The app has one focus ring colour: `sidebar-ring` gets the value of `ring`, whatever a theme gives it. A glass menu counts as what it paints over the page. In light mode with the menu `inverted-translucent` that is a mid grey, so the ring is near black there, on the whole page, since it must show on both.
+The app has one focus ring colour: `sidebar-ring` gets the value of `ring`, whatever a theme gives it. A glass menu counts as what it paints over the page. In light mode with the menu `inverted-translucent` that is a mid grey, so the ring is near black there, on the whole page, since it must show on both. A field's own fill is the style's, so the ring's lightness differs a little by style.
 
 The popup of a menu and of a list is opaque in every style and look, so what is behind it never moves its contrast.
 
@@ -95,6 +96,7 @@ When a style's or a font's file does not load, the page keeps the style that it 
 **Source of truth:** shadcn-ui/ui, `apps/v4/registry/styles/style-<name>.css`, pinned at commit `c0d63c339d`. Each style is one CSS file over one component set; components carry `cn-*` hook classes (`cn-button`, `cn-select-trigger`, ...). The build vendors these files unchanged. Screens never restyle a component per style. NortFox adds a few rules of its own after a style's file, in `packages/ui/src/theme/styles/<name>.css`, where the style misses what NortFox asks of every one:
 
 - **Every style:** the height of a closed Select is its least height, so it grows with a text that breaks onto more lines.
+- **Every style:** a field with an error has its border in `--destructive-ink` in both modes ([rules.md](rules.md), section 3). Upstream it is `destructive`, and in dark at half, which is under 3:1 there.
 - **Luma and Rhea:** a field has a border in `--input`. Upstream they draw it with a fill alone, which is under the 3:1 of [README.md](README.md) rule 5.
 - **Mira:** an option in an open Select leaves room for its check.
 
@@ -140,7 +142,7 @@ Every control is a radio group with `aria-checked` and one Tab stop, which is th
 
 Under 768 px the side panel opens as a full-screen sheet: the header with `Stäng` stays on top, the controls run in one column, style tiles two across, and `Återställ` sits at the bottom. When the window of an open panel goes under 768 px, the panel becomes that sheet if focus is in it. If focus is elsewhere the panel closes, so it never covers what the person is using.
 
-**Saving.** Every change applies at once and is saved 400 ms after the last change. A save holds what the person changed, over the newest values that the window has read. Another window may have saved meanwhile, so the save goes only once the window's values are fresh: no read of the session or of the values runs, as after the window's return to the front, and none has marked them old. When they are not fresh, the save reads them itself, also when the person has gone to Hantera ditt NortFox ID or to another company. So it takes back nothing else that another window saved before this one came to the front. If that read fails, or the browser is offline, the save goes over the values that the window has. The wait has no upper limit but the read's own 30 seconds. A tab that closes, reloads or leaves sends the choice that waits at once instead, over the values that it has. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
+**Saving.** Every change applies at once and is saved 400 ms after the last change. A save holds what the person changed, over the newest values that the window has read. Another window may have saved meanwhile, so the save goes only once the window's values are fresh: no read of the session or of the values runs, as after the window's return to the front, and none has marked them old. When they are not fresh, the save reads them itself, also when the person has gone to Hantera ditt NortFox ID or to another company. So it takes back nothing else that another window saved before this one came to the front. If that read fails, or the browser is offline, the save goes over the values that the window has. A window sends one save at a time: a change waits for the save before it, asks for fresh values then, and goes with what that save changed, also when it failed. When the answer to a save comes after the window has read the values again, the window keeps the values that it read, with the change over them, and reads them once more. The wait has no upper limit but the 30 seconds of each call. A tab that closes, reloads or leaves sends the choice that waits at once instead, over the values that it has. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
 
 ### Words in the switcher
 

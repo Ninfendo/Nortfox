@@ -154,6 +154,15 @@ describe("the focus ring", () => {
     }
     expect(themes["neutral"]?.dark["sidebar-ring"]).toBe("oklch(0.556 0 0)");
   });
+
+  it("shows on a control inside a field too, whose fill is the style's own part of --input: Sera has none, Nova has one in dark, and Luma a stronger one in both modes (#207)", () => {
+    const ringIn = (style: AppearanceValues["style"], mode: "light" | "dark") => parseOklch(resolve({ style, mode: "system" })[mode].tokens["ring"] ?? "").l;
+    expect(ringIn("sera", "dark")).toBe(parseOklch(themes["neutral"]?.dark["ring"] ?? "").l);
+    expect(ringIn("nova", "dark")).toBeGreaterThan(ringIn("sera", "dark"));
+    expect(ringIn("luma", "dark")).toBeGreaterThan(ringIn("nova", "dark"));
+    expect(ringIn("nova", "light")).toBe(ringIn("sera", "light"));
+    expect(ringIn("luma", "light")).toBeLessThan(ringIn("nova", "light"));
+  });
 });
 
 describe("Talformat", () => {
@@ -208,6 +217,16 @@ describe("contrastFailures", () => {
     ]);
     expect(contrastFailures(resolve({ mode: "dark" }, failingDark)).map((failure) => failure.mode)).toEqual(["dark"]);
     expect(contrastFailures(resolve({ mode: "light" }, failingDark))).toEqual([]);
+  });
+
+  it("checks the ring of a control inside a field over the fill that the style gives the field (#207)", () => {
+    // A black page, a white card and a popover between them: no grey is 3:1 on all of them, so the ring stays as it is.
+    const surfaces = { background: "oklch(0 0 0)", card: "oklch(1 0 0)", popover: "oklch(0.55 0 0)", ring: "oklch(0.55 0 0)", input: "oklch(0.55 0 0)" };
+    const spread: ThemeData = { ...(SHADCN_THEMES as unknown as ThemeData), neutral: { light: themes["neutral"]?.light ?? {}, dark: { ...themes["neutral"]?.dark, ...surfaces } } };
+    const ringOnField = (style: AppearanceValues["style"]) => contrastFailures(resolve({ style, mode: "dark" }, spread)).find((failure) => failure.foreground === "ring" && failure.background === "field-on-background")?.ratio;
+    // Sera fills no field, and the ring holds on the black page. Luma's fill, half of --input, is too near the ring.
+    expect(ringOnField("sera")).toBeUndefined();
+    expect(ringOnField("luma")).toBeLessThan(3);
   });
 
   it("refuses a theme data without a colour the values name", () => {

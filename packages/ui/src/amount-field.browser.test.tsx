@@ -18,7 +18,7 @@
 
 import { sv, translator, type NumberForm } from "@nortfox/i18n";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { withFonts, withLook } from "../test/look.ts";
@@ -283,6 +283,56 @@ describe("AmountField", () => {
     await clickAt(characterAt(0).right - 0.5);
     await expect.element(input()).toHaveFocus();
     await expect.poll(() => [field().selectionStart, field().selectionEnd]).toEqual([1, 1]);
+  });
+
+  it.each([
+    ["space-comma", "1234567,89"],
+    ["comma-point", "1,234,567.89"],
+  ] as const)("puts the caret on the side of the digit that was clicked in %s also by the click that brings the window back to the field, whose focus comes before the press (#252)", async (form, text) => {
+    await render(<Form form={form} start={123456789n} />);
+    await document.fonts.ready;
+    await input().click();
+    const placed: number[] = [];
+    const wanted: number[] = [];
+    let before = 0;
+    for (const [at, character] of Array.from(text).entries()) {
+      if (/[0-9]/u.test(character)) {
+        // Another window takes the focus, and the field stays the page's active element.
+        field().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        await expect.poll(() => shown()?.textContent).toBe(text);
+        expect(document.activeElement).toBe(field());
+        // The browser gives the focus back right before it tells of the press.
+        window.addEventListener(
+          "mousedown",
+          () => {
+            field().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+          },
+          { capture: true, once: true },
+        );
+        await clickAt(characterAt(at).right - 0.5);
+        expect(shown()).toBeNull();
+        await new Promise((resolve) => setTimeout(resolve));
+        placed.push(field().selectionStart ?? -1);
+        wanted.push(before + 1);
+      }
+      before += character === (form === "comma-point" ? "," : " ") ? 0 : 1;
+    }
+    expect(wanted).toHaveLength(9);
+    expect(placed).toEqual(wanted);
+  });
+
+  it("leaves the caret to the browser in a click on a field that has been open a while", async () => {
+    await render(<Form form="space-comma" start={123456789n} />);
+    await userEvent.keyboard("{Tab}{Tab}");
+    await expect.element(input()).toHaveFocus();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const put = vi.spyOn(HTMLInputElement.prototype, "setSelectionRange");
+    onTestFinished(() => {
+      put.mockRestore();
+    });
+    await clickAt(boxOf(field()).right - 40);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(put).not.toHaveBeenCalled();
   });
 
   it("selects what a press drags over from the closed field too, as any field does", async () => {

@@ -29,10 +29,10 @@
 // menu is in the sheet, and choosing Utseende, a language or the logout
 // closes the sheet too, so the confirmation or the failure at the top of
 // the content area is seen, and focus goes to the sheet's toggle, "Öppna
-// menyn" (app-shell.md: choosing an item closes it), unless it stands
-// outside the menu and the sheet by then, as in the side panel. While the browser is
-// offline, Språk's items and the logout say "Kräver anslutning" and send
-// nothing.
+// menyn" (app-shell.md: choosing an item closes it). At every width focus
+// stays where it is when it stands outside the menu and the sidebar by then,
+// as in the side panel or in Kortkommandon. While the browser is offline,
+// Språk's items and the logout say "Kräver anslutning" and send nothing.
 
 import type { Me } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
@@ -157,8 +157,8 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
             return false;
           }
           const focused = document.activeElement;
-          // The side panel is a sheet too, and may have taken focus before the menu is gone.
-          if (closed && focused !== document.body && focused?.closest("[role=menu], [data-slot=sidebar]") === null) {
+          // The side panel, or Kortkommandon, may have taken focus before the menu is gone.
+          if (focused !== document.body && focused?.closest("[role=menu], [data-slot=sidebar]") === null) {
             return false;
           }
           return closed ? toggle.current : true;

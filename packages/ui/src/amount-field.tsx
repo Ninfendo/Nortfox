@@ -19,13 +19,15 @@
 // either way. So the digits keep their place, but for the gaps and the group
 // signs, which are in the shown amount alone. A click that opens the text
 // therefore puts the caret beside the digit that the person clicked, on the
-// side of it that was clicked (caretAt). The input fills the box, the
-// code's place too, so its focus ring goes around the whole. The box is drawn
-// by the style's input group, so its border and its ring are there either
-// way. It is 144 px wide (rules.md, section 3), in a Field too, and as wide as
-// its amount when that needs more, so no digit and no minus is ever cut. The
-// amount keeps its place, unseen, while the input is open, so the box stands
-// still.
+// side of it that was clicked (caretAt). So does the click that brings the
+// window back to the field: the browser gives the field its focus first
+// then, which opens it, and tells of the press right after. The input fills
+// the box, the code's place too, so its focus ring goes around the whole.
+// The box is drawn by the style's input group, so its border and its ring
+// are there either way. It is 144 px wide (rules.md, section 3), in a Field
+// too, and as wide as its amount when that needs more, so no digit and no
+// minus is ever cut. The amount keeps its place, unseen, while the input is
+// open, so the box stands still.
 //
 // One line stands under the box: the field's own error, or the caller's of an
 // amount that reads well, such as the server's refusal of it, or else the
@@ -92,6 +94,9 @@ interface Shape {
   readonly opened: boolean;
   readonly line: Line | undefined;
 }
+
+/** How soon after the focus that opened the field a press is the one that brought it, in milliseconds: the window's return gives both at once. */
+const SAME_PRESS_MS = 100;
 
 /** What ends a press of the mouse: one that drags something, such as a link, ends with dragend alone, and one that opens a menu may have no mouseup. */
 const PRESS_ENDS = ["mouseup", "dragend", "contextmenu"] as const;
@@ -206,6 +211,8 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
   const lineId = useId();
   const [focused, setFocused] = useState(false);
   const drawn = useRef<HTMLSpanElement>(null);
+  // When focus last opened the field over the shown amount, by the event's clock.
+  const openedAt = useRef(Number.NEGATIVE_INFINITY);
   const [typed, setTyped] = useState<Typed | undefined>(undefined);
   // React renders again at once, so a text that the caller's own value took the place of never shows again.
   if (typed !== undefined && typed.value !== value) {
@@ -251,8 +258,9 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
           onChange={(event) => {
             setTyped({ text: event.target.value, error: own, value });
           }}
-          onMouseDown={({ button, clientX, currentTarget }) => {
-            if (button === 0 && shows && drawn.current !== null) {
+          onMouseDown={({ button, clientX, currentTarget, timeStamp }) => {
+            // The amount keeps its place while it does not show, so a field that has just opened is measured as it was.
+            if (button === 0 && (shows || timeStamp - openedAt.current < SAME_PRESS_MS) && drawn.current !== null) {
               const caret = caretAt(clientX, drawn.current, digits);
               // The press gives the input focus and a caret of the browser's own first, and may have gone on to select by then.
               window.setTimeout(() => {
@@ -262,7 +270,10 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
               });
             }
           }}
-          onFocus={() => {
+          onFocus={({ timeStamp }) => {
+            if (shows) {
+              openedAt.current = timeStamp;
+            }
             setFocused(true);
           }}
           onBlur={() => {

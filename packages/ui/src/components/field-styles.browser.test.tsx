@@ -4,7 +4,9 @@
 // README.md, rules 2 and 5; docs/design/theming.md, Styles; #228). It is
 // --input, which the engine holds at 3:1 on the page, on a card and in a
 // popover (packages/engine/src/appearance/contrast.ts). Some of the styles
-// draw no border, so theme/styles/ gives them one.
+// draw no border, so theme/styles/ gives them one. With an error it is
+// --destructive-ink, whole, in dark too, where the styles' own red at half
+// is under 3:1 (docs/design/rules.md, section 3).
 
 import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
@@ -35,6 +37,7 @@ const TOKENS = [
   { name: "--ring", value: "#0000c0" },
   { name: "--primary", value: "#c000c0" },
   { name: "--destructive", value: "#c00000" },
+  { name: "--destructive-ink", value: "#a05000" },
 ];
 
 /** One of each control that a person fills in, with the element that draws its border under a test id or a slot. */
@@ -43,6 +46,7 @@ function Fields({ invalid }: { readonly invalid?: true }) {
     <UiProvider>
       <NumberFormProvider value="space-comma">
         <i data-testid="border" style={{ color: "var(--input)" }} />
+        <i data-testid="error" style={{ color: "var(--destructive-ink)" }} />
         <Input data-testid="input" aria-label={LABEL} aria-invalid={invalid} />
         <Combobox items={[LABEL]}>
           <ComboboxInput data-testid="combobox" aria-label={LABEL} aria-invalid={invalid} />
@@ -70,8 +74,9 @@ const FIELDS = ["input", "combobox", "select", "textarea", "checkbox", "radio"] 
 /** Each field's element that draws its border, by its name. */
 const bordered = (): [string, Element][] => [...FIELDS.map((name): [string, Element] => [name, page.getByTestId(name).element()]), ["amount", document.querySelector("[data-slot=input-group]") ?? document.body]];
 
-/** What --input computes to on the page now. */
+/** What --input computes to on the page now, and --destructive-ink. */
 const inputColour = (): string => getComputedStyle(page.getByTestId("border").element()).color;
+const errorColour = (): string => getComputedStyle(page.getByTestId("error").element()).color;
 
 /** The lower edge of an element's border, which every style draws, in the test's own words. */
 function lowerEdge(element: Element): { readonly px: number; readonly colour: string } {
@@ -89,16 +94,29 @@ describe("the border of a field", () => {
     expect(Object.fromEntries(bordered().map(([name, element]) => [name, lowerEdge(element)]))).toEqual(Object.fromEntries([...FIELDS, "amount"].map((name) => [name, input])));
   });
 
-  it.each(looks)("gives way to the one of an error, of a choice and of focus in the style $style, $mode", async ({ style, mode }) => {
+  it.each(looks)("is --destructive-ink with an error, also while it has focus, in the style $style, $mode", async ({ style, mode }) => {
     await applyLook({ style, mode, tokens: TOKENS, fonts: { body: "inter", heading: "inter", numbers: "inter" } });
-    const screen = await render(<Fields invalid />);
-    const input = inputColour();
+    await render(<Fields invalid />);
+    const error = { px: 1, colour: errorColour() };
+    const errors = Object.fromEntries([...FIELDS, "amount"].map((name) => [name, error]));
+    expect(Object.fromEntries(bordered().map(([name, element]) => [name, lowerEdge(element)]))).toEqual(errors);
+    const focused: [string, unknown][] = [];
     for (const [name, element] of bordered()) {
-      expect(lowerEdge(element).colour, `${name} with an error`).not.toBe(input);
+      const control = name === "amount" ? element.querySelector("input") : element;
+      (control as HTMLElement).focus({ focusVisible: true });
+      // The border's colour moves over 150 ms in most styles.
+      await Promise.all(element.getAnimations().map((one) => one.finished));
+      focused.push([name, lowerEdge(element)]);
     }
+    expect(Object.fromEntries(focused)).toEqual(errors);
+  });
+
+  it.each(looks)("gives way to the one of a choice and of focus in the style $style, $mode", async ({ style, mode }) => {
+    await applyLook({ style, mode, tokens: TOKENS, fonts: { body: "inter", heading: "inter", numbers: "inter" } });
+    await render(<Fields />);
+    const input = inputColour();
     expect(lowerEdge(page.getByTestId("checked").element()).colour, "a checked checkbox").not.toBe(input);
     expect(lowerEdge(page.getByTestId("chosen").element()).colour, "a chosen radio").not.toBe(input);
-    await screen.rerender(<Fields />);
     for (const [name, element] of bordered()) {
       const control = name === "amount" ? element.querySelector("input") : element;
       (control as HTMLElement).focus({ focusVisible: true });

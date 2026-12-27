@@ -31,7 +31,9 @@
 // The other tabs hear of each choice that succeeds, a dropped answer's
 // too, so each reads the session. A choice of the company that the page
 // shows keeps its key and its cache, but the server took the permissions
-// anew: getMe's answer goes, and the frame reads it again (plan 2.6).
+// anew: getMe's answer goes, and the frame reads it again (plan 2.6). The
+// person's appearance is read again too, as after a read of the session: a
+// read that ran as the choice was made brings its news no more.
 // After a leave the tab reads the session, once its choices that run have
 // ended: the server ended the session only if it worked in the company
 // left when the leave came (D31), and a choice of this tab's or another
@@ -206,13 +208,13 @@ function takePermissionsAnew(shown: Shown | undefined, session: Session): void {
 
 /**
  * The meta of a query that the tab reads again after each read of the
- * session that keeps the person and the company, such as on the tab's
- * return: the person's appearance, which another tab may have saved
- * meanwhile (D33). The session is read first (D41).
+ * session, and each choice of a company, that keeps the person and the
+ * company, such as on the tab's return: the person's appearance, which
+ * another tab may have saved meanwhile (D33). The session is read first (D41).
  */
 export const READ_AGAIN_WITH_SESSION = { readAgainWithSession: true } as const;
 
-/** Reads again the queries of the cache that the page shows that a read of the session brings, when the read kept its key. */
+/** Reads again the queries of the cache that the page shows that a new session brings, when it keeps the key. */
 function readAgainWithSession(shown: Shown | undefined, session: Session): void {
   if (shown?.key === keyOf(session)) {
     void shown.cache.invalidateQueries({ predicate: (query) => query.meta?.["readAgainWithSession"] === true });
@@ -430,6 +432,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       mine.current = user;
       take({ status: "signed-in", session: { ...session, user } });
       takePermissionsAnew(shown.current, session);
+      readAgainWithSession(shown.current, session);
       tellChoice(session);
       // The answer holds the person as they were before a change, or as another tab has changed them since: a read tells.
       if (!alike(user, session.user)) {

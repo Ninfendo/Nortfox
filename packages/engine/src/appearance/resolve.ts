@@ -15,8 +15,9 @@
 //   it), its ink and its solid fill, the link (the primary), and the menu's
 //   current entry (the sidebar-accent pair, or the sidebar-primary pair for
 //   the bold accent).
-// - The AA adjustment of contrast.ts, then the current entry's pair, and the
-//   sidebar's ring, which is the app's one focus ring (#207).
+// - The AA adjustment of contrast.ts, which also gives a field's own fill in
+//   the style, on which the ring holds too; then the current entry's pair,
+//   and the sidebar's ring, which is the app's one focus ring (#207).
 // - The locks, applied here and never when the values are saved, so a saved
 //   value comes back when its lock goes: Lyra and Sera have no radius;
 //   Rhea's large radius gives the default; an inverted menu in dark mode
@@ -28,7 +29,7 @@
 
 import { BASE_COLOURS, FONTS, RADIUS_LENGTHS, type AppearanceValues, type Font, type LockId, type MenuColour, type ThemeColour } from "./catalogue.ts";
 import { blendOver, formatOklch, oklchOf, parseOklch, srgbOf } from "./colour.ts";
-import { adjustTokens, checkPairs, type PairCheck, type Tokens } from "./contrast.ts";
+import { adjustTokens, checkPairs, FIELD_FILL, type PairCheck, type Tokens } from "./contrast.ts";
 import { SHADCN_THEMES } from "./values.ts";
 
 /** A theme's token values in each mode. */
@@ -172,7 +173,7 @@ function resolveMode(themes: ThemeData, values: AppearanceValues, colours: { rea
     "destructive-solid": formatOklch(destructive),
     link: required(tokens, "primary"),
   };
-  const adjusted = adjustTokens(start, glass);
+  const adjusted = adjustTokens(start, glass, FIELD_FILL[values.style][mode]);
   const [back, front] = menuAccent === "bold" ? (["sidebar-primary", "sidebar-primary-foreground"] as const) : (["sidebar-accent", "sidebar-accent-foreground"] as const);
   return { menu, menuAccent, tokens: { ...adjusted, "sidebar-ring": required(adjusted, "ring"), "nav-active-bg": required(adjusted, back), "nav-active-fg": required(adjusted, front) } };
 }

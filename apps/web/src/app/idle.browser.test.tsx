@@ -998,19 +998,20 @@ describe("Fortsätt calls getSession only", () => {
     const tip = () => document.querySelector("[data-slot=reason-tip]");
     await expect.poll(() => tip()?.textContent).toBe(texts("outside.needs-connection"));
     await document.fonts.ready;
-    for (const width of [320, 360]) {
-      await page.viewport(width, 740);
-      await expect.poll(() => document.documentElement.clientWidth).toBe(width);
+    // The last is a window of 1280 x 1024 px at a zoom of 400 % (WCAG 2.2, 1.4.10), where the dialog scrolls in most styles.
+    for (const [width, height, under] of [[320, 740, true], [360, 740, true], [320, 256, style === "lyra" || style === "mira"]] as const) {
+      await page.viewport(width, height);
+      await expect.poll(() => [document.documentElement.clientWidth, document.documentElement.clientHeight]).toEqual([width, height]);
       // The dialog zooms in as it opens, and the tip follows the window.
       await expect.poll(() => dialog(texts).element().getAnimations({ subtree: true })).toEqual([]);
       window.dispatchEvent(new Event("resize"));
       await settle();
       const [text, over] = [words.element().getBoundingClientRect(), tip()?.getBoundingClientRect()];
       const meets = over !== undefined && over.top < text.bottom && over.bottom > text.top && over.left < text.right && over.right > text.left;
-      expect([over !== undefined, meets], `${String(width)} px`).toEqual([true, false]);
-      // It stands under the button, and whole in the window.
-      expect(over?.top).toBeGreaterThan(continueButton(texts).element().getBoundingClientRect().bottom);
-      expect(over?.bottom).toBeLessThanOrEqual(740);
+      expect([over !== undefined, meets], `${String(width)} x ${String(height)} px`).toEqual([true, false]);
+      // It stands under the button where the window has the room, and whole in the window.
+      expect((over?.top ?? 0) >= continueButton(texts).element().getBoundingClientRect().bottom, `${String(width)} x ${String(height)} px`).toBe(under);
+      expect(over?.bottom).toBeLessThanOrEqual(height);
     }
   });
 

@@ -45,10 +45,23 @@ const UNSEEN = "\\p{Default_Ignorable_Code_Point}";
 const BETWEEN = `${UNSEEN}\\u2005\\u2006\\u2009\\u200A\\u202F\\u205F`;
 /** A combining mark that shows, with no letter under it: it stands in its space as a quote does. */
 const ON_A_SPACE = `(?!${UNSEEN})\\p{M}(?<=\\p{Zs}${UNSEEN}*\\p{M})`;
+/**
+ * A combining mark of no one script, at the start of the name, after the
+ * empty pattern of Braille or after a character that shows nothing and is no
+ * mark itself: the browser draws it beside the letter before it, not over
+ * it. A mark of a script of its own may stand so in a word, as in Bengali.
+ */
+const ON_NOTHING = `[\\u0300-\\u034E\\u0350-\\u036F\\u0483-\\u0487\\u1DC0-\\u1DFF\\u20D0-\\u20F0\\uFE20-\\uFE2F\\u1AB0-\\u1AFF](?<=(?:^|\\u2800|(?!\\p{M})${UNSEEN})[\\p{M}${UNSEEN}]*.)`;
 /** A combining mark of two small strokes on a sign, as on a full stop, where it reads as a small double quote. On a letter it is an accent, and another mark on a sign, as in an emoji, is no quote. */
 const ON_A_SIGN = `(?<=[\\p{P}\\p{S}][\\p{M}${UNSEEN}]*)[\\u030B\\u030E\\u030F]`;
+/** Marks of two small strokes that stand beside a letter, or that no name in letters of ours has: the voiced sound mark after anything but kana, and the double accents of Hebrew's and of Vedic's chant. */
+const TWO_STROKES = "(?<![\\p{scx=Hira}\\p{scx=Kana}])[\\u3099\\u309B\\uFF9E]|[\\u059E\\u1CDA]";
+/** Those that read as a double quote by themselves. */
+const ALONE = `${ON_A_SPACE}|${ON_NOTHING}|${ON_A_SIGN}|${TWO_STROKES}`;
+/** A high combining mark of one stroke on a sign, as an apostrophe on a full stop, right before a quote: the two are as large as a double one. With no quote after it, it is one stroke. */
+const HIGH_ON_A_SIGN = `(?<=[\\p{P}\\p{S}][\\p{M}${UNSEEN}]*)[\\u0300\\u0301\\u030D\\u0312-\\u0314\\u0340\\u0341\\u0343\\u0351\\u0357\\u0485\\u0486](?=[${BETWEEN}]*[${SINGLE}${DOUBLE}])`;
 /** What reads as a double quote: marks side by side, of which the later ones may be combining ones, or one double one. */
-const DOUBLE_QUOTE = new RegExp(`(?:[${SINGLE}${DOUBLE}]|${ON_A_SPACE}|${ON_A_SIGN})(?:[${BETWEEN}]*[${SINGLE}${DOUBLE}\\p{M}])+|[${DOUBLE}]|${ON_A_SPACE}|${ON_A_SIGN}`, "gu");
+const DOUBLE_QUOTE = new RegExp(`(?:[${SINGLE}${DOUBLE}]|${ALONE}|${HIGH_ON_A_SIGN})(?:[${BETWEEN}]*[${SINGLE}${DOUBLE}\\p{M}])+|[${DOUBLE}]|${ALONE}`, "gu");
 
 /** A client's name, in quotes, which are the line's only double ones: one in the name shows as a single quote, as a quote inside a quote is written. */
 const client: ThingOf = ({ clientName }, { texts }) =>

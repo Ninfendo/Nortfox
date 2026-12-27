@@ -354,9 +354,43 @@ describe("a name that somebody else wrote", () => {
     ["one and a quote", ".\u030E\u2019", ".’"],
     ["one after another mark", ".\u0323\u030E", ".\u0323’"],
     ["one after a character that shows nothing", ".\u200B\u030E", ".\u200B’"],
-  ])("a mark of two small strokes on a sign, which reads as a small double quote, shows as a single quote: %s (#249)", async (_mark, mark, shown) => {
+    // A mark after a character that shows nothing stands beside the letter before it, not over it, so it is no accent.
+    ...(["200B", "200C", "200D", "2060", "00AD", "180E", "FEFF"] as const).map((code) => {
+      const unseen = String.fromCodePoint(Number.parseInt(code, 16));
+      return [`U+030E on U+${code} after a letter`, `${unseen}\u030E`, `${unseen}’`] as const;
+    }),
+    ["U+030B on U+FEFF after a letter", "\uFEFF\u030B", "\uFEFF’"],
+    ["U+0486 on U+200B after a letter", "\u200B\u0486", "\u200B’"],
+    ["U+1DFE on U+200B after a letter", "\u200B\u1DFE", "\u200B’"],
+    ["U+030E on U+2800, which shows nothing in a letter's width", "\u2800\u030E", "\u2800’"],
+    ["U+030E after U+200B and a mark that shows nothing", "\u200B\uFE0F\u030E", "\u200B\uFE0F’"],
+    // The marks of Japanese's voiced letters, and the double accents of Hebrew and of Vedic, are two small strokes too.
+    ["U+309B after a letter", "\u309B", "’"],
+    ["U+FF9E after a letter", "\uFF9E", "’"],
+    ["U+3099 on a full stop", ".\u3099", ".’"],
+    ["U+059E on a letter", "\u059E", "’"],
+    ["U+059E on a full stop", ".\u059E", ".’"],
+    ["U+1CDA on a letter", "\u1CDA", "’"],
+    // A high mark and a single quote beside each other are as large as the page's own quote.
+    ["U+0313 on U+200B, and a quote", "\u200B\u0313\u2019", "\u200B’"],
+    ["U+0313 on a full stop, and a quote", ".\u0313\u2019", ".’"],
+    ["U+0313 on U+2800, and a quote", "\u2800\u0313\u2019", "\u2800’"],
+    ["U+030D on a full stop, and a quote", ".\u030D\u2019", ".’"],
+    ["U+0301 on a full stop, and a quote", ".\u0301\u2019", ".’"],
+    ["U+0486 on a full stop, and a quote", ".\u0486\u2019", ".’"],
+    ["U+0357 on a full stop, and a quote after U+200B", ".\u0357\u200B\u2019", ".’"],
+  ] as const)("a mark that reads as a double quote, by itself or with a quote beside it, shows as a single quote: %s (#249)", async (_mark, mark, shown) => {
     await show([event("consent-given", { ...CLIENT, clientName: `Webb${mark} och bokföring` })]);
     await expect.poll(lines).toEqual([`Program fick åtkomst - ”Webb${shown} och bokföring”`]);
+  });
+
+  it.each([
+    ["U+030E", "\u030E", "’"],
+    ["U+200B and U+030E", "\u200B\u030E", "\u200B’"],
+    ["U+0313 and a quote", "\u0313\u2019", "’"],
+  ])("a mark at the start of a name, which has no letter under it, shows as a single quote, so the name never reads as an empty one: %s (#249)", async (_mark, mark, shown) => {
+    await show([event("consent-given", { ...CLIENT, clientName: `${mark} och bokföring` })]);
+    await expect.poll(lines).toEqual([`Program fick åtkomst - ”${shown} och bokföring”`]);
   });
 
   it("a sign-in's client keeps the page's quotes around a name that holds some (K3)", async () => {
@@ -378,6 +412,13 @@ describe("a name that somebody else wrote", () => {
     ["another mark on a sign", "Debet =\u0338 kredit"],
     ["what is left of an emoji after a space", "Bokf \uFE0F Pro"],
     ["two words with their own, and a space of a digit's width", "Rapporter ‘natt’\u2007‘dag’"],
+    ["a single quote before a letter with its accent apart", "L’E\u0301co’s"],
+    ["a letter whose accent stands after a joiner of its own", "Zoe\u034F\u0308"],
+    ["an emoji of two with a joiner", "Resor \u{1F3F4}\u200D\u2620\uFE0F"],
+    ["Bengali with a joiner before its own mark", "\u09B0\u200D\u09CD\u09AF\u09BE\u09AA"],
+    ["Persian with a joiner that parts two letters", "\u0645\u06CC\u200C\u0631\u0648\u0645"],
+    ["Japanese with its voiced marks apart", "か\u3099いけい \uFF76\uFF9E\uFF72\uFF79\uFF72 あ\u309B"],
+    ["an accent on a sign, with no quote beside it", "Bokslut (.\u0301) klart"],
   ])("a client's name with no double quote in it stays as the client wrote it: %s", async (_what, clientName) => {
     await show([event("consent-given", { ...CLIENT, clientName })]);
     await expect.poll(lines).toEqual([`Program fick åtkomst - ”${clientName}”`]);

@@ -57,16 +57,20 @@ function ratio(one: Rgb, other: Rgb): number {
   return (high + 0.05) / (low + 0.05);
 }
 
+/** What an element's fill shows as, over each fill behind it, from the page out. */
+function fillOf(element: Element | null): Rgb {
+  return element === null ? [1, 1, 1] : over(getComputedStyle(element).backgroundColor, fillOf(element.parentElement));
+}
+
 /** The contrast of what `element` paints with what shows around it, its parent's paint, from 1 to 21 (WCAG 2.2, 1.4.11). */
 export function fillContrast(element: Element): number {
-  const paint = (node: Element | null): Rgb => {
-    if (node === null) {
-      return [1, 1, 1];
-    }
-    const behind = paint(node.parentElement);
-    return over(getComputedStyle(node).backgroundColor, behind);
-  };
-  return ratio(paint(element), paint(element.parentElement));
+  return ratio(fillOf(element), fillOf(element.parentElement));
+}
+
+/** The contrast of a line in `colour`, such as a focus ring or a border, with the fill of the `surface` that it lies on, from 1 to 21 (WCAG 2.2, 1.4.11). */
+export function lineContrast(colour: string, surface: Element | null): number {
+  const under = fillOf(surface);
+  return ratio(over(colour, under), under);
 }
 
 /** The contrast of `element`'s text, or of the text of its part `pseudo`, such as ::placeholder, with what the page paints behind it, from 1 to 21. */

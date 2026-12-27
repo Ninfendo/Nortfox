@@ -16,8 +16,8 @@
 
     /*
      * The border of a field, which Luma leaves out: its fill alone is under
-     * 3:1 (docs/design/README.md, rule 5; #228). An error, focus and a
-     * choice keep the border that Luma gives them.
+     * 3:1 (docs/design/README.md, rule 5; #228). Focus and
+     * a choice keep the border that Luma gives them.
      */
     .cn-input,
     .cn-input-group,
@@ -26,6 +26,23 @@
     .cn-checkbox:where(:not([data-checked])),
     .cn-radio-group-item:where(:not([data-checked])) {
       @apply border-input;
+    }
+
+    /*
+     * The border of a field with an error, in --destructive-ink in both
+     * modes (docs/design/rules.md, section 3; #228): Luma's own is another
+     * red, at half in dark.
+     */
+    .cn-input,
+    .cn-select-trigger,
+    .cn-textarea,
+    .cn-checkbox,
+    .cn-radio-group-item {
+      @apply aria-invalid:border-destructive-ink dark:aria-invalid:border-destructive-ink;
+    }
+
+    .cn-input-group {
+      @apply has-[[data-slot][aria-invalid=true]]:border-destructive-ink dark:has-[[data-slot][aria-invalid=true]]:border-destructive-ink;
     }
   }
 }
