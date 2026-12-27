@@ -15,8 +15,11 @@
 // or a code of fewer than six digits, shows its text and takes focus, and
 // nothing is sent. "Försök igen" is busy while it runs, and keeps its
 // message and the focus until the answer comes, also when that try fails
-// offline. The consent and invitation pages of slice 2d's part 6 use
-// this form too. On the consent page each password attempt carries the
+// offline. Once it has signed the person in, the message would be untrue:
+// it goes, and its focus goes to "Logga in", which is busy still.
+//
+// The consent and invitation pages of slice 2d's part 6 use this form too.
+// On the consent page each password attempt carries the
 // authorization request's id in loginWithPassword's body, so the sign-in
 // names the client, a failed one too (plan D3); the TOTP step sends only
 // the challenge and the code, since the challenge keeps the id. The login
@@ -69,11 +72,13 @@ export function messageOf(failure: Failure): FormMessage | undefined {
 
 /** The fields of the form, by the pointer of the operation's input that each holds. */
 type FieldName = "identifier" | "password" | "code";
+/** What else of it takes focus: its message, and "Logga in". */
+type Target = FieldName | "message" | "submit";
 
 type Step = { readonly name: "password" } | { readonly name: "code"; readonly challenge: string };
 
 /** Where focus goes next; none until something moves it, when the form takes no focus as it mounts. */
-type Focus = FieldName | "message" | undefined;
+type Focus = Target | undefined;
 
 export interface LoginFormProps {
   /** The text of a refusal that came back to the page by its code, shown when the form shows. */
@@ -109,7 +114,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
   const [errors, setErrors] = useState<Partial<Record<FieldName, Said>>>({});
   const [message, setMessage] = useState<FormMessage | undefined>(refusal === undefined ? undefined : { look: "refusal", text: refusal });
   const [focus, setFocus] = useState<{ readonly on: Focus }>({ on: takesFocus ? (refusal === undefined ? "identifier" : "message") : undefined });
-  const targets = useRef<Partial<Record<FieldName | "message", HTMLElement | null>>>({});
+  const targets = useRef<Partial<Record<Target, HTMLElement | null>>>({});
 
   useEffect(() => {
     if (focus.on !== undefined) {
@@ -160,6 +165,11 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
       } else {
         await call((options) => client.verifyTotp({ challenge: step.challenge, code: values.code }, options), { signsIn: () => true });
       }
+      // The person is signed in, while the page reads the session or makes its own call: no message says otherwise. The focus of one that goes stays in the form.
+      if (targets.current.message?.contains(document.activeElement) === true) {
+        setFocus({ on: "submit" });
+      }
+      setMessage(undefined);
       await onSignedIn();
     } catch (error) {
       fail(failureOf(error));
@@ -271,7 +281,15 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
           <CodeField label={t("login.code")} {...field("code")} />
         </>
       )}
-      <Button type="submit" className="h-10 w-full" busy={busy || pageBusy} disabledReason={reason}>
+      <Button
+        ref={(element: HTMLElement | null) => {
+          targets.current.submit = element;
+        }}
+        type="submit"
+        className="h-10 w-full"
+        busy={busy || pageBusy}
+        disabledReason={reason}
+      >
         {t("login.submit")}
       </Button>
       {step.name === "code" && (

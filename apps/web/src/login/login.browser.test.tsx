@@ -368,8 +368,8 @@ describe("Försök igen of a failed sign-in", () => {
   const totp = () => Promise.resolve({ outcome: "totp-required" as const, challenge: CHALLENGE });
 
   /** The step's form, once its call has failed: focus is on the message, and Tab goes to "Försök igen". */
-  async function failedStep(step: "the password" | "the code", calls: { readonly loginWithPassword: Operations["loginWithPassword"]; readonly verifyTotp: Operations["verifyTotp"] }) {
-    const app = await renderApp(loginClient(calls).client, "/login");
+  async function failedStep(step: "the password" | "the code", calls: { readonly loginWithPassword: Operations["loginWithPassword"]; readonly verifyTotp: Operations["verifyTotp"] }, others: Partial<Operations> = {}) {
+    const app = await renderApp(loginClient({ ...calls, ...others }).client, "/login");
     await fillPassword();
     await submit().click();
     if (step === "the code") {
@@ -424,6 +424,45 @@ describe("Försök igen of a failed sign-in", () => {
     await expect.element(retry()).not.toHaveAttribute("aria-busy");
     await expect.element(retry()).toHaveFocus();
     await expect.element(failed()).toBeVisible();
+  });
+
+  it.each(["the password", "the code"] as const)("once Försök igen has signed the person in, nothing says that they are not, and focus is on the busy Logga in until the page has read the session: %s (#232)", async (step) => {
+    const session = deferred<Session>();
+    const { sent, ...calls } = callsOf(step, () => Promise.resolve({ outcome: "signed-in" }) as Promise<never>);
+    let reads = 0;
+    const getSession = () => {
+      reads += 1;
+      return reads === 1 ? Promise.reject(SIGNED_OUT()) : session.promise;
+    };
+    const app = await failedStep(step, calls, { getSession, listCompanies: () => Promise.resolve(companiesPage([COMPANY])), listRecentCompanies: () => Promise.resolve({ companies: [] }) });
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => reads).toBe(2);
+    expect(sent()).toBe(2);
+    await expect.poll(() => page.getByRole("alert").elements()).toEqual([]);
+    await expect.element(submit()).toHaveAttribute("aria-busy", "true");
+    await expect.element(submit()).toHaveFocus();
+    session.resolve(SESSION);
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    expect(app.location()).toBe("/companies");
+    expect(sent()).toBe(2);
+  });
+
+  it("the focus stays where the person has gone while Försök igen runs, once it has signed them in", async () => {
+    const again = deferred<never>();
+    const { sent, ...calls } = callsOf("the password", () => again.promise);
+    let reads = 0;
+    const getSession = () => {
+      reads += 1;
+      return reads === 1 ? Promise.reject(SIGNED_OUT()) : new Promise<never>(() => undefined);
+    };
+    await failedStep("the password", calls, { getSession });
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(sent).toBe(2);
+    await identifier().click();
+    again.resolve({ outcome: "signed-in" } as never);
+    await expect.poll(() => page.getByRole("alert").elements()).toEqual([]);
+    await expect.element(submit()).toHaveAttribute("aria-busy", "true");
+    await expect.element(identifier()).toHaveFocus();
   });
 
   it("a password that Försök igen sends goes on to the code, with no message and focus in its field", async () => {
