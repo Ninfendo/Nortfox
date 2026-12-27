@@ -30,6 +30,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { failureAfter, type Failure } from "../api/call.ts";
 import { RowFailure } from "../companies/row-failure.tsx";
 import { clockOf } from "../shared/clock-of.ts";
+import { SECOND_CLICK_MS } from "../shared/second-click.ts";
 import { idleWait } from "./idle.tsx";
 import { OfflineBar } from "./offline-bar.tsx";
 import { useOnline } from "./online.ts";
@@ -43,7 +44,7 @@ export interface IdleDialogProps {
 }
 
 /** How long the dialog stays after a press at the least, in milliseconds: the second half of a double-click comes within that time. */
-export const STAYS_MS = 500;
+export const STAYS_MS = SECOND_CLICK_MS;
 
 /** The control of the open list that `element` is in, such as a select's; null outside one. */
 function controlOf(element: Element | null): HTMLElement | null {

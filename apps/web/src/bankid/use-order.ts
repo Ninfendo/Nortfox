@@ -10,7 +10,12 @@
 // - The code of an order for another device shows for 5 minutes, counted on
 //   the clock and not by the page's waits, which a browser slows in a tab
 //   that no one sees. "Förläng tiden" cancels the order, starts a new one and
-//   gives 5 minutes again. When the time runs out the asking stops.
+//   gives 5 minutes again.
+// - When the time runs out the view says so at once, and three more collects
+//   go, a second apart. The server asks BankID at most once every two seconds,
+//   so a code that was scanned just before is known a moment after. Then the
+//   view goes on with the order, or says how it ended; nothing else that these
+//   say shows, such as that nobody scanned the code.
 // - BankID ends an order whose code nobody has scanned after half a minute,
 //   with startFailed. While there is time left a new order takes its place,
 //   and nothing tells of it. No other failure starts an order by itself: two
@@ -19,10 +24,13 @@
 // - Once the code is scanned (userSign) the time stops for good.
 // - In the middle of an order, NortFox's own failure and no answer keep the
 //   last code, and the page asks again the next second, for 30 seconds in a
-//   row. A 429 and a 503 say how long to wait. While the browser is offline
-//   the page asks nothing. Every other failure is final, and so is NortFox's
-//   own at a start, which has no code to keep. A start that finds BankID down
-//   for maintenance is sent again, and shows it at the third in a row.
+//   row. The time that the computer slept, or the browser held the tab still,
+//   is none of these: a collect that was under way then fails as the page
+//   wakes, though the server is well. A 429 and a 503 say how long to wait.
+//   While the browser is offline the page asks nothing. Every other failure is
+//   final, and so is NortFox's own at a start, which has no code to keep. A
+//   start that finds BankID down for maintenance is sent again, and shows it at
+//   the third in a row.
 // - An answer belongs to the order that it was asked for, and that of an
 //   order that the person has left is dropped, but for one: a complete order
 //   has signed the person in at the server, so the page goes on to the
@@ -38,7 +46,7 @@
 
 import type { BankIdLoginStatus, BankIdOrder, Operations } from "@nortfox/client";
 import { useEffect, useLayoutEffect, useState } from "react";
-import { failureOf, type Failure } from "../api/call.ts";
+import { CALL_TIMEOUT_MS, failureOf, type Failure } from "../api/call.ts";
 
 /** How the person uses the BankID app: on another device, which scans the QR code, or on this one. */
 export type OrderKind = BankIdOrder["kind"];
@@ -48,7 +56,8 @@ export type CollectBody = Omit<Parameters<Operations["collectBankIdLogin"]>[0], 
 
 /** What the order is for: its calls, each through call(), and what follows it. */
 export interface OrderUse {
-  readonly start: (kind: OrderKind) => Promise<BankIdOrder>;
+  /** Starts an order. A start may wait for another one of the page's: it leaves only if `wanted` still says that the view wants the order, and fails otherwise. */
+  readonly start: (kind: OrderKind, wanted: () => boolean) => Promise<BankIdOrder>;
   readonly collect: (orderId: string, body: CollectBody) => Promise<BankIdLoginStatus>;
   readonly cancel: (orderId: string) => Promise<void>;
   /** The first login's password step. */
@@ -128,6 +137,16 @@ const ASKS_AFTER_MS = SECOND;
 /** For how long in a row the page rides out NortFox's own failures in the middle of an order. */
 export const FAILS_FOR_MS = 30 * SECOND;
 
+/** How much later than its own time-out a call may end in a page that runs: a browser slows the timers of a tab that no one sees to one a second. */
+const TIMER_LAG_MS = SECOND;
+
+/**
+ * How many collects go once the time of the code has run out. The server asks
+ * BankID two seconds after it last did, so the first or the second of them
+ * tells of a scan in the last seconds; the third is there for one that fails.
+ */
+const LATE_COLLECTS = 3;
+
 /** How many times in a row a start may find BankID down for maintenance before the view says so. */
 const DOWN_LIMIT = 3;
 
@@ -162,8 +181,8 @@ interface Order {
   cancelled: boolean;
   /** Whether the server has said that it works no more, so there is nothing to cancel. */
   over: boolean;
-  /** When the first of NortFox's own failures in a row left. */
-  failingSince?: number | undefined;
+  /** For how long NortFox's own failures in a row have gone on, from when the first of them left, without the time that the page slept; none before one. */
+  failingFor?: number | undefined;
   /** How many times in a row its start has found BankID down. */
   down: number;
 }
@@ -184,6 +203,16 @@ function isFinal(failure: Failure): boolean {
   return failure.kind === "not-allowed" || failure.kind === "signed-out" || (failure.kind === "refused" && !asksToWait(failure));
 }
 
+/** Whether the page slept while a call ran that failed after `took`: no call goes on longer than its own time-out, which itself may end it a little late. */
+function sleptThrough(failure: Failure, took: number): boolean {
+  return took > CALL_TIMEOUT_MS + (failure.kind === "timeout" ? TIMER_LAG_MS : 0);
+}
+
+/** Whether a failed order's hint code says that the person did something with the code: BankID gives startFailed when nobody has scanned it, and an order that NortFox failed has none. */
+function tellsOfScan(hintCode: string | undefined): boolean {
+  return hintCode !== undefined && hintCode !== "startFailed";
+}
+
 /** What the view gives the orders, as it is now. */
 type Given = Pick<OrderOptions, "use" | "online" | "onOffline">;
 
@@ -200,6 +229,8 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   let displayEnds: number | undefined;
   let ask = 0;
   let tick = 0;
+  // How many collects may still go though the time of the code has run out.
+  let late = 0;
   // The call that waits for the browser to be online.
   let held: (() => void) | undefined;
 
@@ -223,7 +254,18 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   const end = (why: OrderEnd) => {
     stopAsking();
     stopTime();
+    late = 0;
     show({ phase: "ended", end: why, retrying: false });
+  };
+  /** The time of the code has run out. The collect that waits for its second still goes, and a few after it, but no start. */
+  const timeOut = () => {
+    if (current?.id === undefined) {
+      stopAsking();
+    }
+    stopTime();
+    held = undefined;
+    late = LATE_COLLECTS;
+    show({ phase: "ended", end: { why: "time-out" }, retrying: false });
   };
   /** Shows the time that the code has left, and looks again as the next second starts. */
   const look = () => {
@@ -233,7 +275,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     }
     const left = displayEnds - clock();
     if (left <= 0) {
-      end({ why: "time-out" });
+      timeOut();
       return;
     }
     show({ ...pending(), secondsLeft: Math.ceil(left / SECOND) });
@@ -241,7 +283,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   };
 
   const askLater = (order: Order, ms = ASKS_AFTER_MS) => {
-    if (!rests()) {
+    if (!rests() || late > 0) {
       ask = orderWait.start(() => {
         next(order);
       }, ms);
@@ -249,25 +291,32 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   };
   /** The order's next call: its start, until it has an id, and then a collect. */
   const next = (order: Order) => {
+    // One of the few that go after the time of the code: it waits for no connection, and most of what it says shows nowhere.
+    const isLate = rests();
     if (!given.online) {
-      held = () => {
-        next(order);
-      };
+      if (!isLate) {
+        held = () => {
+          next(order);
+        };
+      }
       return;
+    }
+    if (isLate) {
+      late -= 1;
     }
     const { id } = order;
     const left = clock();
     const fails = (error: unknown) => {
-      failed(order, failureOf(error), left);
+      failed(order, failureOf(error), left, isLate);
     };
     if (id === undefined) {
       order.starting = true;
-      given.use.start(order.kind).then((answer) => {
+      given.use.start(order.kind, () => order === current).then((answer) => {
         started(order, answer);
       }, fails);
     } else {
       given.use.collect(id, {}).then((answer) => {
-        collected(order, id, answer);
+        collected(order, id, answer, isLate);
       }, fails);
     }
   };
@@ -301,7 +350,10 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
       displayEnds ??= clock() + DISPLAY_MS;
     }
     look();
-    askLater(order);
+    // The time may have run out as the start answered: nobody has seen this code, so there is no scan to ask about.
+    if (!rests()) {
+      askLater(order);
+    }
   };
 
   /** Goes on with a complete order, in place of every other. */
@@ -312,7 +364,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     await given.use.complete(orderId);
     end({ why: "used" });
   };
-  const collected = (order: Order, orderId: string, { status, hintCode, qrData }: BankIdLoginStatus) => {
+  const collected = (order: Order, orderId: string, { status, hintCode, qrData }: BankIdLoginStatus, isLate: boolean) => {
     if (status === "complete") {
       show({ phase: "completing", hintCode: pending().hintCode });
       void goOn(orderId);
@@ -321,7 +373,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     if (order !== current) {
       return;
     }
-    order.failingSince = undefined;
+    order.failingFor = undefined;
     if (status === "password-step") {
       stopTime();
       show({
@@ -338,7 +390,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
       // Only an order for another device whose code nobody has scanned has time left.
       if (hintCode === "startFailed" && displayEnds !== undefined && displayEnds > clock()) {
         begin();
-      } else {
+      } else if (!isLate || tellsOfScan(hintCode)) {
         end({ why: "failed", hintCode });
       }
       return;
@@ -347,6 +399,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     const scanned = before.scanned || hintCode === "userSign";
     // An answer from after the time ran out counts when it says that the code was scanned before.
     if (rests() && !scanned) {
+      askLater(order);
       return;
     }
     if (scanned) {
@@ -358,7 +411,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   };
 
   /** A call of the order, which left at `left`, failed. */
-  const failed = (order: Order, failure: Failure, left: number) => {
+  const failed = (order: Order, failure: Failure, left: number, isLate: boolean) => {
     order.starting = false;
     if (order !== current) {
       return;
@@ -366,14 +419,21 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     if (isFinal(failure)) {
       // A refusal says that the order is unknown, used or failed.
       order.over = failure.kind === "refused";
-      end({ why: "call", failure });
+      if (!isLate || (failure.kind === "refused" && failure.problem.code === "bankid-unknown-person")) {
+        end({ why: "call", failure });
+      }
       return;
     }
+    const waits = asksToWait(failure) ? Math.max((failure.retryAfterSeconds ?? 0) * SECOND, ASKS_AFTER_MS) : ASKS_AFTER_MS;
     if (rests()) {
+      askLater(order, waits);
       return;
     }
-    const { failingSince = left, down } = order;
-    order.failingSince = undefined;
+    const took = clock() - left;
+    // From the end of the failure before to this call's start is the page's own wait, however long the page slept in it.
+    const failingFor = (order.failingFor === undefined ? 0 : order.failingFor + ASKS_AFTER_MS) + took;
+    const { down } = order;
+    order.failingFor = undefined;
     order.down = 0;
     if (failure.kind === "offline") {
       given.onOffline();
@@ -387,13 +447,15 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
       if (order.down === DOWN_LIMIT) {
         end({ why: "call", failure });
       } else {
-        askLater(order, Math.max((failure.retryAfterSeconds ?? 0) * SECOND, ASKS_AFTER_MS));
+        askLater(order, waits);
       }
-    } else if (order.id === undefined || failure.kind === "timeout" || clock() - failingSince >= FAILS_FOR_MS) {
+    } else if (order.id !== undefined && sleptThrough(failure, took)) {
+      askLater(order);
+    } else if (order.id === undefined || failure.kind === "timeout" || failingFor >= FAILS_FOR_MS) {
       // A call that timed out has taken the 30 seconds by itself.
       end({ why: "call", failure });
     } else {
-      order.failingSince = failingSince;
+      order.failingFor = failingFor;
       askLater(order);
     }
   };

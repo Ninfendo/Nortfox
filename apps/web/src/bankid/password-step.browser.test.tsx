@@ -14,7 +14,7 @@ import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import type { Operations } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { bankId, loginClient, openBankId } from "../../test/bankid-view.ts";
+import { bankId, loginClient, openBankId, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { seeCaches } from "../../test/cached.ts";
 import { BOTH_LINKS, COMPANY, SESSION, SIGNED_OUT, deferred, refusal } from "../../test/fake-client.ts";
@@ -336,7 +336,7 @@ describe("while the browser is offline", () => {
     await userEvent.keyboard("{Enter}");
     await settle();
     expect(server.newCalls()).toEqual([]);
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     expect(server.newCalls()).toEqual(["cancel 1"]);
   });
@@ -346,7 +346,7 @@ describe("Avbryt", () => {
   it("cancels the order, and gives the login page back with the focus on Logga in med BankID", async () => {
     await atStep();
     await bankId.password().fill(PASSWORD);
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     expect(server.newCalls()).toEqual(["cancel 1"]);
     expect(bankId.passwordStep().elements()).toEqual([]);
@@ -354,6 +354,7 @@ describe("Avbryt", () => {
     expect((bankId.password().element() as HTMLInputElement).value).toBe("");
     // The view opens anew with its own heading and an order of its own.
     server.collect = (pending) => Promise.resolve(pending);
+    await secondClickPassed();
     await bankId.opens().click();
     await expect.element(bankId.code()).toBeVisible();
     await expect.element(bankId.heading()).toHaveFocus();
@@ -369,7 +370,7 @@ describe("Avbryt", () => {
     await bankId.verify().click();
     await expect.element(bankId.alert()).toHaveFocus();
     expect(bankId.alert().element().textContent).toBe(t("problem.sign-in-failed.bankid-password"));
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     expect(bankId.alert().elements()).toEqual([]);
   });
@@ -381,7 +382,7 @@ describe("Avbryt", () => {
     server.confirm = (password) => answer.promise.then(() => confirm(password));
     await bankId.password().fill(PASSWORD);
     await bankId.verify().click();
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     answer.resolve(undefined);
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();

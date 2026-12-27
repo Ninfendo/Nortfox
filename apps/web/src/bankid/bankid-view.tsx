@@ -11,10 +11,10 @@
 //   until the next answer;
 // - at a person's first sign-in with BankID, the password step
 //   (password-step.tsx), with a heading of its own;
-// - when the order has ended, its message and "Försök igen" (order-ended.tsx);
-// - "Avbryt" under all of these, one button in the page for as long as the
-//   view shows, a link at the password step, which cancels the order and
-//   gives the login page back.
+// - when the order has ended, its message and "Försök igen" (order-ended.tsx).
+//
+// "Avbryt" under all of these is bankid-login.tsx's, which shows it before
+// the view has come too. It asks the view to cancel the order.
 //
 // The focus goes to the main message of each state: the heading as the view
 // opens and when a new order follows one that has ended, the status line at
@@ -24,9 +24,8 @@
 //
 // Slice 2f builds on: the app on this device comes with part 6.
 
-import { Button } from "@nortfox/ui";
 import { Smartphone } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { useClient } from "../api/client.ts";
 import { Loading } from "../app/loading.tsx";
 import { Look } from "../shared/page-message.tsx";
@@ -38,7 +37,6 @@ import { PasswordStep } from "./password-step.tsx";
 import { QrWay } from "./qr-way.tsx";
 import { StatusLine } from "./status-line.tsx";
 import { TimeSpoken } from "./time-left.tsx";
-import { useBankIdTexts } from "./texts.ts";
 import { useOrder, type OrderState } from "./use-order.ts";
 
 /** What a state holds of an order that waits, or that was complete a moment ago; nothing before the first answer and once the order has ended. */
@@ -49,11 +47,11 @@ function waitingOf(state: OrderState) {
   return state.phase === "pending" ? state : undefined;
 }
 
-export function BankIdView({ online, onOffline, onSignedIn, onLeave, onAnew, onTitle }: BankIdViewProps) {
-  const { t } = useBankIdTexts();
+export function BankIdView({ ref, since, online, onOffline, onSignedIn, onAnew, onTitle }: BankIdViewProps) {
   const client = useClient();
   const use = useMemo(() => loginOrder(client, onSignedIn), [client, onSignedIn]);
   const { state, extend, retry, cancel } = useOrder({ use, kind: "other-device", online, onOffline });
+  useImperativeHandle(ref, () => ({ cancel }), [cancel]);
   const status = useRef<HTMLParagraphElement>(null);
   const ended = state.phase === "ended" ? state : undefined;
   const step = state.phase === "password-step" ? state : undefined;
@@ -75,10 +73,6 @@ export function BankIdView({ online, onOffline, onSignedIn, onLeave, onAnew, onT
     }
     hadEnded.current = hasEnded;
   }, [scanned, hasEnded, onAnew]);
-  const leave = () => {
-    cancel();
-    onLeave();
-  };
 
   return (
     <>
@@ -89,22 +83,13 @@ export function BankIdView({ online, onOffline, onSignedIn, onLeave, onAnew, onT
         <div aria-busy={loads || undefined} className="flex flex-col gap-3">
           {code !== undefined && <QrWay {...code} online={online} onExtend={extend} />}
           {scanned && <Smartphone aria-hidden className="size-8 self-center" />}
-          {loads && <Loading />}
+          {loads && <Loading since={state.phase === "starting" ? since : undefined} />}
         </div>
       ) : (
         <OrderEnded end={ended.end} way="other-device" retrying={ended.retrying} online={online} onRetry={retry} />
       )}
       <StatusLine ref={status} way="other-device" waits={waiting !== undefined} hintCode={waiting?.hintCode} />
       <TimeSpoken secondsLeft={code?.secondsLeft} />
-      {step === undefined ? (
-        <Button type="button" variant="outline" className="h-10 w-full" onClick={leave}>
-          {t("outside.cancel")}
-        </Button>
-      ) : (
-        <Button type="button" variant="link" onClick={leave}>
-          {t("outside.cancel")}
-        </Button>
-      )}
     </>
   );
 }

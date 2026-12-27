@@ -18,7 +18,7 @@ import { encode } from "uqr";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { bankId, loginClient, openBankId } from "../../test/bankid-view.ts";
+import { bankId, loginClient, openBankId, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, qrCode, type BankIdServer } from "../../test/bankid.ts";
 import { BOTH_LINKS, COMPANY, SESSION, SIGNED_OUT, deferred } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
@@ -292,7 +292,7 @@ describe("Avbryt", () => {
     onTestFinished(() => {
       document.removeEventListener("focusin", onFocus);
     });
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     // The form that comes back takes no focus on the way.
     expect(focused).toEqual([t("outside.cancel"), t("login.with-bankid")]);
@@ -306,7 +306,7 @@ describe("Avbryt", () => {
     const refused = t("oidc-login-refusal.oidc-account-not-linked");
     await openBankId(server, { path: "/login?error=oidc-account-not-linked" });
     expect(page.getByText(refused).elements()).toEqual([]);
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     expect(page.getByText(refused).elements()).toEqual([]);
     expect(bankId.alert().elements()).toEqual([]);
@@ -316,17 +316,18 @@ describe("Avbryt", () => {
     await openBankId(server);
     server.newCalls();
     goOffline();
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     expect(server.newCalls()).toEqual(["cancel 1"]);
     window.dispatchEvent(new Event("online"));
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     window.dispatchEvent(new Event("online"));
+    await secondClickPassed();
     await bankId.opens().click();
     await expect.element(bankId.code()).toBeVisible();
     await expect.element(bankId.heading()).toHaveFocus();
     expect(server.newCalls()).toEqual(["start other-device"]);
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
   });
 });
@@ -384,9 +385,13 @@ describe("a complete order", () => {
       signedIn = true;
       return Promise.resolve({ status: "complete" });
     };
+    const since = performance.now();
     await clock.pass(SECOND);
     expect(bankId.status().textContent).toBe(t("bankid-view.rfa9"));
     expect(document.querySelector("main svg.lucide-smartphone")?.closest("[aria-busy=true]")).not.toBeNull();
+    // A wait of its own, long after the one for the first code: its skeleton waits 300 ms too.
+    await expect.poll(() => document.querySelector("main [data-slot=loading]"), { interval: 20, timeout: SKELETON_AFTER_MS + 5_000 }).not.toBeNull();
+    expect(performance.now() - since).toBeGreaterThanOrEqual(SKELETON_AFTER_MS);
     read.resolve(undefined);
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
     await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toBeVisible();
@@ -423,7 +428,7 @@ describe("the login page around it", () => {
     await bankId.opens().click();
     await expect.element(bankId.code()).toBeVisible();
     expect(notice.elements()).toEqual([]);
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     await expect.element(notice).toBeVisible();
   });

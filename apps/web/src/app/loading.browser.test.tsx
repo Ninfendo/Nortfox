@@ -44,6 +44,22 @@ describe("the loading parts", () => {
     expect(skeletons()[0]?.querySelectorAll("[data-slot=skeleton]").length).toBeGreaterThan(0);
   });
 
+  it("show a skeleton at once in the next part of a wait that has lasted 300 ms, and else once the whole of it has", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await render(<Loading since={9_700} />);
+    expect(skeletons()).toHaveLength(1);
+    await render(<Loading since={9_900} />);
+    expect(skeletons()).toHaveLength(1);
+    vi.advanceTimersByTime(199);
+    await rendered();
+    expect(skeletons()).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    await rendered();
+    expect(skeletons()).toHaveLength(2);
+    now.mockRestore();
+  });
+
   it("show a thin progress line on a refetch, and nothing when no refetch runs", async () => {
     const shown = await render(<Refreshing active />);
     const line = document.querySelector<HTMLElement>("[data-slot=refreshing]");

@@ -9,13 +9,13 @@
 
 import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
-import { expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { SKELETON_AFTER_MS } from "../src/app/loading.tsx";
 import { bankIdFile } from "../src/bankid/bankid-login.tsx";
 import { bankId, loginClient, openBankId } from "./bankid-view.ts";
 import type { BankIdServer } from "./bankid.ts";
-import { BOTH_LINKS, refusal } from "./fake-client.ts";
+import { BOTH_LINKS, deferred, refusal } from "./fake-client.ts";
 import type { HeldClock } from "./held-clock.ts";
 import { goOffline } from "./online.ts";
 import { renderApp } from "./render-app.tsx";
@@ -55,6 +55,24 @@ async function afterCollect(server: BankIdServer, clock: HeldClock, error: Error
 const SERVER_FAILED = () => refusal(500, "internal-error", "Made-up detail of internal-error.", { errorId: ERROR_ID });
 
 export const VIEW_STATES: readonly ViewState[] = [
+  {
+    name: "the wait for the view's file",
+    code: false,
+    show: async (server) => {
+      const came = deferred<undefined>();
+      const { load } = bankIdFile;
+      vi.spyOn(bankIdFile, "load").mockImplementation(() => came.promise.then(load));
+      // A file that never comes would have the page wait for it in the tests after this one too (app/chunk-reload.tsx).
+      onTestFinished(() => {
+        came.resolve(undefined);
+      });
+      await renderApp(loginClient(server, METHODS), "/login");
+      await bankId.opens().click();
+      await expect.element(bankId.cancel()).toBeVisible();
+      await expect.poll(() => document.querySelector("main [data-slot=loading]"), { timeout: SKELETON_AFTER_MS + 5_000 }).not.toBeNull();
+      expect(server.calls).toEqual([]);
+    },
+  },
   {
     name: "the wait for the first code",
     code: false,

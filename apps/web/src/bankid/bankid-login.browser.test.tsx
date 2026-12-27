@@ -2,8 +2,9 @@
 
 // The file of the BankID view on the login page, which loads when the person
 // chooses BankID (issue #153; app/chunk-reload.tsx): meanwhile the card shows
-// the view's heading and a skeleton. When the file does not load, the card
-// says so with "Försök igen" and "Avbryt", and the page is not taken away:
+// the view's heading, a skeleton and "Avbryt". The wait for the file and for
+// the first QR code is one wait. When the file does not load, the card says
+// so with "Försök igen" and "Avbryt", and the page is not taken away:
 // the person can go back to the password. "Försök igen" loads the file once
 // more. When that fails too, as after an upgrade whose old file is gone, the
 // page reloads once, and else the message stays. Vite's event tells of a
@@ -13,7 +14,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
-import { bankId, loginClient } from "../../test/bankid-view.ts";
+import { bankId, loginClient, pressCancel } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { deferred } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
@@ -55,10 +56,11 @@ function doesNotLoad(): Promise<never> {
 }
 
 /** Opens the login page and presses BankID's button. */
-async function press(): Promise<void> {
-  await renderApp(loginClient(server), "/login");
+async function press() {
+  const app = await renderApp(loginClient(server), "/login");
   await bankId.opens().click();
   await settle();
+  return app;
 }
 
 const failed = () => page.getByRole("alert").getByText("Sidan kunde inte laddas.");
@@ -88,6 +90,81 @@ describe("the view's file", () => {
     await expect.element(bankId.heading()).toHaveFocus();
   });
 
+  it("leaves the way back while it has not come: Avbryt is there from the press on, and gives the login page with the focus on Logga in med BankID; the file changes nothing when it comes then", async () => {
+    const came = deferred<undefined>();
+    vi.spyOn(bankIdFile, "load").mockImplementation(() => came.promise.then(() => load()));
+    await press();
+    await expect.element(bankId.cancel()).toBeVisible();
+    await pressCancel();
+    await expect.element(bankId.opens()).toHaveFocus();
+    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
+    came.resolve(undefined);
+    await load();
+    await settle();
+    expect(bankId.heading().elements()).toEqual([]);
+    expect(server.newCalls()).toEqual([]);
+  });
+
+  it("keeps the focus on Avbryt when it comes, since the button stays, and so it does when the file comes at Försök igen", async () => {
+    const came = deferred<undefined>();
+    const asked = vi.spyOn(bankIdFile, "load").mockImplementation(() => came.promise.then(() => load()));
+    const { shown } = await press();
+    const button = bankId.cancel().element() as HTMLElement;
+    button.focus();
+    came.resolve(undefined);
+    await expect.element(bankId.code()).toBeVisible();
+    expect(bankId.cancel().element()).toBe(button);
+    await expect.element(bankId.cancel()).toHaveFocus();
+    await shown.unmount();
+    asked.mockImplementation(doesNotLoad);
+    await press();
+    await expect.element(failed()).toBeVisible();
+    const own = bankId.cancel().element();
+    asked.mockImplementation(load);
+    const started = deferred<undefined>();
+    server.start = (order) => started.promise.then(() => order);
+    const since = performance.now();
+    await bankId.retry().click();
+    // The wait is a new one, so its skeleton comes 300 ms after this press.
+    await expect.poll(() => document.querySelector("main [data-slot=loading]"), { interval: 20, timeout: SKELETON_AFTER_MS + 5_000 }).not.toBeNull();
+    expect(performance.now() - since).toBeGreaterThanOrEqual(SKELETON_AFTER_MS);
+    started.resolve(undefined);
+    await expect.element(bankId.code()).toBeVisible();
+    expect(bankId.cancel().element()).toBe(own);
+  });
+
+  it("and the first QR code are one wait: the skeleton shows 300 ms after the press, and stays, as high as it was, until the code comes", async () => {
+    const came = deferred<undefined>();
+    const started = deferred<undefined>();
+    vi.spyOn(bankIdFile, "load").mockImplementation(() => came.promise.then(() => load()));
+    server.start = (order) => started.promise.then(() => order);
+    await press();
+    const skeleton = () => document.querySelector("main [aria-busy=true] [data-slot=loading]");
+    await expect.poll(skeleton, { timeout: SKELETON_AFTER_MS + 2_000 }).not.toBeNull();
+    const place = () => [skeleton()?.getBoundingClientRect().top, bankId.cancel().element().getBoundingClientRect().top];
+    const before = place();
+    // Each frame that the browser paints from the file's coming on: what it shows of the skeleton.
+    const frames: unknown[] = [];
+    let watching = true;
+    const watch = () => {
+      if (watching) {
+        frames.push(place());
+        requestAnimationFrame(watch);
+      }
+    };
+    requestAnimationFrame(watch);
+    came.resolve(undefined);
+    await expect.poll(() => server.newCalls()).toEqual(["start other-device"]);
+    // Longer than a wait of its own would show nothing for.
+    await new Promise((resolve) => setTimeout(resolve, 2 * SKELETON_AFTER_MS));
+    watching = false;
+    expect(frames.length).toBeGreaterThan(5);
+    expect(new Set(frames.map((frame) => JSON.stringify(frame)))).toEqual(new Set([JSON.stringify(before)]));
+    started.resolve(undefined);
+    await expect.element(bankId.code()).toBeVisible();
+    expect(skeleton()).toBeNull();
+  });
+
   it("that does not load shows the page's own failure look in the card, with the focus on it, and the page is not reloaded", async () => {
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     vi.spyOn(bankIdFile, "load").mockImplementation(doesNotLoad);
@@ -105,7 +182,7 @@ describe("the view's file", () => {
     vi.spyOn(bankIdFile, "load").mockImplementation(doesNotLoad);
     await press();
     await expect.element(failed()).toBeVisible();
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
     expect(server.newCalls()).toEqual([]);
@@ -153,7 +230,7 @@ describe("the view's file", () => {
     expect(reload).not.toHaveBeenCalled();
     await expect.element(failed()).toBeVisible();
     // The page's own guard has not taken the page.
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
   });
 
@@ -204,7 +281,7 @@ describe("the view's file", () => {
     const gave = deferred<undefined>();
     asked.mockImplementation(() => gave.promise.then(() => doesNotLoad()));
     await bankId.retry().click();
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     gave.resolve(undefined);
     await settle();

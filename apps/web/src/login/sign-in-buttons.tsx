@@ -10,7 +10,9 @@
 // through goToServer, and tells first that a sign-in leaves, for the logout
 // of an idle end that still runs in another tab (app/idle.tsx). BankID's
 // opens the BankID view in the login page's card (bankid/bankid-login.tsx),
-// and has the focus again once that has closed. While the browser is offline,
+// and has the focus again once that has closed. A button takes no Enter that
+// repeats, since a key held down on the view's "Avbryt" goes on in BankID's
+// button and would open the view again. While the browser is offline,
 // each needs a connection. On the consent page each OIDC start carries the
 // authorization request's id in startOidcLogin's query (plan D3), and BankID
 // is left out, since a session from a BankID login approves no request (the
@@ -84,6 +86,11 @@ export function SignInButtons({ methods, online, ...options }: SignInButtonsProp
           label={signIn.label}
           disabledReason={reason}
           onClick={signIn.start}
+          onKeyDown={(event) => {
+            if (event.repeat && event.key === "Enter") {
+              event.preventDefault();
+            }
+          }}
         />
       ))}
     </div>

@@ -16,7 +16,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { bankidEn, bankidSv, withBankIdTexts } from "@nortfox/i18n/bankid";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { bankId, openBankId } from "../../test/bankid-view.ts";
+import { bankId, openBankId, pressCancel } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { refusal } from "../../test/fake-client.ts";
 import type { HeldClock } from "../../test/held-clock.ts";
@@ -184,7 +184,7 @@ describe("a failed order", () => {
     says({ status: "failed", hintCode: "userCancel" });
     await openAndCollect();
     server.newCalls();
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     expect(server.newCalls()).toEqual([]);
   });

@@ -10,7 +10,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { bankId, openBankId } from "../../test/bankid-view.ts";
+import { bankId, openBankId, pressCancel } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
@@ -110,7 +110,7 @@ describe("Förläng tiden", () => {
 });
 
 describe("the time-out", () => {
-  it("shows its text, which takes the focus, Försök igen as the view's primary, and Avbryt, and asks no more", async () => {
+  it("shows its text, which takes the focus, Försök igen as the view's primary, and Avbryt; it stays, with the focus, while the last collects go, and then the page asks no more", async () => {
     await openBankId(server);
     await untilLeft(30);
     (bankId.extend().element() as HTMLElement).focus();
@@ -125,8 +125,35 @@ describe("the time-out", () => {
     expect(bankId.status().textContent).toBe("");
     expect(bankId.spoken().textContent).toBe("");
     server.newCalls();
+    const alert = bankId.alert().element();
+    (bankId.retry().element() as HTMLElement).focus();
+    // Three more, one of which would tell of a scan in the last seconds.
+    await clock.pass(10 * SECOND);
+    expect(server.newCalls()).toEqual(["collect 1", "collect 1", "collect 1"]);
+    expect(bankId.alert().element()).toBe(alert);
+    expect(alert.textContent).toBe("Tiden för QR-koden har gått ut.");
+    await expect.element(bankId.retry()).toHaveFocus();
     await clock.pass(10 * SECOND);
     expect(server.newCalls()).toEqual([]);
+  });
+
+  it("gives way to the phone and BankID's text, with the focus on it, when the code was scanned in its last second", async () => {
+    await openBankId(server);
+    await untilLeft(1);
+    await clock.pass(SECOND - 1);
+    // The person scans now, and the server asks BankID again a second after the time has run out.
+    server.collect = (pending) => Promise.resolve(Date.now() < START + 301 * SECOND ? pending : { ...pending, hintCode: "userSign" });
+    await clock.pass(1);
+    await expect.element(bankId.alert()).toHaveFocus();
+    await clock.pass(SECOND);
+    expect(bankId.status().textContent).toBe(t("bankid-view.rfa9"));
+    expect(document.activeElement).toBe(bankId.status());
+    expect(bankId.alert().elements()).toEqual([]);
+    expect(bankId.retry().elements()).toEqual([]);
+    expect(document.querySelector("main svg.lucide-smartphone")).not.toBeNull();
+    server.newCalls();
+    await clock.pass(2 * SECOND);
+    expect(server.newCalls()).toEqual(["collect 1", "collect 1"]);
   });
 
   it("starts a new order for another device with 5 minutes at Försök igen, which keeps the message until the order answers; then the heading has the focus", async () => {
@@ -158,7 +185,7 @@ describe("the time-out", () => {
     await openBankId(server);
     await untilLeft(0);
     server.newCalls();
-    await bankId.cancel().click();
+    await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     expect(server.newCalls()).toEqual(["cancel 1"]);
   });

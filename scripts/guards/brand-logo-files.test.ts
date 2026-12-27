@@ -54,8 +54,16 @@ describe("the guard of the logo files", () => {
     "microsoft.svg",
     "apple.svg",
     "apple-logo.png",
+    "AppleLogo.svg",
+    "GoogleLogo.svg",
+    "googleg.svg",
+    "MicrosoftLogo.png",
   ])("refuses %s by its name", (path) => {
     expect(logoFileProblem(path, bytes("made up"))).toBe("its name says that it is a brand's logo");
+  });
+
+  it.each(["apps/web/test/brand-logos/bankid/logo.png", "docs/BankID/neg.svg", "docs/google/g.webp", "logos/apple/black.svg"])("refuses %s by its folder's name", (path) => {
+    expect(logoFileProblem(path, bytes("made up"))).toBe("its folder's name says that it is a brand's logo");
   });
 
   it.each([
@@ -69,6 +77,7 @@ describe("the guard of the logo files", () => {
     "apps/web/src/bankid/phone.svg",
     "docs/pineapple.svg",
     "docs/apples.png",
+    "docs/apples/basket.png",
     "apps/web/public/apple-touch-icon.png",
     "apps/web/public/favicon.svg",
   ])("takes %s, which is no picture of a brand by its name", (path) => {
@@ -92,8 +101,42 @@ describe("the guard of the logo files", () => {
     expect(logoFileProblem("docs/mark.svg", bytes(drawing("", colour)))).toBe("it is a drawing in BankID's own blue");
   });
 
+  const named = drawing("<title>BankID</title>");
+  const blue = drawing("", "#183e4f");
+  it.each([
+    ["a component of the web app", (svg: string) => `// The button's picture.\nexport const Logo = () => (\n  ${svg}\n);\n`],
+    ["a text in a test", (svg: string) => `const LOGO = '${svg}';\n`],
+    ["a page's own markup, after another drawing", (svg: string) => `<!doctype html><body><svg/>${drawing()}<p>Made up</p>${svg}</body>`],
+    ["a drawing around another one", (svg: string) => `const LOGO = '${svg.replace("</svg>", `${drawing()}</svg>`)}';\n`],
+    ["a drawing in another one", (svg: string) => `const LOGO = '${drawing(svg)}';\n`],
+    ["a data: URL of a style sheet", (svg: string) => `.logo { background: url("data:image/svg+xml,${encodeURIComponent(svg)}"); }\n`],
+    ["a data: URL in base64", (svg: string) => `.logo { background: url(data:image/svg+xml;base64,${bytes(svg).toString("base64")}); }\n`],
+  ])("refuses a file that holds %s, when it names a brand or is in BankID's own blue", (_case, inFile) => {
+    for (const path of ["apps/web/src/login/bankid-logo.tsx", "apps/server/test/logo.ts", "apps/web/src/logo.css"]) {
+      expect(logoFileProblem(path, bytes(inFile(named))), path).toMatch(/^it (?:is|holds) a drawing that names a brand$/u);
+      expect(logoFileProblem(path, bytes(inFile(blue))), path).toMatch(/^it (?:is a drawing in|holds) BankID's own blue$/u);
+      expect(logoFileProblem(path, bytes(inFile(drawing()))), path).toBeUndefined();
+    }
+  });
+
+  it("refuses BankID's own blue in any file, but where the brand's rules and this guard name it", () => {
+    for (const text of ["fill-[#183E4F]", ".logo { color: rgb(24 62 79); }", "url('data:image/svg+xml,%3Cpath fill=%22%23183e4f%22/%3E')"]) {
+      expect(logoFileProblem("apps/web/src/index.css", bytes(text)), text).toBe("it holds BankID's own blue");
+      for (const path of ["docs/design/screens/login.md", "scripts/guards/brand-logo-files.ts", "scripts/guards/brand-logo-files.test.ts"]) {
+        expect(logoFileProblem(path, bytes(text)), path).toBeUndefined();
+      }
+    }
+    expect(logoFileProblem("docs/design/screens/login.md", bytes(named))).toBe("it is a drawing that names a brand");
+  });
+
+  it("takes a drawing whose fonts or addresses hold a brand's name for something else", () => {
+    expect(logoFileProblem("docs/diagram.svg", bytes(drawing('<text font-family="-apple-system, Segoe UI, sans-serif">Made up</text>')))).toBeUndefined();
+    expect(logoFileProblem("docs/diagram.svg", bytes(drawing("<!-- fonts.googleapis.com -->")))).toBeUndefined();
+  });
+
   it("takes a drawing that names no brand, and code and documents that name one beside a drawing", () => {
     expect(logoFileProblem("docs/mark.svg", bytes(drawing()))).toBeUndefined();
+    expect(logoFileProblem("scripts/a.test.ts", bytes(`// BankID's button.\nconst END = "</svg>";`))).toBeUndefined();
     expect(logoFileProblem("apps/web/src/shared/qr-code.tsx", bytes(`// BankID's code.\nexport const x = ${drawing()};`))).toBeUndefined();
     expect(logoFileProblem("docs/design/screens/login.md", bytes(`The BankID logo is #183E4F: \`${drawing()}\``))).toBeUndefined();
   });
@@ -105,6 +148,8 @@ describe("the guard of the logo files", () => {
     expect(logoFileProblem("docs/mark.bin", file, listed)).toBe("it is a file of BankID's approved logo files");
     expect(logoFileProblem("docs/mark.bin", file)).toBeUndefined();
     expect(logoFileProblem("docs/mark.bin", bytes(drawing("<!-- another -->")), listed)).toBeUndefined();
+    // Also one that another file holds, such as a picture in a test.
+    expect(logoFileProblem("apps/web/test/picture.ts", bytes(`const PICTURE = "data:image/png;base64,${file.toString("base64")}";`), listed)).toBe("it is a file of BankID's approved logo files");
   });
 
   it("holds each value of the list as a SHA-256 in lower-case hex, as the guard reckons one", () => {

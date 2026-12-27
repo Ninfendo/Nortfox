@@ -13,17 +13,19 @@
 // recovery screen (login.md, section 3). "Logga in med BankID" puts the
 // BankID view in the place of all of these (bankid/bankid-login.tsx; login.md,
 // section 4), and its "Avbryt" gives them back, with the focus on that button
-// and no refusal: the page has shown the one of its address already. The last
-// line, in both steps and under that view, is the link to the operator's
-// privacy notice, when one is set (issue #245; shared/privacy-notice.tsx). It
-// stands here and not in the form, which the invitation page and the consent
-// page show too. After a reset or a recovery, the notice that the router
-// gives the page shows above the form.
+// and no refusal: the page has shown the one of its address already. They
+// stand where "Avbryt" stood, so the page takes no click for half a second
+// then, which may be the second half of a double-click. The last line, in both
+// steps and under that view, is the link to the operator's privacy notice,
+// when one is set (issue #245; shared/privacy-notice.tsx). It stands here and
+// not in the form, which the invitation page and the consent page show too.
+// After a reset or a recovery, the notice that the router gives the page shows
+// above the form.
 
 import type { LoginMethods } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";
 import { CircleCheck } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
@@ -34,6 +36,7 @@ import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { BankIdLogin } from "../bankid/bankid-login.tsx";
 import { PrivacyNotice } from "../shared/privacy-notice.tsx";
+import { ignoreSecondClick } from "../shared/second-click.ts";
 import { LoginForm } from "./login-form.tsx";
 import { SignInButtons, hasSignInButtons } from "./sign-in-buttons.tsx";
 
@@ -78,6 +81,9 @@ export function LoginPage({ notice }: LoginPageProps) {
       controller.abort();
     };
   }, [client]);
+
+  // With the buttons and the form on the screen, not after it: the next event may be the second half already.
+  useLayoutEffect(() => (card === "form-again" ? ignoreSecondClick() : undefined), [card]);
 
   useEffect(() => {
     if (card === "form-again") {

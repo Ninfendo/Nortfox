@@ -7,7 +7,7 @@
 // show the screens. The server is made up (test/bankid.ts), and the test
 // holds the clock (test/order-clock.ts).
 
-import type { BankIdLoginStatus, BankIdOrder } from "@nortfox/client";
+import type { BankIdLoginStatus, BankIdOrder, Operations } from "@nortfox/client";
 import { StrictMode, useLayoutEffect } from "react";
 import { BrowserRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -41,6 +41,9 @@ const DOWN = () => refusal(503, "bankid-unavailable", "Made-up detail of bankid-
 /** No answer within the call's own 30 seconds, as call() tells it: its timer is outside the clock that the test holds. */
 const GAVE_UP = () => new CallFailed({ kind: "timeout" });
 
+/** What the page asks about order 1 once its time has run out: three collects, and no more. */
+const LATE = ["collect 1", "collect 1", "collect 1"];
+
 let clock: HeldClock;
 let server: BankIdServer;
 
@@ -55,13 +58,17 @@ afterEach(() => {
 });
 
 /** The part that keeps an order, with the hook's answer at each of its renders. */
-async function keep({ kind = "other-device", signedIn = vi.fn(() => Promise.resolve()), strict = false }: { readonly kind?: OrderKind; readonly signedIn?: () => Promise<void>; readonly strict?: boolean } = {}) {
-  const use = loginOrder(fakeClient(server.operations), signedIn);
+async function keep({ kind = "other-device", signedIn = vi.fn(() => Promise.resolve()), strict = false, client = fakeClient(server.operations) }: { readonly kind?: OrderKind; readonly signedIn?: () => Promise<void>; readonly strict?: boolean; readonly client?: Operations } = {}) {
+  const use = loginOrder(client, signedIn);
   const shown: OrderState[] = [];
   let last: OrderControls | undefined;
+  let isOnline = true;
   function Keeps({ kind: its }: { readonly kind: OrderKind }) {
     const { online, recheck } = useOnline();
     last = useOrder({ use, kind: its, online, onOffline: recheck });
+    useLayoutEffect(() => {
+      isOnline = online;
+    }, [online]);
     if (shown.at(-1) !== last.state) {
       shown.push(last.state);
     }
@@ -81,6 +88,8 @@ async function keep({ kind = "other-device", signedIn = vi.fn(() => Promise.reso
     /** Each state that the part showed, in order. */
     shown,
     state: () => now().state,
+    /** Whether the part has rendered with the browser online. */
+    online: () => isOnline,
     /** What a pending order shows: fails when anything else shows. */
     code: () => {
       const { state } = now();
@@ -212,7 +221,7 @@ describe("asking", () => {
 });
 
 describe("the display time", () => {
-  it("is 5 minutes from the first code: it counts each second, and at its end the order's asking stops", async () => {
+  it("is 5 minutes from the first code: it counts each second, and soon after its end the order's asking stops", async () => {
     expect(DISPLAY_MS).toBe(5 * MINUTE);
     server.collect = (answer) => Promise.resolve({ ...answer });
     const order = await keep();
@@ -224,8 +233,10 @@ describe("the display time", () => {
     server.newCalls();
     await clock.pass(1);
     expect(order.ended()).toEqual({ phase: "ended", end: { why: "time-out" }, retrying: false });
+    // Three more, whose answer may say that the code was scanned in time ("after the time ran out" below).
     await clock.pass(MINUTE);
-    expect(server.newCalls()).toEqual([]);
+    expect(server.newCalls()).toEqual(LATE);
+    expect(order.ended()).toEqual({ phase: "ended", end: { why: "time-out" }, retrying: false });
   });
 
   it("is the clock's time, not a count of the page's waits: a slow tab shows what is left", async () => {
@@ -558,6 +569,84 @@ describe("a failure in the middle of an order", () => {
     expect(order.ended().end).toEqual({ why: "call", failure: { kind: "timeout" } });
   });
 
+  describe("that a sleep of the computer or a frozen tab makes", () => {
+    /** An order with a collect that leaves 6 seconds after the start, is under way while the page sleeps for a minute, and fails as it wakes. */
+    async function wokenWith(failure: () => Error, hintCode: string) {
+      const order = await keep();
+      server.collect = (answer) => Promise.resolve({ ...answer, hintCode });
+      await clock.pass(5 * SECOND);
+      const under = deferred<BankIdLoginStatus>();
+      server.collect = () => under.promise;
+      await clock.pass(SECOND);
+      clock.sleepTo(START + MINUTE + 6 * SECOND);
+      server.newCalls();
+      under.reject(failure());
+      await settle();
+      return order;
+    }
+
+    it.each([
+      ["dropped the request", dropped],
+      ["let the call's own time run out", GAVE_UP],
+    ])("ends no order at the one failure that it %s with: the page asks again the next second, whether the code is scanned or not", async (_what, failure) => {
+      for (const hintCode of ["outstandingTransaction", "userSign"]) {
+        server = bankIdServer();
+        const order = await wokenWith(failure, hintCode);
+        expect(order.code(), hintCode).toMatchObject({ hintCode, scanned: hintCode === "userSign" });
+        server.collect = (answer) => Promise.resolve({ ...answer, hintCode });
+        await clock.pass(SECOND);
+        expect(server.newCalls(), hintCode).toEqual(["collect 1"]);
+        expect(order.state().phase, hintCode).toBe("pending");
+        await order.leave();
+        vi.restoreAllMocks();
+        clock = holdOrderClock(START);
+      }
+    });
+
+    it("counts the 30 seconds from the wake, when the server fails after it too", async () => {
+      const order = await wokenWith(dropped, "userSign");
+      server.collect = () => Promise.reject(SERVER_FAILED());
+      await clock.pass(30 * SECOND);
+      expect(order.state().phase).toBe("pending");
+      await clock.pass(SECOND);
+      expect(order.ended().end).toMatchObject({ why: "call", failure: { kind: "server-failed" } });
+    });
+
+    it("counts no sleep between two collects either", async () => {
+      const order = await keep();
+      server.collect = () => Promise.reject(SERVER_FAILED());
+      await clock.pass(10 * SECOND);
+      clock.sleepTo(START + 2 * MINUTE);
+      // Ten collects have failed, over 9 seconds, and 21 seconds more make 30.
+      await clock.pass(20 * SECOND);
+      expect(order.state().phase).toBe("pending");
+      await clock.pass(SECOND);
+      expect(order.ended().end).toMatchObject({ why: "call", failure: { kind: "server-failed" } });
+    });
+
+    it("is told apart from a server that gives no answer in the call's 30 seconds, whose failure comes up to a second late", async () => {
+      for (const [ms, failure, phase] of [
+        [31 * SECOND, GAVE_UP, "ended"],
+        [31 * SECOND + 1, GAVE_UP, "pending"],
+        // Any other failure of a call comes within its own 30 seconds in a page that runs.
+        [30 * SECOND, dropped, "ended"],
+        [30 * SECOND + 1, dropped, "pending"],
+      ] as const) {
+        server = bankIdServer();
+        const order = await keep();
+        const under = deferred<BankIdLoginStatus>();
+        server.collect = () => under.promise;
+        await clock.pass(SECOND + ms);
+        under.reject(failure());
+        await settle();
+        expect(order.state().phase, `${String(ms)} ${failure.name}`).toBe(phase);
+        await order.leave();
+        vi.restoreAllMocks();
+        clock = holdOrderClock(START);
+      }
+    });
+  });
+
   it("asks nothing while the browser is offline, and asks at once when it is online again; the time goes on", async () => {
     const order = await keep();
     await clock.pass(2 * SECOND);
@@ -762,6 +851,16 @@ describe("a start that fails", () => {
     expect(server.newCalls()).toEqual([]);
   });
 
+  it("ends at once also when the page slept while it ran, since no order has a code to keep", async () => {
+    const started = deferred<BankIdOrder>();
+    server.start = () => started.promise;
+    const order = await keep();
+    clock.sleepTo(START + 2 * MINUTE);
+    started.reject(dropped());
+    await settle();
+    expect(order.ended().end).toMatchObject({ why: "call", failure: { kind: "server-failed" } });
+  });
+
   it("starts once the browser is online again, when it went offline", async () => {
     server.start = (made) => {
       if (server.calls.length > 1) {
@@ -899,6 +998,9 @@ describe("Försök igen", () => {
     expect(order.ended().end).toEqual({ why: "time-out" });
     server.newCalls();
     server.start = (made) => Promise.resolve(made);
+    // The start that waited never goes: nobody would see its code.
+    await clock.pass(2 * MINUTE);
+    expect(server.newCalls()).toEqual([]);
     await order.retry();
     expect(server.newCalls()).toEqual(["start other-device"]);
     expect(order.code().secondsLeft).toBe(300);
@@ -1052,12 +1154,13 @@ describe("the answer that comes after the time ran out", () => {
     return { ...order, collected };
   }
 
-  it("changes nothing when the order still waits, and brings no new collect", async () => {
+  it("changes nothing when the order still waits, and brings three collects at the most", async () => {
     const order = await late();
+    const { end } = order.ended();
     order.collected.resolve(pending("outstandingTransaction"));
     await clock.pass(MINUTE);
-    expect(order.ended().end).toEqual({ why: "time-out" });
-    expect(server.newCalls()).toEqual([]);
+    expect(order.ended().end).toBe(end);
+    expect(server.newCalls()).toEqual(LATE);
   });
 
   it.each([
@@ -1066,13 +1169,14 @@ describe("the answer that comes after the time ran out", () => {
     ["a 429", TOO_MANY],
   ])("changes nothing when it is %s", async (_what, failure) => {
     const order = await late();
+    const { end } = order.ended();
     order.collected.reject(failure());
     await clock.pass(MINUTE);
-    expect(order.ended().end).toEqual({ why: "time-out" });
-    expect(server.newCalls()).toEqual([]);
+    expect(order.ended().end).toBe(end);
+    expect(server.newCalls()).toEqual(LATE);
   });
 
-  it("ends the time by itself when the page has not noted that it ran out, as in a tab whose timers are slow, and brings no new collect", async () => {
+  it("ends the time by itself when the page has not noted that it ran out, as in a tab whose timers are slow", async () => {
     const order = await keep();
     const collected = deferred<BankIdLoginStatus>();
     server.collect = () => collected.promise;
@@ -1084,10 +1188,10 @@ describe("the answer that comes after the time ran out", () => {
     expect(order.ended().end).toEqual({ why: "time-out" });
     await clock.pass(MINUTE);
     expect(order.ended().end).toEqual({ why: "time-out" });
-    expect(server.newCalls()).toEqual([]);
+    expect(server.newCalls()).toEqual(LATE);
   });
 
-  it("does so too when the answer is that of the silent new order's start", async () => {
+  it("does so too when the answer is that of the silent new order's start, whose code nobody has seen, so nothing asks about it", async () => {
     const order = await keep();
     const started = deferred<BankIdOrder>();
     server.collect = () => Promise.resolve(failed("startFailed"));
@@ -1125,6 +1229,210 @@ describe("the answer that comes after the time ran out", () => {
     order.collected.reject(refusal(422, "bankid-unknown-person", "Made up."));
     await settle();
     expect(order.ended().end).toMatchObject({ why: "call", failure: { problem: { code: "bankid-unknown-person" } } });
+  });
+});
+
+describe("the collects after the time ran out", () => {
+  /** A server that asks BankID at most once every two seconds, as NortFox's does, and last did so at `asked`: between two asks it gives the code of the last one. */
+  function paced(asked: number, scanned: () => boolean): void {
+    let hintCode = "outstandingTransaction";
+    server.collect = (answer) => {
+      if (Date.now() - asked >= 2 * SECOND) {
+        asked = Date.now();
+        hintCode = scanned() ? "userSign" : "outstandingTransaction";
+      }
+      return Promise.resolve({ ...answer, hintCode });
+    };
+  }
+
+  it.each([
+    [298_500, "298 seconds", 0],
+    [299_200, "298 seconds", 0],
+    [299_200, "299 seconds", SECOND],
+    [299_999, "299 seconds", SECOND],
+  ])("find a code that was scanned %i ms after the start, when the server last asked BankID in time after %s", async (at, _when, first) => {
+    const order = await keep();
+    paced(START - first, () => Date.now() >= START + at);
+    await clock.pass(5 * MINUTE - 1);
+    expect(order.code().scanned).toBe(false);
+    server.newCalls();
+    await clock.pass(2 * SECOND);
+    // The time-out showed at once, and then the order went on.
+    const [timedOut, ...then] = order.shown.slice(order.shown.findIndex(({ phase }) => phase === "ended"));
+    expect(timedOut).toEqual({ phase: "ended", end: { why: "time-out" }, retrying: false });
+    expect(then.length).toBeGreaterThan(0);
+    expect(order.code()).toMatchObject({ scanned: true, hintCode: "userSign" });
+    // The order goes on as any that is scanned.
+    server.collect = () => Promise.resolve({ status: "complete" });
+    await clock.pass(SECOND);
+    expect(order.signedIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("show nothing of an order that nobody scanned, which BankID or another tab has ended, and stop", async () => {
+    for (const answer of [failed("startFailed"), failed()]) {
+      server = bankIdServer();
+      const order = await keep();
+      await jumpTo(5 * MINUTE);
+      const { end } = order.ended();
+      server.collect = () => Promise.resolve(answer);
+      server.newCalls();
+      await clock.pass(MINUTE);
+      expect(order.ended().end).toBe(end);
+      expect(server.newCalls()).toEqual(["collect 1"]);
+      // The order has failed, so there is nothing to cancel.
+      await order.cancel();
+      expect(server.newCalls()).toEqual([]);
+      await order.leave();
+      vi.restoreAllMocks();
+      clock = holdOrderClock(START);
+    }
+  });
+
+  it.each([
+    ["an order that works no more", () => refusal(422, "sign-in-failed", "Made up."), []],
+    ["BankID's failure", () => refusal(502, "bankid-failed", "Made up."), []],
+    ["a 403, which says nothing of the order", () => refusal(403, "origin-refused", "Made up."), ["cancel 1"]],
+  ])("show nothing of %s, and stop", async (_what, refused, cancels) => {
+    const order = await keep();
+    await jumpTo(5 * MINUTE);
+    const { end } = order.ended();
+    server.collect = () => Promise.reject(refused());
+    server.newCalls();
+    await clock.pass(MINUTE);
+    expect(order.ended().end).toBe(end);
+    expect(server.newCalls()).toEqual(["collect 1"]);
+    await order.cancel();
+    expect(server.newCalls()).toEqual(cancels);
+  });
+
+  it("show how an order ended that the person scanned in time", async () => {
+    for (const [collect, end] of [
+      [() => Promise.resolve(failed("userCancel")), { why: "failed", hintCode: "userCancel" }],
+      [() => Promise.reject(refusal(422, "bankid-unknown-person", "Made up.")), { why: "call", failure: { problem: { code: "bankid-unknown-person" } } }],
+    ] as const) {
+      server = bankIdServer();
+      const order = await keep();
+      await jumpTo(5 * MINUTE);
+      server.collect = collect;
+      server.newCalls();
+      await clock.pass(MINUTE);
+      expect(order.ended().end).toMatchObject(end);
+      expect(server.newCalls()).toEqual(["collect 1"]);
+      await order.leave();
+      vi.restoreAllMocks();
+      clock = holdOrderClock(START);
+    }
+  });
+
+  it("wait as long as a refusal asks", async () => {
+    const order = await keep();
+    await jumpTo(5 * MINUTE);
+    server.collect = () => Promise.reject(TOO_MANY(7));
+    server.newCalls();
+    await clock.pass(7 * SECOND);
+    expect(server.newCalls()).toEqual(["collect 1"]);
+    await clock.pass(SECOND);
+    expect(server.newCalls()).toEqual(["collect 1"]);
+    expect(order.ended().end).toEqual({ why: "time-out" });
+  });
+
+  it("stop at Försök igen, at Avbryt and when the page goes", async () => {
+    for (const [stop, calls] of [
+      ["retry", ["start other-device", "collect 2"]],
+      ["cancel", ["cancel 1"]],
+      ["leave", []],
+    ] as const) {
+      server = bankIdServer();
+      const order = await keep();
+      await jumpTo(5 * MINUTE);
+      server.newCalls();
+      await order[stop]();
+      await clock.pass(SECOND);
+      expect(server.newCalls(), stop).toEqual(calls);
+      await order.leave();
+      vi.restoreAllMocks();
+      clock = holdOrderClock(START);
+    }
+  });
+
+  it("do not wait for a browser that is offline", async () => {
+    const order = await keep();
+    await jumpTo(5 * MINUTE);
+    server.newCalls();
+    goOffline();
+    // The page hears it in a render of its own, and the next collect is due a second from now.
+    await expect.poll(order.online).toBe(false);
+    await clock.pass(5 * SECOND);
+    goOnline();
+    await expect.poll(order.online).toBe(true);
+    await clock.pass(5 * SECOND);
+    expect(server.newCalls()).toEqual([]);
+    expect(order.ended().end).toEqual({ why: "time-out" });
+  });
+});
+
+describe("a start while another of the page still runs", () => {
+  /** Two views of one page, whose browser has no login cookie yet: the person left the first while its start ran. */
+  async function reopened() {
+    const client = fakeClient(server.operations);
+    const first = deferred<undefined>();
+    server.start = (made) => (server.calls.filter((call) => call.startsWith("start")).length === 1 ? first.promise.then(() => made) : Promise.resolve(made));
+    const before = await keep({ client });
+    await before.cancel();
+    await before.leave();
+    return { client, first, order: await keep({ client }) };
+  }
+
+  it("leaves only once that one has answered, so it carries the login cookie that the answer set, and the late answer replaces no cookie of its own", async () => {
+    const { first, order } = await reopened();
+    await clock.pass(5 * SECOND);
+    expect(server.newCalls()).toEqual(["start other-device"]);
+    expect(order.state()).toEqual({ phase: "starting" });
+    first.resolve(undefined);
+    await settle();
+    expect(server.newCalls().sort()).toEqual(["cancel 1", "start other-device"]);
+    expect(order.code()).toMatchObject({ qrData: qrCode(2, 0), secondsLeft: 300 });
+    await clock.pass(SECOND);
+    expect(server.newCalls()).toEqual(["collect 2"]);
+  });
+
+  it("leaves once that one has failed, too", async () => {
+    const { first, order } = await reopened();
+    first.reject(SERVER_FAILED());
+    await settle();
+    expect(server.newCalls()).toEqual(["start other-device", "start other-device"]);
+    expect(order.code().qrData).toBe(qrCode(2, 0));
+  });
+
+  it("never leaves when its view has gone meanwhile, and the next view's goes alone", async () => {
+    const { client, first, order } = await reopened();
+    await order.cancel();
+    await order.leave();
+    const last = await keep({ client });
+    first.resolve(undefined);
+    await settle();
+    expect(server.newCalls().sort()).toEqual(["cancel 1", "start other-device", "start other-device"]);
+    expect(last.code().qrData).toBe(qrCode(2, 0));
+  });
+
+  it("waits for each that is before it, so two never run at once", async () => {
+    const client = fakeClient(server.operations);
+    const answers: (() => void)[] = [];
+    server.start = (made) =>
+      new Promise((resolve) => {
+        answers.push(() => {
+          resolve(made);
+        });
+      });
+    await keep({ client });
+    await keep({ client });
+    await keep({ client });
+    for (const count of [1, 2, 3]) {
+      expect(answers).toHaveLength(count);
+      answers.at(-1)?.();
+      await settle();
+    }
+    expect(answers).toHaveLength(3);
   });
 });
 

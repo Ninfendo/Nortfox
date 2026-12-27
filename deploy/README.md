@@ -373,7 +373,7 @@ openssl pkcs12 -legacy -in old-certificate.p12 -nodes | openssl pkcs12 -export -
 1. Set the BankID app to test, as BankID's Test information page says, and issue a test BankID for the personnummer on BankID's test portal.
 2. On a computer, sign in with `Logga in med BankID` and the QR code. At the first login, give the password once.
 3. Once slice 2f's part 6 is in: on an iPhone and on an Android phone, sign in with BankID on the same device, each in the default browser and in another one. Note whether the app returns to the same tab.
-4. Change the name with `Verifiera med BankID`.
+4. Once slice 2f's part 7 is in: change the name with `Verifiera med BankID`.
 5. Start an order, and cancel it once in the BankID app.
 
 ## The browsers

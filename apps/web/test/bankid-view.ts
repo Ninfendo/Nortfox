@@ -8,8 +8,9 @@
 import type { LoginMethods, Operations } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
-import { expect } from "vitest";
+import { vi } from "vitest";
 import { page } from "vitest/browser";
+import { SECOND_CLICK_MS } from "../src/shared/second-click.ts";
 import type { BankIdServer } from "./bankid.ts";
 import { COMPANY, NO_LINKS, NO_METHODS, SIGNED_OUT, companiesPage, fakeClient } from "./fake-client.ts";
 import { settle } from "./held-clock.ts";
@@ -56,6 +57,18 @@ function one(selector: string): HTMLElement {
   return first;
 }
 
+/** Lets the time pass in which "Avbryt" takes no click once the view has opened, and the login page none once it has closed (src/shared/second-click.ts). */
+export const secondClickPassed = (): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, SECOND_CLICK_MS);
+  });
+
+/** Presses "Avbryt", once it takes the click. */
+export async function pressCancel(): Promise<void> {
+  await secondClickPassed();
+  await bankId.cancel().click();
+}
+
 /** The made-up client of the page. It has no session: a test that signs the person in gives its own getSession, and the person then has a company. */
 export function loginClient(server: BankIdServer, methods: Partial<Operations> = {}) {
   return fakeClient({
@@ -69,11 +82,15 @@ export function loginClient(server: BankIdServer, methods: Partial<Operations> =
   });
 }
 
-/** Opens the login page at `path`, and BankID's view on it: its first order has started and answered, as far as the server lets it. */
-export async function openBankId(server: BankIdServer, { path = "/login", methods = {} }: { readonly path?: string; readonly methods?: Partial<Operations> } = {}) {
-  const app = await renderApp(loginClient(server, methods), path);
-  await bankId.opens().click();
-  await expect.element(bankId.cancel()).toBeVisible();
+/** Opens the login page at `path`, in a memory router or as `render` does, and BankID's view on it by a `press`: its first order has started and answered, as far as the server lets it. */
+export async function openBankId(
+  server: BankIdServer,
+  { path = "/login", methods = {}, press = "click", render = renderApp }: { readonly path?: string; readonly methods?: Partial<Operations>; readonly press?: "click" | "dblClick"; readonly render?: (client: Operations, address: string) => ReturnType<typeof renderApp> } = {},
+) {
+  const app = await render(loginClient(server, methods), path);
+  await bankId.opens()[press]();
+  // "Avbryt" shows before the view's file has come; this region comes with the view.
+  await vi.waitFor(() => bankId.spoken(), { timeout: 10_000 });
   await settle();
   return app;
 }
