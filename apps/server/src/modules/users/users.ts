@@ -25,6 +25,7 @@
 // updateUser are kept outside every company table.
 
 import { getUser, listUsers, removeUser, updateUser } from "@nortfox/contract";
+import { contextOfPerson } from "../../api/context.ts";
 import { handleData, handleList, ok, refused, type Answer } from "../../api/operation.ts";
 import { seeOwnSession } from "../../auth/resolver.ts";
 import { setWorkContacts } from "../memberships/membership.ts";
@@ -61,6 +62,7 @@ export const getUserHandler = handleData(getUser, async ({ context, tx, now }, {
 });
 
 export const updateUserHandler = handleData(updateUser, async ({ context, tx, now }, { params, body }) => {
+  const { company } = contextOfPerson(context);
   const member = await holdMember(tx, params.memberId);
   if (member === undefined) {
     return userNotFound();
@@ -87,7 +89,7 @@ export const updateUserHandler = handleData(updateUser, async ({ context, tx, no
   await setWorkContacts(tx, member.companyId, member.id, body);
   const at = now();
   // A system administrator who changes their own idle logout notes their session again; a token has none.
-  if (body.idleTimeout !== undefined && member.id === context.company.membershipId && context.credential.kind === "session") {
+  if (body.idleTimeout !== undefined && member.id === company.membershipId && context.credential.kind === "session") {
     await seeOwnSession(tx, context.credential, at, idleTimeoutMinutes, member.id);
   }
   // updateUser needs users:admin, which only a system administrator holds: they see every program.
@@ -98,11 +100,12 @@ export const updateUserHandler = handleData(updateUser, async ({ context, tx, no
 });
 
 export const removeUserHandler = handleData(removeUser, async ({ context, tx }, { params }) => {
+  const { company } = contextOfPerson(context);
   const member = await holdMember(tx, params.memberId);
   if (member === undefined) {
     return userNotFound();
   }
-  if (member.id === context.company.membershipId) {
+  if (member.id === company.membershipId) {
     return refused({ code: "cannot-remove-yourself", detail: message("problem.cannot-remove-yourself"), pointer: "/memberId" });
   }
   if (takesAdministrator(member, { status: "removed", adminLevel: member.adminLevel }) && !(await hasOtherAdministrator(tx, member))) {

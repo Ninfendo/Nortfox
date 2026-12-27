@@ -20,7 +20,7 @@ import { message, type Language } from "@nortfox/i18n";
 import type { Client, QueryResult, QueryResultRow } from "pg";
 import { Pool } from "pg";
 import { z } from "zod";
-import type { CompanyAccess, ContextResolver, Principal, PrincipalKind } from "../src/api/context.ts";
+import type { CompanyAccess, ContextResolver, PersonPrincipal, Principal, PrincipalKind, ServicePrincipal } from "../src/api/context.ts";
 import { KeysInFlight } from "../src/api/idempotency.ts";
 import { CompanyTurns } from "../src/api/turns.ts";
 import { handleData, handleList, ok, operationRightsOf, refused, type Handler, type OutputOf, type RunnerDeps, type Services } from "../src/api/operation.ts";
@@ -31,7 +31,7 @@ import { PasswordHasher, type PasswordCost } from "../src/auth/password.ts";
 import { connectionConfig } from "../src/db/connect.ts";
 import { databaseOver, type Channel, type Database, type LookupQueryable, type LookupWork, type Queryable, type Via } from "../src/db/database.ts";
 import { serverHandlers } from "../src/handlers.ts";
-import { resolveActive, type MembershipRow, type ResolvedMembership } from "../src/modules/memberships/resolve.ts";
+import { resolveActive, serviceAccountEntry, type MembershipRow, type ResolvedMembership } from "../src/modules/memberships/resolve.ts";
 import { OidcProviders } from "../src/modules/auth/oidc.ts";
 import { urlOf } from "./cluster.ts";
 import { inTransaction, type TestDatabase } from "./database.ts";
@@ -293,7 +293,7 @@ export interface PrincipalOptions {
  * token. Its credential is a session that only the test knows; the test's
  * resolver hands it out for a bearer token.
  */
-export function personOf(options: Omit<PrincipalOptions, "permissions"> = {}): Principal {
+export function personOf(options: Omit<PrincipalOptions, "permissions"> = {}): PersonPrincipal {
   const actorKind = options.kind ?? "user";
   return {
     personId: options.personId ?? randomUUID(),
@@ -337,7 +337,7 @@ export async function testMembership(companyId: string, personId: string, adminL
  * the options say otherwise. Its company access is made from a membership
  * that resolve.ts made (testMembership), as the resolver makes it.
  */
-export async function principalOf(companyId: string, options: PrincipalOptions = {}): Promise<Principal & { readonly company: CompanyAccess }> {
+export async function principalOf(companyId: string, options: PrincipalOptions = {}): Promise<PersonPrincipal & { readonly company: CompanyAccess }> {
   const person = personOf({
     kind: options.kind ?? "integration",
     ...(options.personId === undefined ? {} : { personId: options.personId }),
@@ -363,7 +363,7 @@ export interface TokenOptions {
  * token's company. Its company access is made from a membership that
  * resolve.ts made (testMembership).
  */
-export async function tokenPrincipalOf(companyId: string, options: TokenOptions = {}): Promise<Principal & { readonly company: CompanyAccess }> {
+export async function tokenPrincipalOf(companyId: string, options: TokenOptions = {}): Promise<PersonPrincipal & { readonly company: CompanyAccess }> {
   const personId = options.personId ?? randomUUID();
   const tokenId = randomUUID();
   const membership = await testMembership(companyId, personId);
@@ -373,6 +373,28 @@ export async function tokenPrincipalOf(companyId: string, options: TokenOptions 
     via: { kind: "api-token", id: tokenId },
     credential: { kind: "api-token", tokenId, scopes: new Set(options.scopes ?? SCOPES) },
     company: membership.access(options.permissions ?? ALL_PERMISSIONS),
+    language: "sv",
+  };
+}
+
+/**
+ * The principal of a service account in `companyId`, as the resolver makes it
+ * from a live access token of its client's: an integration through the
+ * client, with the token's scopes and the permissions they give; every one
+ * of both by default. Its entry and its company access are made by
+ * resolve.ts, of a made-up row, and enter no real transaction.
+ */
+export function serviceAccountPrincipalOf(companyId: string, options: Omit<TokenOptions, "personId"> = {}): ServicePrincipal {
+  const client = randomUUID();
+  const nowhere: Queryable = { query: () => Promise.reject(new Error("A service account's entry asks the database nothing.")) };
+  const entry = serviceAccountEntry(nowhere, { kind: "serviceAccount", consent_company_id: companyId, service_account_id: randomUUID(), account_number: 41, compatible_client_id: client });
+  return {
+    serviceAccountId: entry.serviceAccountId,
+    serviceAccountNumber: entry.number,
+    actorKind: "integration",
+    via: { kind: "service-account", id: client },
+    credential: { kind: "compatible-token", tokenId: randomUUID(), clientId: "nfg_AbCd1234", clientName: "Testprogrammet", consentId: randomUUID(), scopes: new Set(options.scopes ?? SCOPES) },
+    company: entry.access(options.permissions ?? ALL_PERMISSIONS),
     language: "sv",
   };
 }
