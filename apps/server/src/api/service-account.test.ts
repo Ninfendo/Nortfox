@@ -9,8 +9,8 @@
 // credential's company serves it as it serves anyone. An operation of a
 // signed-in person throws for one, before the database is asked, unless its
 // handler says what it answers a service account. The database is a fake
-// here; compatible-token.db.test.ts and the tests of the compatible API run
-// on PostgreSQL.
+// here; modules/memberships/service-entry.db.test.ts and the tests of the
+// compatible API run on PostgreSQL.
 
 import { CLIENT_SCOPES, NoBody, REGISTRY, defineListOperation, defineOperation, getCompany } from "@nortfox/contract";
 import { message } from "@nortfox/i18n";

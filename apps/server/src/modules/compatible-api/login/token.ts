@@ -50,7 +50,9 @@
 // The client's own credentials have no grant. The step reads the account's
 // live consent by the client and the company's number, signs the token, and
 // the database keeps its hash in one step, only while that consent still
-// lives. Whether the client still allows service accounts decides new
+// lives. A new activation at that moment puts its own consent in the place of
+// that one, so the step then reads once more, and the token is of the new
+// consent. Whether the client still allows service accounts decides new
 // activations alone, so it is not asked here.
 
 import { newCompatibleRefreshToken } from "../../../auth/client-credentials.ts";
@@ -245,35 +247,40 @@ function narrowedScopes(held: readonly string[], form: FormParameters): readonly
   return asked.every((name) => held.includes(name)) ? held.filter((name) => asked.includes(name)) : undefined;
 }
 
+/** How many times the step tries to give a service account's token: again once, for a new activation that took the place of the consent it had read. */
+const ACCOUNT_TOKEN_TRIES = 2;
+
 async function accountToken(deps: TokenStepDeps, tx: LookupQueryable, client: ProvenClient, form: FormParameters, headers: Headers): Promise<Ending<Response>> {
   const databaseNumber = tenantIdOf(headers);
   if (databaseNumber === undefined) {
     return commit(unknownTenant());
   }
-  const found = await tx.query<AccountConsent>("SELECT consent_id, user_number, scopes FROM access.compatible_service_account_consent($1, $2)", [client.id, databaseNumber]);
-  const [consent] = found.rows;
-  if (consent === undefined) {
-    return commit(unknownTenant());
+  for (let tries = 0; tries < ACCOUNT_TOKEN_TRIES; tries += 1) {
+    const found = await tx.query<AccountConsent>("SELECT consent_id, user_number, scopes FROM access.compatible_service_account_consent($1, $2)", [client.id, databaseNumber]);
+    const [consent] = found.rows;
+    if (consent === undefined) {
+      break;
+    }
+    const scopes = narrowedScopes(consent.scopes, form);
+    if (scopes === undefined) {
+      return commit(invalidScope());
+    }
+    const at = deps.now();
+    const accessToken = signAccessToken(deps.signingKey(), { userNumber: consent.user_number, databaseNumber, clientId: client.client_id, scopes, at });
+    const kept = await tx.query<{ issued: boolean }>("SELECT access.issue_compatible_service_account_token($1, $2, $3, $4, $5, $6) AS issued", [
+      tokenHash(accessToken),
+      client.id,
+      consent.consent_id,
+      scopes,
+      at,
+      later(at, LIFETIMES.accessTokenSeconds * 1000),
+    ]);
+    if (kept.rows[0]?.issued === true) {
+      return commit(tokensAnswer({ accessToken, expiresIn: LIFETIMES.accessTokenSeconds, scopes }));
+    }
+    // The consent ended since it was read. After a revoke the next read finds none, and after a new activation it finds the new one.
   }
-  const scopes = narrowedScopes(consent.scopes, form);
-  if (scopes === undefined) {
-    return commit(invalidScope());
-  }
-  const at = deps.now();
-  const accessToken = signAccessToken(deps.signingKey(), { userNumber: consent.user_number, databaseNumber, clientId: client.client_id, scopes, at });
-  const kept = await tx.query<{ issued: boolean }>("SELECT access.issue_compatible_service_account_token($1, $2, $3, $4, $5, $6) AS issued", [
-    tokenHash(accessToken),
-    client.id,
-    consent.consent_id,
-    scopes,
-    at,
-    later(at, LIFETIMES.accessTokenSeconds * 1000),
-  ]);
-  // The consent may have ended since it was read: then the company has no service account of the client, as before it had one.
-  if (kept.rows[0]?.issued !== true) {
-    return commit(unknownTenant());
-  }
-  return commit(tokensAnswer({ accessToken, expiresIn: LIFETIMES.accessTokenSeconds, scopes }));
+  return commit(unknownTenant());
 }
 
 /** Takes a program's request for tokens, and answers its tokens or its refusal. */

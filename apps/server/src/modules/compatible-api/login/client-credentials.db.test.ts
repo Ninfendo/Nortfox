@@ -13,7 +13,7 @@
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, appPoolHolding, untilAtGate, type AppPool } from "../../../../test/api.ts";
+import { appPool, appPoolHolding, appPoolRewriting, untilAtGate, type AppPool } from "../../../../test/api.ts";
 import { someCompatibleSecret, type MadeClient } from "../../../../test/clients.ts";
 import {
   COMPATIBLE_LIFETIMES,
@@ -35,6 +35,7 @@ import {
   programTokensOf,
   readAsProgram,
   refreshProgram,
+  type AccountTokens,
   type ProgramRefusal,
 } from "../../../../test/compatible-login.ts";
 import { freshDatabase, type TestDatabase } from "../../../../test/database.ts";
@@ -328,21 +329,72 @@ describe("client credentials at the token step of the compatible API", () => {
     await expectNamesNobody(server, token);
   });
 
-  it("gets the 403, and no token, when the consent is revoked while the token is made", async () => {
-    const { client, consent } = await activated("Programmet i kapplöpningen");
-    const held = appPoolHolding(db, 2, /access\.issue_compatible_service_account_token/);
-    try {
-      const racer = signInApp(held.database, { clock: testClock(server.clock.now()), mail: "none" });
-      const before = await tokenCounts();
-      const answer = askForAccount(racer, client, tenantId);
-      await untilAtGate(held.gate, answer);
-      await revoke(consent);
-      held.gate.open();
-      await expectProgramRefused(await answer, NO_TENANT);
-      expect(await tokenCounts()).toEqual(before);
-    } finally {
-      await held.pool.end();
+  describe("while its token is made", () => {
+    /** The answer to a program that asks for its service account's token in Alfa, when `meanwhile` happens after the step has read the consent and before the database keeps the token. */
+    async function askedWhile(client: MadeClient, meanwhile: () => Promise<unknown>, form: Readonly<Record<string, string>> = {}): Promise<Response> {
+      const held = appPoolHolding(db, 2, /access\.issue_compatible_service_account_token/);
+      try {
+        const racer = signInApp(held.database, { clock: testClock(server.clock.now()), mail: "none" });
+        const answer = askForAccount(racer, client, tenantId, form);
+        await untilAtGate(held.gate, answer);
+        await meanwhile();
+        held.gate.open();
+        return await answer;
+      } finally {
+        await held.pool.end();
+      }
     }
+
+    it("gets the 403, and no token, when the consent is revoked", async () => {
+      const { client, consent } = await activated("Programmet i kapplöpningen");
+      const before = await tokenCounts();
+      await expectProgramRefused(await askedWhile(client, () => revoke(consent)), NO_TENANT);
+      expect(await tokenCounts()).toEqual(before);
+    });
+
+    it("gets one token, of the new consent and with its scopes, when a second activation takes the consent's place, since the account was there all the time (D24)", async () => {
+      const { client, number: own } = await activated("Programmet med nytt samtycke");
+      const before = await tokenCounts();
+      let consent = "";
+      const answer = await askedWhile(client, async () => {
+        ({ consent } = await approveServiceAccount(server, superuser, client, alfa, ["companyinformation"]));
+      });
+      expect(answer.status).toBe(200);
+      const { access_token: token, scope } = (await answer.json()) as AccountTokens;
+      expect(scope).toBe("companyinformation");
+      expect(claimsOf(token)).toMatchObject({ userId: own, tenantId, scope: "companyinformation" });
+      const kept = await superuser.query("SELECT consent_id, scopes FROM access.compatible_access_tokens WHERE token_hash = $1", [tokenHash(token)]);
+      expect(kept.rows).toEqual([{ consent_id: consent, scopes: ["companyinformation"] }]);
+      expect(await tokenCounts()).toEqual({ access: before.access + 1, refresh: before.refresh });
+      await expectReads(server, token);
+    });
+
+    it("gets invalid_scope, and no token, when the new consent does not hold the scope that the program named", async () => {
+      const { client } = await activated("Programmet med färre behörigheter");
+      const before = await tokenCounts();
+      const answer = await askedWhile(client, () => approveServiceAccount(server, superuser, client, alfa, ["companyinformation"]), { scope: "profile" });
+      await expectProgramRefused(answer, NO_SCOPE);
+      expect(await tokenCounts()).toEqual(before);
+    });
+
+    it("tries twice and no more, and gets the 403 when neither try gives a token", async () => {
+      const { client } = await activated("Programmet utan tur");
+      let tries = 0;
+      const refusing = appPoolRewriting(db, 2, (text) => {
+        if (!text.includes("access.issue_compatible_service_account_token")) {
+          return text;
+        }
+        tries += 1;
+        return "SELECT false AS issued";
+      });
+      try {
+        const unlucky = signInApp(refusing.database, { clock: testClock(server.clock.now()), mail: "none" });
+        await expectProgramRefused(await askForAccount(unlucky, client, tenantId), NO_TENANT);
+        expect(tries).toBe(2);
+      } finally {
+        await refusing.pool.end();
+      }
+    });
   });
 
   it("writes nothing in the behandlingshistorik or the Kontoaktivitet, since a token is no change of the company's (D46)", async () => {
