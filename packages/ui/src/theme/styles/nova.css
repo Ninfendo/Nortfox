@@ -5,3 +5,13 @@
 
 @reference "../theme.css";
 @import "../../../vendor/shadcn/style-nova.css" layer(base);
+
+/* NortFox's own rules over Nova's: they stand after them in the same layer. */
+@layer base {
+  .style-nova {
+    /* The style's height as the least one, so the closed Select grows with its text, in Firefox too (#248). */
+    .cn-select-trigger[data-size="default"] {
+      @apply h-auto min-h-8;
+    }
+  }
+}
