@@ -398,6 +398,23 @@ describe("a choice in the theme switcher", () => {
     await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
   });
 
+  it("keeps what another window saved when the person leaves the other company too, before the values have come there (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReturn("the values");
+    await pageFor(server);
+    await server.comeBack();
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    server.getMyAppearance.mockImplementationOnce(() => new Promise(() => undefined));
+    await LEAVES["picks another company"]();
+    await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(3);
+    // The save waits for that read, which goes with the frame and has given nothing.
+    await pause();
+    await LEAVES["opens Hantera NortFox ID"]();
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(4);
+  });
+
   it("asks for the values once, and saves over those that the window has, when they cannot be read once the person has left the frame (#253)", async () => {
     const wait = holdSaveWait();
     const server = serverWithSlowReturn("the values", () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));

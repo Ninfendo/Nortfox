@@ -299,6 +299,15 @@ describe("AmountField", () => {
     expect(value.slice(selectionStart ?? 0)).toMatch(/^4?567,89$/u);
   });
 
+  it("leaves what a press has selected already when the caret would be put", async () => {
+    await render(<Form form="space-comma" start={123456789n} />);
+    field().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: characterAt(2).left }));
+    // As a drag that is faster than the page.
+    field().setSelectionRange(1, 4);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect([field().selectionStart, field().selectionEnd]).toEqual([1, 4]);
+  });
+
   it("opens with a click on the shown amount and with Tab, and is one Tab stop between what stands before and after it", async () => {
     await render(<Form form="space-comma" start={123450n} />);
     const box = shown()?.getBoundingClientRect();
