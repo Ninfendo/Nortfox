@@ -423,6 +423,7 @@ Kontoaktivitet holds the person's own events across companies. `listMyActivity` 
 | `password-changed` | `changePassword`. | `ipAddress` |
 | `email-changed` | A new personal e-mail address takes effect: `confirmPersonalEmail`, or the second call of `useRecoveryCode`. | `ipAddress` |
 | `mobile-changed` | `updateMe` changes or takes away the mobile number, or `useRecoveryCode` changes it. | `ipAddress` |
+| `language-changed` | `updateMe` changes the person's Språk. The same language again is no change. | `language` and `ipAddress` |
 | `personal-identity-number-added` | `addPersonalIdentityNumber`. | `ipAddress` |
 | `totp-changed` | `confirmTotp` makes a new TOTP secret the person's. | `ipAddress` |
 | `two-step-changed` | `updateTwoStep`. | `twoStep` and `ipAddress` |
@@ -452,6 +453,7 @@ Kontoaktivitet holds the person's own events across companies. `listMyActivity` 
 | `step` | The step that the lock stops: `password` or `totp`. |
 | `until` | When the lock ends. |
 | `twoStep` | The new two-step choice: `new_device_90_days` or `every_login`. |
+| `language` | The new value of Språk: `sv` or `en`. |
 | `companyId` | The company: the one made or left, or the one that the token or the consent works in. |
 | `name` | The name of the company made or left, or of the API token. |
 | `tokenId` | The API token's id. |
