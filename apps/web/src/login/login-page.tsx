@@ -17,15 +17,15 @@
 // BankID" puts the BankID view in the place of all of these
 // (bankid/bankid-login.tsx; login.md, section 4), whose file loads ahead on a
 // phone or a tablet: a browser opens the BankID app only soon after that
-// press, so the press must not wait for a file. The view's "Avbryt" gives them back, with the focus on that button
-// and no refusal: the page has shown the one of its address already. They
-// stand where "Avbryt" stood, so the page takes no click for half a second
-// then, which may be the second half of a double-click. The last line, in both
-// steps and under that view, is the link to the operator's privacy notice,
-// when one is set (issue #245; shared/privacy-notice.tsx). It stands here and
-// not in the form, which the invitation page and the consent page show too.
-// After a reset or a recovery, the notice that the router gives the page shows
-// above the form.
+// press, so the press must not wait for a file. The view's "Avbryt" gives
+// them back, with the focus on that button and no refusal: the page has shown
+// the one of its address already. They stand where "Avbryt" stood, so the
+// page takes no click for half a second then, which may be the second half of
+// a double-click. The last line, in both steps and under that view, is the
+// link to the operator's privacy notice, when one is set (issue #245;
+// shared/privacy-notice.tsx). It stands here and not in the form, which the
+// invitation page and the consent page show too. After a reset or a recovery,
+// the notice that the router gives the page shows above the form.
 
 import type { LoginMethods } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";

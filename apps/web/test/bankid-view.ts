@@ -8,7 +8,7 @@
 import type { LoginMethods, Operations } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import { page } from "vitest/browser";
 import { SECOND_CLICK_MS } from "../src/shared/second-click.ts";
 import type { BankIdServer } from "./bankid.ts";
@@ -33,6 +33,14 @@ export const bankId = {
   /** The time left as the screen shows it, or none. */
   time: () => /\d:\d\d/u.exec(document.querySelector("main")?.textContent ?? "")?.[0],
   extend: () => page.getByRole("button", { name: t("bankid-view.extend") }),
+  /** The QR code in full screen, and what it holds: the code, "Förläng tiden" and "Stäng". The view's own stay behind it. */
+  fullScreen: () => page.getByRole("dialog", { name: t("bankid-view.full-screen") }),
+  fullCode: () => bankId.fullScreen().getByRole("button", { name: t("bankid-view.full-screen-code") }),
+  fullExtend: () => bankId.fullScreen().getByRole("button", { name: t("bankid-view.extend") }),
+  close: () => bankId.fullScreen().getByRole("button", { name: t("dialog.close"), exact: true }),
+  /** "Hjälp att skanna QR-koden", and the help that it opens. */
+  scanHelp: () => page.getByRole("button", { name: t("bankid-view.scan-help") }),
+  scanHelpText: () => page.getByText(t("bankid-view.scan-help-text")),
   /** The link that opens the BankID app on this device. */
   app: () => page.getByRole("link", { name: t("bankid-view.start-app") }),
   /** The switch from the QR code to this device, and the one back. */
@@ -62,7 +70,7 @@ function one(selector: string): HTMLElement {
   return first;
 }
 
-/** Lets the time pass in which the page takes no click: after the view has opened or closed, and after "Försök igen", "Förläng tiden", "Verifiera" and the switch between the devices (src/shared/second-click.ts). */
+/** Lets the time pass in which the page takes no click: after the view or its full screen has opened or closed, and after "Försök igen", "Förläng tiden", "Verifiera", the help and the switch between the devices (src/shared/second-click.ts). */
 export const secondClickPassed = (): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, SECOND_CLICK_MS);
@@ -78,6 +86,14 @@ export async function pressCancel(): Promise<void> {
 export async function pressRetry(): Promise<void> {
   await secondClickPassed();
   await bankId.retry().click();
+}
+
+/** Shows the QR code in full screen by a press on it, once the page takes the click, and waits until the page takes the next one. */
+export async function openFullScreen(): Promise<void> {
+  await secondClickPassed();
+  await bankId.code().click();
+  await expect.element(bankId.fullScreen()).toBeVisible();
+  await secondClickPassed();
 }
 
 /** Presses "Verifiera", once the page takes the click. */

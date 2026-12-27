@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Each state of the login page's BankID view, by the QR code and with the app
-// on this device, as a test brings the page there (docs/design/screens/login.md, section 4), for the tests
-// that look at every one: that it fits (bankid/layout.browser.test.tsx), what
-// axe finds (bankid/axe.browser.test.tsx) and that it loads nothing from
-// another site (bankid/requests.browser.test.tsx). The test holds the clock
+// Each state of the login page's BankID view, by the QR code, also in full
+// screen, and with the app on this device, as a test brings the page there
+// (docs/design/screens/login.md, section 4), for the tests that look at every
+// one: that it fits (bankid/layout.browser.test.tsx), what axe finds
+// (bankid/axe.browser.test.tsx) and that it loads nothing from another site
+// (bankid/requests.browser.test.tsx). The test holds the clock
 // (order-clock.ts). Each state shows the longest text that it can have.
 
 import { sv, translator } from "@nortfox/i18n";
@@ -13,7 +14,7 @@ import { expect, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { SKELETON_AFTER_MS } from "../src/app/loading.tsx";
 import { bankIdFile } from "../src/bankid/bankid-login.tsx";
-import { bankId, loginClient, openBankId, secondClickPassed } from "./bankid-view.ts";
+import { bankId, loginClient, openBankId, openFullScreen, secondClickPassed } from "./bankid-view.ts";
 import { autoStartToken, type BankIdServer } from "./bankid.ts";
 import { onAPhone, runOn } from "./device.ts";
 import { BOTH_LINKS, deferred, refusal } from "./fake-client.ts";
@@ -31,8 +32,10 @@ const METHODS = { getOperatorLinks: () => Promise.resolve(BOTH_LINKS) };
 
 export interface ViewState {
   readonly name: string;
-  /** Whether the QR code shows in it. */
+  /** Whether the QR code shows in it, in the card. */
   readonly code: boolean;
+  /** Whether the QR code shows in full screen, over the card. */
+  readonly fullScreen?: boolean;
   /** The address of the link to the BankID app, in the states of this device that show it. */
   readonly appLink?: string;
   /** Opens the login page and brings the view to the state. */
@@ -142,6 +145,48 @@ export const VIEW_STATES: readonly ViewState[] = [
       goOffline();
       await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
       await expect.element(bankId.extend()).toHaveAttribute("aria-disabled", "true");
+    },
+  },
+  {
+    name: "the help to scan the QR code",
+    code: true,
+    show: async (server) => {
+      await openBankId(server, { methods: METHODS });
+      await bankId.scanHelp().click();
+      await expect.element(bankId.scanHelpText()).toBeVisible();
+    },
+  },
+  {
+    name: "the QR code in full screen",
+    code: false,
+    fullScreen: true,
+    show: async (server) => {
+      await openBankId(server, { methods: METHODS });
+      await openFullScreen();
+    },
+  },
+  {
+    name: "the QR code in full screen in its last 30 seconds, with Förläng tiden",
+    code: false,
+    fullScreen: true,
+    show: async (server, clock) => {
+      await openBankId(server, { methods: METHODS });
+      await clock.skip(271 * SECOND);
+      await openFullScreen();
+      await expect.element(bankId.fullExtend()).toHaveFocus();
+    },
+  },
+  {
+    name: "the QR code in full screen while the browser is offline",
+    code: false,
+    fullScreen: true,
+    show: async (server, clock) => {
+      await openBankId(server, { methods: METHODS });
+      await clock.skip(271 * SECOND);
+      await openFullScreen();
+      goOffline();
+      await expect.element(bankId.fullExtend()).toHaveAttribute("aria-disabled", "true");
+      await expect.poll(() => document.querySelector("[data-slot=reason-tip]")).not.toBeNull();
     },
   },
   {
@@ -267,5 +312,6 @@ export const VIEW_STATES: readonly ViewState[] = [
   },
 ];
 
-/** The states that show the QR code. */
+/** The states that show the QR code in the card, and those that show it in full screen. */
 export const CODE_STATES = VIEW_STATES.filter(({ code }) => code);
+export const FULL_SCREEN_STATES = VIEW_STATES.filter(({ fullScreen = false }) => fullScreen);

@@ -5,10 +5,11 @@
 // form when the person chooses it: the heading, and under it the BankID view
 // (bankid-view.tsx). That view, with its words and the drawing of QR codes,
 // is a file of its own, since the web app's first file has a budget; it loads
-// here, and not before. The heading has the focus from the press on, and
+// here, and on a phone or a tablet ahead, with the login page
+// (login/login-page.tsx). The heading has the focus from the press on, and
 // stays the same when the view comes; the view gives it other words while
 // its password step shows. Until the view comes a skeleton shows, and it
-// stays until the first QR code: the two are one wait to the person.
+// stays until the order has started: the two are one wait to the person.
 //
 // "Avbryt" stands under all of these from the press on, so a file that is
 // slow, or never comes, leaves the way back too. It is one button for as long
@@ -18,12 +19,12 @@
 // The page takes no click for half a second after each press that puts other
 // controls where the pressed one was, since the second half of a double-click
 // comes in that time (shared/second-click.ts): the press that opened the view,
-// "Försök igen", and the view's own "Förläng tiden", "Verifiera" and switch
-// between the devices. Without it that half could press "Avbryt", open the
-// operator's notice, whose link is the page's last line, or take the focus
-// from where the press had put it. That half second goes on when BankID has
-// left the card, as when the right password has brought the company picker
-// (issue #274).
+// "Försök igen", and the view's own "Förläng tiden", "Verifiera", help, switch
+// between the devices, and press that opens or closes the full screen.
+// Without it that half could press "Avbryt", open the operator's notice,
+// whose link is the page's last line, or take the focus from where the press
+// had put it. That half second goes on when BankID has left the card, as when
+// the right password has brought the company picker (issue #274).
 //
 // When the file does not load, the page stays: the failure shows in the card,
 // with "Försök igen" and "Avbryt", so the person can sign in another way.
@@ -59,9 +60,9 @@ export interface BankIdViewHandle {
 
 export interface BankIdViewProps extends Omit<BankIdLoginProps, "onLeave"> {
   readonly ref: Ref<BankIdViewHandle>;
-  /** When the wait for the first QR code began, with the wait for the view's file, on the page's clock. */
+  /** When the wait for the order's start began, with the wait for the view's file, on the page's clock. */
   readonly since: number;
-  /** A press of "Förläng tiden", "Försök igen", "Verifiera" or the switch between the devices puts other controls under the pointer: the page takes no second half of a double-click. */
+  /** A press of "Förläng tiden", "Försök igen", "Verifiera", the help, the switch between the devices, or what opens or closes the full screen puts other controls under the pointer: the page takes no second half of a double-click. */
   readonly onPress: () => void;
   /** A new order has taken the place of a message or a button that had the focus: the heading takes it. */
   readonly onAnew: () => void;
@@ -88,7 +89,7 @@ export function BankIdLogin({ onLeave, ...shown }: BankIdLoginProps) {
   // Another number each time that the heading takes the focus anew.
   const [entry, setEntry] = useState(0);
   const [title, setTitle] = useState<string | undefined>(undefined);
-  // When the person last pressed a button that puts other controls under the pointer, from BankID's on. The wait for the file and for the first code began at such a press.
+  // When the person last pressed a button that puts other controls under the pointer, from BankID's on. The wait for the file and for the order's start began at such a press.
   const [since, setSince] = useState(() => performance.now());
   const pressed = useCallback(() => {
     setSince(performance.now());

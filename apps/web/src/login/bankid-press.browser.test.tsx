@@ -5,8 +5,8 @@
 // #153, section 9). Other controls come under the pointer and the focus that
 // were on the button, so the rest of the same press must not act on them: the
 // second half of a double-click, and Enter held down. So it is with the
-// view's own "Försök igen", "Förläng tiden" and "Verifiera", and with the
-// switch between the devices. The tests press
+// view's own "Försök igen", "Förläng tiden" and "Verifiera", with the QR code
+// and its full screen, the help to scan, and the switch between the devices. The tests press
 // with Playwright's pointer and with the browser's own keys
 // (test/still-press.ts), also with a large text in the browser, which puts
 // other controls where the button was. The server and the providers are made
@@ -20,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { takeOpened } from "../../test/bankid-app.ts";
-import { WITH_BANKID, bankId, loginClient, openBankId, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
+import { WITH_BANKID, bankId, loginClient, openBankId, openFullScreen, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { onAPhone, runOn } from "../../test/device.ts";
 import { BOTH_LINKS, SESSION, SIGNED_OUT, companiesPage, madeUpCompanies, refusal } from "../../test/fake-client.ts";
@@ -284,6 +284,52 @@ describe("a double-click on Förläng tiden", () => {
     expect(button.contains(second as Node)).toBe(false);
     await expect.element(bankId.code()).toHaveFocus();
     expect(server.newCalls()).toEqual(["cancel 1", "start other-device"]);
+  });
+});
+
+describe("a double-click on the QR code", () => {
+  it("shows it in full screen, and does not close it again", async () => {
+    await openBankId(server);
+    await drawn();
+    const [first, second] = await doubleClick(bankId.code(), 0.5);
+    expect(bankId.code().element().contains(first as Node)).toBe(true);
+    // The code in full screen lies under the pointer now, and a press on it closes it.
+    expect(bankId.fullCode().element().contains(second as Node)).toBe(true);
+    await expect.element(bankId.fullCode()).toHaveFocus();
+    await secondClickPassed();
+    await bankId.fullCode().click();
+    expect(bankId.fullScreen().elements()).toEqual([]);
+  });
+
+  it.each([
+    ["the code in full screen", bankId.fullCode, 0.5],
+    ["Stäng", bankId.close, 0.5],
+  ])("closes it by %s, and presses nothing of what lay behind it", async (_what, button, part) => {
+    // As low as the card: what lies behind "Stäng" and the code is the view's own.
+    await page.viewport(360, 640);
+    const pressed = noticePressed();
+    await openBankId(server, { methods: { getOperatorLinks: () => Promise.resolve(BOTH_LINKS) } });
+    await drawn();
+    await openFullScreen();
+    server.newCalls();
+    const [first, second] = await doubleClick(button(), part);
+    expect(first).not.toBeNull();
+    expect((second as Element).isConnected).toBe(true);
+    expect(bankId.fullScreen().elements()).toEqual([]);
+    await expect.element(bankId.code()).toHaveFocus();
+    expect(server.newCalls()).toEqual([]);
+    expect(pressed).not.toHaveBeenCalled();
+    expect(bankId.scanHelpText().elements()).toEqual([]);
+  });
+});
+
+describe("a double-click on Hjälp att skanna QR-koden", () => {
+  it("opens the help, and does not close it again", async () => {
+    await openBankId(server);
+    await drawn();
+    await doubleClick(bankId.scanHelp(), 0.5);
+    await expect.element(bankId.scanHelpText()).toBeVisible();
+    await expect.element(bankId.scanHelp()).toHaveFocus();
   });
 });
 

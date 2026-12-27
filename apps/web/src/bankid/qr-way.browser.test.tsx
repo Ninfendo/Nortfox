@@ -176,7 +176,7 @@ describe("the QR code", () => {
     onTestFinished(async () => {
       await showAppearance(DEFAULT_APPEARANCE).ready;
     });
-    await render(<QrWay qrData={qrCode(1, 0)} secondsLeft={300} online onExtend={() => undefined} />);
+    await render(<QrWay qrData={qrCode(1, 0)} secondsLeft={300} online onPress={() => undefined} onExtend={() => undefined} />);
     const box = bankId.code().element().querySelector("svg")?.getBoundingClientRect();
     expect([box?.width, box?.height]).toEqual([200, 200]);
   });
@@ -260,22 +260,22 @@ describe("the status line", () => {
 });
 
 describe("the Tab order", () => {
-  it("is the QR code, Förläng tiden from 30 seconds left, the switch to this device, and Avbryt", async () => {
+  it("is the QR code, Förläng tiden from 30 seconds left, the help to scan, the switch to this device, and Avbryt", async () => {
     await openBankId(server);
     const order = async () => {
       const names: (string | null)[] = [];
       (bankId.heading().element() as HTMLElement).focus();
-      for (let stop = 0; stop < 4; stop += 1) {
+      for (let stop = 0; stop < 5; stop += 1) {
         await userEvent.keyboard("{Tab}");
         const { activeElement } = document;
         names.push(activeElement?.getAttribute("aria-label") ?? activeElement?.textContent ?? null);
       }
       return names;
     };
-    expect((await order()).slice(0, 3)).toEqual([t("bankid-view.qr-code"), t("bankid-view.use-this-device"), t("outside.cancel")]);
+    expect((await order()).slice(0, 4)).toEqual([t("bankid-view.qr-code"), t("bankid-view.scan-help"), t("bankid-view.use-this-device"), t("outside.cancel")]);
     clock.to(START + 271 * SECOND);
     await settle();
-    expect(await order()).toEqual([t("bankid-view.qr-code"), t("bankid-view.extend"), t("bankid-view.use-this-device"), t("outside.cancel")]);
+    expect(await order()).toEqual([t("bankid-view.qr-code"), t("bankid-view.extend"), t("bankid-view.scan-help"), t("bankid-view.use-this-device"), t("outside.cancel")]);
   });
 });
 

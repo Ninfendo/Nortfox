@@ -2,13 +2,15 @@
 
 // The BankID view of the login page (issue #153, section 9;
 // docs/design/screens/login.md, section 4), under the heading that
-// bankid-login.tsx shows: a file of its own, with its words, which loads when
-// the person chooses BankID. It draws what the order says (use-order.ts):
+// bankid-login.tsx shows: a file of its own, with its words, which loads as
+// the person chooses BankID, and ahead of that on a phone or a tablet. It
+// draws what the order says (use-order.ts):
 //
 // - while the order waits, on the way of another device the QR code with its
-//   time (qr-way.tsx) and the status line, and once the code is scanned a
-//   phone in its place; on the way of this device a phone, the status line
-//   and under it the link that opens the BankID app (app-link.tsx);
+//   time, also in full screen (qr-way.tsx), the status line and the help to
+//   scan (scan-help.tsx), and once the code is scanned a phone in their
+//   place; on the way of this device a phone, the status line and under it
+//   the link that opens the BankID app (app-link.tsx);
 // - under them the switch to the other way, until the code is scanned or the
 //   order goes on or ends: it cancels the order and starts one of the other
 //   kind. It comes with the first answer, since the wait for the view's file
@@ -36,10 +38,12 @@
 // an ended order. On this device nothing goes as the person signs, so the
 // focus stays then. At the password step it goes to "Lösenord", to the message
 // of a refused password, and to the field again when it was left empty.
-// "Förläng tiden" puts it on the QR code's button. No other change here moves
-// it, such as a new code or a new text in the status line; bankid-login.tsx
-// moves it when this file does not load, and when a new try then does. Esc
-// does nothing, since the view is no dialog.
+// "Förläng tiden" puts it on the QR code's button, and the QR code in full
+// screen takes it as it opens and gives it back as it closes (qr-way.tsx). No
+// other change here moves it, such as a new code or a new text in the status
+// line; bankid-login.tsx moves it when this file does not load, and when a new
+// try then does. Esc closes the full screen, and does nothing else, since the
+// view is no dialog.
 
 import { Button } from "@nortfox/ui";
 import { Smartphone } from "lucide-react";
@@ -56,6 +60,7 @@ import { loginOrder } from "./login-order.ts";
 import { OrderEnded } from "./order-ended.tsx";
 import { PasswordStep } from "./password-step.tsx";
 import { QrWay } from "./qr-way.tsx";
+import { ScanHelp } from "./scan-help.tsx";
 import { StatusLine } from "./status-line.tsx";
 import type { Way } from "./status-texts.ts";
 import { useBankIdTexts } from "./texts.ts";
@@ -129,7 +134,7 @@ export function BankIdView({ ref, since, online, onOffline, onSignedIn, onPress,
         <PasswordStep confirm={step.confirm} online={online} onOffline={onOffline} onPress={onPress} onTitle={onTitle} />
       ) : ended === undefined ? (
         <div aria-busy={loads || undefined} className="flex flex-col gap-3">
-          {code !== undefined && <QrWay {...code} online={online} onExtend={extended} />}
+          {code !== undefined && <QrWay {...code} online={online} onPress={onPress} onExtend={extended} />}
           {(goesOn || token !== undefined) && <Smartphone aria-hidden className="size-8 self-center" />}
           {loads && <Loading since={state.phase === "starting" ? since : undefined} />}
         </div>
@@ -137,6 +142,7 @@ export function BankIdView({ ref, since, online, onOffline, onSignedIn, onPress,
         <OrderEnded end={ended.end} way={way} retrying={ended.retrying} online={online} onRetry={retried} />
       )}
       <StatusLine ref={status} way={way} waits={waiting !== undefined} hintCode={waiting?.hintCode} />
+      {code !== undefined && <ScanHelp onPress={onPress} />}
       {token !== undefined && <AppLink token={token} phone={phone} />}
       {switches && (
         <Button type="button" variant="link" className="h-auto min-h-8 max-w-full self-center whitespace-normal" disabledReason={online ? undefined : t("outside.needs-connection")} onClick={switched}>

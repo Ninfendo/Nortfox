@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The QR code of the login page's BankID view in full screen (issue #153,
+// section 9, W5; docs/design/screens/login.md, section 4): what opens it and
+// what closes it, by each press and key, where the focus goes then, what it
+// shows, that Tab goes round in it and that nothing is kept from scrolling,
+// that no key of the page extends the time, and what takes it away by itself.
+// A scan does too, which is scan.browser.test.tsx's, and its size and its
+// colours are layout.browser.test.tsx's and axe.browser.test.tsx's. The
+// server is made up (test/bankid.ts), and the test holds the clock.
+
+import type { BankIdLoginStatus } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { withBankIdTexts } from "@nortfox/i18n/bankid";
+import { encode } from "uqr";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { bankId, openBankId, openFullScreen, secondClickPassed } from "../../test/bankid-view.ts";
+import { bankIdServer, qrCode, type BankIdServer } from "../../test/bankid.ts";
+import { refusal } from "../../test/fake-client.ts";
+import { settle, type HeldClock } from "../../test/held-clock.ts";
+import { goOffline } from "../../test/online.ts";
+import { holdOrderClock } from "../../test/order-clock.ts";
+import { drawn } from "../../test/privacy-notice.ts";
+import { holdKey } from "../../test/still-press.ts";
+import { qrPath } from "../shared/qr-code.tsx";
+
+const { t } = withBankIdTexts(translator("sv", sv));
+
+/** When each test starts, on the page's clock. */
+const START = Date.UTC(2090, 2, 15, 9);
+const SECOND = 1_000;
+
+let clock: HeldClock;
+let server: BankIdServer;
+
+beforeEach(() => {
+  clock = holdOrderClock(START);
+  server = bankIdServer();
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
+  await page.viewport(1280, 800);
+});
+
+/** The path of the QR code that holds `text`. */
+const pathOf = (text: string) => qrPath(encode(text, { border: 4, ecc: "M" }).data);
+
+/** Every collect from now on says `answer`. */
+const says = (answer: Partial<BankIdLoginStatus>) => {
+  server.collect = (pending) => Promise.resolve({ ...pending, ...answer });
+};
+
+/** Moves the clock on to where the code has 29 seconds left, so "Förläng tiden" shows: the view's own, and with full screen that one's too. */
+async function inTheLastSeconds(): Promise<void> {
+  clock.to(START + 271 * SECOND);
+  await settle();
+  await expect.element(bankId.extend().first()).toBeVisible();
+}
+
+/** The focus goes to `element`, as after a Tab. */
+function focus(element: Element): void {
+  (element as HTMLElement).focus();
+}
+
+/** Presses the control that has the focus with a key. */
+async function pressKey(key: "{Enter}" | " " | "{Escape}"): Promise<void> {
+  await secondClickPassed();
+  await userEvent.keyboard(key);
+  await settle();
+}
+
+describe("the QR code in full screen", () => {
+  it.each(["a click", "Enter", "Space"])("opens by %s on the QR code, over the whole window, with the focus on the code in it", async (by) => {
+    await openBankId(server);
+    if (by === "a click") {
+      await bankId.code().click();
+    } else {
+      focus(bankId.code().element());
+      await pressKey(by === "Enter" ? "{Enter}" : " ");
+    }
+    await expect.element(bankId.fullScreen()).toBeVisible();
+    await expect.element(bankId.fullCode()).toHaveFocus();
+    const { left, top, width, height } = bankId.fullScreen().element().getBoundingClientRect();
+    expect([left, top, width, height]).toEqual([0, 0, window.innerWidth, window.innerHeight]);
+    // Nothing of the page behind it shows at any of these places.
+    for (const [x, y] of [
+      [1, 1],
+      [window.innerWidth / 2, 60],
+      [window.innerWidth - 2, window.innerHeight - 2],
+    ] as const) {
+      expect(bankId.fullScreen().element().contains(document.elementFromPoint(x, y))).toBe(true);
+    }
+    // It is no order of its own, and no way out of one.
+    expect(server.newCalls()).toEqual(["start other-device"]);
+  });
+
+  it("is a layer with a name that does not hide the page from a screen reader, whose two regions go on speaking", async () => {
+    await openBankId(server);
+    await openFullScreen();
+    await expect.element(bankId.fullScreen()).toHaveAccessibleName("QR-kod för BankID i helskärm");
+    expect(bankId.fullScreen().element().hasAttribute("aria-modal")).toBe(false);
+    for (const region of [bankId.status(), bankId.spoken()]) {
+      expect(bankId.fullScreen().element().contains(region)).toBe(false);
+      expect(region.closest("[aria-hidden=true], [inert]")).toBeNull();
+    }
+    says({ hintCode: "processing" });
+    clock.to(START + 270 * SECOND);
+    await clock.pass(SECOND);
+    expect(bankId.status().textContent).toBe(t("bankid-view.rfa21"));
+    expect(bankId.spoken().textContent).toBe("30 sekunder kvar. Välj Förläng tiden för att få mer tid.");
+  });
+
+  it("shows the code of each second, the time under it, which a screen reader does not hear, and Stäng; Förläng tiden comes at 30 seconds left and moves no focus", async () => {
+    await openBankId(server);
+    await openFullScreen();
+    const layer = bankId.fullScreen().element();
+    const code = bankId.fullCode().element();
+    expect(code.tagName).toBe("BUTTON");
+    await expect.element(bankId.fullCode()).toHaveAccessibleName("QR-kod för BankID. Tryck för att stänga helskärmen.");
+    expect(code.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(code.querySelector("path")?.getAttribute("d")).toBe(pathOf(qrCode(1, 0)));
+    const time = [...layer.querySelectorAll("p")].find((line) => line.textContent.startsWith("Tid kvar"));
+    expect(time?.textContent).toBe("Tid kvar 5:00");
+    expect(time?.getAttribute("aria-hidden")).toBe("true");
+    expect(time?.getBoundingClientRect().top).toBeGreaterThanOrEqual(code.getBoundingClientRect().bottom);
+    await expect.element(bankId.close()).toBeVisible();
+    await clock.pass(2 * SECOND);
+    expect(code.querySelector("path")?.getAttribute("d")).toBe(pathOf(qrCode(1, 2)));
+    expect(time?.textContent).toBe("Tid kvar 4:58");
+    expect(bankId.fullExtend().elements()).toEqual([]);
+    const before = code.getBoundingClientRect().toJSON() as unknown;
+    clock.to(START + 270 * SECOND);
+    await settle();
+    await expect.element(bankId.fullExtend()).toBeVisible();
+    expect(document.activeElement).toBe(code);
+    expect(bankId.fullCode().element()).toBe(code);
+    // The code stands still, also as "Förläng tiden" comes: a phone may be reading it.
+    expect(code.getBoundingClientRect().toJSON()).toEqual(before);
+    expect(bankId.fullExtend().element().getBoundingClientRect().top).toBeGreaterThanOrEqual(time?.getBoundingClientRect().bottom ?? Number.NaN);
+  });
+
+  it.each([
+    ["a press on the code", bankId.fullCode],
+    ["Stäng", bankId.close],
+  ])("closes by %s, by a click, by Enter and by Space, and gives the focus back to the QR code", async (_what, control) => {
+    await openBankId(server);
+    for (const key of [undefined, "{Enter}", " "] as const) {
+      await openFullScreen();
+      if (key === undefined) {
+        await control().click();
+      } else {
+        focus(control().element());
+        await pressKey(key);
+      }
+      await settle();
+      expect(bankId.fullScreen().elements(), String(key)).toEqual([]);
+      await expect.element(bankId.code()).toHaveFocus();
+    }
+    // The order goes on as it was.
+    expect(server.newCalls()).toEqual(["start other-device"]);
+  });
+
+  it("closes by Esc, wherever the focus is, and does nothing else: a second Esc closes nothing", async () => {
+    await openBankId(server);
+    for (const from of [
+      () => {
+        focus(bankId.fullCode().element());
+      },
+      () => {
+        focus(bankId.close().element());
+      },
+      // A click on the white leaves the focus on the page itself.
+      () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+      },
+    ]) {
+      await openFullScreen();
+      from();
+      await pressKey("{Escape}");
+      expect(bankId.fullScreen().elements()).toEqual([]);
+      await expect.element(bankId.code()).toHaveFocus();
+    }
+    await pressKey("{Escape}");
+    await expect.element(bankId.code()).toHaveFocus();
+    await expect.element(bankId.heading()).toBeVisible();
+    expect(server.newCalls()).toEqual(["start other-device"]);
+  });
+
+  it("puts the focus on Förläng tiden, as it opens and as it closes, when that shows", async () => {
+    await openBankId(server);
+    await inTheLastSeconds();
+    for (const close of [
+      () => bankId.fullCode().click(),
+      () => bankId.close().click(),
+      () => pressKey("{Escape}"),
+    ]) {
+      await openFullScreen();
+      await expect.element(bankId.fullExtend()).toHaveFocus();
+      await close();
+      await settle();
+      expect(bankId.fullScreen().elements()).toEqual([]);
+      await expect.element(bankId.extend()).toHaveFocus();
+    }
+  });
+
+  it("puts the focus on Förläng tiden as it closes also when that came while it was open", async () => {
+    await openBankId(server);
+    await openFullScreen();
+    await inTheLastSeconds();
+    await expect.element(bankId.fullCode()).toHaveFocus();
+    await bankId.close().click();
+    await expect.element(bankId.extend()).toHaveFocus();
+  });
+});
+
+describe("Förläng tiden in full screen", () => {
+  it("gives 5 minutes again with a new order, and puts the focus on the code there, which stays open", async () => {
+    await openBankId(server);
+    await inTheLastSeconds();
+    await openFullScreen();
+    server.newCalls();
+    const code = bankId.fullCode().element();
+    await bankId.fullExtend().click();
+    await settle();
+    expect(server.newCalls()).toEqual(["cancel 1", "start other-device"]);
+    expect(bankId.fullCode().element()).toBe(code);
+    expect(document.activeElement).toBe(code);
+    expect(code.querySelector("path")?.getAttribute("d")).toBe(pathOf(qrCode(2, 0)));
+    expect(bankId.fullExtend().elements()).toEqual([]);
+    expect(bankId.time()).toBe("5:00");
+    await secondClickPassed();
+    await bankId.close().click();
+    await expect.element(bankId.code()).toHaveFocus();
+  });
+
+  it("needs a connection while the browser is offline, and shows why over the white", async () => {
+    await openBankId(server);
+    await inTheLastSeconds();
+    await openFullScreen();
+    goOffline();
+    await expect.element(bankId.fullExtend()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(bankId.fullExtend()).toHaveAccessibleDescription("Kräver anslutning");
+    const reason = document.querySelector<HTMLElement>("[data-slot=reason-tip]");
+    if (reason === null) {
+      throw new Error("No reason shows.");
+    }
+    // It takes no pointer, so it is asked for as if it did.
+    reason.style.pointerEvents = "auto";
+    const { left, top, width, height } = reason.getBoundingClientRect();
+    expect(reason.contains(document.elementFromPoint(left + width / 2, top + height / 2))).toBe(true);
+    await bankId.close().click();
+    expect(bankId.fullScreen().elements()).toEqual([]);
+  });
+});
+
+describe("the keys", () => {
+  it("Tab goes round in it, the code, Förläng tiden when it shows, and Stäng, and to nothing behind it", async () => {
+    await openBankId(server);
+    await openFullScreen();
+    const stops = async (key: string, count: number) => {
+      const names: (string | null)[] = [];
+      for (let stop = 0; stop < count; stop += 1) {
+        await userEvent.keyboard(key);
+        const { activeElement } = document;
+        names.push(activeElement?.getAttribute("aria-label") ?? activeElement?.textContent ?? null);
+      }
+      return names;
+    };
+    const [code, extend, close] = [t("bankid-view.full-screen-code"), t("bankid-view.extend"), t("dialog.close")];
+    expect(await stops("{Tab}", 3)).toEqual([close, code, close]);
+    expect(await stops("{Shift>}{Tab}{/Shift}", 3)).toEqual([code, close, code]);
+    await inTheLastSeconds();
+    expect(await stops("{Tab}", 4)).toEqual([extend, close, code, extend]);
+    expect(await stops("{Shift>}{Tab}{/Shift}", 3)).toEqual([code, close, extend]);
+    // From the page itself, where a click on the white leaves the focus.
+    for (const [key, first] of [
+      ["{Tab}", code],
+      ["{Shift>}{Tab}{/Shift}", close],
+    ] as const) {
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(await stops(key, 1)).toEqual([first]);
+    }
+  });
+
+  it("a Tab that is held down goes on, from the QR code in the view and in full screen", async () => {
+    await openBankId(server);
+    focus(bankId.code().element());
+    await holdKey("Tab", "down");
+    await holdKey("Tab", "repeat");
+    await holdKey("Tab", "up");
+    await expect.element(bankId.useThisDevice()).toHaveFocus();
+    await openFullScreen();
+    await holdKey("Tab", "down");
+    await expect.element(bankId.close()).toHaveFocus();
+    await holdKey("Tab", "repeat");
+    await expect.element(bankId.fullCode()).toHaveFocus();
+    await holdKey("Tab", "repeat");
+    await holdKey("Tab", "up");
+    await expect.element(bankId.close()).toHaveFocus();
+  });
+
+  it("leaves Tab with Ctrl, Alt or the system's key to the browser", async () => {
+    await openBankId(server);
+    await openFullScreen();
+    focus(bankId.close().element());
+    for (const held of ["ctrlKey", "altKey", "metaKey"]) {
+      const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true, [held]: true });
+      bankId.close().element().dispatchEvent(tab);
+      expect(tab.defaultPrevented, held).toBe(false);
+      await expect.element(bankId.close()).toHaveFocus();
+    }
+  });
+
+  it.each(["the view", "full screen"])("extend no time by Space off a control, in %s: only Förläng tiden does", async (where) => {
+    await openBankId(server);
+    await inTheLastSeconds();
+    if (where === "full screen") {
+      await openFullScreen();
+    }
+    server.newCalls();
+    const off = [
+      () => {
+        focus(bankId.heading().element());
+      },
+      () => {
+        (document.activeElement as HTMLElement | null)?.blur();
+      },
+    ];
+    for (const leaves of off) {
+      leaves();
+      await pressKey(" ");
+      expect(bankId.time()).toBe("0:29");
+    }
+    expect(server.newCalls()).toEqual([]);
+    expect(bankId.fullScreen().elements()).toHaveLength(where === "full screen" ? 1 : 0);
+    // Space on the button is a press on it, as on any other.
+    focus((where === "full screen" ? bankId.fullExtend() : bankId.extend()).element());
+    await pressKey(" ");
+    expect(server.newCalls()).toEqual(["cancel 1", "start other-device"]);
+    expect(bankId.time()).toBe("5:00");
+  });
+
+  it.each([
+    ["the QR code opens it once", undefined, bankId.code, 1],
+    ["the code in it closes it once", "open", bankId.fullCode, 0],
+    ["Stäng closes it once, and extends no time", "open", bankId.close, 0],
+  ] as const)("do no more while Enter is held down: on %s", async (_what, open, control, layers) => {
+    await openBankId(server);
+    await inTheLastSeconds();
+    if (open !== undefined) {
+      await openFullScreen();
+    }
+    server.newCalls();
+    focus(control().element());
+    await secondClickPassed();
+    await holdKey("Enter", "down");
+    for (let time = 0; time < 5; time += 1) {
+      await holdKey("Enter", "repeat");
+      await settle();
+    }
+    await holdKey("Enter", "up");
+    await settle();
+    expect(bankId.fullScreen().elements()).toHaveLength(layers);
+    expect(server.newCalls()).toEqual([]);
+    await expect.element(layers === 1 ? bankId.fullExtend() : bankId.extend()).toHaveFocus();
+  });
+
+  it.each(["the view", "full screen"])("do no more while Enter is held down on Förläng tiden in %s: one new order, and the QR code stays as it was", async (where) => {
+    await openBankId(server);
+    await inTheLastSeconds();
+    if (where === "full screen") {
+      await openFullScreen();
+    }
+    server.newCalls();
+    focus((where === "full screen" ? bankId.fullExtend() : bankId.extend()).element());
+    await secondClickPassed();
+    await holdKey("Enter", "down");
+    for (let time = 0; time < 5; time += 1) {
+      await holdKey("Enter", "repeat");
+      await settle();
+    }
+    await holdKey("Enter", "up");
+    await settle();
+    expect(server.newCalls()).toEqual(["cancel 1", "start other-device"]);
+    expect(bankId.fullScreen().elements()).toHaveLength(where === "full screen" ? 1 : 0);
+  });
+});
+
+describe("scrolling", () => {
+  it("is not blocked: in a low window the full screen itself scrolls down to Stäng, and the page behind it scrolls as before", async () => {
+    await openBankId(server);
+    await drawn();
+    await page.viewport(320, 256);
+    const overflow = () => [document.documentElement, document.body].map((element) => getComputedStyle(element).overflow);
+    const before = overflow();
+    await openFullScreen();
+    expect(overflow()).toEqual(before);
+    const layer = bankId.fullScreen().element();
+    expect(layer.scrollHeight).toBeGreaterThan(layer.clientHeight);
+    expect(layer.scrollWidth).toBeLessThanOrEqual(layer.clientWidth);
+    bankId.close().element().scrollIntoView({ block: "end" });
+    expect(layer.scrollTop).toBeGreaterThan(0);
+    expect(bankId.close().element().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+    window.scrollTo(0, 40);
+    expect(window.scrollY).toBe(40);
+    const wheel = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
+    layer.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(false);
+  });
+});
+
+describe("what ends the QR code", () => {
+  it.each([
+    ["its time runs out", "Tiden för QR-koden har gått ut.", () => clock.skip(29 * SECOND)],
+    [
+      "the order fails",
+      "Åtgärden avbröts.",
+      () => {
+        says({ status: "failed", hintCode: "userCancel" });
+        return clock.pass(SECOND);
+      },
+    ],
+    [
+      "a call is refused",
+      t("bankid-view.unknown-person"),
+      () => {
+        server.collect = () => Promise.reject(refusal(422, "bankid-unknown-person", "Made-up detail of bankid-unknown-person."));
+        return clock.pass(SECOND);
+      },
+    ],
+  ])("takes the full screen away too when %s, and the message has the focus, not the code", async (_why, text, ends) => {
+    await openBankId(server);
+    await inTheLastSeconds();
+    await openFullScreen();
+    await ends();
+    expect(bankId.fullScreen().elements()).toEqual([]);
+    expect(bankId.alert().element().textContent).toBe(text);
+    await expect.element(bankId.alert()).toHaveFocus();
+    // "Försök igen" gives the code in the card, and not in full screen.
+    says({});
+    await secondClickPassed();
+    await bankId.retry().click();
+    await expect.element(bankId.code()).toBeVisible();
+    expect(bankId.fullScreen().elements()).toEqual([]);
+  });
+
+  it("takes nothing away when a new order goes behind the code: it stays open, with the focus where it was", async () => {
+    await openBankId(server);
+    await openFullScreen();
+    const code = bankId.fullCode().element();
+    says({ status: "failed", hintCode: "startFailed" });
+    await clock.pass(SECOND);
+    says({});
+    await clock.pass(SECOND);
+    expect(server.newCalls()).toEqual(["start other-device", "collect 1", "start other-device", "collect 2"]);
+    expect(bankId.fullCode().element()).toBe(code);
+    expect(document.activeElement).toBe(code);
+    expect(code.querySelector("path")?.getAttribute("d")).toBe(pathOf(qrCode(2, 1)));
+  });
+});

@@ -12,7 +12,7 @@
 // These are one wait to the person, so its 300 ms count from the first, and
 // the skeleton that one of them showed stays in the next. So it is in a part
 // of a page that waits for one thing after another, as BankID's view does for
-// its file and then for its first QR code: it says when the wait began
+// its file and then for its order's start: it says when the wait began
 // (Loading's since). A page whose file needs the connection says so in the
 // skeleton's place while the browser is offline, as a list does
 // (list-failure.tsx).

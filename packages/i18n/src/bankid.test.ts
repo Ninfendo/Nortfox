@@ -78,6 +78,7 @@ describe("the texts of the BankID view", () => {
     expect(bankidSv["bankid-view.password-step"]).toBe("Verifiera med lösenord");
     expect(bankidSv["bankid-view.password-intro"]).toBe("Verifiera aktiveringen av e-legitimation genom att ange ditt lösenord.");
     expect(bankidSv["bankid-view.verify"]).toBe("Verifiera");
+    expect(bankidSv["bankid-view.scan-help"]).toBe("Hjälp att skanna QR-koden");
     expect(bankidSv["bankid-view.start-app"]).toBe("Starta BankID-appen");
     expect(bankidSv["bankid-view.use-this-device"]).toBe("Öppna BankID på den här enheten");
     expect(bankidSv["bankid-view.use-other-device"]).toBe("Använd BankID på en annan enhet");

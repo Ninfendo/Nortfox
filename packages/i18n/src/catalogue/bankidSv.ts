@@ -40,20 +40,24 @@ export const bankidSv = {
   "bankid-view.too-many-requests": "För många försök just nu. Sidan försöker igen av sig själv.",
 
   // NortFox's own words, provisional: what BankID gives no message for, the
-  // QR code's button, the time that it shows, what a screen reader hears of
-  // that time, the link that opens the app on this device, the two links that
-  // switch between the devices, and the password step of a person's first
-  // sign-in with BankID. The established system's own words are that step's
+  // QR code's button, the code in full screen, the time that it shows, what a
+  // screen reader hears of that time, the help to scan it, the link that opens
+  // the app on this device, the two links that switch between the devices, and
+  // the password step of a person's first sign-in with BankID. The established system's own words are that step's
   // text, password-intro.
   "bankid-view.update-app": "Uppdatera BankID-appen till den senaste versionen och försök sedan igen.",
   "bankid-view.unknown-person": "Inget NortFox ID har det här personnumret. Logga in på annat sätt och lägg till personnumret under Hantera NortFox ID.",
   "bankid-view.qr-code": "QR-kod för BankID. Tryck för att visa den i helskärm.",
+  "bankid-view.full-screen": "QR-kod för BankID i helskärm",
+  "bankid-view.full-screen-code": "QR-kod för BankID. Tryck för att stänga helskärmen.",
   "bankid-view.time-left": "Tid kvar {time}",
   "bankid-view.extend": "Förläng tiden",
   "bankid-view.minutes-left": { one: "{count} minut kvar.", other: "{count} minuter kvar." },
   "bankid-view.seconds-left": "{count} sekunder kvar.",
   "bankid-view.last-seconds": "30 sekunder kvar. Välj Förläng tiden för att få mer tid.",
   "bankid-view.time-out": "Tiden för QR-koden har gått ut.",
+  "bankid-view.scan-help": "Hjälp att skanna QR-koden",
+  "bankid-view.scan-help-text": "Öppna BankID-appen på telefonen och välj att skanna QR-koden. Håll telefonen på en armlängds avstånd från koden.",
   "bankid-view.start-app": "Starta BankID-appen",
   "bankid-view.use-this-device": "Öppna BankID på den här enheten",
   "bankid-view.use-other-device": "Använd BankID på en annan enhet",
