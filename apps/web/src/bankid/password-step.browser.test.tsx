@@ -14,7 +14,7 @@ import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import type { Operations } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { bankId, loginClient, openBankId, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
+import { bankId, openBankId, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { seeCaches } from "../../test/cached.ts";
 import { BOTH_LINKS, COMPANY, SESSION, SIGNED_OUT, deferred, refusal } from "../../test/fake-client.ts";
@@ -393,9 +393,7 @@ describe("Avbryt", () => {
 describe("the password", () => {
   it("stays in the page's memory: in no storage, no history state and no data cache", async () => {
     const caches = seeCaches();
-    await renderAppInHistory(loginClient(server), "/login");
-    await bankId.opens().click();
-    await expect.element(bankId.cancel()).toBeVisible();
+    await openBankId(server, { render: renderAppInHistory });
     await signs();
     server.confirm = () => Promise.reject(WRONG());
     await bankId.password().fill(PASSWORD);
