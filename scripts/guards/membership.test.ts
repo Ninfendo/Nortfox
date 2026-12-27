@@ -10,10 +10,10 @@
 // actor itself, by name or by a SET, RESET or DO statement, also with a name
 // over several lines or a line continuation, through a JS escape or right
 // after one, or after a SQL line comment that an escaped line break ends, a
-// name in SQL's Unicode escapes, a second caller of the deletion's form or
-// of the invitation's entry, code that names a test's path, also by its bare
-// name, and a manifest that maps imports, points outside the source or names
-// a test. It reads a test-named file that the build ships. It reads a text
+// name in SQL's Unicode escapes, a second caller of the deletion's form, of
+// the invitation's entry or of a service account's, code that names a test's
+// path, also by its bare name, and a manifest that maps imports, points
+// outside the source or names a test. It reads a test-named file that the build ships. It reads a text
 // of a catalogue as a text, where a SET or RESET starts no statement, and
 // refuses one in the rest of a catalogue, another object in it too, and in
 // a file that only looks like one. The catalog's half is
@@ -25,6 +25,7 @@ import { describe, expect, it } from "vitest";
 import { gitText, nulList } from "../names/git.ts";
 import {
   CATALOGUE_TEXTS,
+  COMPATIBLE_TOKEN,
   DATABASE,
   DELETE_ME,
   INVITATION_LINK,
@@ -99,13 +100,15 @@ function builtByHand(name: string): string {
 
 const TOKEN_ELSEWHERE = `names MEMBERSHIP_TOKEN, which never leaves ${RESOLVE}.`;
 
-const SETS_SETTINGS = `sets the transaction's company, actor or channel itself (set_config, a SET or RESET statement, pg_settings, a DO block, or nortfox.company_id, nortfox.actor_id, nortfox.actor_kind or nortfox.channel). Only ${DATABASE} sets them: a company comes from the one function's answer, as a company access or through tx.enter.`;
+const SETS_SETTINGS = `sets the transaction's company, actor, via or channel itself (set_config, a SET or RESET statement, pg_settings, a DO block, or nortfox.company_id, nortfox.actor_id, nortfox.actor_kind, nortfox.via_kind, nortfox.via_id or nortfox.channel). Only ${DATABASE} sets them: a company comes from the one function's answer, as a company access or through tx.enter.`;
 
 const UNICODE_ESCAPES = "writes a name or a text in SQL's Unicode escapes (U&), which hide a name from this guard. Write it as it is.";
 
 const SECOND_DELETION_CALLER = `calls liveForDeletion, which only ${DELETE_ME} calls.`;
 
 const SECOND_ENTRY_CALLER = `calls invitationEntry, which only ${INVITATION_LINK} calls, to accept an invitation.`;
+
+const SECOND_ACCOUNT_CALLER = `calls serviceAccountEntry, which only ${COMPATIBLE_TOKEN} calls, for a live access token of a service account.`;
 
 function importsTest(specifier: string): string {
   return `names a test or a test helper (${specifier}). The guard does not read the tests, so code that the server runs never loads one.`;
@@ -355,6 +358,26 @@ describe("the membership guard", () => {
       ["from the invitation's prototype", "const entry = Object.create(InvitationEntry.prototype);", "InvitationEntry"],
       ["from the prototype", "const access = Object.create(CompanyAccess.prototype);", "CompanyAccess"],
       ["by setting the prototype", "Object.setPrototypeOf(plain, ResolvedMembership . prototype);", "ResolvedMembership"],
+      ["to a service account's entry", "const entry = row as ServiceAccountEntry;", "ServiceAccountEntry"],
+      ["to a service account's entry, through unknown", "const entry = row as unknown as ServiceAccountEntry;", "ServiceAccountEntry"],
+      ["to a service account's entry, with an angle cast", "await tx.enter(<ServiceAccountEntry>row);", "ServiceAccountEntry"],
+      ["with the service account's entry's constructor", "const entry = new ServiceAccountEntry(token, row, tx);", "ServiceAccountEntry"],
+      ["from the service account's entry's prototype", "const entry = Object.create(ServiceAccountEntry.prototype);", "ServiceAccountEntry"],
+      ["by setting the prototype of a service account's entry", "Object.setPrototypeOf(plain, ServiceAccountEntry . prototype);", "ServiceAccountEntry"],
+      ["a plain object cast to a service account's access", "company: { companyId, serviceAccountId, permissions } as ServiceAccess,", "ServiceAccess"],
+      ["to a service account's access, through unknown", "const access = plain as unknown as ServiceAccess;", "ServiceAccess"],
+      ["to a service account's access, with an angle cast", "const access = <ServiceAccess>{ companyId, serviceAccountId, permissions };", "ServiceAccess"],
+      ["with the service account's access's constructor", "const access = new ServiceAccess(token, entry, permissions);", "ServiceAccess"],
+      ["with the service account's access's constructor, over a line break", "const access = new\n  ServiceAccess(token, entry, permissions);", "ServiceAccess"],
+      ["from the service account's access's prototype", "const access = Object.create(ServiceAccess.prototype);", "ServiceAccess"],
+      ["by setting the prototype of a service account's access", "Object.setPrototypeOf(plain, ServiceAccess\t.\tprototype);", "ServiceAccess"],
+      ["a plain object cast to a person's principal", "const p = plain as PersonPrincipal;", "PersonPrincipal"],
+      ["a plain object cast to a service account's principal", "const p = { serviceAccountId, company } as ServicePrincipal;", "ServicePrincipal"],
+      ["to a service account's principal, with an angle cast after a return", "return <ServicePrincipal>plain;", "ServicePrincipal"],
+      ["to a person's context", "const c = context as PersonContext;", "PersonContext"],
+      ["to a service account's context", "const c = context as ServiceContext;", "ServiceContext"],
+      ["to a person's context in a company", "const c = context as PersonCompanyContext;", "PersonCompanyContext"],
+      ["to a person's context in a company, with an angle cast", "const c = <PersonCompanyContext>context;", "PersonCompanyContext"],
     ])("fails %s", (_case, line, name) => {
       expect(problemsWith("apps/server/src/auth/resolver.ts", line)).toEqual([`apps/server/src/auth/resolver.ts:1: ${builtByHand(name)}`]);
     });
@@ -377,6 +400,10 @@ describe("the membership guard", () => {
           "function f(): Promise<Principal | undefined> { return resolve(request); }",
           "const access = membership.access(permissions);",
           "const kind = principal.credential.kind as 'session';",
+          "import type { PersonContext, ServiceAccess, ServiceContext, ServicePrincipal } from './context.ts';",
+          "if (company instanceof ServiceAccess) { return; }",
+          "function person(context: RequestContext): PersonContext { return context; }",
+          "const access = entry.access(permissions);",
           "// A session acts as its user.",
         ),
       ).toEqual([]);
@@ -404,6 +431,10 @@ describe("the membership guard", () => {
       ["the actor by set_config", "SELECT set_config('nortfox.actor_id', $1, true)"],
       ["the actor's kind", "SELECT set_config('nortfox.actor_kind', 'user', true)"],
       ["the channel", "SELECT set_config('nortfox.channel', 'mcp', true)"],
+      ["the via's kind", "SELECT set_config('nortfox.via_kind', 'service-account', true)"],
+      ["the via's id", "SELECT set_config('nortfox.via_id', $1, true)"],
+      ["the via's kind by its name alone, quoted, in capitals, with space around the dot", 'const name = \'"NORTFOX" . "VIA_KIND"\';'],
+      ["the via's id by its name alone, through a JS escape", 'const name = "nortfox\\u{2E}via_id";'],
       ["with SET LOCAL", "SET LOCAL nortfox.company_id = '5d1e7c3a-9b2f-4e8d-a6c4-1f0e2d3c4b5a'"],
       ["quoted, in capitals, with space around the dot", `SET LOCAL "NORTFOX" . "COMPANY_ID" TO DEFAULT`],
       ["by set_config with the name as a parameter", "await tx.query('SELECT set_config($1, $2, true)', [name, company]);"],
@@ -803,6 +834,26 @@ describe("the membership guard", () => {
 
     it("lets the acceptance call it", () => {
       expect(problemsWith(INVITATION_LINK, "import { invitationEntry } from './resolve.ts';", "const entry = await invitationEntry(tx, linkHash, at);")).toEqual([]);
+    });
+  });
+
+  describe("a second caller of a service account's entry", () => {
+    it("fails serviceAccountEntry anywhere but in the compatible token's lookup and resolve.ts, also in the memberships module and at the token step", () => {
+      const peek = "apps/server/src/modules/companies/peek.ts";
+      expect(
+        problemsWith(peek, "import { serviceAccountEntry } from '../memberships/resolve.ts';", "await tx.enter(serviceAccountEntry(tx, { kind: 'serviceAccount', consent_company_id: other }));"),
+      ).toEqual([`${peek}:1: ${SECOND_ACCOUNT_CALLER}`, `${peek}:2: ${SECOND_ACCOUNT_CALLER}`]);
+      for (const path of [`${MEMBERSHIPS_MODULE}members.ts`, "apps/server/src/modules/compatible-api/login/token.ts", "apps/server/src/auth/mcp-token.ts", DATABASE]) {
+        expect(problemsWith(path, "const entry = serviceAccountEntry(tx, row);")).toEqual([`${path}:1: ${SECOND_ACCOUNT_CALLER}`]);
+      }
+    });
+
+    it("lets the compatible token's lookup call it, but build neither object itself", () => {
+      expect(
+        problemsWith(COMPATIBLE_TOKEN, "import { serviceAccountEntry } from '../modules/memberships/resolve.ts';", "const entry = serviceAccountEntry(tx, row); await tx.enter(entry); return entry.access(permissions);"),
+      ).toEqual([]);
+      expect(problemsWith(COMPATIBLE_TOKEN, "const access = new ServiceAccess(token, entry, permissions);")).toEqual([`${COMPATIBLE_TOKEN}:1: ${builtByHand("ServiceAccess")}`]);
+      expect(tracked).toContain(COMPATIBLE_TOKEN);
     });
   });
 });

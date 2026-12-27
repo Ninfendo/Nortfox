@@ -7,7 +7,9 @@
 // - Each request runs in one transaction. Before the work's first query, one
 //   statement sets the company, the actor, its kind, the channel and, for an
 //   integration, the via: the API token, the MCP client or the compatible
-//   client it acts through (decision 2). It uses set_config(name, value,
+//   client it acts through (decision 2). A compatible client's service
+//   account, which is nobody's person, is an integration too, through its
+//   client, with a via kind of its own. It uses set_config(name, value,
 //   true), which does what SET LOCAL does and takes bind parameters. An
 //   integration names a via, and a user or the system user none, or the
 //   transaction throws before any statement: the database refuses a write
@@ -17,7 +19,9 @@
 //   its company only as a company access that the one membership function
 //   gave (modules/memberships/resolve.ts), for its actor: a company id by
 //   itself, any other object, and another person's access throw before any
-//   statement. The actor, its kind, its via and the channel are set once and
+//   statement. So does a service account's access, but for a transaction of
+//   that account through its client; and a transaction that names a service
+//   account's via with anything else than that access. The actor, its kind, its via and the channel are set once and
 //   never changed: the database keeps the transaction's first actor, via and
 //   channel, and refuses another (a lookup sets its person once, later, with actAs).
 //   The company is set at the start, or once later, from the one function's
@@ -39,8 +43,12 @@
 //   its via, never the internal system user. A second actAs throws. After
 //   that it may enter one company, with enter: only with a membership that
 //   the one membership function gave in this same lookup, to the person it
-//   acts as (modules/memberships/resolve.ts). Anything else, and a second
-//   enter, throws before any statement.
+//   acts as (modules/memberships/resolve.ts). A lookup that set no person
+//   may enter with a service account's entry instead, which a live access
+//   token in this same lookup named: that sets the company, the account as
+//   the actor and its client as the via in one statement, and the lookup
+//   then never acts as a person. Anything else, and a second enter, throws
+//   before any statement.
 // - A person's transaction (person) is a read or a write as the person, in
 //   no company at first. It may set its company once: with enter, from a
 //   membership that the one membership function gave in it, to its person,
@@ -68,7 +76,7 @@
 
 import { randomUUID } from "node:crypto";
 import { Pool, type ClientConfig, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
-import { CompanyAccess, InvitationEntry, LiveMembership, ResolvedMembership } from "../modules/memberships/resolve.ts";
+import { CompanyAccess, InvitationEntry, LiveMembership, ResolvedMembership, ServiceAccess, ServiceAccountEntry } from "../modules/memberships/resolve.ts";
 
 /** The kinds of actor the database knows. */
 export type ActorKind = "user" | "system" | "integration";
@@ -80,13 +88,17 @@ export type ActorKind = "user" | "system" | "integration";
  */
 export type Channel = "rest" | "mcp" | "compatible";
 
-/** What an integration acts through (decision 2): an API token, an MCP client, or a client of the compatible API (slice 2e). */
-export type ViaKind = "api-token" | "mcp-client" | "compatible-client";
+/**
+ * What an integration acts through (decision 2): an API token, an MCP
+ * client, or a client of the compatible API (slice 2e), for a person; or, for
+ * a service account, which is nobody's person, that account's client.
+ */
+export type ViaKind = "api-token" | "mcp-client" | "compatible-client" | "service-account";
 
 /**
  * The API token, the MCP client or the compatible client an integration acts
- * through, by its row's id. The behandlingshistorik records it beside the
- * person and the kind.
+ * through, by its row's id: a service account's is its client's row. The
+ * behandlingshistorik records it beside the actor and the kind.
  */
 export interface Via {
   readonly kind: ViaKind;
@@ -118,10 +130,11 @@ export interface PersonSettings {
 /**
  * A transaction in a company: the company, as a company access that the one
  * membership function gave, its person as the actor, the actor's kind, its
- * via and the channel.
+ * via and the channel; or a service account's access, with that account as
+ * the actor, an integration, and its client as the via.
  */
 export interface CompanySettings {
-  readonly company: CompanyAccess;
+  readonly company: CompanyAccess | ServiceAccess;
   readonly actorId: string;
   readonly actorKind: ActorKind;
   readonly via?: Via;
@@ -173,10 +186,13 @@ export interface LookupQueryable extends Queryable {
   /**
    * Sets the transaction's company, once, from a membership that the one
    * membership function gave in this lookup, to the person it acts as
-   * (modules/memberships/resolve.ts). Anything else, and a second call,
-   * throws before any statement.
+   * (modules/memberships/resolve.ts). Or, in a lookup that acts as nobody,
+   * from the entry of a service account whose live access token the database
+   * gave in this lookup: the company, the account as the actor, and its
+   * client as the via, in one statement. The lookup then acts as no person.
+   * Anything else, and a second call, throws before any statement.
    */
-  enter(membership: ResolvedMembership): Promise<void>;
+  enter(entry: ResolvedMembership | ServiceAccountEntry): Promise<void>;
 }
 
 /** The resolver's work in its lookup. */
@@ -234,6 +250,9 @@ const SETTINGS = `SELECT pg_catalog.set_config('nortfox.company_id', $1, true), 
 const SET_PERSON = `SELECT pg_catalog.set_config('nortfox.actor_id', $1, true), pg_catalog.set_config('nortfox.actor_kind', $2, true),
   pg_catalog.set_config('nortfox.via_kind', $3, true), pg_catalog.set_config('nortfox.via_id', $4, true)`;
 
+const SET_SERVICE_ACCOUNT = `SELECT pg_catalog.set_config('nortfox.company_id', $1, true), pg_catalog.set_config('nortfox.actor_id', $2, true),
+  pg_catalog.set_config('nortfox.actor_kind', $3, true), pg_catalog.set_config('nortfox.via_kind', $4, true), pg_catalog.set_config('nortfox.via_id', $5, true)`;
+
 const VIA_MISSING = "An integration acts through an API token, an MCP client or a compatible client: its transaction names the via.";
 
 const VIA_NOT_ITS = "Only an integration acts through a token or a client: a transaction of a user or of the system user names no via.";
@@ -270,6 +289,13 @@ const ANOTHER_PERSON = "tx.enter takes a membership of the person the lookup act
 
 const COMPANY_ENTERED = "The lookup has entered its company already. A lookup enters one company.";
 
+const ACTS_AS_ACCOUNT = "The lookup acts as a service account, which is nobody's person.";
+
+const ACTS_AS_PERSON = "The lookup acts as a person, so it enters no company as a service account.";
+
+const NOT_ITS_OWN =
+  "A service account's transaction names the account's access, the account as its actor, and its client as the via service-account. No other transaction names that via.";
+
 /** The lookup's transaction over `tx`: its queries, actAs once, and enter once. */
 function lookupOver(tx: Queryable): LookupQueryable {
   let person: string | undefined;
@@ -280,24 +306,41 @@ function lookupOver(tx: Queryable): LookupQueryable {
       if (person !== undefined) {
         throw new Error(PERSON_SET);
       }
+      if (entered) {
+        throw new Error(ACTS_AS_ACCOUNT);
+      }
+      if (via?.kind === "service-account") {
+        throw new Error(NOT_ITS_OWN);
+      }
       const [viaKind, viaId] = viaSettings(kind, via);
       person = personId;
       await tx.query(SET_PERSON, [personId, kind, viaKind, viaId]);
     },
-    enter: async (membership) => {
-      // The membership must be this module's object, made in this lookup, so
+    enter: async (entry) => {
+      // The membership or the entry must be the memberships module's object, made in this lookup, so
       // neither a plain object nor one from an earlier transaction enters.
-      if (!(membership instanceof ResolvedMembership) || !membership.resolvedIn(lookup)) {
+      if (!(entry instanceof ResolvedMembership || entry instanceof ServiceAccountEntry) || !entry.resolvedIn(lookup)) {
         throw new Error(NOT_RESOLVED_HERE);
       }
-      if (membership.personId !== person) {
+      if (entry instanceof ServiceAccountEntry) {
+        if (person !== undefined) {
+          throw new Error(ACTS_AS_PERSON);
+        }
+        if (entered) {
+          throw new Error(COMPANY_ENTERED);
+        }
+        entered = true;
+        await tx.query(SET_SERVICE_ACCOUNT, [entry.companyId, entry.serviceAccountId, "integration", "service-account", entry.compatibleClientId]);
+        return;
+      }
+      if (entry.personId !== person) {
         throw new Error(ANOTHER_PERSON);
       }
       if (entered) {
         throw new Error(COMPANY_ENTERED);
       }
       entered = true;
-      await tx.query(SET_COMPANY, [membership.companyId]);
+      await tx.query(SET_COMPANY, [entry.companyId]);
     },
   };
   return lookup;
@@ -307,13 +350,29 @@ const NOT_AN_ACCESS = "A transaction in a company takes a company access that th
 
 const ACCESS_ELSEWHERE = "A transaction in a company acts as the person of its company access.";
 
+/** The company of a service account's access, for a transaction of that account, an integration, through its client. Anything else throws. */
+function serviceCompanyOf(access: ServiceAccess, { actorId, actorKind, via }: TransactionSettings): string {
+  if (actorId !== access.serviceAccountId || actorKind !== "integration" || via?.kind !== "service-account" || via.id !== access.compatibleClientId) {
+    throw new Error(NOT_ITS_OWN);
+  }
+  return access.companyId;
+}
+
 /**
  * The company that `settings` set, as the setting holds it: '' for none, and
  * otherwise the company of a company access that the one membership function
- * gave, for the settings' actor. Anything else throws.
+ * gave, for the settings' actor, or of a service account's access, for that
+ * account. Anything else throws, and so does the via of a service account
+ * without its access: the database takes that via for nobody's person.
  */
 function companyOf(settings: TransactionSettings): string {
   const { company } = settings;
+  if (company instanceof ServiceAccess) {
+    return serviceCompanyOf(company, settings);
+  }
+  if (settings.via?.kind === "service-account") {
+    throw new Error(NOT_ITS_OWN);
+  }
   if (company === undefined) {
     return "";
   }

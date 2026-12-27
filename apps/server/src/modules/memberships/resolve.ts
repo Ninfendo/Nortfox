@@ -12,20 +12,29 @@
 // security changes.
 //
 // It gives ResolvedMembership objects, which only this module can make:
-// their constructor takes a token that never leaves the module. So is an
-// InvitationEntry, the one other way into a company: a live invitation
-// link, which the person who accepts it holds (acceptInvitation). And so is
-// a LiveMembership, an active or an inactive membership, which only the
-// deletion of the person's identity asks for, to leave the company. A
-// principal's company access (CompanyAccess) is made only from one, and
-// authorize refuses a company access that this module did not make. A
-// lookup enters a company only with a membership that the function gave in
-// that same transaction (tx.enter, db/database.ts), and a read or a write in
-// a company takes its company only as a company access, for its person.
-// Neither object, nor an access's list of permissions, changes once made.
-// scripts/guards/membership.ts keeps every other file of the server from
-// naming the function, the memberships, the token or the transaction's
-// settings, and from building either object by hand.
+// their constructor takes a token that never leaves the module. So is a
+// LiveMembership, an active or an inactive membership, which only the
+// deletion of the person's identity asks for, to leave the company.
+//
+// Two other ways lead into a company, and this module makes the object of
+// each, with the same token. An InvitationEntry is a live invitation link,
+// which the person who accepts it holds (acceptInvitation). A
+// ServiceAccountEntry is a live access token of a compatible client's
+// service account (issue #14, plan 2.17), which is nobody's person and has
+// no membership: the one function gives nothing for it, and the token is its
+// way into its one company.
+//
+// A person's company access (CompanyAccess) is made only from a membership,
+// and a service account's (ServiceAccess) only from its entry. authorize
+// refuses a principal whose access this module did not make. A lookup enters
+// a company only with a membership, or an entry of a service account, that
+// the database gave in that same transaction (tx.enter, db/database.ts), and
+// a read or a write in a company takes its company only as an access, for
+// its person or its service account. None of the objects, nor an access's
+// list of permissions, changes once made. scripts/guards/membership.ts keeps
+// every other file of the server from naming the function, the memberships,
+// the token or the transaction's settings, and from building one of the
+// objects by hand.
 
 import { ADMIN_LEVELS, PROGRAMS, type AdminLevel, type Membership, type Program } from "@nortfox/contract";
 import type { Queryable } from "../../db/database.ts";
@@ -271,6 +280,96 @@ export async function invitationEntry(tx: Queryable, linkHash: Buffer, at: Date)
   );
   const [row] = found.rows;
   return row === undefined ? undefined : new InvitationEntry(MEMBERSHIP_TOKEN, row, tx);
+}
+
+/** What the lookup of a compatible access token gives of its service account (access.compatible_access_token_by_token): a person's token names none. */
+export interface ServiceAccountRow {
+  readonly kind: string;
+  readonly consent_company_id: string;
+  readonly service_account_id: string | null;
+  readonly account_number: number | null;
+  readonly compatible_client_id: string;
+}
+
+/**
+ * The company a service account's request works in, as its principal holds
+ * it: the account, its client's row, and the permissions that its token's
+ * scopes give, each once and in order, in a list that never changes. It
+ * names no person, no membership, no admin level and no program, so a
+ * handler that needs one of them never takes it for a CompanyAccess. Made
+ * only from a ServiceAccountEntry. A transaction in a company takes it for
+ * its account alone, through its client (db/database.ts).
+ */
+export class ServiceAccess {
+  readonly companyId: string;
+  /** The service account: the actor of its transactions. */
+  readonly serviceAccountId: string;
+  /** The row of the account's client: the via of its transactions. */
+  readonly compatibleClientId: string;
+  readonly permissions: readonly string[];
+
+  constructor(token: symbol, entry: ServiceAccountEntry, permissions: Iterable<string>) {
+    if (token !== MEMBERSHIP_TOKEN) {
+      throw new Error("Only modules/memberships/resolve.ts makes a ServiceAccess, from a service account's entry.");
+    }
+    this.companyId = entry.companyId;
+    this.serviceAccountId = entry.serviceAccountId;
+    this.compatibleClientId = entry.compatibleClientId;
+    this.permissions = Object.freeze([...new Set(permissions)].sort());
+    Object.freeze(this);
+  }
+}
+
+/**
+ * A service account of a compatible client, as a live access token of it
+ * named it in one transaction: the account, its number, its client's row and
+ * its one company. The token is the credential, and the lookup that found it
+ * enters the company with this, as the account (db/database.ts).
+ */
+export class ServiceAccountEntry {
+  readonly serviceAccountId: string;
+  /** The account's number, from the same sequence as the users' numbers. */
+  readonly number: number;
+  readonly companyId: string;
+  /** The row of the account's client. */
+  readonly compatibleClientId: string;
+  /** The transaction the token was read in. */
+  readonly #transaction: Queryable;
+
+  constructor(token: symbol, row: ServiceAccountRow, transaction: Queryable) {
+    if (token !== MEMBERSHIP_TOKEN) {
+      throw new Error("Only modules/memberships/resolve.ts makes a ServiceAccountEntry, from a live access token of a service account that the database gave.");
+    }
+    if (row.kind !== "serviceAccount" || row.service_account_id === null || row.account_number === null) {
+      throw new Error("The access token is no service account's.");
+    }
+    this.serviceAccountId = row.service_account_id;
+    this.number = row.account_number;
+    this.companyId = row.consent_company_id;
+    this.compatibleClientId = row.compatible_client_id;
+    this.#transaction = transaction;
+    Object.freeze(this);
+  }
+
+  /** The company access of the account, with the permissions that its token's scopes give. */
+  access(permissions: Iterable<string>): ServiceAccess {
+    return new ServiceAccess(MEMBERSHIP_TOKEN, this, permissions);
+  }
+
+  /** Whether the database gave the token in `transaction`. */
+  resolvedIn(transaction: Queryable): boolean {
+    return this.#transaction === transaction;
+  }
+}
+
+/**
+ * The entry of a service account, from the row that the database gave in
+ * `tx` for a live access token of it. Only the lookup of a compatible access
+ * token calls it (auth/compatible-token.ts; scripts/guards/membership.ts
+ * holds that), with that row and no other. A person's token throws.
+ */
+export function serviceAccountEntry(tx: Queryable, row: ServiceAccountRow): ServiceAccountEntry {
+  return new ServiceAccountEntry(MEMBERSHIP_TOKEN, row, tx);
 }
 
 /**
