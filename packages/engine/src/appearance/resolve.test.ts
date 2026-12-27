@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
-import { DEFAULT_APPEARANCE, NUMBER_FORMATS, type AppearanceValues } from "./catalogue.ts";
+import { DEFAULT_APPEARANCE, MENU_COLOURS, NUMBER_FORMATS, type AppearanceValues } from "./catalogue.ts";
 import { parseOklch } from "./colour.ts";
 import { checkPairs } from "./contrast.ts";
 import { NORTFOX_TOKENS, contrastFailures, resolveAppearance, type ThemeData } from "./resolve.ts";
@@ -143,6 +143,16 @@ describe("resolveAppearance: the locks, which never change the saved value", () 
     expect(resolve({ body: "raleway" }).locks).toEqual(["numbers-in-inter"]);
     expect(resolve({ body: "lora", heading: "playfair-display" }).fonts).toEqual({ body: "lora", heading: "playfair-display", numbers: "lora" });
     expect(resolve({ body: "playfair-display" }).fonts.numbers).toBe("playfair-display");
+  });
+});
+
+describe("the focus ring", () => {
+  it("is one colour in the whole app: sidebar-ring, which shadcn's files name, has ring's value in every menu and mode (#207)", () => {
+    for (const menu of MENU_COLOURS) {
+      const { light, dark } = resolve({ mode: "system", menu });
+      expect([light.tokens["sidebar-ring"], dark.tokens["sidebar-ring"]]).toEqual([light.tokens["ring"], dark.tokens["ring"]]);
+    }
+    expect(themes["neutral"]?.dark["sidebar-ring"]).toBe("oklch(0.556 0 0)");
   });
 });
 

@@ -52,7 +52,16 @@ describe("the contrast pairs", () => {
     expect(CONTRAST_PAIRS.map((pair) => `${pair.foreground} on ${pair.background}: ${String(pair.minimum)}, ${pair.adjust}`)).toEqual([
       "muted-foreground on muted: 4.5, foreground",
       "input on background: 3, foreground",
+      "input on card: 3, foreground",
+      "input on popover: 3, foreground",
       "ring on background: 3, foreground",
+      "ring on card: 3, foreground",
+      "ring on popover: 3, foreground",
+      "ring on muted: 3, foreground",
+      "ring on sidebar: 3, foreground",
+      "ring on destructive-tint: 3, foreground",
+      "ring on ok-tint: 3, foreground",
+      "ring on warning-tint: 3, foreground",
       "chart-1 on card: 3, foreground",
       "chart-2 on card: 3, foreground",
       "chart-3 on card: 3, foreground",
@@ -174,6 +183,55 @@ describe("a link", () => {
     const link = adjustTokens(tokens, false)["link"] ?? "";
     expect(ratioOf(link, tokens.popover)).toBeGreaterThanOrEqual(4.5 + MARGIN);
     expect(ratioOf(link, tokens.background)).toBeGreaterThan(ratioOf(link, tokens.popover));
+  });
+});
+
+describe("a colour that stands on several surfaces", () => {
+  /** The ratios of `token` to each of the surfaces. */
+  const ratiosOf = (tokens: Readonly<Record<string, string>>, token: string, surfaces: readonly string[]) => surfaces.map((surface) => ratioOf(tokens[token] ?? "", tokens[surface] ?? ""));
+
+  it("moves a field's border for a card and a popover that are lighter than the page in dark (#228)", () => {
+    const tokens = { ...CLEAN, background: "oklch(0.145 0 0)", card: "oklch(0.205 0 0)", popover: "oklch(0.23 0 0)", input: "oklch(1 0 0 / 15%)" };
+    const [onPage = 0, onCard = 0, onPopover = 0] = ratiosOf(adjustTokens(tokens, false), "input", ["background", "card", "popover"]);
+    expect(onPopover).toBeGreaterThanOrEqual(3 + MARGIN);
+    expect(onPopover).toBeLessThan(3 + MARGIN + 0.01);
+    expect(onCard).toBeGreaterThan(onPopover);
+    expect(onPage).toBeGreaterThan(onCard);
+  });
+
+  it("moves the focus ring for the darkest of the light surfaces, the tints among them (#207)", () => {
+    const tokens = { ...CLEAN, ring: "oklch(0.7 0 0)", sidebar: "oklch(0.97 0 0)", muted: "oklch(0.96 0 0)", "destructive-tint": "oklch(0.93 0.03 20)" };
+    const adjusted = adjustTokens(tokens, false);
+    const [onTint = 0] = ratiosOf(adjusted, "ring", ["destructive-tint"]);
+    expect(onTint).toBeGreaterThanOrEqual(3 + MARGIN);
+    expect(onTint).toBeLessThan(3 + MARGIN + 0.01);
+    expect(Math.min(...ratiosOf(adjusted, "ring", ["background", "card", "popover", "muted", "sidebar", "ok-tint", "warning-tint"]))).toBeGreaterThan(onTint);
+  });
+
+  it("goes past every surface when the ones that it holds on leave it too near another: a light page with a menu of dark glass (#207)", () => {
+    // Over the white page the glass is a mid grey: a ring that is lighter than it by 3:1 is too light for the page, so one ring for both is close to black.
+    const tokens = { ...CLEAN, ring: "oklch(0.7 0 0)", sidebar: "oklch(0.205 0 0)", "sidebar-foreground": "oklch(1 0 0)" };
+    expect(parseOklch(adjustTokens(tokens, false)["ring"] ?? "").l).toBeGreaterThan(0.6);
+    const glass = adjustTokens(tokens, true);
+    expect(parseOklch(glass["ring"] ?? "").l).toBeLessThan(0.2);
+    expect(checkPairs(glass, true).filter((check) => check.foreground === "ring" && check.ratio < 3 + MARGIN)).toEqual([]);
+  });
+
+  it("goes the other way when the first way does not hold on all of them", () => {
+    // Lighter first, away from the page: white itself is no 3:1 on such a card. Darker, black holds on both.
+    const tokens = { ...CLEAN, background: "oklch(0.55 0 0)", card: "oklch(0.72 0 0)", popover: "oklch(0.72 0 0)", input: "oklch(0.6 0 0)" };
+    expect(ratioOf("oklch(1 0 0)", tokens.background)).toBeGreaterThan(3 + MARGIN);
+    expect(ratioOf("oklch(1 0 0)", tokens.card)).toBeLessThan(3);
+    const input = adjustTokens(tokens, false)["input"] ?? "";
+    expect(parseOklch(input).l).toBeLessThan(parseOklch(tokens.background).l);
+    expect(Math.min(ratioOf(input, tokens.background), ratioOf(input, tokens.card))).toBeGreaterThanOrEqual(3 + MARGIN);
+  });
+
+  it("stays as it is when no lightness holds on all of them, and each surface that it fails on is told", () => {
+    const tokens = { ...CLEAN, background: "oklch(0 0 0)", foreground: "oklch(1 0 0)", card: "oklch(1 0 0)", popover: "oklch(0.55 0 0)", input: "oklch(0.55 0 0)" };
+    const adjusted = adjustTokens(tokens, false);
+    expect(adjusted["input"]).toBe(tokens.input);
+    expect(checkPairs(adjusted, false).filter((check) => check.foreground === "input" && check.ratio < check.minimum).map((check) => check.background)).toEqual(["popover"]);
   });
 });
 

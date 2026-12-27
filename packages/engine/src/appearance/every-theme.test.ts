@@ -67,6 +67,46 @@ describe("a link", () => {
   });
 });
 
+// The app has one ring colour, and a field's border one colour, on every
+// surface that a control sits on (#207, #228; docs/design/README.md, rule
+// 5). The sidebar is as its menu paints it: of glass, a blend with the page.
+// In light the inverted glass is a mid grey, on which a ring that holds on
+// the white page too is close to black.
+
+describe("the focus ring and a field's border", () => {
+  const SURFACES = {
+    ring: ["background", "card", "popover", "muted", "accent", "sidebar", "destructive-tint", "ok-tint", "warning-tint"],
+    input: ["background", "card", "popover"],
+  } as const;
+
+  it("hold 3:1 on every surface that a control sits on, in every shipped base colour, theme colour, menu and mode", { timeout: 60_000 }, () => {
+    const failures: string[] = [];
+    let checked = 0;
+    for (const base of BASE_COLOURS) {
+      for (const accent of [base, ...HUES]) {
+        for (const menu of MENU_COLOURS) {
+          const resolved = resolveAppearance({ ...DEFAULT_APPEARANCE, base, accent, menu, mode: "system" });
+          for (const mode of resolved.modes) {
+            const { tokens, menu: shown } = resolved[mode];
+            for (const [token, surfaces] of Object.entries(SURFACES)) {
+              for (const surface of surfaces) {
+                const ratio = pairRatio(tokens, { foreground: token, background: surface }, shown.endsWith("-translucent"));
+                checked += 1;
+                if (ratio < 3) {
+                  failures.push(`${base}/${accent}/${menu}/${mode}: ${token} on ${surface} is ${ratio.toFixed(3)}`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(7 * 18 * 4 * 2 * 12);
+    expect(failures.slice(0, 20)).toEqual([]);
+    expect(failures).toHaveLength(0);
+  });
+});
+
 // The sidebar's secondary text, such as the company's organisation number
 // in the switcher (docs/design/app-shell.md): the sidebar's foreground at
 // 80 % over the sidebar, as the CSS mix of packages/ui's theme.css paints

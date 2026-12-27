@@ -12,6 +12,10 @@
 //   cannot reach the minimum. A translucent colour that no lightness brings
 //   there is made opaque over what is behind it first. A pair that no
 //   lightness fixes stays failing.
+// - A colour that stands on several surfaces, as the focus ring does (#207)
+//   and a field's border (#228), has a pair for each, and they are adjusted
+//   together: the colour goes one way until every one of them holds, since a
+//   move for one surface can bring it too near another.
 // - The text pairs of the design README's rule 5 are checked and never
 //   adjusted: their failure refuses the theme.
 // - The theme colour pairs (primary and sidebar-primary, each with its
@@ -62,8 +66,10 @@ const text = (foreground: string, background: string): ContrastPair => ({ foregr
 /** Every pair, the adjusted ones in the order they are adjusted, then the text pairs. */
 export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   adjusted("muted-foreground", "muted", 4.5),
-  adjusted("input", "background", 3),
-  adjusted("ring", "background", 3),
+  // A field stands on the page, on a card, and on a popup, a dialog and a side panel.
+  ...["background", "card", "popover"].map((surface) => adjusted("input", surface, 3)),
+  // The one ring of the app: a control can also stand on a muted surface, in the sidebar and in a status's look.
+  ...["background", "card", "popover", "muted", "sidebar", "destructive-tint", "ok-tint", "warning-tint"].map((surface) => adjusted("ring", surface, 3)),
   ...[1, 2, 3, 4, 5].map((index) => adjusted(`chart-${String(index)}`, "card", 3)),
   adjusted("primary-foreground", "primary", 4.5),
   adjusted("sidebar-primary-foreground", "sidebar-primary", 4.5),
@@ -84,6 +90,15 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   text("sidebar-accent-foreground", "sidebar-accent"),
   text("nav-active-fg", "nav-active-bg"),
 ];
+
+/** A pair that is adjusted, and the token that it moves. */
+type AdjustedPair = ContrastPair & { readonly adjust: "foreground" | "background" };
+
+/** The adjusted pairs by the token that they move, in the list's order: those of one token are adjusted together. */
+const ADJUSTMENTS: ReadonlyMap<string, readonly AdjustedPair[]> = CONTRAST_PAIRS.filter((pair): pair is AdjustedPair => pair.adjust !== "none").reduce(
+  (byToken, pair) => byToken.set(pair[pair.adjust], [...(byToken.get(pair[pair.adjust]) ?? []), pair]),
+  new Map<string, readonly AdjustedPair[]>(),
+);
 
 const WHITE = "oklch(1 0 0)";
 
@@ -144,6 +159,12 @@ export function pairRatio(tokens: Tokens, pair: Pick<ContrastPair, "foreground" 
 /** The ratio a pair would have with `colour` in place of the colour it moves. */
 type RatioAt = (colour: Oklch) => number;
 
+/** A pair's minimum, and its ratio by the colour it moves. */
+interface Moving {
+  readonly minimum: number;
+  readonly ratioAt: RatioAt;
+}
+
 /** The steps of lightness a token can write: four decimals. */
 const STEPS = 10_000;
 
@@ -171,55 +192,62 @@ function moveOneWay(colour: Oklch, ratioAt: RatioAt, target: number, up: boolean
   return written(holds);
 }
 
-/** The colour moved away from `other` first, and the other way when that way cannot reach `target`; undefined when neither way can. */
-function moveLightness(colour: Oklch, ratioAt: RatioAt, target: number, lighter: boolean): Oklch | undefined {
-  return moveOneWay(colour, ratioAt, target, lighter) ?? moveOneWay(colour, ratioAt, target, !lighter);
+/** The colour with the least move one way at which every pair holds; undefined when that way cannot. Each step passes a surface, so a surface behind it stays passed. */
+function moveForAll(colour: Oklch, pairs: readonly Moving[], up: boolean): Oklch | undefined {
+  let moved: Oklch | undefined = colour;
+  while (moved !== undefined) {
+    const at: Oklch = moved;
+    const failing = pairs.find((pair) => pair.ratioAt(at) < pair.minimum);
+    if (failing === undefined) {
+      return at;
+    }
+    moved = moveOneWay(at, failing.ratioAt, failing.minimum + MARGIN, up);
+  }
+  return undefined;
 }
 
-/** One adjusted pair in `tokens`: the moved colour's new value, or undefined when it holds already or no lightness fixes it. */
-function adjustPair(tokens: Tokens, pair: ContrastPair, glassMenu: boolean): string | undefined {
-  return remember(adjustments, keyOf(tokens, pair, glassMenu), () => movedValue(tokens, pair, glassMenu)) ?? undefined;
+/** A pair's ratio by the colour that it moves. */
+function ratioAtOf(tokens: Tokens, pair: AdjustedPair, glassMenu: boolean): RatioAt {
+  if (pair.adjust === "foreground") {
+    const back = painted(tokens, pair.background, colourOf(tokens, pair.background), glassMenu);
+    return (colour) => contrastRatio(blendOver(colour, back), back);
+  }
+  const front = colourOf(tokens, pair.foreground);
+  return (colour) => {
+    const surface = painted(tokens, pair.background, colour, glassMenu);
+    return contrastRatio(blendOver(front, surface), surface);
+  };
 }
 
-/** The moved colour's new value, or null when the pair holds already or no lightness fixes it. */
-function movedValue(tokens: Tokens, pair: ContrastPair, glassMenu: boolean): string | null {
-  if (pairRatio(tokens, pair, glassMenu) >= pair.minimum) {
+/** The new value of the colour that the pairs move, or null when they hold already or no lightness fixes them all. */
+function movedValue(tokens: Tokens, pairs: readonly AdjustedPair[], glassMenu: boolean): string | null {
+  const failing = pairs.find((pair) => pairRatio(tokens, pair, glassMenu) < pair.minimum);
+  if (failing === undefined) {
     return null;
   }
-  const target = pair.minimum + MARGIN;
-  const page = srgbOf(colourOf(tokens, "background"));
-  const front = colourOf(tokens, pair.foreground);
-  const back = colourOf(tokens, pair.background);
-  const backPainted = painted(tokens, pair.background, back, glassMenu);
-  const moving = pair.adjust === "foreground" ? front : back;
-  // What the moving colour is painted over, to make it opaque when its alpha keeps it from the minimum.
-  const behind = pair.adjust === "foreground" ? backPainted : page;
-  const ratioAt: RatioAt =
-    pair.adjust === "foreground"
-      ? (colour) => contrastRatio(blendOver(colour, backPainted), backPainted)
-      : (colour) => {
-          const surface = painted(tokens, pair.background, colour, glassMenu);
-          return contrastRatio(blendOver(front, surface), surface);
-        };
-  const lighter = relativeLuminance(blendOver(moving, behind)) >= relativeLuminance(pair.adjust === "foreground" ? backPainted : blendOver(front, backPainted));
-  const moved = moveLightness(moving, ratioAt, target, lighter) ?? (moving.alpha < 1 ? moveLightness(oklchOf(blendOver(moving, behind)), ratioAt, target, lighter) : undefined);
+  const moving = colourOf(tokens, failing[failing.adjust]);
+  const backPainted = painted(tokens, failing.background, colourOf(tokens, failing.background), glassMenu);
+  // What the moving colour is painted over, to make it opaque when its alpha keeps it from the minimum, and the colour that it moves away from first.
+  const [behind, other] =
+    failing.adjust === "foreground" ? [backPainted, backPainted] : [srgbOf(colourOf(tokens, "background")), blendOver(colourOf(tokens, failing.foreground), backPainted)];
+  const lighter = relativeLuminance(blendOver(moving, behind)) >= relativeLuminance(other);
+  const together = pairs.map((pair) => ({ minimum: pair.minimum, ratioAt: ratioAtOf(tokens, pair, glassMenu) }));
+  const eitherWay = (colour: Oklch) => moveForAll(colour, together, lighter) ?? moveForAll(colour, together, !lighter);
+  const moved = eitherWay(moving) ?? (moving.alpha < 1 ? eitherWay(oklchOf(blendOver(moving, behind))) : undefined);
   return moved === undefined ? null : formatOklch(moved);
 }
 
 /**
- * The tokens after the AA adjustment: each adjusted pair in order, so each
- * sees what the ones before it left. A text pair is never moved.
- * `glassMenu` says whether the menu is of glass in this mode.
+ * The tokens after the AA adjustment: each colour that adjusted pairs move,
+ * in order, so each sees what the ones before it left. A text pair is never
+ * moved. `glassMenu` says whether the menu is of glass in this mode.
  */
 export function adjustTokens(tokens: Tokens, glassMenu: boolean): Tokens {
   const result: Record<string, string> = { ...tokens };
-  for (const pair of CONTRAST_PAIRS) {
-    if (pair.adjust === "none") {
-      continue;
-    }
-    const value = adjustPair(result, pair, glassMenu);
-    if (value !== undefined) {
-      result[pair.adjust === "foreground" ? pair.foreground : pair.background] = value;
+  for (const [token, pairs] of ADJUSTMENTS) {
+    const value = remember(adjustments, pairs.map((pair) => keyOf(result, pair, glassMenu)).join("|"), () => movedValue(result, pairs, glassMenu));
+    if (value !== null) {
+      result[token] = value;
     }
   }
   return result;

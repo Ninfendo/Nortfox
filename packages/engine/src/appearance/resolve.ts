@@ -15,7 +15,8 @@
 //   it), its ink and its solid fill, the link (the primary), and the menu's
 //   current entry (the sidebar-accent pair, or the sidebar-primary pair for
 //   the bold accent).
-// - The AA adjustment of contrast.ts, then the current entry's pair.
+// - The AA adjustment of contrast.ts, then the current entry's pair, and the
+//   sidebar's ring, which is the app's one focus ring (#207).
 // - The locks, applied here and never when the values are saved, so a saved
 //   value comes back when its lock goes: Lyra and Sera have no radius;
 //   Rhea's large radius gives the default; an inverted menu in dark mode
@@ -173,7 +174,7 @@ function resolveMode(themes: ThemeData, values: AppearanceValues, colours: { rea
   };
   const adjusted = adjustTokens(start, glass);
   const [back, front] = menuAccent === "bold" ? (["sidebar-primary", "sidebar-primary-foreground"] as const) : (["sidebar-accent", "sidebar-accent-foreground"] as const);
-  return { menu, menuAccent, tokens: { ...adjusted, "nav-active-bg": required(adjusted, back), "nav-active-fg": required(adjusted, front) } };
+  return { menu, menuAccent, tokens: { ...adjusted, "sidebar-ring": required(adjusted, "ring"), "nav-active-bg": required(adjusted, back), "nav-active-fg": required(adjusted, front) } };
 }
 
 /** Resolves a person's appearance values with shadcn's theme data, or a test's. */
