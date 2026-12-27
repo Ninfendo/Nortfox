@@ -97,7 +97,7 @@ export function FullScreen({ qrData, secondsLeft, online, onExtend, onClose, onP
               code.current?.focus();
             }}
           />
-          <Button type="button" variant="outline" className={`h-10 w-full ${BUTTON_ON_WHITE}`} onKeyDown={ignoreHeldEnter} onClick={onPressClose}>
+          <Button type="button" variant="outline" className={`h-10 w-full ${BUTTON_ON_WHITE}`} onClick={onPressClose}>
             {t("dialog.close")}
           </Button>
         </div>

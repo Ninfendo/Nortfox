@@ -15,6 +15,7 @@ import type { BankIdServer } from "./bankid.ts";
 import { COMPANY, NO_LINKS, NO_METHODS, SIGNED_OUT, companiesPage, fakeClient } from "./fake-client.ts";
 import { settle } from "./held-clock.ts";
 import { renderApp } from "./render-app.tsx";
+import { holdKey } from "./still-press.ts";
 
 const { t } = withBankIdTexts(translator("sv", sv));
 
@@ -75,6 +76,19 @@ export const secondClickPassed = (): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, SECOND_CLICK_MS);
   });
+
+/** Holds Enter down on what has the focus, for so long that the page takes a click again before each time that the key repeats. That is four presses, so what each of them opened or closed would not be as after the first. */
+export async function holdEnter(): Promise<void> {
+  await secondClickPassed();
+  await holdKey("Enter", "down");
+  for (let time = 0; time < 3; time += 1) {
+    await settle();
+    await secondClickPassed();
+    await holdKey("Enter", "repeat");
+  }
+  await holdKey("Enter", "up");
+  await settle();
+}
 
 /** Presses "Avbryt", once the page takes the click. */
 export async function pressCancel(): Promise<void> {

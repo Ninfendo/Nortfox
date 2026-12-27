@@ -11,14 +11,13 @@ import type { BankIdLoginStatus } from "@nortfox/client";
 import { bankidSv } from "@nortfox/i18n/bankid";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
-import { bankId, openBankId, openFullScreen, secondClickPassed } from "../../test/bankid-view.ts";
+import { bankId, holdEnter, openBankId, openFullScreen, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { onAPhone } from "../../test/device.ts";
 import { SIGNED_OUT, deferred } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
 import { goOffline } from "../../test/online.ts";
 import { holdOrderClock } from "../../test/order-clock.ts";
-import { holdKey } from "../../test/still-press.ts";
 
 /** When each test starts, on the page's clock. */
 const START = Date.UTC(2090, 2, 15, 9);
@@ -190,12 +189,7 @@ describe("Hjälp att skanna QR-koden", () => {
   it("opens once while Enter is held down on it", async () => {
     await openBankId(server);
     (bankId.scanHelp().element() as HTMLElement).focus();
-    await holdKey("Enter", "down");
-    for (let time = 0; time < 4; time += 1) {
-      await holdKey("Enter", "repeat");
-    }
-    await holdKey("Enter", "up");
-    await settle();
+    await holdEnter();
     await expect.element(bankId.scanHelpText()).toBeVisible();
   });
 

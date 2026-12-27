@@ -15,7 +15,7 @@ import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import { encode } from "uqr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { bankId, openBankId, openFullScreen, secondClickPassed } from "../../test/bankid-view.ts";
+import { bankId, holdEnter, openBankId, openFullScreen, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, qrCode, type BankIdServer } from "../../test/bankid.ts";
 import { refusal } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
@@ -343,29 +343,28 @@ describe("the keys", () => {
     expect(bankId.time()).toBe("5:00");
   });
 
+  // What the first press shows has the focus by the time that the key repeats: the other code, and in the last seconds Förläng tiden.
   it.each([
-    ["the QR code opens it once", undefined, bankId.code, 1],
-    ["the code in it closes it once", "open", bankId.fullCode, 0],
-    ["Stäng closes it once, and extends no time", "open", bankId.close, 0],
-  ] as const)("do no more while Enter is held down: on %s", async (_what, open, control, layers) => {
+    ["the QR code opens it once", "early", undefined, bankId.code, bankId.fullCode],
+    ["the QR code opens it once, and extends no time", "late", undefined, bankId.code, bankId.fullExtend],
+    ["the code in it closes it once", "early", "open", bankId.fullCode, bankId.code],
+    ["the code in it closes it once, and extends no time", "late", "open", bankId.fullCode, bankId.extend],
+    ["Stäng closes it once", "early", "open", bankId.close, bankId.code],
+    ["Stäng closes it once, and extends no time", "late", "open", bankId.close, bankId.extend],
+  ] as const)("do no more while Enter is held down: on %s", async (_what, when, open, control, after) => {
     await openBankId(server);
-    await inTheLastSeconds();
+    if (when === "late") {
+      await inTheLastSeconds();
+    }
     if (open !== undefined) {
       await openFullScreen();
     }
     server.newCalls();
     focus(control().element());
-    await secondClickPassed();
-    await holdKey("Enter", "down");
-    for (let time = 0; time < 5; time += 1) {
-      await holdKey("Enter", "repeat");
-      await settle();
-    }
-    await holdKey("Enter", "up");
-    await settle();
-    expect(bankId.fullScreen().elements()).toHaveLength(layers);
+    await holdEnter();
+    expect(bankId.fullScreen().elements()).toHaveLength(open === undefined ? 1 : 0);
     expect(server.newCalls()).toEqual([]);
-    await expect.element(layers === 1 ? bankId.fullExtend() : bankId.extend()).toHaveFocus();
+    await expect.element(after()).toHaveFocus();
   });
 
   it.each(["the view", "full screen"])("do no more while Enter is held down on Förläng tiden in %s: one new order, and the QR code stays as it was", async (where) => {
@@ -376,14 +375,7 @@ describe("the keys", () => {
     }
     server.newCalls();
     focus((where === "full screen" ? bankId.fullExtend() : bankId.extend()).element());
-    await secondClickPassed();
-    await holdKey("Enter", "down");
-    for (let time = 0; time < 5; time += 1) {
-      await holdKey("Enter", "repeat");
-      await settle();
-    }
-    await holdKey("Enter", "up");
-    await settle();
+    await holdEnter();
     expect(server.newCalls()).toEqual(["cancel 1", "start other-device"]);
     expect(bankId.fullScreen().elements()).toHaveLength(where === "full screen" ? 1 : 0);
   });
@@ -401,14 +393,12 @@ describe("scrolling", () => {
     const layer = bankId.fullScreen().element();
     expect(layer.scrollHeight).toBeGreaterThan(layer.clientHeight);
     expect(layer.scrollWidth).toBeLessThanOrEqual(layer.clientWidth);
-    bankId.close().element().scrollIntoView({ block: "end" });
-    expect(layer.scrollTop).toBeGreaterThan(0);
-    expect(bankId.close().element().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
+    expect(layer.scrollTop).toBe(0);
+    await userEvent.wheel(layer, { delta: { y: 400 } });
+    await expect.poll(() => layer.scrollTop).toBeGreaterThan(0);
+    await expect.poll(() => bankId.close().element().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
     window.scrollTo(0, 40);
     expect(window.scrollY).toBe(40);
-    const wheel = new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true });
-    layer.dispatchEvent(wheel);
-    expect(wheel.defaultPrevented).toBe(false);
   });
 });
 
