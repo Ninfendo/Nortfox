@@ -7,12 +7,16 @@
 // (fake-client.ts, #209): the page would show a failure that the test did
 // not ask for. The half second after a press in which the page takes no click
 // ends with the test (src/shared/second-click.ts): the next one runs in the
-// same page, and its first click is no half of a double-click.
+// same page, and its first click is no half of a double-click. No test opens
+// the BankID app or goes to an address of BankID's (bankid-app.ts).
 
 import { afterEach, expect } from "vitest";
 import { forgetSecondClick } from "../src/shared/second-click.ts";
 import "../src/styles.css";
+import { neverOpenBankId } from "./bankid-app.ts";
 import { takeMissingCalls } from "./fake-client.ts";
+
+neverOpenBankId();
 
 afterEach(() => {
   forgetSecondClick();

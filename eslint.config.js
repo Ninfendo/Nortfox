@@ -2409,7 +2409,7 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  * The browser's other ways to the server, and away from the page, in the
  * source of apps/web and packages/ui (plan 2.12, issue #13 I2). They are a
  * local rule's, no-way-to-server, beside the four guards, so each named
- * module of plan 2.12 drops only its one group in a block of its own, and
+ * module of plan 2.12 drops only its own groups in a block of its own, and
  * every other rule of its package holds. Each group is a list of refusals
  * (wayToServerRule): selectors, as no-restricted-syntax takes them, globals,
  * the spread attributes, and checks that read a key, a style, an address or
@@ -2585,9 +2585,18 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  * - logoSrc: a JSX src that is not written as it stands, in any case, which
  *   only packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
  * - operatorHref: an <a>'s JSX href that is not written as it stands, in any
- *   case, which only apps/web/src/shared/operator-link.tsx gives, once it has
- *   read the address as https (issue #245). An href of anything else than an
- *   <a>, such as an SVG image, which loads with no click, stays in always.
+ *   case, which only two modules give: apps/web/src/shared/operator-link.tsx,
+ *   once it has read the address as https (issue #245), and
+ *   apps/web/src/bankid/app-link.tsx, whose address opens the BankID app with
+ *   the order's token (issue #153). An href of anything else than an <a>,
+ *   such as an SVG image, which loads with no click, stays in always.
+ * - bankidApp: the opening of the BankID app with no press of its own on the
+ *   link: app-link.tsx's own way out, opening, by any spelling, which only
+ *   that file uses, and an import(), an export * or a require() of it, whose
+ *   namespace holds opening and gives it with no name written. Another file
+ *   shows its AppLink, which opens the app once for an order, and the order
+ *   starts at the person's press. No other module drops it,
+ *   operator-link.tsx neither.
  *
  * The tests that a run runs are left to the four guards (RUN_TESTS). A
  * path to another part of the repository is refused everywhere, by
@@ -2705,6 +2714,7 @@ const WAY_TO_SERVER = {
   ],
   logoSrc: ['JSXAttribute[name.name=/^src$/i][value.type="JSXExpressionContainer"]'],
   operatorHref: [`JSXOpeningElement[name.name="a"] > ${HREF_OF_A_VALUE}`],
+  bankidApp: [...nameAnywhere('"opening"'), { module: "apps/web/src/bankid/app-link.tsx" }],
 };
 
 /** What each group says when it refuses. */
@@ -2726,7 +2736,8 @@ const WAY_MESSAGES = {
   link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
   logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
   operatorHref:
-    "Only apps/web/src/shared/operator-link.tsx gives a link an href that is not written as it stands: an address that the operator has set, read as https, which opens in a new tab (issue #245).",
+    "Only apps/web/src/shared/operator-link.tsx and apps/web/src/bankid/app-link.tsx give a link an href that is not written as it stands: the first an address that the operator has set, read as https, which opens in a new tab (issue #245), the second the address that opens the BankID app (issue #153).",
+  bankidApp: "Only apps/web/src/bankid/app-link.tsx opens the BankID app, once for each order that the person's press started (issue #153): show its AppLink.",
 };
 
 /** The browser guard's options: every group but those that the file's named module may do. */
@@ -2936,6 +2947,7 @@ export default defineConfig(
   { files: ["packages/ui/src/theme/apply.ts"], rules: { "nortfox/no-way-to-server": wayToServer("link") } },
   { files: ["packages/ui/src/brands/logo.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("logoSrc") } },
   { files: ["apps/web/src/shared/operator-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref") } },
+  { files: ["apps/web/src/bankid/app-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "bankidApp") } },
   {
     files: ["scripts/**"],
     rules: guards(

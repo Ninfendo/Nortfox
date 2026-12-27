@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The link that opens the BankID app on this device (issue #153, section 2,
+// item 6, and section 9; docs/design/screens/login.md, section 4). It shows
+// for an order for this device alone, and only in that order's answer is the
+// token that its address holds.
+//
+// The page presses it once by itself, as the start of an order answers: each
+// such order comes from the person's own press, on "Logga in med BankID",
+// "Öppna BankID på den här enheten" or "Försök igen". The link stays, for
+// when the app did not open, as when the answer was slow and the browser no
+// longer took it as the press's.
+//
+// Its address has two forms: https://app.bankid.com on a phone or a tablet,
+// where the system gives it to the app, and BankID's own scheme on a computer.
+// The first is a page of BankID's, and learns this install's origin alone and
+// never the path (referrerPolicy), as BankID asks. The link opens in this tab,
+// as the app needs, and has no redirect, which BankID has deprecated: the
+// server gave BankID the address to come back to.
+//
+// This is the only module that opens the BankID app, and beside
+// shared/operator-link.tsx the only one that gives a link an address that is
+// not written as it stands (eslint.config.js). The address stays in memory,
+// as the link's.
+
+import { useEffect, useRef } from "react";
+import { ownPress } from "../shared/second-click.ts";
+import { useBankIdTexts } from "./texts.ts";
+
+/** The way out of the page to the BankID app: a press on the link, which goes through in the half second after a person's press too. */
+export const opening: { by: (link: HTMLAnchorElement | null) => void } = {
+  by: (link) => {
+    ownPress(() => {
+      link?.click();
+    });
+  },
+};
+
+export interface AppLinkProps {
+  /** The order's autoStartToken. */
+  readonly token: string;
+  /** Whether this is a phone or a tablet, and no computer (device.ts). */
+  readonly phone: boolean;
+}
+
+export function AppLink({ token, phone }: AppLinkProps) {
+  const { t } = useBankIdTexts();
+  const link = useRef<HTMLAnchorElement>(null);
+  // The order that the app was opened for last: React's development mode runs the effect twice.
+  const last = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (last.current !== token) {
+      last.current = token;
+      opening.by(link.current);
+    }
+  }, [token]);
+  const query = `?autostarttoken=${encodeURIComponent(token)}`;
+  return (
+    <a
+      ref={link}
+      href={phone ? `https://app.bankid.com/${query}` : `bankid:///${query}`}
+      referrerPolicy={phone ? "origin" : undefined}
+      className="self-center rounded-sm py-1 text-link underline-offset-4 hover:underline"
+    >
+      {t("bankid-view.start-app")}
+    </a>
+  );
+}
