@@ -9,7 +9,7 @@
 import { runInThisContext } from "node:vm";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { build, defaultClientConditions } from "vite";
-import { CALLER_HEADER, clientCalls, isFromClient, markFetches } from "./client-fetch.ts";
+import { CALLER_HEADER, clientCalls, isFromClient, markFetches, type FoundCalls } from "./client-fetch.ts";
 
 const SITE = "https://install.example";
 const FILE = `${SITE}/assets/index-MadeUp01.js`;
@@ -89,9 +89,9 @@ describe("the client's fetch, as the build writes it", () => {
     expect(clientCalls(FILE, text)).toHaveLength(1);
     await page.client();
     expect(caller()).toBe(clientCalls(FILE, text)[0]);
-    expect(await isFromClient(caller(), SITE, read)).toBe(true);
+    expect(await isFromClient(caller(), SITE, read, new Map())).toBe(true);
     await page.write();
-    expect(await isFromClient(caller(), SITE, read)).toBe(true);
+    expect(await isFromClient(caller(), SITE, read, new Map())).toBe(true);
     expect(sent.map(({ input }) => input)).toEqual(["/v1/session", "/v1/session/company"]);
     expect(Object.fromEntries(sent[1]?.headers ?? [])).toEqual({
       accept: "application/json",
@@ -104,7 +104,7 @@ describe("the client's fetch, as the build writes it", () => {
   it("is told from a fetch written by hand in the client's own file, with the client's own headers", async () => {
     await open().byHand();
     expect(caller()).toMatch(/^https:\/\/install\.example\/assets\/index-MadeUp01\.js:\d+:\d+$/);
-    expect(await isFromClient(caller(), SITE, read)).toBe(false);
+    expect(await isFromClient(caller(), SITE, read, new Map())).toBe(false);
   });
 
   it("is told from a fetch in code of no file, such as a string's, or in a file of another site, and from a request that no wrapper marked, for which it reads no file", async () => {
@@ -113,11 +113,29 @@ describe("the client's fetch, as the build writes it", () => {
     // The page's evaluate runs its code so too, whose place names no file at its end.
     await (runInThisContext('fetch("/v1/session")', { filename: "eval at evaluate (:303:30), <anonymous>" }) as Promise<unknown>);
     expect(caller()).toBe("code in no file");
-    expect(await isFromClient(caller(), SITE, reads)).toBe(false);
-    expect(await isFromClient(undefined, SITE, reads)).toBe(false);
+    expect(await isFromClient(caller(), SITE, reads, new Map())).toBe(false);
+    expect(await isFromClient(undefined, SITE, reads, new Map())).toBe(false);
     // A file of another site, which the fixture never asks for.
-    expect(await isFromClient(clientCalls("https://other.example/client.js", text)[0], SITE, reads)).toBe(false);
+    expect(await isFromClient(clientCalls("https://other.example/client.js", text)[0], SITE, reads, new Map())).toBe(false);
     expect(reads).not.toHaveBeenCalled();
+  });
+});
+
+describe("the search of a file for the client's place", () => {
+  it("is made once for a file, however many requests name it", async () => {
+    const page = open();
+    const reads = vi.fn(read);
+    const found: FoundCalls = new Map();
+    await page.client();
+    expect(await Promise.all([isFromClient(caller(), SITE, reads, found), isFromClient(caller(), SITE, reads, found)])).toEqual([true, true]);
+    await page.byHand();
+    expect(await isFromClient(caller(), SITE, reads, found)).toBe(false);
+    await page.write();
+    expect(await isFromClient(caller(), SITE, reads, found)).toBe(true);
+    expect(reads.mock.calls).toEqual([[FILE]]);
+    // What is kept is the place that was found, not the file's text.
+    expect([...found.keys()]).toEqual([FILE]);
+    expect(await found.get(FILE)).toEqual(clientCalls(FILE, text));
   });
 });
 
@@ -152,7 +170,7 @@ describe("the client's place in a file", () => {
     const two = `${CLIENT}\n${CLIENT}`;
     const [first] = clientCalls(FILE, two);
     expect(clientCalls(FILE, two)).toHaveLength(2);
-    expect(await isFromClient(first, SITE, () => Promise.resolve(two))).toBe(false);
-    expect(await isFromClient(first, SITE, () => Promise.resolve(CLIENT))).toBe(true);
+    expect(await isFromClient(first, SITE, () => Promise.resolve(two), new Map())).toBe(false);
+    expect(await isFromClient(first, SITE, () => Promise.resolve(CLIENT), new Map())).toBe(true);
   });
 });

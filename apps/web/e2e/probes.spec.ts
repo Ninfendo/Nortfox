@@ -38,6 +38,64 @@ test("passes a navigation to an operation that answers 303: a refused OIDC sign-
   await expect(page.getByText(t("oidc-login-refusal.oidc-not-configured"))).toBeVisible();
 });
 
+test("fails a form that posts to the path of an operation that answers 303 to a GET, since only the operation's own method is let through", async ({ page }) => {
+  test.fail();
+  // The server may count it as a sign-in's request.
+  await roomFor(1);
+  const posted = page.waitForRequest((request) => request.isNavigationRequest() && request.method() === "POST" && new URL(request.url()).pathname === "/v1/auth/oidc/made-up/start");
+  await page.evaluate(() => {
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = "/v1/auth/oidc/made-up/start";
+    document.body.append(form);
+    form.submit();
+  });
+  await (await posted).response();
+});
+
+test("passes a download of a file that the page made itself", async ({ page }) => {
+  const download = page.waitForEvent("download");
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob(["made up"]));
+    link.download = "made-up.txt";
+    document.body.append(link);
+    link.click();
+  });
+  expect(new URL((await download).url()).protocol).toBe("blob:");
+});
+
+// The browser tells of a download by a link as a download alone, with no
+// request, and names only the address that it ended at.
+
+test("fails a download from the server's path", async ({ page }) => {
+  test.fail();
+  const download = page.waitForEvent("download");
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "/v1/health";
+    link.download = "";
+    document.body.append(link);
+    link.click();
+  });
+  expect(new URL((await download).url()).pathname).toBe("/v1/health");
+});
+
+test("fails a download that the server's path sends on to a page of the app", async ({ page }) => {
+  test.fail();
+  // The start is a sign-in's request, which the server limits.
+  await roomFor(1);
+  const download = page.waitForEvent("download");
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "/v1/auth/oidc/made-up/start";
+    link.download = "";
+    document.body.append(link);
+    link.click();
+  });
+  expect(new URL((await download).url()).pathname).toBe("/login");
+});
+
 test("fails a fetch of the server's path that is not the client's: one written by hand, with the client's own headers", async ({ page }) => {
   test.fail();
   const asked = page.waitForRequest((request) => request.url().endsWith("/v1/health"));

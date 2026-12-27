@@ -14,12 +14,15 @@
 // with the client's own headers too, and so does one that no wrapper
 // marked, such as a dedicated worker's. No code of the app knows of this.
 //
-// That holds for the requests that Chromium tells the suite of. It tells
-// nothing of a shared worker's requests, nor of one that a page sends as it
-// goes away, in pagehide or in the visibilitychange before it: a fetch, a
-// beacon, an image. The server gets such a request, and no test fails. There
-// lint alone holds the rule: nortfox/no-way-to-server (eslint.config.js)
-// refuses each of them in the source of apps/web and packages/ui.
+// That holds for the requests that Chromium tells the suite of, which are
+// not all. These were tried, and are missing: a shared worker's requests;
+// the module that a worklet loads, a paint worklet's or an audio worklet's;
+// and what a page sends as it goes away, in pagehide or in the
+// visibilitychange before it: a fetch, a beacon, an image. The server gets
+// such a request, and no test fails. There lint alone holds the rule:
+// nortfox/no-way-to-server (eslint.config.js) refuses each of them in the
+// source of apps/web and packages/ui. A download by a link is told in
+// another way, and the fixture refuses it.
 //
 // The build may one day write that place in another form. Then the fixture
 // finds none, and every test fails, never the other way round:
@@ -60,16 +63,22 @@ export function clientCalls(file: string, text: string): string[] {
   });
 }
 
+/** The client's places in each file that a request has named. The caller keeps it, since a search of the app's file takes some 20 ms. */
+export type FoundCalls = Map<string, Promise<readonly string[]>>;
+
 /**
  * Whether a request comes from the client: its header names the one place in
  * its file where the client calls fetch. The file is one of the site, and
- * `read` gives it as the install serves it.
+ * `read` gives it as the install serves it. A hashed file never changes, so
+ * each is read and searched once, and `found` keeps its places.
  */
-export async function isFromClient(caller: string | undefined, site: string, read: (file: string) => Promise<string>): Promise<boolean> {
+export async function isFromClient(caller: string | undefined, site: string, read: (file: string) => Promise<string>, found: FoundCalls): Promise<boolean> {
   const file = /^(https?:\/\/.+):\d+:\d+$/.exec(caller ?? "")?.[1];
   if (file === undefined || new URL(file).origin !== site) {
     return false;
   }
-  const calls = clientCalls(file, await read(file));
+  const search = found.get(file) ?? read(file).then((text) => clientCalls(file, text));
+  found.set(file, search);
+  const calls = await search;
   return calls.length === 1 && calls[0] === caller;
 }

@@ -3072,8 +3072,10 @@ describe("the caller of an MCP request", () => {
 });
 
 describe("/mcp on the real server", () => {
-  it.each(MCP_ERAS)("serves a client of the %s era over HTTP, as through app.request", async (era) => {
-    const app = createApp({
+  // One app for both eras, built outside their time, as for tools/list (issue #224).
+  let served: ReturnType<typeof createApp>;
+  beforeAll(() => {
+    served = createApp({
       version: TEST_VERSION,
       resolve: testResolver(TOKENS),
       database: untouchedDatabase(),
@@ -3081,7 +3083,10 @@ describe("/mcp on the real server", () => {
       installKey: TEST_INSTALL_KEY,
       publicOrigin: TEST_PUBLIC_ORIGIN,
     });
-    const server = await startServer({ app, port: 0 });
+  });
+
+  it.each(MCP_ERAS)("serves a client of the %s era over HTTP, as through app.request", async (era) => {
+    const server = await startServer({ app: served, port: 0 });
     try {
       const client = new Client(
         { name: "nortfox-tests", version: "0.0.0" },
