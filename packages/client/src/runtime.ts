@@ -71,11 +71,14 @@ export class ApiError extends Error {
   readonly status: number;
   /** The problem details the server answered with, when it answered with them. */
   readonly problem: Problem | undefined;
+  /** How many whole seconds to wait before the next call, from the answer's Retry-After: a 429 and a 503 of /v1 give it. Undefined with no such header, and with one that holds anything else, such as a date. */
+  readonly retryAfterSeconds: number | undefined;
 
-  constructor(status: number, message: string, problem?: Problem) {
+  constructor(status: number, message: string, problem?: Problem, retryAfterSeconds?: number) {
     super(message);
     this.status = status;
     this.problem = problem;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -104,6 +107,12 @@ async function problemOf(response: Response): Promise<Problem | undefined> {
     return undefined;
   }
   return isProblem(body) ? body : undefined;
+}
+
+/** The whole seconds of an answer's Retry-After, or undefined for none and for one of another form. */
+function retryAfterOf(response: Response): number | undefined {
+  const header = response.headers.get("retry-after") ?? "";
+  return /^\d+$/.test(header) ? Number(header) : undefined;
 }
 
 /** The URL of a call: the path with its parameters in it, encoded, and the query's fields that the input gives. */
@@ -155,10 +164,11 @@ export function createSend(options: ClientOptions): Send {
     if (!succeeded) {
       const problem = await problemOf(response);
       const answered = `${call.method} ${call.path} answered ${String(response.status)}`;
+      const retryAfterSeconds = retryAfterOf(response);
       if (problem === undefined) {
-        throw new ApiError(response.status, `${answered}.`);
+        throw new ApiError(response.status, `${answered}.`, undefined, retryAfterSeconds);
       }
-      throw new ApiError(response.status, `${answered} ${problem.code}.`, problem);
+      throw new ApiError(response.status, `${answered} ${problem.code}.`, problem, retryAfterSeconds);
     }
     if (call.answer === "none") {
       return undefined;

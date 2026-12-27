@@ -33,9 +33,9 @@ export function fakeClient(methods: Partial<Operations>): Operations {
   }) as Operations;
 }
 
-/** A refusal of the server, as the client throws it. */
-export function refusal(status: number, code: string, detail: string, extra: Partial<Problem> = {}): ApiError {
-  return new ApiError(status, `answered ${String(status)} ${code}.`, { type: "about:blank", title: "Made up", status, detail, code, ...extra });
+/** A refusal of the server, as the client throws it; `retryAfterSeconds` is its Retry-After. */
+export function refusal(status: number, code: string, detail: string, extra: Partial<Problem> = {}, retryAfterSeconds?: number): ApiError {
+  return new ApiError(status, `answered ${String(status)} ${code}.`, { type: "about:blank", title: "Made up", status, detail, code, ...extra }, retryAfterSeconds);
 }
 
 /** The 401 of a session that has ended. */

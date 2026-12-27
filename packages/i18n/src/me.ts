@@ -12,21 +12,13 @@
 
 import { meEn } from "./catalogue/meEn.ts";
 import { meSv } from "./catalogue/meSv.ts";
-import type { Language } from "./languages.ts";
-import { fill, type Message, type Translate, type Translator } from "./translate.ts";
-import type { AnyTextKey, CountText, MeCatalogue } from "./types.ts";
+import { joinedTexts } from "./join.ts";
+import type { Translator } from "./translate.ts";
+import type { AnyTextKey, MeTextKey, TextKey } from "./types.ts";
 
 export { meEn, meSv };
 
-const CATALOGUES: Readonly<Record<Language, MeCatalogue>> = { sv: meSv, en: meEn };
-
 /** The texts of `texts` and those of Hantera NortFox ID, in the language of `texts`. */
 export function withMeTexts(texts: Translator): Translator<AnyTextKey> {
-  const catalogue = CATALOGUES[texts.language] as Readonly<Record<string, string | CountText | undefined>>;
-  const write = ({ key, values = {} }: Message<AnyTextKey>): string => {
-    const text = catalogue[key];
-    return text === undefined ? texts.text({ key, values } as Message) : fill(texts.language, text, values, key);
-  };
-  const t = ((key: AnyTextKey, values?: Readonly<Record<string, string | number>>) => write(values === undefined ? { key } : { key, values })) as Translate<AnyTextKey>;
-  return { language: texts.language, t, text: write };
+  return joinedTexts<TextKey, MeTextKey>(texts, { sv: meSv, en: meEn });
 }

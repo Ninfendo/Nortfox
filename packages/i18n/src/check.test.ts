@@ -7,6 +7,8 @@
 
 import { describe, expect, it } from "vitest";
 import { catalogueProblems, DASHES } from "./check.ts";
+import { bankidEn } from "./catalogue/bankidEn.ts";
+import { bankidSv } from "./catalogue/bankidSv.ts";
 import { en } from "./catalogue/en.ts";
 import { meEn } from "./catalogue/meEn.ts";
 import { meSv } from "./catalogue/meSv.ts";
@@ -22,10 +24,21 @@ describe("the keys of the first file and of Hantera NortFox ID", () => {
   });
 });
 
+// So do those of the BankID view, whose keys start with bankid-view.
+// (bankid.ts). The first file's keys that start with bankid. are the texts
+// that the server sends to BankID's app.
+describe("the keys of the first file and of the BankID view", () => {
+  it("stand apart: each key of its catalogues starts with bankid-view., and no key of the others does", () => {
+    expect(Object.keys(bankidSv).filter((key) => !key.startsWith("bankid-view."))).toEqual([]);
+    expect([...Object.keys(sv), ...Object.keys(meSv)].filter((key) => key.startsWith("bankid-view."))).toEqual([]);
+  });
+});
+
 describe("catalogueProblems", () => {
   it("finds nothing in the real catalogues", () => {
     expect(catalogueProblems(sv, en)).toEqual([]);
     expect(catalogueProblems(meSv, meEn)).toEqual([]);
+    expect(catalogueProblems(bankidSv, bankidEn)).toEqual([]);
   });
 
   it("finds a key that only the source has", () => {

@@ -11,4 +11,3 @@ An install can set up BankID with its own BankID agreement and its own certifica
 - `NORTFOX_BANKID_PROVIDER` is gone: any value now stops the start, with a message that names the new settings.
 - Within the 30 days before the certificate's end, and after it, the server logs a warning at start and once a day.
 - Each BankID order shows a short text in the BankID app: "Logga in på NortFox" at a sign-in, and at a verification what it approves, in the person's language.
-- The login page's BankID view comes in a later release (slice 2f, part 5). Until then an install that sets up BankID shows a `Logga in med BankID` button that starts nothing.
