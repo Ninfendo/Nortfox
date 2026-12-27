@@ -34,6 +34,11 @@ export const bankidSv = {
   "bankid-view.rfa21": "En identifiering eller underskrift pågår.",
   "bankid-view.rfa22": "Något gick fel. Försök igen.",
 
+  // NortFox's own words, which the owner has chosen, so not provisional: the
+  // text of a 429, after which the page asks again by itself. The server's
+  // text of one names Retry-After, a header that no person sees.
+  "bankid-view.too-many-requests": "För många försök just nu. Sidan försöker igen av sig själv.",
+
   // NortFox's own words, provisional: what BankID gives no message for, the
   // QR code's button, the time that it shows, what a screen reader hears of
   // that time, the link that opens the app on this device, the two links that

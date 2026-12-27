@@ -15,7 +15,9 @@
 //   and for that answer is one, in which nothing moves;
 // - once the order is complete, a phone and the status line alone;
 // - over them, a refusal that asked the page to wait, in the warning look,
-//   until the next answer;
+//   until the next answer: the view's own words for a 429, since the page
+//   asks again by itself and the server's name a header, and else the
+//   server's;
 // - at a person's first sign-in with BankID, the password step
 //   (password-step.tsx), with a heading of its own;
 // - when the order has ended, its message and "Försök igen" (order-ended.tsx).
@@ -122,7 +124,7 @@ export function BankIdView({ ref, since, online, onOffline, onSignedIn, onPress,
 
   return (
     <>
-      {warning !== undefined && <Look look="warning" text={refusalSaid(warning.problem)} />}
+      {warning !== undefined && <Look look="warning" text={warning.status === 429 ? t("bankid-view.too-many-requests") : refusalSaid(warning.problem)} />}
       {step !== undefined ? (
         <PasswordStep confirm={step.confirm} online={online} onOffline={onOffline} onPress={onPress} onTitle={onTitle} />
       ) : ended === undefined ? (

@@ -25,6 +25,9 @@ export const bankidEn = {
   "bankid-view.rfa21": "An identification or signing is in progress.",
   "bankid-view.rfa22": "Something went wrong. Please try again.",
 
+  // NortFox's own words; the Swedish ones are the owner's.
+  "bankid-view.too-many-requests": "Too many attempts right now. The page tries again by itself.",
+
   // NortFox's own words, provisional.
   "bankid-view.update-app": "Update the BankID app to the latest version, then try again.",
   "bankid-view.unknown-person": "No NortFox ID has this personal identity number. Sign in another way and add the number under Manage NortFox ID.",

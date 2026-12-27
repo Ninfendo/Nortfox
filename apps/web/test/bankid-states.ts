@@ -130,7 +130,7 @@ export const VIEW_STATES: readonly ViewState[] = [
     name: "the QR code under a refusal that asks to wait",
     code: true,
     show: async (server, clock) => {
-      await afterCollect(server, clock, refusal(429, "too-many-requests", t("problem.too-many-requests.login-cookie"), {}, 60));
+      await afterCollect(server, clock, refusal(503, "server-busy", t("problem.server-busy"), {}, 60));
     },
   },
   {

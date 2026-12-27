@@ -58,6 +58,10 @@ const BANKIDS_OWN = {
 } as const;
 
 describe("the texts of the BankID view", () => {
+  it("hold the owner's own words for a page that has asked too often, which tries again by itself", () => {
+    expect([bankidSv["bankid-view.too-many-requests"], bankidEn["bankid-view.too-many-requests"]]).toEqual(["För många försök just nu. Sidan försöker igen av sig själv.", "Too many attempts right now. The page tries again by itself."]);
+  });
+
   it("hold BankID's recommended user messages word for word, in both languages, and no other as BankID's", () => {
     const held = Object.keys(bankidSv).filter((key) => key.startsWith("bankid-view.rfa")) as (keyof typeof BANKIDS_OWN)[];
     expect(Object.fromEntries(held.map((key) => [key, [bankidSv[key], bankidEn[key]]]))).toEqual(BANKIDS_OWN);
