@@ -31,8 +31,10 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addCompatibleClient, addCompatibleConsent } from "../../../test/clients.ts";
 import {
+  activateServiceAccount,
   approveCompatible,
   issueCompatibleCode,
+  issueServiceAccountToken,
   logInCompatible,
   openCompatibleRequest,
   redeemCompatibleCode,
@@ -43,7 +45,7 @@ import {
 } from "../../../test/compatible-login.ts";
 import { INSUFFICIENT_PRIVILEGE, backendPid, begin, expectError, freshDatabase, inTransaction, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
 import { addIdentity, anonymously, asPerson, later, someEmail, tokenHash } from "../../../test/identities.ts";
-import { aCompany } from "../../../test/memberships.ts";
+import { aCompany, asMember } from "../../../test/memberships.ts";
 import {
   INSERT_CONSENT,
   REDIRECT_URI,
@@ -555,6 +557,28 @@ describe("the purge of expired login rows", () => {
       expect(await left("access.compatible_access_tokens")).toEqual([]);
       expect(await left("access.compatible_refresh_tokens")).toEqual([]);
       expect(await left("access.compatible_consents")).toEqual(expect.arrayContaining([login.consent, stopped.consent]));
+    });
+
+    it("deletes a token of a client's own credentials at its own end, revoked or not, and keeps the service account and its consent", async () => {
+      const company = await aCompany(app, "Testbolaget Zeta AB");
+      const client = (await addCompatibleClient(app, company.id, company.asOwner, {}, T0)).row;
+      const approver = { company: company.id, membership: company.membership, who: company.asOwner };
+      const serviceAccount = (await activateServiceAccount(app, client.id, approver)) ?? "";
+      const { consent } = await approveCompatible(app, client.id, { ...approver, serviceAccount }, { at: T0 });
+      const [first, second] = [tokenHash(), tokenHash()];
+      expect(await issueServiceAccountToken(app, client.id, consent, ["bookkeeping"], first, T0)).toBe(true);
+      expect(await issueServiceAccountToken(app, client.id, consent, ["bookkeeping"], second, later(T0, 30))).toBe(true);
+      const kept = async (): Promise<Buffer[]> =>
+        (await owner.query<{ token_hash: Buffer }>("SELECT token_hash FROM access.compatible_access_tokens WHERE compatible_client_id = $1 ORDER BY created_at", [client.id])).rows.map((row) => row.token_hash);
+      await purge(later(T0, 59));
+      expect(await kept()).toEqual([first, second]);
+      await asMember(app, company.id, company.asOwner, "UPDATE access.compatible_consents SET revoked_at = pg_catalog.clock_timestamp() WHERE id = $1", [consent]);
+      await purge(later(T0, 60));
+      expect(await kept()).toEqual([second]);
+      await purge(later(T0, 90));
+      expect(await kept()).toEqual([]);
+      expect(await left("access.compatible_consents")).toContain(consent);
+      expect((await owner.query("SELECT FROM access.service_accounts WHERE id = $1", [serviceAccount])).rowCount).toBe(1);
     });
 
     it("keeps the used code of a login, and of a refresh, that comes in the last moment and commits while the purge waits for it", async () => {

@@ -109,12 +109,17 @@ export function issueCompatibleCode(app: Client, company: string, who: Actor, re
   });
 }
 
-/** What the token step reads of a code before it signs: the row of access.compatible_code_grant. */
+/** The two kinds of consent: a person's, and a service account's. */
+export type CompatibleConsentKind = "user" | "serviceAccount";
+
+/** What the token step reads of a code before it signs: the row of access.compatible_code_grant. A service account's names no person and no membership, and holds its company's number. */
 export interface CompatibleCodeGrant {
-  readonly identity_id: string;
+  readonly kind: CompatibleConsentKind;
+  readonly identity_id: string | null;
   readonly user_number: number;
   readonly consent_company_id: string;
-  readonly membership_id: string;
+  readonly membership_id: string | null;
+  readonly database_number: number | null;
   readonly scopes: string[];
   readonly used: boolean;
   readonly challenged: boolean;
@@ -163,11 +168,12 @@ export async function redeemCompatibleCode(connection: Client, client: string, c
   return found.rows[0]?.outcome ?? null;
 }
 
-/** Who approves a compatible client's request, and for which membership of which company. */
+/** Who approves a compatible client's request, and for which membership of which company. With a service account, the approval activates it. */
 export interface CompatibleApprover {
   readonly company: string;
   readonly membership: string;
   readonly who: Actor;
+  readonly serviceAccount?: string;
 }
 
 /** A login of a compatible client as the database holds it: the consent, the code's hash and its row's id, and the pair that the code gave. */
@@ -178,6 +184,16 @@ export interface CompatibleLogin {
   readonly pair: TokenPair;
 }
 
+/** The service account of `client` (its row's id) in the company of `approver`, made or found as an activation does, or null when the client may have none. */
+export async function activateServiceAccount(app: Client, client: string, approver: CompatibleApprover): Promise<string | null> {
+  const [row] = await inTransaction(
+    app,
+    { company: approver.company, ...approver.who, channel: "rest" },
+    async () => (await app.query<{ id: string | null }>("SELECT access.activate_service_account($1) AS id", [client])).rows,
+  );
+  return row?.id ?? null;
+}
+
 /** Approves a request of `client` (its row's id) as `approver` at `at`: a consent, which replaces a live one, and its code. */
 export async function approveCompatible(
   app: Client,
@@ -186,9 +202,14 @@ export async function approveCompatible(
   request: NewCompatibleRequest = {},
 ): Promise<Omit<CompatibleLogin, "pair">> {
   const at = request.at ?? AT;
-  const opened = await openCompatibleRequest(app, client, request);
+  const { serviceAccount } = approver;
+  const opened = await openCompatibleRequest(app, client, serviceAccount === undefined ? request : { ...request, accountType: "service" });
   await useCompatibleRequest(app, opened, at);
-  const consent = await addCompatibleConsent(app, approver.company, approver.membership, approver.who, { clientRowId: client, scopes: request.scopes ?? ["bookkeeping"] });
+  const consent = await addCompatibleConsent(app, approver.company, approver.membership, approver.who, {
+    clientRowId: client,
+    scopes: request.scopes ?? ["bookkeeping"],
+    ...(serviceAccount === undefined ? {} : { kind: "serviceAccount", serviceAccountId: serviceAccount }),
+  });
   const code = tokenHash();
   const codeId = await issueCompatibleCode(app, approver.company, approver.who, opened.id, consent.id, code, at);
   if (codeId === null) {
@@ -238,19 +259,48 @@ export async function revokeCompatibleRefresh(connection: Client, client: string
   await connection.query("SELECT access.revoke_compatible_refresh_token($1, $2, $3)", [refresh, client, at]);
 }
 
-/** What the lookup gives of a live access token: the row of access.compatible_access_token_by_token. */
+/** The live consent of a client's service account in the company of a number, as client credentials find it: the row of access.compatible_service_account_consent. */
+export interface ServiceAccountConsent {
+  readonly consent_id: string;
+  readonly user_number: number;
+  readonly scopes: string[];
+}
+
+/** The live service account's consent of `client` (its row's id) in the company with the number `databaseNumber`. */
+export function serviceAccountConsentOf(app: Client, client: string, databaseNumber: number): Promise<ServiceAccountConsent[]> {
+  return anonymously<ServiceAccountConsent>(app, "SELECT * FROM access.compatible_service_account_consent($1, $2)", [client, databaseNumber]);
+}
+
+/** Issues an access token of a client's own credentials for a service account's consent, as the token step does, and tells whether the database did. It runs in the connection's own transaction or a new one. */
+export async function issueServiceAccountToken(connection: Client, client: string, consent: string, scopes: readonly string[], access: Buffer = tokenHash(), at = AT): Promise<boolean> {
+  const found = await connection.query<{ issued: boolean }>("SELECT access.issue_compatible_service_account_token($1, $2, $3, $4, $5, $6) AS issued", [
+    access,
+    client,
+    consent,
+    scopes,
+    at,
+    later(at, COMPATIBLE_LIFETIMES.access),
+  ]);
+  return found.rows[0]?.issued === true;
+}
+
+/** What the lookup gives of a live access token: the row of access.compatible_access_token_by_token. A person's token names no service account, and a service account's nothing of the person who approved it. */
 export interface CompatibleAccessRow {
   readonly token_id: string;
-  readonly identity_id: string;
-  readonly status: string;
+  readonly kind: CompatibleConsentKind;
+  readonly identity_id: string | null;
+  readonly status: string | null;
   readonly consent_id: string;
   readonly consent_company_id: string;
-  readonly membership_id: string;
+  readonly membership_id: string | null;
+  readonly service_account_id: string | null;
+  readonly account_number: number | null;
+  readonly database_number: number | null;
   readonly compatible_client_id: string;
   readonly client_id: string;
   readonly client_name: string;
   readonly scopes: string[];
-  readonly language: string;
+  readonly language: string | null;
 }
 
 /** The live access token of a hash, as the resolver looks it up. */

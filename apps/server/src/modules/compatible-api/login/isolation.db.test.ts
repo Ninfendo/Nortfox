@@ -22,7 +22,10 @@
 // use. A code that comes back stops every token of its grant, also those of
 // a refresh that has not committed yet. A consent that another replaced
 // keeps its access tokens to their end, while the last consent of the chain
-// lives; nothing else of it works.
+// lives; nothing else of it works. A service account's code and tokens name
+// the account and its company alone, and nothing of the person who approved
+// it. Its client's own credentials find its live consent by the company's
+// number, for their own client alone, and their token goes back to no code.
 // The companies, the people and the programs are made up.
 
 import { randomUUID } from "node:crypto";
@@ -38,6 +41,7 @@ import {
   type NewCompatibleClient,
 } from "../../../../test/clients.ts";
 import {
+  activateServiceAccount,
   approveCompatible,
   compatibleAccessOf,
   compatibleClientOf,
@@ -45,15 +49,18 @@ import {
   compatibleRefreshGrant,
   compatibleRequestOf,
   issueCompatibleCode,
+  issueServiceAccountToken,
   logInCompatible,
   openCompatibleRequest,
   redeemCompatibleCode,
   redeemCompatibleRefresh,
   reuseCompatibleCode,
   revokeCompatibleRefresh,
+  serviceAccountConsentOf,
   somePair,
   useCompatibleRequest,
   type CompatibleApprover,
+  type CompatibleLogin,
   type CompatibleRequestRow,
   type NewCompatibleRequest,
   type OpenedCompatibleRequest,
@@ -73,9 +80,9 @@ import {
   untilWaitingForLock,
   type TestDatabase,
 } from "../../../../test/database.ts";
-import { addIdentity, anonymously, later, tokenHash } from "../../../../test/identities.ts";
+import { addIdentity, anonymously, deleteIdentity, later, tokenHash } from "../../../../test/identities.ts";
 import type { Actor } from "../../../../test/ledger.ts";
-import { aCompany, addMembership, asMember, type Company } from "../../../../test/memberships.ts";
+import { aCompany, addMembership, asMember, changeMembership, type Company } from "../../../../test/memberships.ts";
 
 /** The server's clock when the rows are made. */
 const T0 = new Date("2090-03-15T10:00:00.000Z");
@@ -205,7 +212,7 @@ describe("the authorization requests and the codes of the compatible API", () =>
         column("token_hash", "bytea"),
         column("consent_id", uuid),
         column("compatible_client_id", uuid),
-        // The code's id; none for client credentials, which part 5 builds.
+        // The code's id; none for a token of the client's own credentials.
         column("grant_id", uuid, true),
         column("scopes", "text[]"),
         column("created_at", time),
@@ -249,6 +256,9 @@ describe("the authorization requests and the codes of the compatible API", () =>
         await expectError(redeemCompatibleRefresh(reader, randomUUID(), tokenHash()), INSUFFICIENT_PRIVILEGE, denied);
         await expectError(reuseCompatibleCode(reader, randomUUID(), tokenHash()), INSUFFICIENT_PRIVILEGE, denied);
         await expectError(revokeCompatibleRefresh(reader, randomUUID(), tokenHash()), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(reader.query("SELECT access.activate_service_account($1)", [randomUUID()]), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(reader.query("SELECT * FROM access.compatible_service_account_consent($1, $2)", [randomUUID(), alfa.row.database_number]), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(issueServiceAccountToken(reader, randomUUID(), randomUUID(), ["bookkeeping"]), INSUFFICIENT_PRIVILEGE, denied);
       } finally {
         await reader.end();
       }
@@ -674,7 +684,15 @@ describe("the authorization requests and the codes of the compatible API", () =>
       const client = await aClient({ name: "Lönesystemet", scopes: ["bookkeeping", "salary"] });
       const other = await aClient();
       const { code, codeId, consent } = await approveCompatible(app, client.id, approver, { at: T0, scopes: ["salary", "bookkeeping"] });
-      const grant = { identity_id: gunnar.actor, user_number: gunnarsNumber, consent_company_id: beta.id, membership_id: gunnarInBeta, scopes: ["salary", "bookkeeping"] };
+      const grant = {
+        kind: "user",
+        identity_id: gunnar.actor,
+        user_number: gunnarsNumber,
+        consent_company_id: beta.id,
+        membership_id: gunnarInBeta,
+        database_number: null,
+        scopes: ["salary", "bookkeeping"],
+      };
       expect(await compatibleCodeGrant(app, client.id, code, T0)).toEqual([{ ...grant, used: false, challenged: false }]);
       // Another client, another code, and none.
       expect(await compatibleCodeGrant(app, other.id, code, T0)).toEqual([]);
@@ -695,11 +713,15 @@ describe("the authorization requests and the codes of the compatible API", () =>
       expect(await compatibleAccessOf(app, pair.access, later(T0, 2))).toEqual([
         {
           token_id: access?.["id"],
+          kind: "user",
           identity_id: gunnar.actor,
           status: "active",
           consent_id: consent,
           consent_company_id: beta.id,
           membership_id: gunnarInBeta,
+          service_account_id: null,
+          account_number: null,
+          database_number: null,
           compatible_client_id: client.id,
           client_id: client.client_id,
           client_name: "Lönesystemet",
@@ -716,7 +738,7 @@ describe("the authorization requests and the codes of the compatible API", () =>
       expect(await compatibleRefreshGrant(app, client.id, pair.access, later(T0, 2))).toEqual([]);
     });
 
-    it("is not given for a code past its end, of a revoked or a replaced consent, of a deleted client, or of a service account, and the code stays unused", async () => {
+    it("is not given for a code past its end, of a revoked or a replaced consent, or of a deleted client, and the code stays unused", async () => {
       const cases: (readonly [string, (client: CompatibleClientRow, consent: string) => Promise<unknown>, Date])[] = [
         ["past its end", () => Promise.resolve(), later(T0, 10)],
         ["of a revoked consent", (_client, consent) => revokeConsent(consent), later(T0, 1)],
@@ -731,16 +753,6 @@ describe("the authorization requests and the codes of the compatible API", () =>
         expect(await redeemCompatibleCode(app, client.id, code, somePair(), { at }), name).toBeNull();
         expect(await keptCode(codeId), name).toMatchObject({ used_at: null });
       }
-      // A service account's code gives nothing until its slice's part builds its way in: it would act as the person who approved it.
-      const client = await aClient();
-      const account = await addServiceAccount(owner, beta.id, client.id);
-      const request = await openCompatibleRequest(app, client.id, { accountType: "service", at: T0 });
-      await useCompatibleRequest(app, request, T0);
-      const service = await addCompatibleConsent(app, beta.id, gunnarInBeta, gunnar, { clientRowId: client.id, kind: "serviceAccount", serviceAccountId: account.id });
-      const code = tokenHash();
-      expect(await issueCompatibleCode(app, beta.id, gunnar, request.id, service.id, code, T0)).toEqual(expect.any(String));
-      expect(await compatibleCodeGrant(app, client.id, code, T0)).toEqual([]);
-      expect(await redeemCompatibleCode(app, client.id, code, somePair(), { at: T0 })).toBeNull();
     });
 
     it("wants the redirect URI that the program sent, and the challenge of the request, and the code stays unused otherwise", async () => {
@@ -989,6 +1001,254 @@ describe("the authorization requests and the codes of the compatible API", () =>
       for (const use of uses) {
         await expectRefusal(inTransaction(app, { channel: "compatible", isolation }, use), "read_committed_only", { isolation });
       }
+    });
+  });
+
+  describe("a service account", () => {
+    /** Gunnar, who activates in Beta. */
+    let approver: CompatibleApprover;
+
+    beforeAll(() => {
+      approver = { company: beta.id, membership: gunnarInBeta, who: gunnar };
+    });
+
+    /** A client of Alfa's with its service account in Beta, and a login of it at T0: a consent, its code and the pair it gave. */
+    async function aServiceLogin(
+      wanted: NewCompatibleClient = {},
+      request: NewCompatibleRequest = {},
+    ): Promise<{ readonly client: CompatibleClientRow; readonly account: { readonly id: string; readonly number: number }; readonly by: CompatibleApprover; readonly login: CompatibleLogin }> {
+      const client = await aClient(wanted);
+      const id = await activateServiceAccount(app, client.id, approver);
+      const [row] = await asMember<{ id: string; number: number }>(app, beta.id, gunnar, "SELECT id, number FROM access.service_accounts WHERE compatible_client_id = $1", [client.id]);
+      if (row === undefined) {
+        throw new Error("The activation made no service account.");
+      }
+      expect(id).toBe(row.id);
+      const by = { ...approver, serviceAccount: row.id };
+      return { client, account: row, by, login: await logInCompatible(app, client.id, by, { at: T0, ...request }) };
+    }
+
+    const works = async (access: Buffer, at: Date): Promise<boolean> => (await compatibleAccessOf(app, access, at)).length === 1;
+
+    const revoke = (consent: string): Promise<unknown> =>
+      asMember(app, beta.id, gunnar, "UPDATE access.compatible_consents SET revoked_at = pg_catalog.clock_timestamp() WHERE id = $1", [consent]);
+
+    it("is made once for a client and a company, with one user number, and found from then on, only in the transaction's company", async () => {
+      const client = await aClient();
+      const id = await activateServiceAccount(app, client.id, approver);
+      expect(id).toEqual(expect.any(String));
+      const accounts = async (): Promise<Record<string, unknown>[]> =>
+        (
+          await owner.query<Record<string, unknown>>(
+            "SELECT id, account_company_id, number, database_number FROM access.service_accounts WHERE compatible_client_id = $1 ORDER BY number",
+            [client.id],
+          )
+        ).rows;
+      const [made] = await accounts();
+      expect(made).toEqual({ id, account_company_id: beta.id, number: expect.any(Number) as unknown, database_number: beta.row.database_number });
+      // A second activation finds the same one and burns no user number.
+      expect(await activateServiceAccount(app, client.id, approver)).toBe(id);
+      const next = await activateServiceAccount(app, client.id, { company: alfa.id, membership: alfa.membership, who: alfa.asOwner });
+      expect(next).not.toBe(id);
+      expect(await accounts()).toEqual([made, { id: next, account_company_id: alfa.id, number: Number(made?.["number"]) + 1, database_number: alfa.row.database_number }]);
+      // With no company there is none to make it in.
+      await expectError(anonymously(app, "SELECT access.activate_service_account($1)", [client.id]), INSUFFICIENT_PRIVILEGE);
+    });
+
+    it("is neither made nor found for a client that is unknown, deleted or allows none, and an account that is there stays", async () => {
+      expect(await activateServiceAccount(app, randomUUID(), approver)).toBeNull();
+      const never = await aClient({ serviceAccountsAllowed: false });
+      expect(await activateServiceAccount(app, never.id, approver)).toBeNull();
+      const deleted = await aClient();
+      await deleteClient(deleted.id);
+      expect(await activateServiceAccount(app, deleted.id, approver)).toBeNull();
+      expect((await owner.query("SELECT FROM access.service_accounts WHERE compatible_client_id = ANY ($1)", [[never.id, deleted.id]])).rowCount).toBe(0);
+      const { client, login } = await aServiceLogin();
+      await changeClient(client.id, "service_accounts_allowed = $2", false);
+      expect(await activateServiceAccount(app, client.id, approver)).toBeNull();
+      // The setting decides new activations alone: the account and its tokens go on.
+      expect(await works(login.pair.access, later(T0, 1))).toBe(true);
+      expect(await serviceAccountConsentOf(app, client.id, beta.row.database_number)).toHaveLength(1);
+    });
+
+    it("of two activations at once is made by one, and the other waits for the client's row and finds it", async () => {
+      const client = await aClient();
+      const [first, second] = pair();
+      const pid = await backendPid(second);
+      const settings = { company: beta.id, ...gunnar, channel: "rest" } as const;
+      const activate = async (connection: Client): Promise<string | null | undefined> =>
+        (await connection.query<{ id: string | null }>("SELECT access.activate_service_account($1) AS id", [client.id])).rows[0]?.id;
+      await begin(first, settings);
+      await begin(second, settings);
+      try {
+        const id = await activate(first);
+        const waited = activate(second);
+        await untilWaitingForLock(app, pid);
+        await first.query("COMMIT");
+        expect(await waited).toBe(id);
+        await second.query("COMMIT");
+      } finally {
+        await first.query("ROLLBACK");
+        await second.query("ROLLBACK");
+      }
+      expect((await owner.query("SELECT FROM access.service_accounts WHERE compatible_client_id = $1", [client.id])).rowCount).toBe(1);
+      await expectRefusal(
+        inTransaction(app, { ...settings, isolation: "serializable" }, () => activate(app)),
+        "read_committed_only",
+        { isolation: "serializable" },
+      );
+    });
+
+    it("gives its own number and its company's with its code, its refresh token and its access token, and nothing of the person who approved it", async () => {
+      const client = await aClient({ name: "Lönesystemet", scopes: ["bookkeeping", "salary"] });
+      const serviceAccount = await activateServiceAccount(app, client.id, approver);
+      const number = (await owner.query<{ number: number }>("SELECT number FROM access.service_accounts WHERE id = $1", [serviceAccount])).rows[0]?.number;
+      const by = { ...approver, serviceAccount: serviceAccount ?? "" };
+      const { code, consent } = await approveCompatible(app, client.id, by, { at: T0, scopes: ["salary", "bookkeeping"] });
+      const grant = {
+        kind: "serviceAccount",
+        identity_id: null,
+        user_number: number,
+        consent_company_id: beta.id,
+        membership_id: null,
+        database_number: beta.row.database_number,
+        scopes: ["salary", "bookkeeping"],
+      };
+      expect(await compatibleCodeGrant(app, client.id, code, T0)).toEqual([{ ...grant, used: false, challenged: false }]);
+      expect(await compatibleCodeGrant(app, (await aClient()).id, code, T0)).toEqual([]);
+      const [first, second] = [somePair(), somePair()];
+      expect(await redeemCompatibleCode(app, client.id, code, first, { at: T0 })).toBe("issued");
+      expect(await compatibleRefreshGrant(app, client.id, first.refresh, later(T0, 1))).toEqual([grant]);
+      expect(await redeemCompatibleRefresh(app, client.id, first.refresh, second, later(T0, 1))).toBe(true);
+      for (const given of [first, second]) {
+        expect(await compatibleAccessOf(app, given.access, later(T0, 2))).toEqual([
+          {
+            token_id: expect.any(String) as unknown,
+            kind: "serviceAccount",
+            identity_id: null,
+            status: null,
+            consent_id: consent,
+            consent_company_id: beta.id,
+            membership_id: null,
+            service_account_id: serviceAccount,
+            account_number: number,
+            database_number: beta.row.database_number,
+            compatible_client_id: client.id,
+            client_id: client.client_id,
+            client_name: "Lönesystemet",
+            scopes: ["salary", "bookkeeping"],
+            language: null,
+          },
+        ]);
+      }
+      // Its code that comes back stops its grant, as a person's does.
+      expect(await compatibleCodeGrant(app, client.id, code, later(T0, 2))).toMatchObject([{ kind: "serviceAccount", used: true }]);
+      await reuseCompatibleCode(app, client.id, code, later(T0, 2));
+      expect([await works(first.access, later(T0, 2)), await works(second.access, later(T0, 2))]).toEqual([false, false]);
+      expect(await redeemCompatibleRefresh(app, client.id, second.refresh, somePair(), later(T0, 2))).toBe(false);
+    });
+
+    it("has its live consent found by its client and its company's number, and by no other client, number or company", async () => {
+      const { client, account, login } = await aServiceLogin({ scopes: ["bookkeeping", "salary"] }, { scopes: ["salary", "bookkeeping"] });
+      const found = { consent_id: login.consent, user_number: account.number, scopes: ["salary", "bookkeeping"] };
+      const number = beta.row.database_number;
+      expect(await serviceAccountConsentOf(app, client.id, number)).toEqual([found]);
+      expect(await serviceAccountConsentOf(app, client.id, alfa.row.database_number)).toEqual([]);
+      expect(await serviceAccountConsentOf(app, client.id, 2_147_483_647)).toEqual([]);
+      const other = await aServiceLogin();
+      expect(await serviceAccountConsentOf(app, other.client.id, number)).toEqual([{ consent_id: other.login.consent, user_number: other.account.number, scopes: ["bookkeeping"] }]);
+      // A client that a person alone uses in the company has none there.
+      const persons = await aClient();
+      await logInCompatible(app, persons.id, approver, { at: T0 });
+      expect(await serviceAccountConsentOf(app, persons.id, number)).toEqual([]);
+      // The company of the transaction changes nothing: the token step has none.
+      expect(await asMember(app, alfa.id, alfa.asOwner, "SELECT consent_id FROM access.compatible_service_account_consent($1, $2)", [client.id, number])).toEqual([{ consent_id: login.consent }]);
+      // A second activation keeps the account and its number, and gives the new consent.
+      const second = await approveCompatible(app, client.id, { ...approver, serviceAccount: account.id }, { at: T0, scopes: ["bookkeeping"] });
+      expect(await serviceAccountConsentOf(app, client.id, number)).toEqual([{ consent_id: second.consent, user_number: account.number, scopes: ["bookkeeping"] }]);
+      await revoke(second.consent);
+      expect(await serviceAccountConsentOf(app, client.id, number)).toEqual([]);
+      await deleteClient(other.client.id);
+      expect(await serviceAccountConsentOf(app, other.client.id, number)).toEqual([]);
+    });
+
+    it("gives a token of its client's own credentials, of no code and with no refresh token, with the scopes asked in the given order, for its live consent alone", async () => {
+      const { client, account, login } = await aServiceLogin({ scopes: ["bookkeeping", "salary"] }, { scopes: ["salary", "bookkeeping"] });
+      const refreshTokens = async (): Promise<number | null> => (await owner.query("SELECT FROM access.compatible_refresh_tokens WHERE compatible_client_id = $1", [client.id])).rowCount;
+      const before = await refreshTokens();
+      const access = tokenHash();
+      expect(await issueServiceAccountToken(app, client.id, login.consent, ["salary"], access, T0)).toBe(true);
+      expect((await owner.query("SELECT * FROM access.compatible_access_tokens WHERE token_hash = $1", [access])).rows).toEqual([
+        {
+          id: expect.any(String) as unknown,
+          token_hash: access,
+          consent_id: login.consent,
+          compatible_client_id: client.id,
+          grant_id: null,
+          scopes: ["salary"],
+          created_at: T0,
+          expires_at: later(T0, 60),
+          revoked_at: null,
+        },
+      ]);
+      expect(await refreshTokens()).toBe(before);
+      expect(await compatibleAccessOf(app, access, later(T0, 1))).toMatchObject([{ kind: "serviceAccount", service_account_id: account.id, consent_id: login.consent, scopes: ["salary"], identity_id: null }]);
+      expect(await works(access, later(T0, 60))).toBe(false);
+      // The code that comes back stops its own grant, not this token.
+      await reuseCompatibleCode(app, client.id, login.code, later(T0, 1));
+      expect([await works(login.pair.access, later(T0, 1)), await works(access, later(T0, 1))]).toEqual([false, true]);
+
+      // Another client's, a scope that the consent lacks, a person's consent, an unknown one, and a revoked one give nothing.
+      const given = async (byClient: string, consent: string, scopes: readonly string[]): Promise<boolean> => {
+        const hash = tokenHash();
+        const issued = await issueServiceAccountToken(app, byClient, consent, scopes, hash, T0);
+        expect((await owner.query("SELECT FROM access.compatible_access_tokens WHERE token_hash = $1", [hash])).rowCount).toBe(issued ? 1 : 0);
+        return issued;
+      };
+      const persons = await logInCompatible(app, client.id, approver, { at: T0 });
+      expect(await given((await aServiceLogin()).client.id, login.consent, ["salary"])).toBe(false);
+      expect(await given(client.id, login.consent, ["salary", "invoice"])).toBe(false);
+      expect(await given(client.id, persons.consent, ["bookkeeping"])).toBe(false);
+      expect(await given(client.id, randomUUID(), ["bookkeeping"])).toBe(false);
+      expect(await given(client.id, login.consent, ["salary", "bookkeeping"])).toBe(true);
+      // A second activation keeps the old consent's token to its end, and only its own consent gives a new one.
+      const second = await approveCompatible(app, client.id, { ...approver, serviceAccount: account.id }, { at: T0 });
+      expect(await works(access, later(T0, 2))).toBe(true);
+      expect(await given(client.id, login.consent, ["salary"])).toBe(false);
+      expect(await given(client.id, second.consent, ["bookkeeping"])).toBe(true);
+      await revoke(second.consent);
+      expect(await works(access, later(T0, 2))).toBe(false);
+      expect(await given(client.id, second.consent, ["bookkeeping"])).toBe(false);
+      // The person's own consent of the same client goes on.
+      expect(await works(persons.pair.access, later(T0, 2))).toBe(true);
+      const gone = await aServiceLogin();
+      await deleteClient(gone.client.id);
+      expect(await given(gone.client.id, gone.login.consent, ["bookkeeping"])).toBe(false);
+    });
+
+    it("lives on when the person who activated it is removed and deletes the login", async () => {
+      const leaver = await addIdentity(owner, { name: "Hedda Sjö" });
+      const inBeta = await addMembership(app, owner, beta, { user: leaver });
+      const by = { company: beta.id, membership: inBeta, who: { actor: leaver, kind: "user" } } as const;
+      const client = await aClient();
+      const serviceAccount = (await activateServiceAccount(app, client.id, by)) ?? "";
+      const login = await logInCompatible(app, client.id, { ...by, serviceAccount }, { at: T0 });
+      const own = tokenHash();
+      expect(await issueServiceAccountToken(app, client.id, login.consent, ["bookkeeping"], own, T0)).toBe(true);
+      await changeMembership(app, beta, inBeta, "status = 'removed'");
+      await deleteIdentity(app, leaver);
+      const at = later(T0, 1);
+      expect([await works(login.pair.access, at), await works(own, at)]).toEqual([true, true]);
+      const next = somePair();
+      expect(await redeemCompatibleRefresh(app, client.id, login.pair.refresh, next, at)).toBe(true);
+      expect(await works(next.access, at)).toBe(true);
+      expect(await serviceAccountConsentOf(app, client.id, beta.row.database_number)).toHaveLength(1);
+      // Another administrator activates it again: the same account, and the old access tokens live on (D24).
+      const again = await approveCompatible(app, client.id, { ...approver, serviceAccount }, { at: T0 });
+      expect([await works(login.pair.access, at), await works(own, at)]).toEqual([true, true]);
+      expect(await redeemCompatibleRefresh(app, client.id, next.refresh, somePair(), at)).toBe(false);
+      await revoke(again.consent);
+      expect([await works(login.pair.access, at), await works(own, at)]).toEqual([false, false]);
     });
   });
 });
