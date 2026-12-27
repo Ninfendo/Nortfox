@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The Swedish texts, the source of every text but those of Hantera NortFox
-// ID, whose keys start with me. and which stand in meSv.ts (issue #13,
+// The Swedish texts, the source of every text but two groups that load with
+// their own screens: those of Hantera NortFox ID, whose keys start with me.
+// and which stand in meSv.ts, and those of the BankID view, whose keys start
+// with bankid-view. and which stand in bankidSv.ts (issue #13,
 // packages/i18n). catalogue/en.ts holds the same keys in English, and the
 // type check fails on a key that one of them lacks. A text holds {name}
 // placeholders; a count text has a form for one and one for every other

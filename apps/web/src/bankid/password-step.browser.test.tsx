@@ -102,7 +102,7 @@ describe("the step", () => {
     ["after the scan showed", true],
   ])("has the focus in Lösenord too when the person signed in the code's last seconds, and it takes the time-out's place %s", async (_when, scanShows) => {
     await openBankId(server);
-    await clock.pass(5 * MINUTE);
+    await clock.skip(5 * MINUTE);
     await expect.element(bankId.alert()).toHaveFocus();
     if (scanShows) {
       server.collect = (pending) => Promise.resolve({ ...pending, hintCode: "userSign" });

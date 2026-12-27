@@ -108,7 +108,7 @@ export const VIEW_STATES: readonly ViewState[] = [
     code: true,
     show: async (server, clock) => {
       await openBankId(server, { methods: METHODS });
-      await clock.pass(271 * SECOND);
+      await clock.skip(271 * SECOND);
       await expect.element(bankId.extend()).toBeVisible();
     },
   },
@@ -124,7 +124,7 @@ export const VIEW_STATES: readonly ViewState[] = [
     code: true,
     show: async (server, clock) => {
       await openBankId(server, { methods: METHODS });
-      await clock.pass(271 * SECOND);
+      await clock.skip(271 * SECOND);
       goOffline();
       await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
       await expect.element(bankId.extend()).toHaveAttribute("aria-disabled", "true");
@@ -162,7 +162,7 @@ export const VIEW_STATES: readonly ViewState[] = [
     code: false,
     show: async (server, clock) => {
       await openBankId(server, { methods: METHODS });
-      await clock.pass(300 * SECOND);
+      await clock.skip(300 * SECOND);
       await expect.element(page.getByText(t("bankid-view.time-out"))).toBeVisible();
     },
   },

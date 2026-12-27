@@ -27,7 +27,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Lets React render what a timer started. */
+/** Gives React a frame to render what a timer started, before a look at what must not show. What must show is polled for: on a slow page it comes a frame later. */
 const rendered = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 describe("the loading parts", () => {
@@ -39,8 +39,7 @@ describe("the loading parts", () => {
     await rendered();
     expect(skeletons()).toHaveLength(0);
     vi.advanceTimersByTime(1);
-    await rendered();
-    expect(skeletons()).toHaveLength(1);
+    await expect.poll(() => skeletons().length).toBe(1);
     expect(skeletons()[0]?.querySelectorAll("[data-slot=skeleton]").length).toBeGreaterThan(0);
   });
 
@@ -55,8 +54,7 @@ describe("the loading parts", () => {
     await rendered();
     expect(skeletons()).toHaveLength(1);
     vi.advanceTimersByTime(1);
-    await rendered();
-    expect(skeletons()).toHaveLength(2);
+    await expect.poll(() => skeletons().length).toBe(2);
     now.mockRestore();
   });
 

@@ -1483,6 +1483,69 @@ describe("the collects after the time ran out", () => {
   });
 });
 
+describe("a silent new order's start that still runs when the time runs out, and then fails", () => {
+  /** The view as its time has run out, a second after the start of the order that takes the place of one that nobody scanned; every later start answers. */
+  async function starting() {
+    const order = await keep();
+    const started = deferred<BankIdOrder>();
+    server.collect = () => Promise.resolve(failed("startFailed"));
+    server.start = () => started.promise;
+    await jumpTo(5 * MINUTE - SECOND);
+    expect(server.newCalls()).toEqual(["start other-device", "collect 1", "start other-device"]);
+    server.collect = (answer) => Promise.resolve(answer);
+    server.start = (made) => Promise.resolve(made);
+    await clock.pass(SECOND);
+    expect(order.ended().end).toEqual({ why: "time-out" });
+    return { ...order, started };
+  }
+
+  const FAILURES: readonly (readonly [string, () => unknown])[] = [
+    ["a 500", SERVER_FAILED],
+    ["no answer", dropped],
+    ["a time-out", GAVE_UP],
+    ["a 429", TOO_MANY],
+    ["a 503 of a busy server", BUSY],
+    ["a 503 of BankID's maintenance", DOWN],
+  ];
+
+  it.each(FAILURES)("is not sent again after %s, since nobody asked for that order and its code would show nowhere", async (_what, failure) => {
+    const order = await starting();
+    const { end } = order.ended();
+    order.started.reject(failure());
+    await clock.pass(2 * MINUTE);
+    expect(server.newCalls()).toEqual([]);
+    expect(order.ended()).toEqual({ phase: "ended", end, retrying: false });
+    // There is no order to cancel either.
+    await order.cancel();
+    expect(server.newCalls()).toEqual([]);
+  });
+
+  it.each(FAILURES)("leaves Försök igen a start of its own after %s, whose refusal shows", async (_what, failure) => {
+    const order = await starting();
+    order.started.reject(failure());
+    // Past the second after which the page asks again: a start that it sent by itself would run now, and Försök igen would wait for it.
+    await clock.pass(6 * SECOND);
+    const again = deferred<BankIdOrder>();
+    server.start = () => again.promise;
+    await order.retry();
+    expect(server.newCalls()).toEqual(["start other-device"]);
+    expect(order.ended().retrying).toBe(true);
+    again.reject(refusal(502, "bankid-failed", "Made up."));
+    await clock.pass(MINUTE);
+    expect(server.newCalls()).toEqual([]);
+    expect(order.ended()).toMatchObject({ end: { why: "call", failure: { problem: { code: "bankid-failed" } } }, retrying: false });
+  });
+
+  it("shows its own refusal when Försök igen was pressed while it ran, which took it for its start", async () => {
+    const order = await starting();
+    await order.retry();
+    expect(server.newCalls()).toEqual([]);
+    order.started.reject(refusal(502, "bankid-failed", "Made up."));
+    await settle();
+    expect(order.ended()).toMatchObject({ end: { why: "call", failure: { problem: { code: "bankid-failed" } } }, retrying: false });
+  });
+});
+
 describe("a start while another of the page still runs", () => {
   /** Two views of one page, whose browser has no login cookie yet: the person left the first while its start ran. */
   async function reopened() {

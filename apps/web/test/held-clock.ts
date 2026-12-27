@@ -20,9 +20,14 @@ export interface HeldClock {
   readonly to: (time: number) => void;
   /** Lets `ms` pass as `to` does, but gives the page time after each wait: a call that it made then has its answer, and the wait that follows the answer counts too. */
   readonly pass: (ms: number) => Promise<void>;
+  /** Lets `ms` pass where only their end matters: all but the last two seconds at once, as `to` does, and those as `pass` does. Minutes of single seconds take a slow machine near a test's own time-out. */
+  readonly skip: (ms: number) => Promise<void>;
   /** The computer sleeps until `time`, or its clock is set to it, back too: no wait goes on, so each has as long left as before. */
   readonly sleepTo: (time: number) => void;
 }
+
+/** The end of a time that `skip` skips, which passes second by second. */
+const LAST_MS = 2_000;
 
 /** Lets the promises of answered calls run. */
 const answers = (): Promise<void> =>
@@ -62,21 +67,28 @@ export function holdClock(start: number, seam: Waits): HeldClock {
     end();
     return true;
   };
-  return {
-    to: (time) => {
-      while (endFirst(time)) {
-        // Each wait that is over ends, and may start another.
-      }
-      now = time;
-    },
-    pass: async (ms) => {
-      const until = now + ms;
+  const to = (time: number): void => {
+    while (endFirst(time)) {
+      // Each wait that is over ends, and may start another.
+    }
+    now = time;
+  };
+  const pass = async (ms: number): Promise<void> => {
+    const until = now + ms;
+    await answers();
+    while (endFirst(until)) {
       await answers();
-      while (endFirst(until)) {
-        await answers();
-      }
-      now = until;
-      await settle();
+    }
+    now = until;
+    await settle();
+  };
+  return {
+    to,
+    pass,
+    skip: async (ms) => {
+      const atOnce = Math.max(ms - LAST_MS, 0);
+      to(now + atOnce);
+      await pass(ms - atOnce);
     },
     sleepTo: (time) => {
       for (const wait of waits.values()) {

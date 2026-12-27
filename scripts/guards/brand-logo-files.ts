@@ -6,17 +6,21 @@
 // party with a BankID agreement show its logo. The guard refuses a file
 //
 // - whose name, or whose folder's, holds one of the four brands of the sign-in
-//   buttons and whose ending is an image's, a drawing's, a document's or an
-//   archive's;
+//   buttons, and which is a picture: by its ending, an image's, a drawing's, a
+//   document's or an archive's, or by its bytes;
 // - that is an SVG document, whatever its name, and names one of them;
 // - that holds an <svg> element that names one of them, such as a component,
 //   a text in a test or a style sheet's data: URL;
-// - that holds an <svg> element or a file in base64, whatever its colours,
-//   when its path or its text has the name of a brand's logo, such as
-//   bankid-logo, BankIdLogo or BANKID_LOGO;
+// - that is a picture by its bytes, or holds an <svg> element or a picture in
+//   base64, whatever its colours, when its path or its text has the name of a
+//   brand's logo, such as bankid-logo, BankIdLogo or BANKID_LOGO;
 // - that holds BankID's own blue, but for the brand's rules and this guard;
-// - whose SHA-256 is that of one of BankID's approved logo files, or that
-//   holds such a file in base64.
+// - whose SHA-256 is that of one of BankID's approved logo files.
+//
+// It reads each file that another one holds in base64 by the same rules: in a
+// data: URL, or as a run of 40 characters or more, also one that is broken
+// into lines, or into strings that + puts together, of at least that length.
+// Another encoding, such as hex, it does not read.
 //
 // Code, texts and settings may name a brand, and so may their files' names
 // and folders.
@@ -36,11 +40,20 @@ export const BANKID_LOGO_FILES: ReadonlySet<string> = new Set<string>();
 const HOLDS_A_PICTURE = /\.(?:svgz?|png|jpe?g|jfif|gif|webp|avif|ico|icns|bmp|tiff?|heic|pdf|ai|eps|ps|psd|sketch|fig|xd|zip|7z|rar|tar|tgz|gz|bz2|xz|zst)$/iu;
 
 /**
+ * How a picture starts, by the bytes that name its kind, and a document or an
+ * archive that may hold one: PNG, JPEG, GIF, WebP, PDF, EPS, ZIP and gzip. An
+ * SVG document has no such bytes (isSvgDocument).
+ */
+const SIGNATURES = ["\u0089PNG", "\u00FF\u00D8\u00FF", "GIF8", "RIFF", "%PDF", "%!PS", "PK\u0003\u0004", "\u001F\u008B\b"];
+
+/**
  * The four brands. A longer word, such as pineapple, names none, nor do the
  * name that iOS gives an install's own icon, apple-touch-icon, the system's
- * font in a list of fonts, -apple-system, and the addresses of googleapis.
+ * fonts in a list of fonts, -apple-system and Apple Color Emoji, the addresses
+ * of googleapis, and what Visio writes of itself in a drawing: its name and
+ * the addresses of Microsoft's schemas.
  */
-const BRAND = /bank[-_ ]?id|(?<!\p{L})(?:google(?!apis)|microsoft|apple(?:[-_ ]?logo|(?!\p{L}|-touch-icon|-system)))/iu;
+const BRAND = /bank[-_ ]?id|(?<!\p{L})(?:google(?!apis)|(?<!schemas[.-])microsoft(?! visio)|apple(?:[-_ ]?logo|(?!\p{L}|-touch-icon|-system| color emoji)))/iu;
 
 /** The name of a brand's logo, as a file, a component, a constant or a class has it. Prose, such as "the BankID logo", is none. */
 const BRAND_LOGO = /(?:bank[-_]?id|google|microsoft|(?<!pine)apple)[-_/]?logo|logo[-_]?(?:bank[-_]?id|google|microsoft|apple)/iu;
@@ -50,6 +63,17 @@ const BEFORE_ROOT = /\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!doctype[^[>]*(?:\[[\s\
 
 /** The root of an SVG document. */
 const ROOT = /<svg[\s/>]/iuy;
+
+/** Where a long run of base64 may be broken: at white space, at a line break that a string writes as \n, and between two strings that + puts together. */
+const BREAK = String.raw`(?:["'\x60]\s*\+\s*["'\x60]|\\[nr]|\s)+`;
+
+/**
+ * A run of base64, and one of base64url, that is long enough for a file: 40
+ * characters or more, since a shorter one is a word or a number, and the same
+ * in each part of a broken one but the last. It is looked for at its first
+ * sign alone, so a text of many short runs takes no longer.
+ */
+const BASE64_RUNS = ["A-Za-z0-9+/", "A-Za-z0-9_-"].map((signs) => new RegExp(`(?<![${signs}])[${signs}]{40,}(?:${BREAK}[${signs}]{40,})*(?:${BREAK}[${signs}]+)?`, "gu"));
 
 /** BankID's own blue, as an SVG or a style writes it. */
 const BANKID_BLUE = /#183e4f|rgb\(\s*24[\s,]+62[\s,]+79\s*\)/iu;
@@ -99,13 +123,34 @@ function drawingsIn(text: string): string[] {
   return found;
 }
 
-/** The files that a text holds in base64, as a data: URL does. */
-const embeddedIn = (text: string) => [...text.matchAll(/;base64,([a-z0-9+/=]+)/giu)].map(([, base64 = ""]) => Buffer.from(base64, "base64"));
+/** Whether a file, whose text is `text`, is a picture, or a document or an archive that may hold one, by how it starts. */
+function isPicture(file: Buffer, text: string): boolean {
+  const start = file.toString("latin1", 0, 4);
+  return SIGNATURES.some((signature) => start.startsWith(signature)) || isSvgDocument(text);
+}
+
+const isListed = (file: Buffer, listed: ReadonlySet<string>) => listed.has(createHash("sha256").update(file).digest("hex"));
+
+/** The files that a text holds in base64: each one of a data: URL, and each long run that is a picture or one of the listed files, since most are a hash, a key or a token. */
+function embeddedIn(text: string, listed: ReadonlySet<string>): Buffer[] {
+  const inUrls = new Set([...text.matchAll(/;base64,([a-z0-9+/]+)/giu)].map(([, base64 = ""]) => base64));
+  // Each run whole, and each of its parts: the last may be a word that follows the file.
+  const runs = BASE64_RUNS.flatMap((run) => [...text.matchAll(run)]).flatMap(([found]) => {
+    const parts = found.split(new RegExp(BREAK, "u"));
+    return [parts.join(""), ...parts];
+  });
+  return [...new Set([...inUrls, ...runs])].flatMap((base64) => {
+    const file = Buffer.from(base64, "base64");
+    return inUrls.has(base64) || isPicture(file, file.toString("utf8")) || isListed(file, listed) ? [file] : [];
+  });
+}
 
 /** Why the file at `path` may be a brand's logo, or none. A test gives its own list. */
 export function logoFileProblem(path: string, file: Buffer, listed: ReadonlySet<string> = BANKID_LOGO_FILES): string | undefined {
   const name = path.slice(path.lastIndexOf("/") + 1);
-  if (HOLDS_A_PICTURE.test(name)) {
+  const text = withoutEscapes(file.toString("utf8"));
+  const hasPicture = isPicture(file, text);
+  if (HOLDS_A_PICTURE.test(name) || hasPicture) {
     if (BRAND.test(name)) {
       return "its name says that it is a brand's logo";
     }
@@ -113,23 +158,22 @@ export function logoFileProblem(path: string, file: Buffer, listed: ReadonlySet<
       return "its folder's name says that it is a brand's logo";
     }
   }
-  const text = withoutEscapes(file.toString("utf8"));
   const isDrawing = isSvgDocument(text);
   const drawings = drawingsIn(text);
-  const embedded = embeddedIn(text);
+  const embedded = embeddedIn(text, listed);
   if (isDrawing && BRAND.test(text)) {
     return "it is a drawing that names a brand";
   }
   if (drawings.some((drawing) => BRAND.test(drawing))) {
     return "it holds a drawing that names a brand";
   }
-  if (path !== OWN_TEST && drawings.length + embedded.length > 0 && (BRAND_LOGO.test(path) || BRAND_LOGO.test(text))) {
+  if (path !== OWN_TEST && (hasPicture || drawings.length + embedded.length > 0) && (BRAND_LOGO.test(path) || BRAND_LOGO.test(text))) {
     return "it holds a picture, and names a brand's logo";
   }
   if (!NAMES_THE_BLUE.has(path) && BANKID_BLUE.test(text)) {
     return isDrawing ? "it is a drawing in BankID's own blue" : "it holds BankID's own blue";
   }
-  if (listed.has(createHash("sha256").update(file).digest("hex"))) {
+  if (isListed(file, listed)) {
     return "it is a file of BankID's approved logo files";
   }
   return embedded.map((inIt) => logoFileProblem("", inIt, listed)).find((problem) => problem !== undefined);

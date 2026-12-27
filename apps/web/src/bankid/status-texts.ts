@@ -37,7 +37,7 @@ const PENDING: ReadonlyMap<string, Row> = new Map([
   ["processing", everywhere(RFA21)],
 ]);
 
-/** An order that failed. startFailed shows on the way of another device only after a scan or once the display time is over (use-order.ts). */
+/** An order that failed. startFailed shows on the way of another device only after a scan, or in an answer that was already on its way when the display time ran out (use-order.ts). */
 const FAILED: ReadonlyMap<string, Row> = new Map([
   ["expiredTransaction", everywhere(message("bankid-view.rfa8"))],
   ["certificateErr", everywhere(message("bankid-view.rfa16"))],

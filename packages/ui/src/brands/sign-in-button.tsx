@@ -8,11 +8,12 @@
 // Without the file it is NortFox's own button with the brand's title, as is
 // the button of a provider of the install's own. Every sign-in button is 40
 // px tall and fills the column, so none is smaller than another, with its
-// logo or icon 12 px from the left edge and its title in the middle. The
-// install gives its own provider's name, up to 100 characters: a title that
-// is wider than its button breaks onto more lines, clear of the key, and
-// the button grows with it. The caller passes the title, in the screen's
-// language.
+// logo or icon 12 px from the left edge and its title in the middle. A title
+// that is wider than its button breaks onto more lines, clear of the logo or
+// the icon, and the button grows with it: the name of the install's own
+// provider, of up to 100 characters, and a brand's title when the person has
+// set a large text in the browser. The caller passes the title, in the
+// screen's language.
 
 import { KeyRound } from "lucide-react";
 import { cn } from "../cn.ts";
@@ -45,8 +46,7 @@ export function SignInButton({ brand, logo = false, label, className, ...props }
       variant="outline"
       data-sign-in={brand ?? "provider"}
       className={cn(
-        "relative h-10 w-full px-10 text-sm font-medium",
-        brand === undefined && "h-auto min-h-10 py-2 whitespace-normal",
+        "relative h-auto min-h-10 w-full px-10 py-2 text-sm font-medium whitespace-normal",
         branded !== undefined && BRAND_COLOURS[branded],
         className,
       )}

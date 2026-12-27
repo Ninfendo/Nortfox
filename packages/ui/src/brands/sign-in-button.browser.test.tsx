@@ -11,21 +11,33 @@ import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { setDefaultFontSize } from "../../test/font-size.ts";
 import { SignInButton } from "./sign-in-button.tsx";
 import { BRANDS } from "./logo.tsx";
 
 const { t } = translator("sv", sv);
 
+/** Each brand's own title. */
+const TITLES = { bankid: t("login.with-bankid"), google: t("login.with-google"), microsoft: t("login.with-microsoft"), apple: t("login.with-apple") } as const;
+
 const root = document.documentElement;
 
-afterEach(() => {
+afterEach(async () => {
   root.classList.remove("dark");
+  await setDefaultFontSize(16);
 });
 
 /** The computed colours of an element, as rgb() strings. */
 function coloursOf(element: Element) {
   const style = getComputedStyle(element);
   return { fill: style.backgroundColor, text: style.color, border: style.borderTopColor, borderWidth: style.borderTopWidth };
+}
+
+/** Where the letters of an element's text stand: they may run out of the element's own box, which a flex row shrinks. */
+function lettersOf(element: Element): DOMRect {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return range.getBoundingClientRect();
 }
 
 describe("SignInButton", () => {
@@ -149,6 +161,46 @@ describe("SignInButton", () => {
     expect(title.left).toBeGreaterThanOrEqual(key.right);
     expect([title.right < box.right, title.top > box.top, title.bottom < box.bottom]).toEqual([true, true, true]);
     expect(key.top + key.height / 2).toBeCloseTo(box.top + box.height / 2, 0);
+  });
+
+  it.each([20, 24, 32])("shows a brand's whole title inside its button and clear of its logo with a default font of %i px in the browser, on more lines when one is too short", async (pixels) => {
+    await setDefaultFontSize(pixels);
+    for (const brand of BRANDS) {
+      for (const logo of [true, false]) {
+        const what = `${brand}, ${logo ? "with" : "without"} its logo`;
+        const label = TITLES[brand];
+        const shown = await render(
+          <div className="w-[288px]">
+            <SignInButton brand={brand} logo={logo} label={label} />
+          </div>,
+        );
+        const button = page.getByRole("button", { name: label }).element();
+        const box = button.getBoundingClientRect();
+        const title = lettersOf(page.getByText(label, { exact: true }).element());
+        const picture = button.querySelector("svg, img")?.getBoundingClientRect() ?? new DOMRect();
+        expect(box.width, what).toBe(288);
+        // 40 px at the browser's own 16 px, and it follows the text from there.
+        expect(box.height, what).toBeGreaterThanOrEqual(2.5 * pixels);
+        expect([title.left >= picture.right, title.right < box.right], what).toEqual([true, true]);
+        // Half a line's room at the least over and under the letters, however many lines they take.
+        expect(Math.min(title.top - box.top, box.bottom - title.bottom), what).toBeGreaterThanOrEqual(pixels / 2);
+        expect(picture.top + picture.height / 2, what).toBeCloseTo(box.top + box.height / 2, 0);
+        await shown.unmount();
+      }
+    }
+  });
+
+  it("is 40 px tall for each brand with the browser's own default font, in a column of 288 px, a phone's of 320 px", async () => {
+    for (const brand of BRANDS) {
+      const label = TITLES[brand];
+      const shown = await render(
+        <div className="w-[288px]">
+          <SignInButton brand={brand} logo label={label} />
+        </div>,
+      );
+      expect(page.getByRole("button", { name: label }).element().getBoundingClientRect().height, brand).toBe(40);
+      await shown.unmount();
+    }
   });
 
   it("is 40 px tall for a provider of the install's own whose title fits on one line, as the brands' buttons are", async () => {

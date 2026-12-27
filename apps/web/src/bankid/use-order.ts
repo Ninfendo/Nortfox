@@ -15,7 +15,9 @@
 //   go, a second apart. The server asks BankID at most once every two seconds,
 //   so a code that was scanned just before is known a moment after. Then the
 //   view goes on with the order, or says how it ended; nothing else that these
-//   say shows, such as that nobody scanned the code.
+//   say shows, such as that nobody scanned the code. No start goes by itself
+//   then, nor is one that was under way and fails sent again: nobody asked
+//   for its order, and its code would show nowhere.
 // - BankID ends an order whose code nobody has scanned after half a minute,
 //   with startFailed. While there is time left a new order takes its place,
 //   and nothing tells of it. No other failure starts an order by itself: two
@@ -257,14 +259,15 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     late = 0;
     show({ phase: "ended", end: why, retrying: false });
   };
-  /** The time of the code has run out. The collect that waits for its second still goes, and a few after it, but no start. */
+  /** The time of the code has run out. The collect that waits for its second still goes, and a few after it, but no start: not one that waits, and none in place of one that runs now and fails. */
   const timeOut = () => {
-    if (current?.id === undefined) {
+    const hasStarted = current?.id !== undefined;
+    if (!hasStarted) {
       stopAsking();
     }
     stopTime();
     held = undefined;
-    late = LATE_COLLECTS;
+    late = hasStarted ? LATE_COLLECTS : 0;
     show({ phase: "ended", end: { why: "time-out" }, retrying: false });
   };
   /** Shows the time that the code has left, and looks again as the next second starts. */

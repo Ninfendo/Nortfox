@@ -406,7 +406,7 @@ describe("a complete order", () => {
     const read = deferred<undefined>();
     let signedIn = false;
     await openBankId(server, { methods: { getSession: () => (signedIn ? read.promise.then(() => SESSION) : Promise.reject(SIGNED_OUT())) } });
-    await clock.pass(seconds * SECOND);
+    await clock.skip(seconds * SECOND);
     const line = bankId.status();
     const said: string[] = [];
     const heard = new MutationObserver(() => {
