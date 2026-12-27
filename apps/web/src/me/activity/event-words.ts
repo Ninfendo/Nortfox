@@ -14,7 +14,7 @@ import { message, type AnyTextKey, type Message, type Translator } from "@nortfo
 
 type Words<Value extends string> = Readonly<Record<Value, Message<AnyTextKey>>>;
 
-/** What happened, but for a sign-in. A change of Språk has these words only when the event names no language. */
+/** What happened, but for a sign-in. A change of Språk has these words only when the event names no language that the page knows. */
 const KIND_WORDS = {
   "sign-in-locked": message("me.activity.kind.sign-in-locked"),
   "verification-locked": message("me.activity.kind.verification-locked"),
@@ -74,9 +74,9 @@ export function wordOf(texts: Translator<AnyTextKey>, words: Words<string>, valu
 
 /**
  * What happened, in words. A sign-in with no outcome, which the server never
- * gives, has the words that say none. So has a change of Språk with no
- * language, and one with a language that the page has no words for, since the
- * language's code alone would not say what happened.
+ * gives, has the words that say none. So has a change of Språk that names no
+ * language, or one that this page does not know: the language's code alone
+ * would not say what happened.
  */
 export function eventWords(texts: Translator<AnyTextKey>, { kind, details: { language, outcome } }: AccountEvent): string {
   if (kind === "sign-in") {

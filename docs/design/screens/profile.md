@@ -103,7 +103,7 @@ Under the heading, as in the reference: the heading `Senaste aktiviteten på dit
 | `password-reset` | Lösenord återställdes | nothing |
 | `email-changed` | E-postadress ändrades | nothing |
 | `mobile-changed` | Mobilnummer ändrades | nothing |
-| `language-changed` | Språk ändrades till svenska, or Språk ändrades till engelska, by the new language; Språk ändrades when the event names none, which the server never gives | nothing |
+| `language-changed` | Språk ändrades till svenska, or Språk ändrades till engelska, by the new language; Språk ändrades when the event names no language that the page knows | nothing |
 | `personal-identity-number-added` | Personnummer lades till | nothing |
 | `totp-changed` | Autentiseringsapp byttes | nothing |
 | `two-step-changed` | Tvåstegsverifiering ändrades | the new choice, in Säkerhet's words |
