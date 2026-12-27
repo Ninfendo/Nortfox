@@ -12,8 +12,8 @@ import { EventEmitter } from "node:events";
 import type { Pool } from "pg";
 import { describe, expect, it } from "vitest";
 import { testMembership } from "../../test/api.ts";
-import type { ResolvedMembership } from "../modules/memberships/resolve.ts";
-import { commit, databaseOver, type PersonSettings, type TransactionSettings } from "./database.ts";
+import { serviceAccountEntry, type ResolvedMembership, type ServiceAccess, type ServiceAccountEntry, type ServiceAccountRow } from "../modules/memberships/resolve.ts";
+import { commit, databaseOver, type PersonSettings, type Queryable, type TransactionSettings } from "./database.ts";
 
 const SETTINGS: TransactionSettings = { actorId: "an actor", actorKind: "user", channel: "mcp" };
 
@@ -51,6 +51,26 @@ function poolOf(connection: FakeConnection): Pool {
 
 /** A sound answer, as pg gives it: no rows, and the statement's command tag, such as COMMIT. */
 const answered = (text: string): Promise<unknown> => Promise.resolve({ rows: [], command: text.split(" ")[0] ?? "" });
+
+/** A fake connection, and the values that each statement got. */
+function recording(): { connection: FakeConnection; values: unknown[][] } {
+  const values: unknown[][] = [];
+  const connection = new FakeConnection(answered);
+  const query = connection.query.bind(connection);
+  connection.query = (text: string, sent?: unknown[]) => {
+    values.push(sent ?? []);
+    return query(text);
+  };
+  return { connection, values };
+}
+
+/** What a promise throws, or undefined when it does not. */
+function failureOf(work: Promise<unknown>): Promise<unknown> {
+  return work.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+}
 
 const failing = (statement: string, error: Error) => (text: string) => (text.startsWith(statement) ? Promise.reject(error) : answered(text));
 
@@ -148,13 +168,7 @@ describe("a transaction in a company", () => {
   });
 
   it("sets the company of an access of its actor", async () => {
-    const values: unknown[][] = [];
-    const connection = new FakeConnection(answered);
-    const query = connection.query.bind(connection);
-    connection.query = (text: string, sent?: unknown[]) => {
-      values.push(sent ?? []);
-      return query(text);
-    };
+    const { connection, values } = recording();
     const database = databaseOver(poolOf(connection), () => undefined);
     const access = (await testMembership(COMPANY, ACTOR)).access([]);
     expect(await database.read({ company: access, actorId: ACTOR, actorKind: "integration", via: { kind: "mcp-client", id: TOKEN }, channel: "mcp" }, () => Promise.resolve(commit(1)))).toBe(1);
@@ -171,18 +185,6 @@ describe("the via of a transaction", () => {
   const ACTOR = "4f3e2d1c-0b9a-4876-9543-210fedcba987";
   const VIA_MISSING = new Error("An integration acts through an API token, an MCP client or a compatible client: its transaction names the via.");
   const VIA_NOT_ITS = new Error("Only an integration acts through a token or a client: a transaction of a user or of the system user names no via.");
-
-  /** The values that each statement got, beside the fake connection. */
-  function recording(): { connection: FakeConnection; values: unknown[][] } {
-    const values: unknown[][] = [];
-    const connection = new FakeConnection(answered);
-    const query = connection.query.bind(connection);
-    connection.query = (text: string, sent?: unknown[]) => {
-      values.push(sent ?? []);
-      return query(text);
-    };
-    return { connection, values };
-  }
 
   it("sets the via of an integration, and none for a user or the system user", async () => {
     const { connection, values } = recording();
@@ -232,5 +234,114 @@ describe("the via of a transaction", () => {
     // BEGIN, the settings, the one actAs that passed, and COMMIT.
     expect(connection.sent).toEqual(["BEGIN", "SELECT", "SELECT", "COMMIT"]);
     expect(values[2]).toEqual([ACTOR, "integration", "mcp-client", TOKEN]);
+  });
+});
+
+// A service account of a compatible client is nobody's person (issue #14,
+// plan 2.17). It acts in its one company as itself, an integration through
+// its client. A lookup enters that company with the account's entry, which
+// sets the company, the actor and the via in one statement; every later
+// transaction takes the account's access. The via service-account goes with
+// those two and with nothing else, so no person ever acts under it.
+describe("a service account", () => {
+  const COMPANY = "5d1e7c3a-9b2f-4e8d-a6c4-1f0e2d3c4b5a";
+  const ACCOUNT = "2c1b0a9f-8e7d-4c6b-9a5f-4e3d2c1b0a9f";
+  const CLIENT = "7f6e5d4c-3b2a-4190-8f7e-6d5c4b3a2918";
+  const PERSON = "4f3e2d1c-0b9a-4876-9543-210fedcba987";
+  const ROW: ServiceAccountRow = { kind: "serviceAccount", consent_company_id: COMPANY, service_account_id: ACCOUNT, account_number: 41, compatible_client_id: CLIENT };
+  const NOT_ITS_OWN = new Error("A service account's transaction names the account's access, the account as its actor, and its client as the via service-account. No other transaction names that via.");
+  const NOT_HERE = new Error("tx.enter takes only a membership that the one membership function gave in this transaction (modules/memberships/resolve.ts).");
+
+  /** The account's access, from an entry of no real transaction. */
+  function access(): ServiceAccess {
+    const none: Queryable = { query: () => Promise.reject(new Error("The entry asks nothing.")) };
+    return serviceAccountEntry(none, ROW).access(["company:read"]);
+  }
+
+  it("enters its company in the lookup that found its token, as itself and through its client, in one statement", async () => {
+    const { connection, values } = recording();
+    const database = databaseOver(poolOf(connection), () => undefined);
+    await database.lookup("compatible", async (tx) => {
+      await tx.enter(serviceAccountEntry(tx, ROW));
+      return commit(undefined);
+    });
+    // BEGIN, the settings, the entry, and COMMIT.
+    expect(connection.sent).toEqual(["BEGIN", "SELECT", "SELECT", "COMMIT"]);
+    expect(values[2]).toEqual([COMPANY, ACCOUNT, "integration", "service-account", CLIENT]);
+  });
+
+  it("enters once, never after the lookup set a person, and lets the lookup set none after it", async () => {
+    const { connection, values } = recording();
+    const database = databaseOver(poolOf(connection), () => undefined);
+    const after = await database.lookup("compatible", async (tx) => {
+      const entry = serviceAccountEntry(tx, ROW);
+      await tx.enter(entry);
+      return commit([await failureOf(tx.enter(entry)), await failureOf(tx.actAs(PERSON, "integration", { kind: "compatible-client", id: CLIENT }))]);
+    });
+    expect(after).toEqual([
+      new Error("The lookup has entered its company already. A lookup enters one company."),
+      new Error("The lookup acts as a service account, which is nobody's person."),
+    ]);
+    expect(values).toHaveLength(4);
+    const before = await database.lookup("compatible", async (tx) => {
+      await tx.actAs(PERSON, "integration", { kind: "compatible-client", id: CLIENT });
+      return commit(await failureOf(tx.enter(serviceAccountEntry(tx, ROW))));
+    });
+    expect(before).toEqual(new Error("The lookup acts as a person, so it enters no company as a service account."));
+  });
+
+  it("enters with no entry of another transaction, with no plain object, and in no person's transaction", async () => {
+    const { connection } = recording();
+    const database = databaseOver(poolOf(connection), () => undefined);
+    let earlier: ServiceAccountEntry | undefined;
+    await database.lookup("compatible", (tx) => {
+      earlier = serviceAccountEntry(tx, ROW);
+      return Promise.resolve(commit(undefined));
+    });
+    const refused = await database.lookup("compatible", async (tx) => {
+      const plain = Object.fromEntries(Object.entries(serviceAccountEntry(tx, ROW)));
+      return commit([await failureOf(tx.enter(earlier as unknown as ResolvedMembership)), await failureOf(tx.enter(plain as unknown as ResolvedMembership))]);
+    });
+    expect(refused).toEqual([NOT_HERE, NOT_HERE]);
+    const person = await database.person("write", { actorId: PERSON, actorKind: "user", channel: "rest" }, async (tx) =>
+      commit(await failureOf(tx.enter(serviceAccountEntry(tx, ROW) as unknown as ResolvedMembership))),
+    );
+    expect(person).toEqual(NOT_HERE);
+    expect(connection.sent.filter((sent) => sent === "SELECT")).toHaveLength(3);
+  });
+
+  it("works in its company with its own access, as itself and through its client", async () => {
+    const { connection, values } = recording();
+    const database = databaseOver(poolOf(connection), () => undefined);
+    const settings: TransactionSettings = { company: access(), actorId: ACCOUNT, actorKind: "integration", via: { kind: "service-account", id: CLIENT }, channel: "compatible" };
+    expect(await database.write(settings, () => Promise.resolve(commit(1)))).toBe(1);
+    expect(values[1]).toEqual([COMPANY, ACCOUNT, "integration", "compatible", "service-account", CLIENT]);
+  });
+
+  it("is refused before any statement as another actor, kind or via, with a person's access, and in no company", async () => {
+    const via = { kind: "service-account", id: CLIENT } as const;
+    const own = { company: access(), actorId: ACCOUNT, actorKind: "integration", via, channel: "compatible" } as const;
+    const person = (await testMembership(COMPANY, ACCOUNT)).access([]);
+    const inNoCompany = { actorId: ACCOUNT, actorKind: "integration", via, channel: "compatible" } as const;
+    const { connection } = recording();
+    const database = databaseOver(poolOf(connection), () => undefined);
+    for (const settings of [
+      { ...own, actorId: PERSON },
+      { ...own, actorKind: "user" },
+      { ...own, via: undefined },
+      { ...own, via: { kind: "compatible-client", id: CLIENT } },
+      { ...own, via: { kind: "service-account", id: PERSON } },
+      { ...own, company: person },
+      inNoCompany,
+    ]) {
+      const given = settings as unknown as TransactionSettings & PersonSettings;
+      expect(await failureOf(database.read(given, () => Promise.resolve(commit(1))))).toEqual(NOT_ITS_OWN);
+      expect(await failureOf(database.write(given, () => Promise.resolve(commit(1))))).toEqual(NOT_ITS_OWN);
+    }
+    expect(await failureOf(database.person("read", inNoCompany, () => Promise.resolve(commit(1))))).toEqual(NOT_ITS_OWN);
+    expect(connection.sent).toEqual([]);
+    // Nor does a lookup act as a person through a service account.
+    const acting = await database.lookup("compatible", async (tx) => commit(await failureOf(tx.actAs(PERSON, "integration", via))));
+    expect(acting).toEqual(NOT_ITS_OWN);
   });
 });

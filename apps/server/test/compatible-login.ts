@@ -109,12 +109,17 @@ export function issueCompatibleCode(app: Client, company: string, who: Actor, re
   });
 }
 
-/** What the token step reads of a code before it signs: the row of access.compatible_code_grant. */
+/** The two kinds of consent: a person's, and a service account's. */
+export type CompatibleConsentKind = "user" | "serviceAccount";
+
+/** What the token step reads of a code before it signs: the row of access.compatible_code_grant. A service account's names no person and no membership, and holds its company's number. */
 export interface CompatibleCodeGrant {
-  readonly identity_id: string;
+  readonly kind: CompatibleConsentKind;
+  readonly identity_id: string | null;
   readonly user_number: number;
   readonly consent_company_id: string;
-  readonly membership_id: string;
+  readonly membership_id: string | null;
+  readonly database_number: number | null;
   readonly scopes: string[];
   readonly used: boolean;
   readonly challenged: boolean;
@@ -163,11 +168,12 @@ export async function redeemCompatibleCode(connection: Client, client: string, c
   return found.rows[0]?.outcome ?? null;
 }
 
-/** Who approves a compatible client's request, and for which membership of which company. */
+/** Who approves a compatible client's request, and for which membership of which company. With a service account, the approval activates it. */
 export interface CompatibleApprover {
   readonly company: string;
   readonly membership: string;
   readonly who: Actor;
+  readonly serviceAccount?: string;
 }
 
 /** A login of a compatible client as the database holds it: the consent, the code's hash and its row's id, and the pair that the code gave. */
@@ -178,18 +184,33 @@ export interface CompatibleLogin {
   readonly pair: TokenPair;
 }
 
-/** Approves a request of `client` (its row's id) as `approver` at `at`: a consent, which replaces a live one, and its code. */
+/** The service account of `client` (its row's id) in the company of `approver`, made or found as an activation does, or null when the client may have none. */
+export async function activateServiceAccount(app: Client, client: string, approver: CompatibleApprover): Promise<string | null> {
+  const [row] = await inTransaction(
+    app,
+    { company: approver.company, ...approver.who, channel: "rest" },
+    async () => (await app.query<{ id: string | null }>("SELECT access.activate_service_account($1) AS id", [client])).rows,
+  );
+  return row?.id ?? null;
+}
+
+/** Approves a request of `client` (its row's id) as `approver` at `at`: a consent, which replaces a live one, and its code, by the code's hash. */
 export async function approveCompatible(
   app: Client,
   client: string,
   approver: CompatibleApprover,
   request: NewCompatibleRequest = {},
+  code: Buffer = tokenHash(),
 ): Promise<Omit<CompatibleLogin, "pair">> {
   const at = request.at ?? AT;
-  const opened = await openCompatibleRequest(app, client, request);
+  const { serviceAccount } = approver;
+  const opened = await openCompatibleRequest(app, client, serviceAccount === undefined ? request : { ...request, accountType: "service" });
   await useCompatibleRequest(app, opened, at);
-  const consent = await addCompatibleConsent(app, approver.company, approver.membership, approver.who, { clientRowId: client, scopes: request.scopes ?? ["bookkeeping"] });
-  const code = tokenHash();
+  const consent = await addCompatibleConsent(app, approver.company, approver.membership, approver.who, {
+    clientRowId: client,
+    scopes: request.scopes ?? ["bookkeeping"],
+    ...(serviceAccount === undefined ? {} : { kind: "serviceAccount", serviceAccountId: serviceAccount }),
+  });
   const codeId = await issueCompatibleCode(app, approver.company, approver.who, opened.id, consent.id, code, at);
   if (codeId === null) {
     throw new Error("The database issued no code.");
@@ -238,19 +259,48 @@ export async function revokeCompatibleRefresh(connection: Client, client: string
   await connection.query("SELECT access.revoke_compatible_refresh_token($1, $2, $3)", [refresh, client, at]);
 }
 
-/** What the lookup gives of a live access token: the row of access.compatible_access_token_by_token. */
+/** The live consent of a client's service account in the company of a number, as client credentials find it: the row of access.compatible_service_account_consent. */
+export interface ServiceAccountConsent {
+  readonly consent_id: string;
+  readonly user_number: number;
+  readonly scopes: string[];
+}
+
+/** The live service account's consent of `client` (its row's id) in the company with the number `databaseNumber`. */
+export function serviceAccountConsentOf(app: Client, client: string, databaseNumber: number): Promise<ServiceAccountConsent[]> {
+  return anonymously<ServiceAccountConsent>(app, "SELECT * FROM access.compatible_service_account_consent($1, $2)", [client, databaseNumber]);
+}
+
+/** Issues an access token of a client's own credentials for a service account's consent, as the token step does, and tells whether the database did. It runs in the connection's own transaction or a new one. */
+export async function issueServiceAccountToken(connection: Client, client: string, consent: string, scopes: readonly string[], access: Buffer = tokenHash(), at = AT): Promise<boolean> {
+  const found = await connection.query<{ issued: boolean }>("SELECT access.issue_compatible_service_account_token($1, $2, $3, $4, $5, $6) AS issued", [
+    access,
+    client,
+    consent,
+    scopes,
+    at,
+    later(at, COMPATIBLE_LIFETIMES.access),
+  ]);
+  return found.rows[0]?.issued === true;
+}
+
+/** What the lookup gives of a live access token: the row of access.compatible_access_token_by_token. A person's token names no service account, and a service account's nothing of the person who approved it. */
 export interface CompatibleAccessRow {
   readonly token_id: string;
-  readonly identity_id: string;
-  readonly status: string;
+  readonly kind: CompatibleConsentKind;
+  readonly identity_id: string | null;
+  readonly status: string | null;
   readonly consent_id: string;
   readonly consent_company_id: string;
-  readonly membership_id: string;
+  readonly membership_id: string | null;
+  readonly service_account_id: string | null;
+  readonly account_number: number | null;
+  readonly database_number: number | null;
   readonly compatible_client_id: string;
   readonly client_id: string;
   readonly client_name: string;
   readonly scopes: string[];
-  readonly language: string;
+  readonly language: string | null;
 }
 
 /** The live access token of a hash, as the resolver looks it up. */
@@ -315,6 +365,8 @@ export const PROGRAM_PLAIN = "text/plain;charset=UTF-8";
 export interface ProgramRefusal {
   readonly type: string;
   readonly body: string;
+  /** 400 when it is left out. */
+  readonly status?: number;
 }
 
 const CODE_TEXT = '{"error":"invalid_grant","error_description":"Authorization code doesn\'t exist or is invalid for the client"}';
@@ -325,6 +377,7 @@ export const PROGRAM_REFUSALS = {
   code: { type: PROGRAM_PLAIN, body: CODE_TEXT },
   usedCode: { type: PROGRAM_HTML, body: CODE_TEXT },
   refreshToken: { type: PROGRAM_HTML, body: '{"error":"invalid_grant","error_description":"Invalid refresh token"}' },
+  tenant: { type: PROGRAM_PLAIN, body: '{"error":"invalid_request","error_description":"Tenant does not exist."}', status: 403 },
 } as const satisfies Readonly<Record<string, ProgramRefusal>>;
 
 /** The refusal of a request that is not well formed, with a text of NortFox's own. The body is written as every other of the compatible API: a slash is escaped. */
@@ -332,10 +385,10 @@ export function invalidProgramRequest(text: string): ProgramRefusal {
   return { type: PROGRAM_PLAIN, body: JSON.stringify({ error: "invalid_request", error_description: text }).replaceAll("/", "\\/") };
 }
 
-/** Expects a refusal: 400 with its body and its content type, kept by no cache, and nothing else in its head. */
+/** Expects a refusal: its status, its body and its content type, kept by no cache, and nothing else in its head. */
 export async function expectProgramRefused(response: Response, refusal: ProgramRefusal): Promise<void> {
   expect(await response.text()).toBe(refusal.body);
-  expect(response.status).toBe(400);
+  expect(response.status).toBe(refusal.status ?? 400);
   expect([...response.headers]).toEqual([
     ["cache-control", "no-store"],
     ["content-type", refusal.type],
@@ -382,22 +435,47 @@ export function refreshProgram(server: SignInApp, client: ProgramClient, refresh
   return postAsProgram(server, TOKEN_PATH, client, { grant_type: "refresh_token", refresh_token: refreshToken });
 }
 
-/** The token step's good answer. */
-export interface ProgramTokens {
+/** Asks the token step for a service account's token with the client's own credentials, for the company of the tenant id: its number as the program knows it, or nothing for a request without the header. `form` adds a parameter, such as scope. */
+export function askForAccount(server: SignInApp, client: ProgramClient, tenantId: number | string | undefined, form: Readonly<Record<string, string>> = {}): Promise<Response> {
+  return postAsProgram(server, TOKEN_PATH, client, { grant_type: "client_credentials", ...form }, tenantId === undefined ? {} : { TenantId: String(tenantId) });
+}
+
+/** The token step's good answer to client credentials: an access token, and no refresh token. */
+export interface AccountTokens {
   readonly access_token: string;
   readonly expires_in: number;
   readonly token_type: string;
   readonly scope: string;
+}
+
+/** The token step's good answer to a code and to a refresh token. */
+export interface ProgramTokens extends AccountTokens {
   readonly refresh_token: string;
 }
 
-/** The tokens of a good answer of the token step, after checking its status. */
-export async function programTokensOf(response: Response): Promise<ProgramTokens> {
+/** The JSON of a good answer of the token step, after checking its status. */
+async function goodAnswerOf(response: Response): Promise<unknown> {
   const text = await response.text();
   if (response.status !== 200) {
     throw new Error(`The token step answered ${String(response.status)}: ${text}`);
   }
-  return JSON.parse(text) as ProgramTokens;
+  return JSON.parse(text);
+}
+
+/** The tokens of a good answer of the token step to a code or a refresh token, after checking its status. */
+export async function programTokensOf(response: Response): Promise<ProgramTokens> {
+  return (await goodAnswerOf(response)) as ProgramTokens;
+}
+
+/** The access token of a service account, which the token step gives for the client's own credentials (askForAccount), after checking the status. */
+export async function accountTokensOf(...asked: Parameters<typeof askForAccount>): Promise<AccountTokens> {
+  return (await goodAnswerOf(await askForAccount(...asked))) as AccountTokens;
+}
+
+/** The claims of an access token that name its subject, its company, its client and its scopes. */
+export function claimsOf(accessToken: string): Readonly<Record<"userId" | "tenantId" | "clientId" | "scope", unknown>> {
+  const { userId, tenantId, clientId, scope } = JSON.parse(Buffer.from(accessToken.split(".")[1] ?? "", "base64url").toString("utf8")) as Readonly<Record<string, unknown>>;
+  return { userId, tenantId, clientId, scope };
 }
 
 /** Who approves a program's request over HTTP: a session, and the company it is for. */
@@ -424,6 +502,49 @@ export async function approveProgram(server: SignInApp, client: ProgramClient, a
 /** A whole login of a program: the approval of its request, and the tokens of its code. */
 export async function logInProgram(server: SignInApp, client: ProgramClient, approver: ApprovingSession, extra: Readonly<Record<string, string | undefined>> = {}): Promise<ProgramTokens> {
   return programTokensOf(await exchangeProgramCode(server, client, await approveProgram(server, client, approver, extra)));
+}
+
+/** A login of a program's service account: the account's id and number, its consent, and the tokens that its code gave. */
+export interface ServiceAccountLogin {
+  readonly id: string;
+  readonly number: number;
+  readonly consent: string;
+  readonly tokens: ProgramTokens;
+}
+
+/** The live consent of the service account of `client` in `company`, with the account, read past row level security by `superuser`, or undefined. */
+export async function serviceAccountOf(superuser: Client, client: Pick<ProgramClient, "clientId">, company: string): Promise<Omit<ServiceAccountLogin, "tokens"> | undefined> {
+  const found = await superuser.query<Omit<ServiceAccountLogin, "tokens">>(
+    `SELECT a.id, a.number, k.id AS consent FROM access.service_accounts AS a
+     JOIN access.compatible_clients AS c ON c.id = a.compatible_client_id
+     JOIN access.compatible_consents AS k ON k.service_account_id = a.id AND k.revoked_at IS NULL
+     WHERE c.client_id = $1 AND a.account_company_id = $2`,
+    [client.clientId, company],
+  );
+  return found.rows[0];
+}
+
+/** A code of the service account of `client`, in clear, with the account and its consent: `approver`, a system administrator, activates it in their company at the authorization step and in their browser. */
+export async function approveServiceAccount(
+  server: SignInApp,
+  superuser: Client,
+  client: ProgramClient,
+  approver: ApprovingSession,
+  scopes: readonly string[] = PROGRAM_SCOPES,
+): Promise<Omit<ServiceAccountLogin, "tokens"> & { readonly code: string }> {
+  const code = await approveProgram(server, client, approver, { account_type: "service", scope: scopes.join(" ") });
+  const account = await serviceAccountOf(superuser, client, approver.id);
+  if (account === undefined) {
+    throw new Error("The activation made no service account.");
+  }
+  return { ...account, code };
+}
+
+/** A whole login of a program's service account: its activation, and the tokens that the token step gives the program for its code. */
+export async function logInServiceAccount(...given: Parameters<typeof approveServiceAccount>): Promise<ServiceAccountLogin> {
+  const [server, , client] = given;
+  const { code, ...account } = await approveServiceAccount(...given);
+  return { ...account, tokens: await programTokensOf(await exchangeProgramCode(server, client, code)) };
 }
 
 /** Sends a refresh token to the revoke endpoint, as `client` and as an established program sends it. */

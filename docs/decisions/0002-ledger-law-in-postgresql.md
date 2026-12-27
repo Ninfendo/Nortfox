@@ -1,6 +1,6 @@
 # 2. The ledger law lives in PostgreSQL
 
-Status: accepted, 2026-11-01. Amended 2026-11-02: vouchers and the period lock follow the established system's behaviour, and the migrations are not an owner path. Amended 2026-11-09, in slice 2c: no permission gets past these rules.
+Status: accepted, 2026-11-01. Amended 2026-11-02: vouchers and the period lock follow the established system's behaviour, and the migrations are not an owner path. Amended 2026-11-09, in slice 2c: no permission gets past these rules. Amended 2026-12-27, in slice 2e: a service account as the actor of a write.
 
 ## Context
 
@@ -64,4 +64,4 @@ The law lives in the SQL migrations. They are not an owner path ([plan, section 
 - A voucher locked for one actor can still be changed by an actor that the lock leaves out, as in the established system.
 - The closing series lets a company lock its periods before the year's closing entries are booked (BFL 5 kap. 3 §).
 - The books stay preliminary until their periods are locked for every actor. Locking in time is the company's duty, as it is in the established system.
-- A write as an integration names what it came through, the API token, the MCP client (slice 2c) or the client of the compatible API (slice 2e), beside the person. The database refuses an integration's write that names neither, and a user's that names one, and the behandlingshistorik keeps it on every row ([db/README.md](../../db/README.md#the-behandlingshistorik)).
+- A write as an integration names what it came through, the API token, the MCP client (slice 2c) or the client of the compatible API (slice 2e), beside the person. A service account has no person: its own id is the actor, and the write names its client, with a via kind of its own, `service-account`. So the behandlingshistorik tells what the program did for a person who logged in from what it did as itself. The database refuses an integration's write that names nothing it came through, and a user's that names something, and the behandlingshistorik keeps it on every row ([db/README.md](../../db/README.md#the-behandlingshistorik)).

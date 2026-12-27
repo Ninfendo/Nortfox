@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "pg";
 import { expect } from "vitest";
-import { buildTestApp, gate, testPasswords, TEST_INSTALL_KEY, TEST_NOW, TEST_PASSWORD_COST, type Gate, type ProblemBody } from "./api.ts";
+import { buildTestApp, gate, testPasswords, TEST_INSTALL_KEY, TEST_NOW, TEST_PASSWORD_COST, TEST_REGISTRY, type Gate, type ProblemBody } from "./api.ts";
 import type { TestDatabase } from "./database.ts";
 import { addIdentity, addPassword, someEmail } from "./identities.ts";
 import { FakeBankId } from "./bankid.ts";
@@ -302,7 +302,8 @@ export function signInApp(database: Database, options: SignInAppOptions = {}): S
   const bankId = new FakeBankId();
   const app = buildTestApp({
     database,
-    resolve: credentialResolver({ database, now: clock.now }),
+    // By the registry that the app serves, as the server's own resolver is.
+    resolve: credentialResolver({ database, now: clock.now, registry: options.options?.registry ?? TEST_REGISTRY }),
     now: clock.now,
     allowedOrigins: [TEST_ORIGIN],
     passwordHasher: options.passwords ?? testPasswords(),

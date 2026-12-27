@@ -11,7 +11,21 @@ import type { QueryResult, QueryResultRow } from "pg";
 import { describe, expect, it } from "vitest";
 import type { Program } from "@nortfox/contract";
 import type { Queryable } from "../../db/database.ts";
-import { CompanyAccess, InvitationEntry, LiveMembership, ResolvedMembership, activeMemberships, invitationEntry, liveForDeletion, resolveActive, type MembershipRow } from "./resolve.ts";
+import {
+  CompanyAccess,
+  InvitationEntry,
+  LiveMembership,
+  ResolvedMembership,
+  ServiceAccess,
+  ServiceAccountEntry,
+  activeMemberships,
+  invitationEntry,
+  liveForDeletion,
+  resolveActive,
+  serviceAccountEntry,
+  type MembershipRow,
+  type ServiceAccountRow,
+} from "./resolve.ts";
 
 const COMPANY = "0b7c9d2e-4f61-4a8b-9c3d-2e1f0a9b8c7d";
 const PERSON = "6c5b4a39-2817-4f6e-8d5c-4b3a29180f7e";
@@ -207,6 +221,62 @@ describe("an invitation's entry", () => {
     );
     await expect(invitationEntry(links([{ ...LINK, person_id: null }]), Buffer.alloc(32), new Date("2090-03-15T10:00:00.000Z"))).rejects.toThrow(
       "An invitation link is accepted by a person, and the transaction acts as none.",
+    );
+  });
+});
+
+// Issue #14, plan 2.17: a service account of a compatible client has no
+// membership. A live access token of it is its way into its one company.
+describe("a service account's entry", () => {
+  const TOKEN: ServiceAccountRow = {
+    kind: "serviceAccount",
+    consent_company_id: COMPANY,
+    service_account_id: "2c1b0a9f-8e7d-4c6b-9a5f-4e3d2c1b0a9f",
+    account_number: 41,
+    compatible_client_id: "7f6e5d4c-3b2a-4190-8f7e-6d5c4b3a2918",
+  };
+
+  it("is made from the row of its live access token, asks nothing, and knows the transaction it was read in", () => {
+    const tx = answering([]);
+    const entry = serviceAccountEntry(tx, TOKEN);
+    expect(entry).toBeInstanceOf(ServiceAccountEntry);
+    expect(fieldsOf(entry)).toEqual({ serviceAccountId: TOKEN.service_account_id, number: 41, companyId: COMPANY, compatibleClientId: TOKEN.compatible_client_id });
+    expect([entry.resolvedIn(tx), entry.resolvedIn(answering([]))]).toEqual([true, false]);
+    expect(Object.isFrozen(entry)).toBe(true);
+    expect(tx.asked).toEqual([]);
+  });
+
+  it("gives the account's access: its company, its client and its own copy of the permissions, and no person, no membership and no admin level", () => {
+    const given = new Set(["test:write", "company:read"]);
+    const access = serviceAccountEntry(answering([]), TOKEN).access(given);
+    given.add("users:admin");
+    expect(access).toBeInstanceOf(ServiceAccess);
+    expect(access).not.toBeInstanceOf(CompanyAccess);
+    expect(fieldsOf(access)).toEqual({
+      companyId: COMPANY,
+      serviceAccountId: TOKEN.service_account_id,
+      compatibleClientId: TOKEN.compatible_client_id,
+      permissions: ["company:read", "test:write"],
+    });
+    expect([Object.isFrozen(access), Object.isFrozen(access.permissions)]).toEqual([true, true]);
+  });
+
+  it.each([
+    ["a person's token", { ...TOKEN, kind: "user", service_account_id: null, account_number: null }],
+    ["a person's token that names an account", { ...TOKEN, kind: "user" }],
+    ["a row with no account", { ...TOKEN, service_account_id: null }],
+    ["a row with no number", { ...TOKEN, account_number: null }],
+  ])("throws on %s", (_case, row) => {
+    expect(() => serviceAccountEntry(answering([]), row)).toThrow(new Error("The access token is no service account's."));
+  });
+
+  it("and its access are refused to every caller but resolve.ts", () => {
+    const entry = serviceAccountEntry(answering([]), TOKEN);
+    expect(() => new ServiceAccountEntry(Symbol("made by resolve.ts"), TOKEN, answering([]))).toThrow(
+      new Error("Only modules/memberships/resolve.ts makes a ServiceAccountEntry, from a live access token of a service account that the database gave."),
+    );
+    expect(() => new ServiceAccess(Symbol("made by resolve.ts"), entry, ["company:read"])).toThrow(
+      new Error("Only modules/memberships/resolve.ts makes a ServiceAccess, from a service account's entry."),
     );
   });
 });

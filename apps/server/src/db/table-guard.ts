@@ -316,7 +316,7 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
       class: "company",
       column: "account_company_id",
       commands: ["SELECT"],
-      why: "A service account is one compatible client's login in one company, with a user number. It is never deleted and never changes. The app reads only its company's.",
+      why: "A service account is one compatible client's login in one company, with a user number and the company's number. It is never deleted and never changes. The app reads only its company's, and only the database's own function makes one.",
     },
   ],
   [

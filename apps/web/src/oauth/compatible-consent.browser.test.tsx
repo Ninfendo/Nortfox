@@ -6,9 +6,10 @@
 // page up to the sign-in (consent.browser.test.tsx), with the heading
 // Aktivering where it shows that a request is gone, that it could not be
 // read, or a BankID session's refusal. Signed in, every consent starts with
-// the company list, the picker without the frame, also when the session has
-// a current company and when the person has one company alone: nothing is
-// picked for them, and a pick sends nothing. Then the page has the
+// the company list, the picker without the frame, a person's and a service
+// account's alike, also when the session has a current company and when the
+// person has one company alone: nothing is picked for them, and a pick sends
+// nothing. Then the page has the
 // established words, the client's name in italics and the scopes in the
 // order asked, with no way to drop one, no host and no word on a service
 // account. The approval sends the company picked, never the session's. The
@@ -34,6 +35,8 @@ const REQUEST_ID = "nfw_MadeUpRequestIdOfTheCompatiblePageTest_0001";
 const CODE = "nfe_0123456789abcdef0123456789abcdef0123";
 const REDIRECT_TO = `https://client.example.com/callback?code=${CODE}&state=made-up-state`;
 const DENIED_TO = "https://client.example.com/callback?error=access_denied&state=made-up-state";
+/** Where the server sends the browser when the person who approves a service account is no system administrator of the company picked. */
+const REFUSED_TO = "https://client.example.com/callback?error=access_denied&error_description=Missing%20system%20administrator&state=made-up-state";
 const ERROR_ID = "7c1d9e3f-5a2b-4c8d-8e6f-0b1a2c3d4e5f";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -249,10 +252,12 @@ describe("signed out", () => {
 
 describe("the company list first", () => {
   it.each([
-    ["with a current company", SESSION_IN_COMPANY],
-    ["with no current company", SESSION],
-  ])("starts every consent with the list, in a session %s, and a pick calls nothing and selects no company", async (_case, session) => {
-    const { client, calls } = pageClient({ session, recent: [COMPANY_B] });
+    ["a person's consent", "with a current company", SESSION_IN_COMPANY, false],
+    ["a person's consent", "with no current company", SESSION, false],
+    ["a service account's activation", "with a current company", SESSION_IN_COMPANY, true],
+    ["a service account's activation", "with no current company", SESSION, true],
+  ])("starts %s with the list, in a session %s, and a pick calls nothing and selects no company", async (_consent, _case, session, serviceAccount) => {
+    const { client, calls } = pageClient({ session, recent: [COMPANY_B], request: { serviceAccount } });
     const app = await renderApp(client, address());
     await expectList();
     await expect.element(search()).toHaveFocus();
@@ -578,6 +583,19 @@ describe("the refusals", () => {
     expect(page.getByRole("alert").elements()).toEqual([]);
     answer.resolve({ redirectTo: DENIED_TO });
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+  });
+
+  it("follows an approval's redirectTo that carries an error, as a member who is no system administrator gets for a service account (L19)", async () => {
+    const approveAuthorizationRequest = vi.fn<Operations["approveAuthorizationRequest"]>(() => Promise.resolve({ redirectTo: REFUSED_TO }));
+    await renderApp(pageClient({ session: SESSION, request: { serviceAccount: true }, approveAuthorizationRequest }).client, address());
+    await expectList();
+    await pickAndApprove(COMPANY_B.name);
+    await expect.poll(() => to.mock.calls).toEqual([[REFUSED_TO]]);
+    expect(approveAuthorizationRequest.mock.calls.map(([input]) => input)).toEqual([{ requestId: REQUEST_ID, companyId: COMPANY_B.id, scopes: REQUEST.scopes }]);
+    // The program tells the person why: the page has the same line as after any answer.
+    await expect.element(leavingLine()).toHaveFocus();
+    expect(words()).toBe("Skickar dig tillbaka till programmet.");
+    expect(page.getByRole("alert").elements()).toEqual([]);
   });
 
   it("does not leave for a redirect that is not https or http to this machine", async () => {

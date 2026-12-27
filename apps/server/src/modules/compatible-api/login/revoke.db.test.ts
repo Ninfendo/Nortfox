@@ -229,6 +229,7 @@ describe("the revoke endpoint of the compatible API", () => {
     const before = await state();
     for (const [body, headers, text] of [
       [JSON.stringify({ token: refreshToken }), { "content-type": "application/json" }, "The body must be a form, application/x-www-form-urlencoded."],
+      [`token=${refreshToken}${"&".repeat(100)}`, {}, "The form holds more than 100 parameters."],
       [`token=${refreshToken}&token=${refreshToken}`, {}, "A parameter is given more than once."],
       [`token=${refreshToken}&token_type_hint=%FF`, {}, "The form must be text in UTF-8, without U+0000."],
       [`token=${refreshToken}&token=${refreshToken}&token_type_hint=%FF`, {}, "The form must be text in UTF-8, without U+0000."],

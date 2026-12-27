@@ -34,7 +34,7 @@
 // MCP client's access token too (boundPrincipal; auth/mcp-token.ts).
 
 import { SCOPES, effectivePermissions, type Scope } from "@nortfox/contract";
-import type { Principal, TokenCredential } from "../api/context.ts";
+import type { PersonPrincipal, Principal, TokenCredential } from "../api/context.ts";
 import { commit, type Database, type LookupQueryable, type Via } from "../db/database.ts";
 import { memberAccess, readPrograms } from "../modules/memberships/programs.ts";
 import { resolveActive } from "../modules/memberships/resolve.ts";
@@ -93,7 +93,7 @@ export interface TokenBinding {
  * as the person, an integration through the via, asks the one membership
  * function, enters the company, and reads the person's permissions there now.
  */
-export async function boundPrincipal(tx: LookupQueryable, binding: TokenBinding, at: Date): Promise<Principal | undefined> {
+export async function boundPrincipal(tx: LookupQueryable, binding: TokenBinding, at: Date): Promise<PersonPrincipal | undefined> {
   await tx.actAs(binding.personId, "integration", binding.via);
   // The function reads the person from the lookup's actor: it gives only the token's person's membership.
   const membership = await resolveActive(tx, binding.companyId);

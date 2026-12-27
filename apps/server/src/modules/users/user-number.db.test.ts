@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The user number (slice 2e, open point 6; plan D38; L22's half). Every
-// person has a number: a whole number of the install, unique, never given
-// out again, which the compatible API gives as the user's Id. Migration
-// 0017 numbers the identities that an install already holds in the order
-// they were made, and from then the database stamps each new one's from one
-// sequence, which the service accounts share. No role gives or changes a
-// number. getMe and getSession give it as user.number, through a session
-// and a token alike. The people are made up.
+// The user number (slice 2e, open point 6; plan D38; L22). Every person and
+// every service account has a number: a whole number of the install, unique,
+// never given out again, which the compatible API gives as the user's Id.
+// Migration 0017 numbers the identities that an install already holds in the
+// order they were made, and from then the database stamps each new one's
+// from one sequence, which the service accounts share: each takes one at its
+// first activation, and none later. No role gives or changes a number. getMe
+// and getSession give it as user.number, through a session and a token
+// alike; endpoints/me.db.test.ts shows both kinds on the compatible API. The
+// people and the programs are made up.
 
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { addCompatibleClient, addServiceAccount } from "../../../test/clients.ts";
-import { INSUFFICIENT_PRIVILEGE, UNIQUE_VIOLATION, emptyDatabase, expectError, expectRefusal, freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { activateServiceAccount } from "../../../test/compatible-login.ts";
+import { INSUFFICIENT_PRIVILEGE, UNIQUE_VIOLATION, emptyDatabase, expectError, expectRefusal, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import { DELETE_IDENTITY, addIdentity, asPerson } from "../../../test/identities.ts";
 import { aCompany } from "../../../test/memberships.ts";
 import { appPool, callTool, mcpClient, type AppPool } from "../../../test/api.ts";
@@ -108,6 +111,26 @@ describe("the user number", () => {
       "SELECT count(*)::integer AS count FROM access.identities AS i JOIN access.service_accounts AS s ON s.number = i.number",
     );
     expect(shared.rows).toEqual([{ count: 0 }]);
+  });
+
+  it("gives a service account the next number at its first activation, takes none at a later one, and never gives the number out again, also once the client is deleted (L22)", async () => {
+    const company = await aCompany(app, "Testbolaget Beta AB");
+    const approver = { company: company.id, membership: company.membership, who: company.asOwner };
+    const client = await addCompatibleClient(app, company.id, company.asOwner);
+    const other = await addCompatibleClient(app, company.id, company.asOwner);
+    const accountNumber = async (id: string | null): Promise<number | undefined> =>
+      (await owner.query<{ number: number }>("SELECT number FROM access.service_accounts WHERE id = $1", [id])).rows[0]?.number;
+    const before = (await numberOf(owner, await addIdentity(owner, { name: "Gunnar Holm" }))) ?? 0;
+    const account = await activateServiceAccount(app, client.row.id, approver);
+    expect(await accountNumber(account)).toBe(before + 1);
+    expect(await activateServiceAccount(app, client.row.id, approver)).toBe(account);
+    expect(await numberOf(owner, await addIdentity(owner, { name: "Hedda Sjö" }))).toBe(before + 2);
+    await inTransaction(app, { company: company.id, ...company.asOwner, channel: "rest" }, () =>
+      app.query("UPDATE access.compatible_clients SET deleted_at = pg_catalog.clock_timestamp() WHERE id = $1", [client.row.id]),
+    );
+    expect(await accountNumber(await activateServiceAccount(app, other.row.id, approver))).toBe(before + 3);
+    expect(await numberOf(owner, await addIdentity(owner, { name: "Ivar Lund" }))).toBe(before + 4);
+    expect(await accountNumber(account)).toBe(before + 1);
   });
 
   it("refuses a number that is given, and a change, for every role", async () => {

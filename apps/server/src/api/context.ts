@@ -2,16 +2,19 @@
 
 // The request context: who acts, with which credential, in which company
 // with which permissions, and through which channel. An operation that needs
-// a permission acts as one person in one company (decision 8). The company
-// comes from the request's credential, never from its path or its body. An
-// operation that needs only a signed-in person works in the company that its
-// company source says: none, the credential's, one its input names where the
-// person is an active member, or one it makes (api/operation.ts).
+// a permission acts as one person, or one service account, in one company
+// (decision 8). The company comes from the request's credential, never from
+// its path or its body. An operation that needs only a signed-in person
+// works in the company that its company source says: none, the credential's,
+// one its input names where the person is an active member, or one it makes
+// (api/operation.ts).
 //
 // A resolver reads the credential from the request's headers and gives the
 // principal: the person, the actor's kind, the credential, the company
 // with the permissions held there when the credential names one, and the
-// person's language. It gives
+// person's language. A service account of a compatible client is nobody's
+// person (issue #14, plan 2.17), so its principal is of a kind of its own
+// and names no person and no membership. The resolver gives
 // nothing when the request names no actor. It never reads the body. The
 // surface tells the resolver which surface asks, and adds the channel to the
 // principal. The server's resolver (auth/resolver.ts) reads an API token or
@@ -23,15 +26,16 @@
 // integration in its one company, within its scopes (api/operation.ts,
 // authorize). A session is its user, and no scope limits it.
 //
-// The company in a principal comes only from the one membership function
-// (modules/memberships/resolve.ts): a CompanyAccess is made from a membership
-// that it gave, and authorize refuses a principal whose company is anything
-// else.
+// The company in a person's principal comes only from the one membership
+// function (modules/memberships/resolve.ts): a CompanyAccess is made from a
+// membership that it gave. A service account's comes from the entry of its
+// live access token, which the same module makes: a ServiceAccess. authorize
+// refuses a principal whose company is anything else.
 
 import type { Scope, Session, SignInMethod } from "@nortfox/contract";
 import type { Language } from "@nortfox/i18n";
 import type { ActorKind, Channel, Via } from "../db/database.ts";
-import type { CompanyAccess } from "../modules/memberships/resolve.ts";
+import type { CompanyAccess, ServiceAccess } from "../modules/memberships/resolve.ts";
 
 /** The kinds of actor a credential can name. A session acts as its user (decision 2); the system user is never a request's actor. */
 export type PrincipalKind = Exclude<ActorKind, "system">;
@@ -86,9 +90,9 @@ export interface McpTokenCredential {
 
 /**
  * A compatible client's access token, from the Authorization header on /3
- * (auth/compatible-token.ts). It acts as its consent's person, an
- * integration through the client, in the consent's company, within the
- * token's scopes.
+ * (auth/compatible-token.ts). It acts as its consent's person, or as its
+ * consent's service account, an integration through the client, in the
+ * consent's company, within the token's scopes.
  */
 export interface CompatibleTokenCredential {
   readonly kind: "compatible-token";
@@ -127,8 +131,9 @@ export function sessionOf(operationId: string, credential: Credential): SessionC
 /**
  * The company that a token's call is held to, or undefined for a session's
  * call, which is held to no company. A token works in its one company,
- * which the resolver gives it from the one membership function, so a token
- * without one is a fault of the server.
+ * which the resolver gives it from the one membership function or, for a
+ * service account, from its token's own entry, so a token without one is a
+ * fault of the server.
  */
 export function tokenCompanyOf(principal: Principal): string | undefined {
   if (!isToken(principal.credential)) {
@@ -141,17 +146,23 @@ export function tokenCompanyOf(principal: Principal): string | undefined {
 }
 
 /**
- * The company a request works in: the membership, its admin level and the
- * permissions the person holds there. It is made only from a membership that
- * the one membership function gave (modules/memberships/resolve.ts), and
- * authorize refuses any other.
+ * The company a request works in. For a person: the membership, its admin
+ * level and the permissions the person holds there, made only from a
+ * membership that the one membership function gave. For a service account:
+ * the account, its client and the permissions that its token's scopes give,
+ * made only from the entry of its live access token. Both are made in
+ * modules/memberships/resolve.ts, and authorize refuses any other.
  */
-export type { CompanyAccess } from "../modules/memberships/resolve.ts";
+export type { CompanyAccess, ServiceAccess } from "../modules/memberships/resolve.ts";
 
-/** Who acts, as the request's credential says. */
-export interface Principal {
+/** Who acts, as the request's credential says: a person, or a service account of a compatible client, which is nobody's person. */
+export type Principal = PersonPrincipal | ServicePrincipal;
+
+/** A person who acts, by a session or by a token of their own. */
+export interface PersonPrincipal {
   /** The person: the identity's id, which is the actor's id. */
   readonly personId: string;
+  readonly serviceAccountId?: never;
   readonly actorKind: PrincipalKind;
   /**
    * The API token, the MCP client or the compatible client an integration
@@ -170,7 +181,32 @@ export interface Principal {
   readonly language: Language;
 }
 
-/** The actor that a principal's transaction sets: the person, its kind, and an integration's via. */
+/**
+ * A service account of a compatible client, by a live access token of it: an
+ * integration through its client, in its one company. It has no person, no
+ * membership, no admin level and no program.
+ */
+export interface ServicePrincipal {
+  readonly personId?: never;
+  /** The service account's id, which is the actor's id. */
+  readonly serviceAccountId: string;
+  /** Its number, from the same sequence as the users' numbers. */
+  readonly serviceAccountNumber: number;
+  readonly actorKind: "integration";
+  /** The account's client, by its row: the via service-account. */
+  readonly via: Via;
+  readonly credential: CompatibleTokenCredential;
+  readonly company: ServiceAccess;
+  /** The language of the request's texts: Swedish, as the account chose none. */
+  readonly language: Language;
+}
+
+/** Whether a service account acts, and not a person. */
+export function isServiceAccount<Service extends ServicePrincipal>(principal: PersonPrincipal | Service): principal is Service {
+  return principal.serviceAccountId !== undefined;
+}
+
+/** The actor that a principal's transaction sets: the person or the service account, its kind, and an integration's via. */
 export interface PrincipalActor {
   readonly actorId: string;
   readonly actorKind: PrincipalKind;
@@ -179,17 +215,42 @@ export interface PrincipalActor {
 
 /** The actor that `principal`'s transaction sets. */
 export function actorOf(principal: Principal): PrincipalActor {
-  return { actorId: principal.personId, actorKind: principal.actorKind, ...(principal.via === undefined ? {} : { via: principal.via }) };
+  const actorId = isServiceAccount(principal) ? principal.serviceAccountId : principal.personId;
+  return { actorId, actorKind: principal.actorKind, ...(principal.via === undefined ? {} : { via: principal.via }) };
 }
 
 /** The principal, and the channel the request came through. */
-export interface RequestContext extends Principal {
+export type RequestContext = PersonContext | ServiceContext;
+
+/** A person's request. */
+export interface PersonContext extends PersonPrincipal {
   readonly channel: Channel;
 }
 
-/** The context of an operation that works in the credential's company. */
-export interface CompanyContext extends RequestContext {
+/** A service account's request, in its one company. */
+export interface ServiceContext extends ServicePrincipal {
+  readonly channel: Channel;
+}
+
+/** The context of an operation that works in the credential's company: a person's, or a service account's. */
+export type CompanyContext = PersonCompanyContext | ServiceContext;
+
+/** The context of a person's request in the credential's company. */
+export interface PersonCompanyContext extends PersonContext {
   readonly company: CompanyAccess;
+}
+
+/**
+ * The context of an operation in the credential's company that needs a
+ * person, such as one that reads who its caller is. No scope of a compatible
+ * client reaches such an operation, so a service account here is a fault of
+ * the server.
+ */
+export function contextOfPerson(context: CompanyContext): PersonCompanyContext {
+  if (isServiceAccount(context)) {
+    throw new Error("A service account is nobody's person, and this needs a person.");
+  }
+  return context;
 }
 
 /**

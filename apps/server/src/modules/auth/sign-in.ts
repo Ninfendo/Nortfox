@@ -6,7 +6,7 @@
 // cookie or, for a login challenge, in the answer, and is kept only as its
 // hash (auth/tokens.ts).
 
-import { isToken, sessionOf, type Credential, type RequestContext, type SecondStep, type SignInMethod } from "../../api/context.ts";
+import { isToken, sessionOf, type Credential, type PersonContext, type SecondStep, type SignInMethod } from "../../api/context.ts";
 import type { RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import type { Queryable } from "../../db/database.ts";
@@ -60,7 +60,7 @@ export async function knownDevice(tx: Queryable, identityId: string, deviceHash:
  * the TOTP secret or the two-step choice. Each ends with the reason
  * credentials-changed, and its cookie is refused from the next request.
  */
-export async function endOtherSessions(tx: Queryable, operationId: string, context: RequestContext, at: Date): Promise<void> {
+export async function endOtherSessions(tx: Queryable, operationId: string, context: PersonContext, at: Date): Promise<void> {
   const { sessionId } = sessionOf(operationId, context.credential);
   await tx.query("SELECT access.end_other_sessions($1, $2, 'credentials-changed', $3)", [context.personId, sessionId, at]);
 }

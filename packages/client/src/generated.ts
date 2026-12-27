@@ -776,7 +776,7 @@ export interface LoginMethods {
 }
 
 /**
- * The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there.
+ * The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there. For a service account of a compatible client, which only the compatible API lets in, it gives the account: as the user, its id, its own number, its client's name, an empty e-mail address and the language sv; its company and its permissions; and no twoStep and no membership.
  */
 export interface Me {
   readonly user: User;
@@ -791,7 +791,7 @@ export interface Me {
   /**
    * How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.
    */
-  readonly twoStep: "new_device_90_days" | "every_login";
+  readonly twoStep?: "new_device_90_days" | "every_login";
   readonly emailChange?: EmailChange;
   /**
    * The accounts of OIDC providers linked to the person's NortFox ID, by provider: an empty list when none is. Absent through a token.
@@ -800,7 +800,7 @@ export interface Me {
   readonly company?: Company;
   readonly membership?: Membership;
   /**
-   * The permissions the request holds in that company, in alphabetical order: a member's own, the admin level's, a program administrator's while the member administers a program, and the rights of the member's program grants. A session holds those it took when it chose the company, less a right whose grant has ended since. A token holds its person's there now, on every request. Empty when the request works in no company.
+   * The permissions the request holds in that company, in alphabetical order: a member's own, the admin level's, a program administrator's while the member administers a program, and the rights of the member's program grants. A session holds those it took when it chose the company, less a right whose grant has ended since. A token holds its person's there now, on every request. A service account's token holds those that the operations under its scopes need. Empty when the request works in no company.
    */
   readonly permissions: readonly string[];
 }
@@ -1345,7 +1345,7 @@ export interface TotpEnrolment {
 }
 
 /**
- * A person: their NortFox ID, the one login identity they use for every company.
+ * A person: their NortFox ID, the one login identity they use for every company. Me says what it holds for a service account.
  */
 export interface User {
   /**
@@ -2389,7 +2389,7 @@ export interface Operations {
   /**
    * Read yourself
    *
-   * Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. Nor does it give a token the e-mail change or the linked accounts.
+   * Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. Nor does it give a token the e-mail change or the linked accounts. A service account's token works on the compatible API alone, and gets the account as its user, with its company and its permissions.
    *
    * `GET /v1/me`
    *
@@ -3069,7 +3069,7 @@ export interface Operations {
   /**
    * Approve an authorization request
    *
-   * Approves a client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member. An MCP client's gets the scopes given, which must be among those asked, or 422 scope-not-requested; a compatible client's gets the scopes as asked, so every one of them must be given, and no other, or 422 scopes-as-asked. The person's live consent for the same client and company is revoked: an MCP client's tokens are then refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. A compatible client that asks for a scope whose operations the person may call none of in the company gets no consent and no code: the redirect holds error=access_denied and error_description=Not licensed for requested scope, and the request is used. Any other company, also one that does not exist, gets 422 company-not-available. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
+   * Approves a client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member. An MCP client's gets the scopes given, which must be among those asked, or 422 scope-not-requested; a compatible client's gets the scopes as asked, so every one of them must be given, and no other, or 422 scopes-as-asked. The person's live consent for the same client and company is revoked: an MCP client's tokens are then refused from the next request. A compatible client's request for its service account (serviceAccount in getAuthorizationRequest) gives the account's consent in place of the person's, and makes the account the first time. Only a system administrator of the company, who holds clients:admin, may approve one: for anyone else the redirect holds error=access_denied and error_description=Missing system administrator, nothing is made, and the request is used. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. A compatible client that asks, for the person's own login, for a scope whose operations the person may call none of in the company gets no consent and no code: the redirect holds error=access_denied and error_description=Not licensed for requested scope, and the request is used. Any other company, also one that does not exist, gets 422 company-not-available. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
    *
    * `POST /v1/oauth/requests/{requestId}/approve`
    *

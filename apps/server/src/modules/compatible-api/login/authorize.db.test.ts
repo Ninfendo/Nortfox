@@ -2,9 +2,11 @@
 
 // The authorization step of the compatible API, GET /oauth-v1/auth (slice
 // 2e, Authorization; plan 2.13, D20, D22, D35, D53; P8's, L13's and L19's
-// halves; L6). A program sends a person's browser there. A good request is
-// kept for 10 minutes, bound to a new login cookie, and the browser goes to
-// the web app's page. A faulty one gets a fixed text in the browser, which
+// halves; L6). A program sends a person's browser there, for a person's
+// login or, with account_type=service, for the company's service account of
+// a client that allows them. A good request is kept for 10 minutes, bound
+// to a new login cookie, and the browser goes to the web app's page. A
+// faulty one gets a fixed text in the browser, which
 // repeats nothing of the request, and the browser goes nowhere, since anyone
 // who registers a client could otherwise make the install's own link send a
 // browser to any address (RFC 9700, 4.11.2). A state of any length and in
@@ -61,6 +63,11 @@ interface StoredRequest {
   readonly made: string;
 }
 
+/** A made-up challenge with its method, as a query's parameters. */
+function someChallenge(): Readonly<Record<string, string>> {
+  return { code_challenge: challengeOf(someVerifier()), code_challenge_method: "S256" };
+}
+
 describe("the authorization step of the compatible API", () => {
   let db: TestDatabase;
   let app: Client;
@@ -70,10 +77,11 @@ describe("the authorization step of the compatible API", () => {
   let pool: AppPool;
   let server: SignInApp;
   let alfa: ApiCompany;
-  /** A program that sends no challenge, one that must, and one whose redirect URI has a port. */
+  /** A program that sends no challenge, one that must, one whose redirect URI has a port, and one that allows no service accounts. The others allow them. */
   let program: MadeClient;
   let strict: MadeClient;
   let local: MadeClient;
+  let personal: MadeClient;
 
   beforeAll(async () => {
     db = await freshDatabase();
@@ -86,6 +94,7 @@ describe("the authorization step of the compatible API", () => {
     program = await makeClient(server, alfa.session);
     strict = await makeClient(server, alfa.session, { name: "Lönesystemet", pkceRequired: true });
     local = await makeClient(server, alfa.session, { name: "Kassasystemet", redirectUri: "http://localhost:4711/callback" });
+    personal = await makeClient(server, alfa.session, { name: "Programmet utan servicekonto", serviceAccountsAllowed: false });
   });
 
   afterAll(async () => {
@@ -175,6 +184,19 @@ describe("the authorization step of the compatible API", () => {
       const { scopes } = await expectOpened(compatibleQuery(wide.clientId, { scope: " salary bookkeeping  profile salary" }));
       expect(scopes).toEqual(["salary", "bookkeeping", "profile"]);
       expect((await expectOpened(compatibleQuery(wide.clientId, { scope: [...CLIENT_SCOPES].reverse().join(" ") }))).scopes).toEqual([...CLIENT_SCOPES].reverse());
+    });
+
+    it("for the client's service account keeps that it is one, and any other keeps none", async () => {
+      expect([program.serviceAccountsAllowed, strict.serviceAccountsAllowed]).toEqual([true, true]);
+      expect((await expectOpened(compatibleQuery(program.clientId, { account_type: "service" }))).account_type).toBe("service");
+      expect(await expectOpened(compatibleQuery(strict.clientId, { account_type: "service", access_type: undefined, ...someChallenge() }))).toMatchObject({
+        client_id: strict.clientId,
+        account_type: "service",
+        scopes: ["bookkeeping", "companyinformation"],
+      });
+      for (const extra of [{}, { account_type: "" }]) {
+        expect((await expectOpened(compatibleQuery(program.clientId, extra))).account_type).toBeNull();
+      }
     });
 
     it("keeps its challenge, from a client that requires PKCE and from one that does not", async () => {
@@ -306,17 +328,18 @@ describe("the authorization step of the compatible API", () => {
     });
 
     it.each([
-      ["deleted", "DELETE", undefined, 204],
-      ["given another redirect URI", "PATCH", { redirectUri: "https://program.example.com/new" }, 200],
-      ["registered for fewer scopes", "PATCH", { scopes: ["companyinformation"] }, 200],
-      ["made to require PKCE", "PATCH", { pkceRequired: true }, 200],
-    ] as const)("the id of a client that is %s while its request opens, as one that names no client", async (_name, method, body, status) => {
+      ["deleted", "DELETE", undefined, 204, {}],
+      ["given another redirect URI", "PATCH", { redirectUri: "https://program.example.com/new" }, 200, {}],
+      ["registered for fewer scopes", "PATCH", { scopes: ["companyinformation"] }, 200, {}],
+      ["made to require PKCE", "PATCH", { pkceRequired: true }, 200, {}],
+      ["made to allow no service accounts, by a request for one,", "PATCH", { serviceAccountsAllowed: false }, 200, { account_type: "service" }],
+    ] as const)("the id of a client that is %s while its request opens, as one that names no client", async (_name, method, body, status, asked) => {
       const racing = await makeClient(server, alfa.session, { name: "Programmet i kapplöpningen" });
       const held = appPoolHolding(db, 2, /access\.open_compatible_request/);
       const racer = signInApp(held.database, { clock: testClock(server.clock.now()), mail: "none" });
       try {
         const before = await requestCount();
-        const answer = getAuthorizationStep(racer, compatibleQuery(racing.clientId, { redirect_uri: PROGRAM_REDIRECT_URI }));
+        const answer = getAuthorizationStep(racer, compatibleQuery(racing.clientId, { redirect_uri: PROGRAM_REDIRECT_URI, ...asked }));
         await untilAtGate(held.gate, answer);
         expect((await writeAs(server, alfa.session, method, `/v1/clients/${racing.clientId}`, body)).status).toBe(status);
         held.gate.open();
@@ -382,13 +405,14 @@ describe("the authorization step of the compatible API", () => {
       await expectRefused(compatibleQuery(strict.clientId, { code_challenge: challengeOf(someVerifier()), code_challenge_method: "plain" }), TEXT.noMethod);
     });
 
-    // D53: no approval may make a consent that part 5 of the slice has not defined.
-    it("account_type=service, for a client that allows service accounts and for one that does not", async () => {
-      const without = await makeClient(server, alfa.session, { name: "Programmet utan servicekonto", serviceAccountsAllowed: false });
-      expect(program.serviceAccountsAllowed).toBe(true);
-      for (const { clientId } of [program, without]) {
-        await expectRefused(compatibleQuery(clientId, { account_type: "service" }), TEXT.noServiceAccount);
-      }
+    // D53, narrowed: only such a client's.
+    it("account_type=service from a client that does not allow service accounts, also one that allowed them before", async () => {
+      await expectRefused(compatibleQuery(personal.clientId, { account_type: "service" }), TEXT.noServiceAccount);
+      expect((await expectOpened(compatibleQuery(personal.clientId))).account_type).toBeNull();
+      const changed = await makeClient(server, alfa.session, { name: "Det ändrade programmet" });
+      await expectOpened(compatibleQuery(changed.clientId, { account_type: "service" }));
+      expect((await writeAs(server, alfa.session, "PATCH", `/v1/clients/${changed.clientId}`, { serviceAccountsAllowed: false })).status).toBe(200);
+      await expectRefused(compatibleQuery(changed.clientId, { account_type: "service" }), TEXT.noServiceAccount);
     });
 
     it("any parameter but state sent twice: with the same value, with an empty one, and with its name written in another way", async () => {
@@ -422,7 +446,7 @@ describe("the authorization step of the compatible API", () => {
       ];
       for (const [index, [, text, contentType]] of faults.entries()) {
         const extra = Object.assign({}, ...faults.slice(index).map(([fault]) => fault)) as Readonly<Record<string, string | undefined>>;
-        await expectRefused(compatibleQuery(program.clientId, extra), text, contentType);
+        await expectRefused(compatibleQuery(personal.clientId, extra), text, contentType);
       }
     });
   });

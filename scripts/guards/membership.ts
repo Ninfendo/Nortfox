@@ -22,17 +22,20 @@
 //   people of a company (access.company_people); every other module imports
 //   their functions. The table guard names the table for its reason.
 // - Only resolve.ts builds a ResolvedMembership, a LiveMembership, an
-//   InvitationEntry or a CompanyAccess, gets one from a prototype, or names
-//   the token that its constructors take. No file casts a plain object to
-//   one of them, to a Principal or to a request's context.
+//   InvitationEntry, a ServiceAccountEntry, a CompanyAccess or a
+//   ServiceAccess, gets one from a prototype, or names the token that its
+//   constructors take. No file casts a plain object to one of them, to a
+//   Principal or to a request's context, a person's or a service account's.
 // - Only modules/users/delete-me.ts calls liveForDeletion, the deletion's
 //   form of the function, which gives inactive memberships too.
-// - Only modules/memberships/invitation-link.ts calls invitationEntry, the
-//   one way into a company beside the function: the live link of an
-//   invitation, to accept it and for nothing else.
-// - Only db/database.ts sets the transaction's company, actor, actor's kind
-//   or channel: no other file names them (nortfox.company_id and the rest),
-//   or names a way to set a setting whose name comes from elsewhere:
+// - Only modules/memberships/invitation-link.ts calls invitationEntry, a
+//   way into a company beside the function: the live link of an invitation,
+//   to accept it and for nothing else.
+// - Only auth/compatible-token.ts calls serviceAccountEntry, the other way:
+//   a live access token of a compatible client's service account.
+// - Only db/database.ts sets the transaction's company, actor, actor's kind,
+//   via or channel: no other file names them (nortfox.company_id and the
+//   rest), or names a way to set a setting whose name comes from elsewhere:
 //   set_config, a SET or RESET statement (SET LOCAL and SET SESSION
 //   anywhere but in a catalogue's text, and a plain SET or RESET where it
 //   starts a statement: after a quote, a semicolon or a template's
@@ -102,6 +105,9 @@ export const DELETE_ME = "apps/server/src/modules/users/delete-me.ts";
 
 /** The one file that may call the invitation's entry: the acceptance. */
 export const INVITATION_LINK = "apps/server/src/modules/memberships/invitation-link.ts";
+
+/** The one file that may call a service account's entry: the lookup of a compatible client's access token. */
+export const COMPATIBLE_TOKEN = "apps/server/src/auth/compatible-token.ts";
 
 /** The code the server runs: its own source, and the workspace packages it runs, its dependencies and theirs. */
 export const SCANNED = ["apps/server/src/", "packages/contract/src/", "packages/engine/src/", "packages/i18n/src/"] as const;
@@ -304,10 +310,10 @@ const TABLES: readonly { readonly name: string; readonly pattern: RegExp }[] = [
 ];
 
 /** The objects that only resolve.ts makes. */
-const MADE_IN_RESOLVE = "ResolvedMembership|LiveMembership|InvitationEntry|CompanyAccess";
+const MADE_IN_RESOLVE = "ResolvedMembership|LiveMembership|InvitationEntry|ServiceAccountEntry|CompanyAccess|ServiceAccess";
 
-/** The types that a cast must not give a plain object. */
-const CAST_TARGETS = `${MADE_IN_RESOLVE}|Principal|RequestContext|CompanyContext`;
+/** The types that a cast must not give a plain object: those objects, and the principals and the contexts that hold them, each by its own name (api/context.ts). */
+const CAST_TARGETS = `${MADE_IN_RESOLVE}|Principal|PersonPrincipal|ServicePrincipal|RequestContext|PersonContext|ServiceContext|CompanyContext|PersonCompanyContext`;
 
 /** Building one by hand: its constructor, its prototype, or a cast with `as` or with angle brackets. The first group names it. */
 const BY_HAND: readonly RegExp[] = [
@@ -359,7 +365,7 @@ const SET_OR_RESET = new RegExp(
  * catalogue without its texts.
  */
 const SETTINGS: readonly RegExp[] = [
-  new RegExp(dotted("nortfox", "(?:company_id|actor_id|actor_kind|channel)"), "gi"),
+  new RegExp(dotted("nortfox", "(?:company_id|actor_id|actor_kind|via_kind|via_id|channel)"), "gi"),
   SET_LOCAL_OR_SESSION,
   SET_OR_RESET,
   new RegExp(`${NOT_AN_IDENTIFIER_BEFORE}pg_settings${NOT_AN_IDENTIFIER_AFTER}`, "gi"),
@@ -375,6 +381,7 @@ const UNICODE_ESCAPES = new RegExp(`${NOT_AN_IDENTIFIER_BEFORE}u&\\\\?["']`, "gi
 const TOKEN = /\bMEMBERSHIP_TOKEN\b/g;
 const DELETION = /\bliveForDeletion\b/g;
 const INVITATION_ENTRY = /\binvitationEntry\b/g;
+const SERVICE_ACCOUNT_ENTRY = /\bserviceAccountEntry\b/g;
 
 /**
  * A path, in any string, of a *.test.* file or of a file in a test/ folder,
@@ -421,7 +428,7 @@ const RULES: readonly Rule[] = [
   {
     patterns: (path) => (path === DATABASE ? [] : Object.hasOwn(SETTING_EXCEPTIONS, path) ? SETTINGS : [...SETTINGS, SET_CONFIG]),
     problem: () =>
-      `sets the transaction's company, actor or channel itself (set_config, a SET or RESET statement, pg_settings, a DO block, or nortfox.company_id, nortfox.actor_id, nortfox.actor_kind or nortfox.channel). Only ${DATABASE} sets them: a company comes from the one function's answer, as a company access or through tx.enter.`,
+      `sets the transaction's company, actor, via or channel itself (set_config, a SET or RESET statement, pg_settings, a DO block, or nortfox.company_id, nortfox.actor_id, nortfox.actor_kind, nortfox.via_kind, nortfox.via_id or nortfox.channel). Only ${DATABASE} sets them: a company comes from the one function's answer, as a company access or through tx.enter.`,
   },
   {
     patterns: () => [UNICODE_ESCAPES],
@@ -434,6 +441,10 @@ const RULES: readonly Rule[] = [
   {
     patterns: (path) => (path === RESOLVE || path === INVITATION_LINK ? [] : [INVITATION_ENTRY]),
     problem: () => `calls invitationEntry, which only ${INVITATION_LINK} calls, to accept an invitation.`,
+  },
+  {
+    patterns: (path) => (path === RESOLVE || path === COMPATIBLE_TOKEN ? [] : [SERVICE_ACCOUNT_ENTRY]),
+    problem: () => `calls serviceAccountEntry, which only ${COMPATIBLE_TOKEN} calls, for a live access token of a service account.`,
   },
   {
     patterns: () => [TEST_PATH],

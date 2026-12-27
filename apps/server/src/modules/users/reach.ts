@@ -7,12 +7,17 @@
 // as its credential took them: a session when it chose the company, so a
 // change reaches the session when it chooses the company again (R11).
 // users:admin is the permission that only a system administrator holds.
+// A service account administers no program and reaches none of these
+// operations: no scope of a compatible client is for them.
 
-import type { CompanyAccess } from "../../api/context.ts";
+import type { CompanyAccess, ServiceAccess } from "../../api/context.ts";
 import type { Reach } from "../memberships/members.ts";
 
-/** The programs that the actor of `access` reaches. */
-export function reachOf(access: CompanyAccess): Reach {
+/** The programs that the person of `access` reaches. A service account here is a fault of the server. */
+export function reachOf(access: CompanyAccess | ServiceAccess): Reach {
+  if ("serviceAccountId" in access) {
+    throw new Error("A service account is nobody's person, and this needs a person.");
+  }
   if (access.permissions.includes("users:admin")) {
     return { all: true };
   }
