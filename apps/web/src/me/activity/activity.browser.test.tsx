@@ -83,6 +83,8 @@ const KINDS: readonly (readonly [AccountEvent["kind"], AccountEventDetails, stri
   ["password-reset", { ipAddress: ADDRESS }, "Lösenord återställdes", "Password reset"],
   ["email-changed", { ipAddress: ADDRESS }, "E-postadress ändrades", "Email address changed"],
   ["mobile-changed", { ipAddress: ADDRESS }, "Mobilnummer ändrades", "Mobile number changed"],
+  ["language-changed", { language: "sv", ipAddress: ADDRESS }, "Språk ändrades till svenska", "Language changed to Swedish"],
+  ["language-changed", { language: "en", ipAddress: ADDRESS }, "Språk ändrades till engelska", "Language changed to English"],
   ["personal-identity-number-added", { ipAddress: ADDRESS }, "Personnummer lades till", "Personal identity number added"],
   ["totp-changed", { ipAddress: ADDRESS }, "Autentiseringsapp byttes", "Authenticator app replaced"],
   ["two-step-changed", { twoStep: "every_login", ipAddress: ADDRESS }, "Tvåstegsverifiering ändrades - Vid varje inloggning", "Two-step verification changed - At every sign-in"],
@@ -133,7 +135,7 @@ describe("Kontoaktivitet's events", () => {
   });
 
   it("has a fixture of each kind of the issue's table", () => {
-    expect(new Set(KINDS.map(([kind]) => kind)).size).toBe(24);
+    expect(new Set(KINDS.map(([kind]) => kind)).size).toBe(25);
   });
 
   it("an event that lacks its thing shows its words alone, with no hyphen after them (K2)", async () => {
@@ -158,6 +160,14 @@ describe("Kontoaktivitet's events", () => {
   it("an event that lacks a part of its thing shows the part that it has (K2)", async () => {
     await show([event("sign-in", { application: "mcp-client", outcome: "succeeded" }), event("oidc-linked", { provider: "google" })]);
     await expect.poll(lines).toEqual(["Inloggning via NortFox ID - MCP-klient", "Konto kopplades - Google"]);
+  });
+
+  it.each([
+    ["Swedish", "sv", "Språk ändrades"],
+    ["English", "en", "Language changed"],
+  ] as const)("a change of Språk with no language, or with one that this page has no words for, still says what happened: %s", async (_name, language, line) => {
+    await show([event("language-changed", { ipAddress: ADDRESS }), event("language-changed", { language: "fi" as "en" }), event("language-changed", { language: "toString" as "en" })], {}, language);
+    await expect.poll(lines).toEqual([line, line, line]);
   });
 
   it("no event shows an IP address or a personnummer (K2)", async () => {

@@ -38,6 +38,9 @@
 //   two-step-changed (with twoStep, the new choice), and
 //   personal-identity-number-added: the person changed their login data,
 //   each with ipAddress when the server knows it.
+// - language-changed: language, the new value of Språk (sv or en), and
+//   ipAddress when the server knows it. updateMe writes it when the stored
+//   value changes (modules/users/profile.ts).
 // - oidc-linked and oidc-unlinked: provider and accountLabel, the link's
 //   label, and ipAddress when the server knows it (modules/users/oidc-link.ts).
 // - logout.

@@ -14,7 +14,7 @@ import { message, type AnyTextKey, type Message, type Translator } from "@nortfo
 
 type Words<Value extends string> = Readonly<Record<Value, Message<AnyTextKey>>>;
 
-/** What happened, but for a sign-in. */
+/** What happened, but for a sign-in. A change of Språk has these words only when the event names no language. */
 const KIND_WORDS = {
   "sign-in-locked": message("me.activity.kind.sign-in-locked"),
   "verification-locked": message("me.activity.kind.verification-locked"),
@@ -24,6 +24,7 @@ const KIND_WORDS = {
   "password-reset": message("me.activity.kind.password-reset"),
   "email-changed": message("me.activity.kind.email-changed"),
   "mobile-changed": message("me.activity.kind.mobile-changed"),
+  "language-changed": message("me.activity.kind.language-changed"),
   "personal-identity-number-added": message("me.activity.kind.personal-identity-number-added"),
   "totp-changed": message("me.activity.kind.totp-changed"),
   "two-step-changed": message("me.activity.kind.two-step-changed"),
@@ -47,6 +48,12 @@ const SIGN_IN_WORDS = {
   failed: message("me.activity.sign-in.failed"),
 } as const satisfies Words<NonNullable<AccountEventDetails["outcome"]>>;
 
+/** A change of Språk, by the new value, which the words name. */
+const LANGUAGE_WORDS = {
+  sv: message("me.activity.language.sv"),
+  en: message("me.activity.language.en"),
+} as const satisfies Words<NonNullable<AccountEventDetails["language"]>>;
+
 /** Where a sign-in was made. One on the web says nothing of it (event-line.tsx). */
 export const APPLICATION_WORDS = {
   "mcp-client": message("me.activity.application.mcp-client"),
@@ -65,6 +72,18 @@ export function wordOf(texts: Translator<AnyTextKey>, words: Words<string>, valu
   return word === undefined ? value : texts.text(word);
 }
 
-/** What happened, in words. A sign-in with no outcome, which the server never gives, has the words that say none. */
-export const eventWords = (texts: Translator<AnyTextKey>, { kind, details }: AccountEvent): string =>
-  kind === "sign-in" ? wordOf(texts, SIGN_IN_WORDS, details.outcome ?? "succeeded") : wordOf(texts, KIND_WORDS, kind);
+/**
+ * What happened, in words. A sign-in with no outcome, which the server never
+ * gives, has the words that say none. So has a change of Språk with no
+ * language, and one with a language that the page has no words for, since the
+ * language's code alone would not say what happened.
+ */
+export function eventWords(texts: Translator<AnyTextKey>, { kind, details: { language, outcome } }: AccountEvent): string {
+  if (kind === "sign-in") {
+    return wordOf(texts, SIGN_IN_WORDS, outcome ?? "succeeded");
+  }
+  if (kind === "language-changed" && language !== undefined && Object.hasOwn(LANGUAGE_WORDS, language)) {
+    return texts.text(LANGUAGE_WORDS[language]);
+  }
+  return wordOf(texts, KIND_WORDS, kind);
+}

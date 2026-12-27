@@ -67,7 +67,10 @@ export const meSv = {
   // A sign-in, by its outcome. "Inloggning via NortFox ID" is established, from the established behandlingshistorik. The words of one that failed are provisional.
   "me.activity.sign-in.succeeded": "Inloggning via NortFox ID",
   "me.activity.sign-in.failed": "Misslyckad inloggning via NortFox ID",
-  // The other kinds of event, by the contract's names (ACCOUNT_EVENT_KINDS). "E-postadress ändrades" is established, and the others are provisional.
+  // A change of Språk, by the new value. Established.
+  "me.activity.language.sv": "Språk ändrades till svenska",
+  "me.activity.language.en": "Språk ändrades till engelska",
+  // The other kinds of event, by the contract's names (ACCOUNT_EVENT_KINDS). "E-postadress ändrades" is established, and the others are provisional. "Språk ändrades" stands for a change that names no language, which the server never gives.
   "me.activity.kind.sign-in-locked": "Inloggning spärrades",
   "me.activity.kind.verification-locked": "Verifiering spärrades",
   "me.activity.kind.recovery-locked": "Återställning spärrades",
@@ -75,6 +78,7 @@ export const meSv = {
   "me.activity.kind.password-changed": "Lösenord ändrades",
   "me.activity.kind.email-changed": "E-postadress ändrades",
   "me.activity.kind.mobile-changed": "Mobilnummer ändrades",
+  "me.activity.kind.language-changed": "Språk ändrades",
   "me.activity.kind.personal-identity-number-added": "Personnummer lades till",
   "me.activity.kind.totp-changed": "Autentiseringsapp byttes",
   "me.activity.kind.two-step-changed": "Tvåstegsverifiering ändrades",
