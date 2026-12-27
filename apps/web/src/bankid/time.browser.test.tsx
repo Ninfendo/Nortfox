@@ -6,15 +6,18 @@
 // as the person wants, and the time-out with "Försök igen" and "Avbryt". The
 // test holds the clock (test/order-clock.ts).
 
+import type { BankIdLoginStatus } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { bankId, openBankId, pressCancel } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
+import { refusal } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { holdOrderClock } from "../../test/order-clock.ts";
+import { orderWait } from "./use-order.ts";
 
 const { t } = withBankIdTexts(translator("sv", sv));
 
@@ -135,6 +138,33 @@ describe("the time-out", () => {
     await expect.element(bankId.retry()).toHaveFocus();
     await clock.pass(10 * SECOND);
     expect(server.newCalls()).toEqual([]);
+  });
+
+  it("shows its text alone, which takes the focus, when the computer slept past the order's end at the server too, and the page asks before it has looked at the time", async () => {
+    await openBankId(server);
+    const said: (string | null)[] = [];
+    const seen = new MutationObserver(() => {
+      const text = document.querySelector("main [role=alert]")?.textContent ?? null;
+      if (text !== null && text !== said.at(-1)) {
+        said.push(text);
+      }
+    });
+    seen.observe(document.body, { childList: true, subtree: true, characterData: true });
+    onTestFinished(() => {
+      seen.disconnect();
+    });
+    // Collects that take 400 ms: the third is due 300 ms after the sleep, the next second starts 200 ms later, and the answer comes after that.
+    const after = (answer: () => Promise<BankIdLoginStatus>) =>
+      new Promise<void>((resolve) => {
+        orderWait.start(resolve, 400);
+      }).then(answer);
+    server.collect = (pending) => after(() => Promise.resolve(pending));
+    await clock.pass(3_500);
+    server.collect = () => after(() => Promise.reject(refusal(422, "sign-in-failed", "Made-up detail of sign-in-failed.")));
+    clock.sleepTo(START + 15 * 60 * SECOND);
+    await clock.pass(5 * SECOND);
+    await expect.element(bankId.alert()).toHaveFocus();
+    expect(said).toEqual(["Tiden för QR-koden har gått ut."]);
   });
 
   it("gives way to the phone and BankID's text, with the focus on it, when the code was scanned in its last second", async () => {

@@ -398,6 +398,39 @@ describe("a complete order", () => {
     expect(app.location()).toBe("/companies");
   });
 
+  it.each([
+    ["on the first collect", 0],
+    ["after collects that told of no scan", 3],
+    ["on a collect after the time ran out", 300],
+  ])("that comes %s, before the page has seen a scan, tells of a signature under way, with the focus on it, and never says to start the app", async (_when, seconds) => {
+    const read = deferred<undefined>();
+    let signedIn = false;
+    await openBankId(server, { methods: { getSession: () => (signedIn ? read.promise.then(() => SESSION) : Promise.reject(SIGNED_OUT())) } });
+    await clock.pass(seconds * SECOND);
+    const line = bankId.status();
+    const said: string[] = [];
+    const heard = new MutationObserver(() => {
+      said.push(line.textContent);
+    });
+    heard.observe(line, { childList: true, subtree: true, characterData: true });
+    onTestFinished(() => {
+      heard.disconnect();
+    });
+    server.collect = () => {
+      signedIn = true;
+      return Promise.resolve({ status: "complete" });
+    };
+    await clock.pass(SECOND);
+    expect(line.textContent).toBe("En identifiering eller underskrift pågår.");
+    expect(document.activeElement).toBe(line);
+    expect(document.querySelector("main svg.lucide-smartphone")?.closest("[aria-busy=true]")).not.toBeNull();
+    expect(bankId.code().elements()).toEqual([]);
+    expect(bankId.alert().elements()).toEqual([]);
+    expect([...new Set(said)]).toEqual(["En identifiering eller underskrift pågår."]);
+    read.resolve(undefined);
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+  });
+
   it("whose session does not come, as in a browser that kept no cookie, shows the login's failure text, and asks no more", async () => {
     await openBankId(server);
     says({ status: "complete" });

@@ -62,7 +62,16 @@ describe("the guard of the logo files", () => {
     expect(logoFileProblem(path, bytes("made up"))).toBe("its name says that it is a brand's logo");
   });
 
-  it.each(["apps/web/test/brand-logos/bankid/logo.png", "docs/BankID/neg.svg", "docs/google/g.webp", "logos/apple/black.svg"])("refuses %s by its folder's name", (path) => {
+  it.each([
+    "apps/web/test/brand-logos/bankid/logo.png",
+    "docs/BankID/neg.svg",
+    "docs/google/g.webp",
+    "logos/apple/black.svg",
+    // The folder of the login page's BankID view, which holds code alone.
+    "apps/web/src/bankid/logo.png",
+    "apps/web/src/bankid/logo.svg",
+    "apps/web/src/bankid/pictures/white.webp",
+  ])("refuses %s by its folder's name", (path) => {
     expect(logoFileProblem(path, bytes("made up"))).toBe("its folder's name says that it is a brand's logo");
   });
 
@@ -74,7 +83,6 @@ describe("the guard of the logo files", () => {
     "packages/i18n/src/catalogue/bankidSv.ts",
     "db/migrations/0013_bankid_oidc.sql",
     "scripts/guards/brand-logo-files.test.ts",
-    "apps/web/src/bankid/phone.svg",
     "docs/pineapple.svg",
     "docs/apples.png",
     "docs/apples/basket.png",
@@ -90,6 +98,8 @@ describe("the guard of the logo files", () => {
     ["a comment before the root", `<?xml version="1.0" encoding="utf-8"?>\n<!-- The logo of BankID -->\n${drawing()}`],
     ["a DOCTYPE's name", `<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n${drawing("<desc>Bank ID</desc>")}`],
     ["a byte order mark before it", `\uFEFF${drawing("<title>bankid</title>")}`],
+    ["white space and a comment before the root", `\n\n${" ".repeat(40)}<!-- BankID -->\n${drawing()}`],
+    ["a comment after a DOCTYPE with entities", `<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n<!ENTITY end "]">\n]>\n<!-- BankID -->\n${drawing()}`],
     ["another brand's name", drawing("<title>Google</title>")],
   ])("refuses a drawing of any name that names a brand, by %s", (_case, text) => {
     for (const path of ["docs/mark.svg", "docs/mark.txt", "docs/mark"]) {
@@ -112,10 +122,52 @@ describe("the guard of the logo files", () => {
     ["a data: URL of a style sheet", (svg: string) => `.logo { background: url("data:image/svg+xml,${encodeURIComponent(svg)}"); }\n`],
     ["a data: URL in base64", (svg: string) => `.logo { background: url(data:image/svg+xml;base64,${bytes(svg).toString("base64")}); }\n`],
   ])("refuses a file that holds %s, when it names a brand or is in BankID's own blue", (_case, inFile) => {
-    for (const path of ["apps/web/src/login/bankid-logo.tsx", "apps/server/test/logo.ts", "apps/web/src/logo.css"]) {
+    for (const path of ["apps/web/src/login/bankid-button.tsx", "apps/server/test/logo.ts", "apps/web/src/logo.css"]) {
       expect(logoFileProblem(path, bytes(inFile(named))), path).toMatch(/^it (?:is|holds) a drawing that names a brand$/u);
       expect(logoFileProblem(path, bytes(inFile(blue))), path).toMatch(/^it (?:is a drawing in|holds) BankID's own blue$/u);
       expect(logoFileProblem(path, bytes(inFile(drawing()))), path).toBeUndefined();
+    }
+  });
+
+  it.each(["apps/web/src/login/bankid-logo.tsx", "packages/ui/src/components/BankIdLogo.tsx", "apps/web/src/bankid/logo.tsx", "apps/web/src/login/google_logo.ts", "apps/web/src/login/logo-apple.css"])("refuses a drawing in any colour in %s, whose name says that it holds a brand's logo", (path) => {
+    for (const colour of ["#fff", "black", "currentColor"]) {
+      expect(logoFileProblem(path, bytes(`export const Picture = () => (\n  ${drawing("", colour)}\n);\n`)), colour).toBe("it holds a picture, and names a brand's logo");
+    }
+    expect(logoFileProblem(path, bytes("export const HEIGHT = 24;\n"))).toBeUndefined();
+  });
+
+  it.each([
+    ["a component", (picture: string) => `export const BankIdLogo = () => ${picture};\n`],
+    ["a constant", (picture: string) => `export const BANKID_LOGO = '${picture}';\n`],
+    ["a constant whose name has the brand last", (picture: string) => `const logoGoogle = '${picture}';\n`],
+    ["a class of a style sheet", (picture: string) => `.microsoft-logo { background: url("data:image/svg+xml,${encodeURIComponent(picture)}"); }\n`],
+    ["a class with a picture in base64", (picture: string) => `.apple-logo { background: url(data:image/svg+xml;base64,${bytes(picture).toString("base64")}); }\n`],
+    ["a constant with a picture that is no drawing", () => `const BANKID_LOGO = "data:image/png;base64,${bytes("made up").toString("base64")}";\n`],
+  ])("refuses a picture in any colour beside the name of a brand's logo, that of %s", (_case, inFile) => {
+    expect(logoFileProblem("apps/web/src/login/button.tsx", bytes(inFile(drawing("", "currentColor"))))).toBe("it holds a picture, and names a brand's logo");
+    // The guard's own test, which writes these names beside its made-up drawings.
+    expect(logoFileProblem("scripts/guards/brand-logo-files.test.ts", bytes(inFile(drawing("", "currentColor"))))).toBeUndefined();
+  });
+
+  it("takes the name of a brand's logo with no picture beside it, and a picture beside a logo of no brand", () => {
+    expect(logoFileProblem("apps/web/src/login/sign-in-buttons.tsx", bytes('const bankIdLogo = "/brand-logos/bankid.svg";'))).toBeUndefined();
+    expect(logoFileProblem("packages/ui/src/components/logo.tsx", bytes(`export const PineappleLogo = () => ${drawing()};`))).toBeUndefined();
+  });
+
+  it.each([
+    ["signs of white space", " "],
+    ["empty lines", "\n"],
+    ["comments", "<!-- made up -->"],
+    ["declarations", "<?made up?>"],
+    ["DOCTYPEs", "<!DOCTYPE svg [ ]>"],
+    ["comments that never end", "<!--"],
+  ])("reads a text that starts with many %s at once", (_what, part) => {
+    // An expression that tries every way to split them takes twice as long for each one more: seconds for 27, so the test ends there and does not hang.
+    for (const times of [20, 24, 27, 1_000]) {
+      const file = bytes(`${part.repeat(times)}Made-up text of a licence.`);
+      const since = performance.now();
+      expect(logoFileProblem("docs/licence.txt", file)).toBeUndefined();
+      expect(performance.now() - since, `${String(times)} of them`).toBeLessThan(1_000);
     }
   });
 

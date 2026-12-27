@@ -6,7 +6,7 @@
 // person's password turns BankID on and signs the person in. The step takes
 // the QR code's place, names the card (onTitle) and puts the focus in
 // "Lösenord". It shows no countdown, and there is no way past it: "Avbryt",
-// which cancels the order, is the view's (bankid-view.tsx).
+// which cancels the order, is the card's (bankid-login.tsx).
 //
 // A refusal shows over the field with the server's text, as the login form's
 // does, and takes the focus. A wrong password leaves the order at the step

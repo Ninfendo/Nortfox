@@ -97,6 +97,23 @@ describe("the step", () => {
     await expectLastLine();
   });
 
+  it.each([
+    ["at once", false],
+    ["after the scan showed", true],
+  ])("has the focus in Lösenord too when the person signed in the code's last seconds, and it takes the time-out's place %s", async (_when, scanShows) => {
+    await openBankId(server);
+    await clock.pass(5 * MINUTE);
+    await expect.element(bankId.alert()).toHaveFocus();
+    if (scanShows) {
+      server.collect = (pending) => Promise.resolve({ ...pending, hintCode: "userSign" });
+      await clock.pass(SECOND);
+    }
+    server.collect = () => Promise.resolve({ status: "password-step" });
+    await clock.pass(SECOND);
+    await expect.element(bankId.passwordStep()).toBeVisible();
+    await expect.element(bankId.password()).toHaveFocus();
+  });
+
   it("is a form with the step's name and text for a screen reader, whose field is the current password's and is not checked for spelling", async () => {
     await atStep();
     const form = page.getByRole("form", { name: "Verifiera med lösenord" });

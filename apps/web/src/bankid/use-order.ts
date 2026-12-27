@@ -100,7 +100,7 @@ export type OrderState =
   /** No order has answered yet, or none since a start was asked to wait. */
   | { readonly phase: "starting"; readonly warning?: Refusal | undefined }
   | PendingOrder
-  /** The order is complete, and the page goes on with it. */
+  /** The order is complete, and the page goes on with it. The hint code is BankID's last one, or that of a signature under way when the page saw no scan. */
   | { readonly phase: "completing"; readonly hintCode?: string | undefined }
   /** The first login waits for the password: `confirm` sends it, ends once the page has gone on, and fails as call() does. */
   | { readonly phase: "password-step"; readonly confirm: (password: string) => Promise<void> }
@@ -291,6 +291,13 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   };
   /** The order's next call: its start, until it has an id, and then a collect. */
   const next = (order: Order) => {
+    // The page may not have looked at the time yet, as when the computer wakes and this wait ends before the one for the next second.
+    if (displayEnds !== undefined && displayEnds <= clock()) {
+      timeOut();
+      if (order.id === undefined) {
+        return;
+      }
+    }
     // One of the few that go after the time of the code: it waits for no connection, and most of what it says shows nowhere.
     const isLate = rests();
     if (!given.online) {
@@ -366,7 +373,9 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   };
   const collected = (order: Order, orderId: string, { status, hintCode, qrData }: BankIdLoginStatus, isLate: boolean) => {
     if (status === "complete") {
-      show({ phase: "completing", hintCode: pending().hintCode });
+      // A person quicker than the server's two seconds between its asks has signed before the page saw the scan: the last hint code, or none, would ask for one.
+      const before = pending();
+      show({ phase: "completing", hintCode: before.scanned ? before.hintCode : "processing" });
       void goOn(orderId);
       return;
     }

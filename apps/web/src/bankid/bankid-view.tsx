@@ -6,7 +6,8 @@
 // the person chooses BankID. It draws what the order says (use-order.ts):
 //
 // - while the order waits, the QR code with its time (qr-way.tsx) and the
-//   status line; once the code is scanned, a phone in its place;
+//   status line; once the code is scanned, or the order is complete before
+//   the page has seen the scan, a phone in its place;
 // - over them, a refusal that asked the page to wait, in the warning look,
 //   until the next answer;
 // - at a person's first sign-in with BankID, the password step
@@ -62,17 +63,18 @@ export function BankIdView({ ref, since, online, onOffline, onSignedIn, onAnew, 
   // The page waits: for the first code, or for the session of a complete order.
   const loads = state.phase === "completing" || (!scanned && code === undefined);
 
-  // An order that has ended takes the focus to its message itself, and what follows it takes the focus on.
+  // An order that has ended takes the focus to its message itself, and what follows it takes the focus on. The password step does so by itself, also when it follows the time-out.
   const hadEnded = useRef(false);
   const hasEnded = ended !== undefined;
+  const atStep = step !== undefined;
   useEffect(() => {
     if (scanned) {
       status.current?.focus();
-    } else if (hadEnded.current && !hasEnded) {
+    } else if (hadEnded.current && !hasEnded && !atStep) {
       onAnew();
     }
     hadEnded.current = hasEnded;
-  }, [scanned, hasEnded, onAnew]);
+  }, [scanned, hasEnded, atStep, onAnew]);
 
   return (
     <>

@@ -255,6 +255,104 @@ describe("the display time", () => {
     expect(order.ended().end).toEqual({ why: "time-out" });
   });
 
+  describe("that a sleep outlasts, when the next collect is due before the next second starts", () => {
+    /** An answer that takes `ms` on the clock that the test holds. */
+    const after = <Answer,>(ms: number, answer: () => Promise<Answer>): Promise<Answer> =>
+      new Promise<void>((resolve) => {
+        orderWait.start(resolve, ms);
+      }).then(answer);
+
+    /** An order whose collects take `takes` ms each, in a computer that sleeps from `at` ms after the start, for 15 minutes or until `until`. From then on a collect is answered with `answer`. */
+    async function woken(takes: number, at: number, answer: () => Promise<BankIdLoginStatus>, until = at + 15 * MINUTE) {
+      const order = await keep();
+      server.collect = (made) => after(takes, () => Promise.resolve(made));
+      await clock.pass(at);
+      expect(order.code().secondsLeft).toBe(300 - Math.floor(at / SECOND));
+      server.newCalls();
+      server.collect = () => after(takes, answer);
+      clock.sleepTo(START + until);
+      return order;
+    }
+
+    /** The first collect after the sleep is due after 10 ms, and answered before the next second starts; or due after 300 ms, and answered after that. */
+    const PHASES = [
+      [80, 2_070],
+      [400, 3_500],
+    ] as const;
+
+    it.each(PHASES)("shows the time-out alone, whatever the server says of an order that nobody scanned: collects of %i ms, and a sleep from %i ms", async (takes, at) => {
+      for (const answer of [() => Promise.reject(refusal(422, "sign-in-failed", "Made up.")), () => Promise.resolve(failed("startFailed")), () => Promise.resolve(failed())]) {
+        server = bankIdServer();
+        const order = await woken(takes, at, answer);
+        await clock.pass(MINUTE);
+        expect(order.shown.filter(({ phase }) => phase === "ended")).toEqual([{ phase: "ended", end: { why: "time-out" }, retrying: false }]);
+        expect(server.newCalls()).toEqual(["collect 1"]);
+        await order.leave();
+        vi.restoreAllMocks();
+        clock = holdOrderClock(START);
+      }
+    });
+
+    it("does so when that collect is due as the time ends, to the millisecond", async () => {
+      // The computer wakes 10 ms before the end, and the collect is due then.
+      const order = await woken(80, 2_070, () => Promise.resolve(failed("startFailed")), 5 * MINUTE - 10);
+      await clock.pass(MINUTE);
+      expect(order.shown.filter(({ phase }) => phase === "ended")).toEqual([{ phase: "ended", end: { why: "time-out" }, retrying: false }]);
+    });
+
+    it.each(PHASES)("counts that collect as the first of the three after the time: collects of %i ms, and a sleep from %i ms", async (takes, at) => {
+      const order = await woken(takes, at, () => Promise.resolve(pending("outstandingTransaction")));
+      await clock.pass(MINUTE);
+      expect(server.newCalls()).toEqual(LATE);
+      expect(order.ended().end).toEqual({ why: "time-out" });
+    });
+
+    it.each(PHASES)("goes on with an order that the person scanned in time: collects of %i ms, and a sleep from %i ms", async (takes, at) => {
+      for (const [answer, shows] of [
+        [pending("userSign"), { phase: "pending", scanned: true, hintCode: "userSign" }],
+        [{ status: "password-step" }, { phase: "password-step" }],
+        [failed("userCancel"), { phase: "ended", end: { why: "failed", hintCode: "userCancel" } }],
+      ] as const) {
+        server = bankIdServer();
+        const order = await woken(takes, at, () => Promise.resolve(answer));
+        await clock.pass(SECOND);
+        expect(order.state()).toMatchObject(shows);
+        await order.leave();
+        vi.restoreAllMocks();
+        clock = holdOrderClock(START);
+      }
+    });
+
+    it("shows the time-out alone too when the next collect waited for the connection, which comes back first", async () => {
+      const order = await keep();
+      goOffline();
+      await expect.poll(order.online).toBe(false);
+      await clock.pass(1_500);
+      server.newCalls();
+      server.collect = () => Promise.reject(refusal(422, "sign-in-failed", "Made up."));
+      clock.sleepTo(START + 15 * MINUTE);
+      goOnline();
+      await expect.poll(order.online).toBe(true);
+      await clock.pass(MINUTE);
+      expect(server.newCalls()).toEqual(["collect 1"]);
+      expect(order.shown.filter(({ phase }) => phase === "ended")).toEqual([{ phase: "ended", end: { why: "time-out" }, retrying: false }]);
+    });
+
+    it("sends no start that waited to be sent again, whose code nobody would see", async () => {
+      const order = await keep();
+      server.collect = () => after(400, () => Promise.resolve(failed("startFailed")));
+      server.start = () => Promise.reject(BUSY(2));
+      // The new order's start was refused after 1.4 seconds, and is due again 2 seconds later.
+      await clock.pass(3_100);
+      expect(order.code().warning).toMatchObject({ status: 503 });
+      expect(server.newCalls()).toEqual(["start other-device", "collect 1", "start other-device"]);
+      clock.sleepTo(START + 15 * MINUTE);
+      await clock.pass(MINUTE);
+      expect(server.newCalls()).toEqual([]);
+      expect(order.ended().end).toEqual({ why: "time-out" });
+    });
+  });
+
   it("does not grow when the computer's clock is set back", async () => {
     const order = await keep();
     await clock.pass(10 * SECOND);
@@ -832,6 +930,20 @@ describe("a start that fails", () => {
     await clock.pass(3 * SECOND);
     expect(server.newCalls()).toEqual(["start other-device", "start other-device"]);
     expect(order.code()).toMatchObject({ qrData: qrCode(2, 0), secondsLeft: 300 });
+    expect(order.code().warning).toBeUndefined();
+  });
+
+  it("shows a new order's 429 as a warning beside the old code, and takes it away as that order's start answers", async () => {
+    const order = await keep();
+    await jumpTo(4 * MINUTE + 40 * SECOND);
+    server.start = (made) => (server.calls.filter((call) => call.startsWith("start")).length === 2 ? Promise.reject(TOO_MANY(3)) : Promise.resolve(made));
+    await order.extend();
+    expect(order.code()).toMatchObject({ qrData: qrCode(1, 1), warning: { status: 429 } });
+    server.newCalls();
+    await clock.pass(3 * SECOND);
+    // The next collect, which would take it away too, is a second from now.
+    expect(server.newCalls()).toEqual(["start other-device"]);
+    expect(order.code().qrData).toBe(qrCode(3, 0));
     expect(order.code().warning).toBeUndefined();
   });
 
@@ -1452,6 +1564,17 @@ describe("a complete order", () => {
     expect(order.signedIn).toHaveBeenCalledTimes(1);
   });
 
+  it("has the hint code of a signature under way when the page has not seen the scan: the person was quicker than the server asks BankID", async () => {
+    for (const before of [[], [pending("outstandingTransaction")], [pending("outstandingTransaction"), pending()]]) {
+      server = bankIdServer();
+      const order = await keep({ signedIn: vi.fn(() => new Promise<void>(() => undefined)) });
+      server.collect = () => Promise.resolve(before[server.collects(1) - 1] ?? { status: "complete" });
+      await clock.pass((before.length + 1) * SECOND);
+      expect(order.state(), `after ${String(before.length)} collects`).toEqual({ phase: "completing", hintCode: "processing" });
+      await order.leave();
+    }
+  });
+
   it("has been used when the page is still there after the session's read, as in a browser that kept no cookie", async () => {
     const order = await keep();
     server.collect = () => Promise.resolve({ status: "complete" });
@@ -1534,7 +1657,7 @@ describe("a complete order", () => {
     order.collected.resolve({ status: "complete" });
     await settle();
     expect(order.signedIn).toHaveBeenCalledTimes(1);
-    expect(order.state().phase).toBe("completing");
+    expect(order.state()).toEqual({ phase: "completing", hintCode: "processing" });
   });
 });
 
