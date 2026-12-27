@@ -30,10 +30,11 @@
 //   the person's own. No service account has one.
 // - data and list: an operation with a permission, in the credential's
 //   company, for a person or a service account. One transaction in that
-//   company, with the clock and the services, such as the install's mail. A write's handler may queue work
-//   for after its commit, such as an invitation's mail: it goes to the queue
-//   for work after the answer once the transaction has committed, and a
-//   transaction that rolls back or fails drops it.
+//   company, with the clock and the services, such as the install's mail. A
+//   write's handler may queue work for after its commit, such as an
+//   invitation's mail: it goes to the queue for work after the answer once
+//   the transaction has committed, and a transaction that rolls back or
+//   fails drops it.
 //
 // The runner's steps, in this order:
 //

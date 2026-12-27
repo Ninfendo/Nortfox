@@ -21,14 +21,15 @@
 //   itself, any other object, and another person's access throw before any
 //   statement. So does a service account's access, but for a transaction of
 //   that account through its client; and a transaction that names a service
-//   account's via with anything else than that access. The actor, its kind, its via and the channel are set once and
-//   never changed: the database keeps the transaction's first actor, via and
-//   channel, and refuses another (a lookup sets its person once, later, with actAs).
-//   The company is set at the start, or once later, from the one function's
-//   answer, from a live invitation link to accept it, or for a company the
-//   work makes (enter and inNewCompany, below).
-//   They end with the transaction, so a pooled connection never carries them
-//   on: after it, PostgreSQL gives '', which the database reads as unset.
+//   account's via with anything else than that access. The actor, its kind,
+//   its via and the channel are set once and never changed: the database
+//   keeps the transaction's first actor, via and channel, and refuses
+//   another (a lookup sets its person once, later, with actAs). The company
+//   is set at the start, or once later, from the one function's answer, from
+//   a live invitation link to accept it, or for a company the work makes
+//   (enter and inNewCompany, below). They end with the transaction, so a
+//   pooled connection never carries them on: after it, PostgreSQL gives '',
+//   which the database reads as unset.
 // - A read runs at REPEATABLE READ READ ONLY, so a page and its total come
 //   from one snapshot, and a read cannot write. A write runs at READ
 //   COMMITTED, as the ledger asks of every write. Both are named in BEGIN, so

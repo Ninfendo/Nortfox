@@ -13,10 +13,11 @@
 // name in SQL's Unicode escapes, a second caller of the deletion's form, of
 // the invitation's entry or of a service account's, code that names a test's
 // path, also by its bare name, and a manifest that maps imports, points
-// outside the source or names a test. It reads a test-named file that the build ships. It reads a text
-// of a catalogue as a text, where a SET or RESET starts no statement, and
-// refuses one in the rest of a catalogue, another object in it too, and in
-// a file that only looks like one. The catalog's half is
+// outside the source or names a test. It reads a test-named file that the
+// build ships. It reads a text of a catalogue as a text, where a SET or
+// RESET starts no statement, and refuses one in the rest of a catalogue,
+// another object in it too, and in a file that only looks like one. The
+// catalog's half is
 // apps/server/src/modules/memberships/one-function.db.test.ts.
 
 import { readFileSync } from "node:fs";

@@ -17,8 +17,8 @@
 // - On the compatible API, /3, never the cookie either: only a bearer token
 //   that is a compatible access token, which names its consent's person, or
 //   its consent's service account, an integration through the client, in
-//   the consent's company (auth/compatible-token.ts). Any other value names no actor there, an API
-//   token's and an MCP token's too.
+//   the consent's company (auth/compatible-token.ts). Any other value names
+//   no actor there, an API token's and an MCP token's too.
 //
 // The session is looked up on every request, by its token's hash, in one
 // lookup transaction before the request's own (Database.lookup). An ended
