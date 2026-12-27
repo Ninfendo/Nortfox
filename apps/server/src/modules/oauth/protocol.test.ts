@@ -174,6 +174,6 @@ describe("isState", () => {
 
 describe("LIFETIMES", () => {
   it("are open point 9's: the request and the code 10 minutes, the access token an hour, the refresh token 45 days", () => {
-    expect(LIFETIMES).toEqual({ requestMinutes: 10, codeMinutes: 10, accessTokenSeconds: 3600, refreshTokenDays: 45 });
+    expect(LIFETIMES).toEqual({ requestMinutes: 10, codeMinutes: 10, accessTokenSeconds: 3600, refreshTokenDays: 45, refreshReuseSeconds: 60 });
   });
 });

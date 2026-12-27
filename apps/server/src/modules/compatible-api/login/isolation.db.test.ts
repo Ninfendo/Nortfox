@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The authorization requests and the codes of the compatible API's login
-// (slice 2e, Clients and Tokens 6; plan 2.11, D16, D22, D47; L15's half).
-// Both tables are secret: a request and a code are each kept only as a hash,
-// no query of the app reads or writes a row, and each function gives the
-// one row that its caller holds the hash of. The lookup by a client id gives
+// The authorization requests, the codes and the tokens of the compatible
+// API's login (slice 2e, Clients and Tokens 6; plan 2.11, D16, D22, D23,
+// D24, D47, D50; L15's half). The tables are secret: a request, a code and a
+// token are each kept only as a hash, no query of the app reads or writes a
+// row, and each function gives the one row that its caller holds the hash
+// of. The lookup by a client id gives
 // a live client of any company, which the app's own reading of the clients
 // does not. A request lives until it is used, its end, the deletion of its
 // client, or a change of its client that a new request would be refused for,
@@ -16,7 +17,12 @@
 // used request and a live consent of the person at the call, in that
 // company, to the same client, of the kind and with the scopes that the
 // request asked for. A request and its code keep where the browser goes, and
-// whether the program named it.
+// whether the program named it. A code gives its client one pair of tokens,
+// and a refresh token of it a new pair, also for a minute after its first
+// use. A code that comes back stops every token of its grant, also those of
+// a refresh that has not committed yet. A consent that another replaced
+// keeps its access tokens to their end, while the last consent of the chain
+// lives; nothing else of it works.
 // The companies, the people and the programs are made up.
 
 import { randomUUID } from "node:crypto";
@@ -32,14 +38,27 @@ import {
   type NewCompatibleClient,
 } from "../../../../test/clients.ts";
 import {
+  approveCompatible,
+  compatibleAccessOf,
   compatibleClientOf,
+  compatibleCodeGrant,
+  compatibleRefreshGrant,
   compatibleRequestOf,
   issueCompatibleCode,
+  logInCompatible,
   openCompatibleRequest,
+  redeemCompatibleCode,
+  redeemCompatibleRefresh,
+  reuseCompatibleCode,
+  revokeCompatibleRefresh,
+  somePair,
   useCompatibleRequest,
+  type CompatibleApprover,
   type CompatibleRequestRow,
   type NewCompatibleRequest,
   type OpenedCompatibleRequest,
+  type SentWithCode,
+  type TokenPair,
 } from "../../../../test/compatible-login.ts";
 import {
   CHECK_VIOLATION,
@@ -61,8 +80,8 @@ import { aCompany, addMembership, asMember, type Company } from "../../../../tes
 /** The server's clock when the rows are made. */
 const T0 = new Date("2090-03-15T10:00:00.000Z");
 
-/** The secret tables of the step, which the app reaches only through the functions. */
-const SECRET_TABLES = ["access.compatible_requests", "access.compatible_codes"] as const;
+/** The secret tables of the login, which the app reaches only through the functions. */
+const SECRET_TABLES = ["access.compatible_requests", "access.compatible_codes", "access.compatible_access_tokens", "access.compatible_refresh_tokens"] as const;
 
 /** A made-up code challenge in its form: 43 characters of base64url. */
 const CHALLENGE = "a-made_up-challenge-of-a-program-000000000A";
@@ -181,9 +200,32 @@ describe("the authorization requests and the codes of the compatible API", () =>
         column("expires_at", time),
         column("used_at", time, true),
       ]);
+      expect(await columnsOf("access.compatible_access_tokens")).toEqual([
+        column("id", uuid),
+        column("token_hash", "bytea"),
+        column("consent_id", uuid),
+        column("compatible_client_id", uuid),
+        // The code's id; none for client credentials, which part 5 builds.
+        column("grant_id", uuid, true),
+        column("scopes", "text[]"),
+        column("created_at", time),
+        column("expires_at", time),
+        column("revoked_at", time, true),
+      ]);
+      expect(await columnsOf("access.compatible_refresh_tokens")).toEqual([
+        column("id", uuid),
+        column("token_hash", "bytea"),
+        column("consent_id", uuid),
+        column("compatible_client_id", uuid),
+        column("grant_id", uuid),
+        column("created_at", time),
+        column("expires_at", time),
+        column("used_at", time, true),
+        column("revoked_at", time, true),
+      ]);
     });
 
-    it("cannot be read or written by the app, and a reader reaches no table and no function of the step", async () => {
+    it("cannot be read or written by the app, and a reader reaches no table and no function of the login", async () => {
       for (const table of SECRET_TABLES) {
         await expectError(app.query(`SELECT * FROM ${table}`), INSUFFICIENT_PRIVILEGE, /permission denied for table/);
         await expectError(app.query(`INSERT INTO ${table} DEFAULT VALUES`), INSUFFICIENT_PRIVILEGE, /permission denied for table/);
@@ -200,6 +242,13 @@ describe("the authorization requests and the codes of the compatible API", () =>
         await expectError(reader.query("SELECT * FROM access.compatible_request_by_token($1, $2, $3)", [tokenHash(), tokenHash(), T0]), INSUFFICIENT_PRIVILEGE, denied);
         await expectError(reader.query("SELECT * FROM access.use_compatible_request($1, $2, $3)", [tokenHash(), tokenHash(), T0]), INSUFFICIENT_PRIVILEGE, denied);
         await expectError(reader.query("SELECT * FROM access.compatible_client_of_request($1, $2, $3)", [randomUUID(), tokenHash(), T0]), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(reader.query("SELECT * FROM access.compatible_code_grant($1, $2, $3)", [tokenHash(), randomUUID(), T0]), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(reader.query("SELECT * FROM access.compatible_refresh_grant($1, $2, $3, $3)", [tokenHash(), randomUUID(), T0]), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(reader.query("SELECT * FROM access.compatible_access_token_by_token($1, $2)", [tokenHash(), T0]), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(redeemCompatibleCode(reader, randomUUID(), tokenHash()), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(redeemCompatibleRefresh(reader, randomUUID(), tokenHash()), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(reuseCompatibleCode(reader, randomUUID(), tokenHash()), INSUFFICIENT_PRIVILEGE, denied);
+        await expectError(revokeCompatibleRefresh(reader, randomUUID(), tokenHash()), INSUFFICIENT_PRIVILEGE, denied);
       } finally {
         await reader.end();
       }
@@ -575,6 +624,371 @@ describe("the authorization requests and the codes of the compatible API", () =>
       await expectError(insert("https://program.example.com/callback#x", CHALLENGE), CHECK_VIOLATION, /compatible_codes_redirect_uri_form/);
       await expectError(insert(PROGRAM_REDIRECT_URI, "kort"), CHECK_VIOLATION, /compatible_codes_code_challenge_form/);
       await insert(PROGRAM_REDIRECT_URI, CHALLENGE);
+    });
+  });
+
+  describe("a token", () => {
+    /** Gunnar, who approves in Beta. */
+    let approver: CompatibleApprover;
+    /** Gunnar's user number, which the token's claims name. */
+    let gunnarsNumber: number;
+
+    beforeAll(async () => {
+      approver = { company: beta.id, membership: gunnarInBeta, who: gunnar };
+      gunnarsNumber = (await owner.query<{ number: number }>("SELECT number FROM access.identities WHERE id = $1", [gunnar.actor])).rows[0]?.number ?? 0;
+    });
+
+    /** A code of Gunnar's for `client`, approved at T0. */
+    const aCode = async (client: string, request: NewCompatibleRequest = {}): Promise<Buffer> => (await approveCompatible(app, client, approver, { at: T0, ...request })).code;
+
+    /** A login of Gunnar's with `client` at T0: a consent, its code and the pair it gave. */
+    const aLogin = (client: string, request: NewCompatibleRequest = {}): ReturnType<typeof logInCompatible> => logInCompatible(app, client, approver, { at: T0, ...request });
+
+    /** Whether each access token of `pairs` still works at `at`. */
+    async function works(pairs: readonly TokenPair[], at: Date): Promise<boolean[]> {
+      const found: boolean[] = [];
+      for (const { access } of pairs) {
+        found.push((await compatibleAccessOf(app, access, at)).length === 1);
+      }
+      return found;
+    }
+
+    /** Whether each refresh token of `pairs` is still taken at `at`. It uses none of them. */
+    async function taken(client: string, pairs: readonly TokenPair[], at: Date): Promise<boolean[]> {
+      const found: boolean[] = [];
+      for (const { refresh } of pairs) {
+        found.push((await compatibleRefreshGrant(app, client, refresh, at)).length === 1);
+      }
+      return found;
+    }
+
+    /** What the database keeps of a refresh token, as its owner reads it. */
+    async function keptRefresh({ refresh }: TokenPair): Promise<Record<string, unknown> | undefined> {
+      return (await owner.query<Record<string, unknown>>("SELECT * FROM access.compatible_refresh_tokens WHERE token_hash = $1", [refresh])).rows[0];
+    }
+
+    const revokeConsent = (consent: string): Promise<unknown> =>
+      asMember(app, beta.id, gunnar, "UPDATE access.compatible_consents SET revoked_at = pg_catalog.clock_timestamp() WHERE id = $1", [consent]);
+
+    it("comes from a live code for its own client, once, with the consent's scopes in their order, and each lookup gives its own row alone", async () => {
+      const client = await aClient({ name: "Lönesystemet", scopes: ["bookkeeping", "salary"] });
+      const other = await aClient();
+      const { code, codeId, consent } = await approveCompatible(app, client.id, approver, { at: T0, scopes: ["salary", "bookkeeping"] });
+      const grant = { identity_id: gunnar.actor, user_number: gunnarsNumber, consent_company_id: beta.id, membership_id: gunnarInBeta, scopes: ["salary", "bookkeeping"] };
+      expect(await compatibleCodeGrant(app, client.id, code, T0)).toEqual([{ ...grant, used: false, challenged: false }]);
+      // Another client, another code, and none.
+      expect(await compatibleCodeGrant(app, other.id, code, T0)).toEqual([]);
+      expect(await compatibleCodeGrant(app, client.id, tokenHash(), T0)).toEqual([]);
+      expect(await redeemCompatibleCode(app, other.id, code)).toBeNull();
+      expect(await redeemCompatibleCode(app, client.id, tokenHash())).toBeNull();
+      expect(await keptCode(codeId)).toMatchObject({ used_at: null });
+
+      const pair = somePair();
+      expect(await redeemCompatibleCode(app, client.id, code, pair, { at: later(T0, 1) })).toBe("issued");
+      expect(await keptCode(codeId)).toMatchObject({ used_at: later(T0, 1) });
+      const access = (await owner.query<Record<string, unknown>>("SELECT * FROM access.compatible_access_tokens WHERE token_hash = $1", [pair.access])).rows[0];
+      const token = { consent_id: consent, compatible_client_id: client.id, grant_id: codeId, created_at: later(T0, 1), revoked_at: null };
+      expect(access).toEqual({ id: access?.["id"], token_hash: pair.access, ...token, scopes: ["salary", "bookkeeping"], expires_at: later(T0, 61) });
+      const refresh = await keptRefresh(pair);
+      expect(refresh).toEqual({ id: refresh?.["id"], token_hash: pair.refresh, ...token, expires_at: later(T0, 45 * 24 * 60 + 1), used_at: null });
+      // The lookup by the access token's hash, and nothing by the refresh token's, the code's or another.
+      expect(await compatibleAccessOf(app, pair.access, later(T0, 2))).toEqual([
+        {
+          token_id: access?.["id"],
+          identity_id: gunnar.actor,
+          status: "active",
+          consent_id: consent,
+          consent_company_id: beta.id,
+          membership_id: gunnarInBeta,
+          compatible_client_id: client.id,
+          client_id: client.client_id,
+          client_name: "Lönesystemet",
+          scopes: ["salary", "bookkeeping"],
+          language: "sv",
+        },
+      ]);
+      for (const hash of [pair.refresh, code, tokenHash()]) {
+        expect(await compatibleAccessOf(app, hash, later(T0, 2))).toEqual([]);
+      }
+      // The refresh token's grant, for its own client alone.
+      expect(await compatibleRefreshGrant(app, client.id, pair.refresh, later(T0, 2))).toEqual([grant]);
+      expect(await compatibleRefreshGrant(app, other.id, pair.refresh, later(T0, 2))).toEqual([]);
+      expect(await compatibleRefreshGrant(app, client.id, pair.access, later(T0, 2))).toEqual([]);
+    });
+
+    it("is not given for a code past its end, of a revoked or a replaced consent, of a deleted client, or of a service account, and the code stays unused", async () => {
+      const cases: (readonly [string, (client: CompatibleClientRow, consent: string) => Promise<unknown>, Date])[] = [
+        ["past its end", () => Promise.resolve(), later(T0, 10)],
+        ["of a revoked consent", (_client, consent) => revokeConsent(consent), later(T0, 1)],
+        ["of a replaced consent", (client) => addCompatibleConsent(app, beta.id, gunnarInBeta, gunnar, { clientRowId: client.id }), later(T0, 1)],
+        ["of a deleted client", (client) => deleteClient(client.id), later(T0, 1)],
+      ];
+      for (const [name, change, at] of cases) {
+        const client = await aClient();
+        const { code, codeId, consent } = await approveCompatible(app, client.id, approver, { at: T0 });
+        await change(client, consent);
+        expect(await compatibleCodeGrant(app, client.id, code, at), name).toEqual([]);
+        expect(await redeemCompatibleCode(app, client.id, code, somePair(), { at }), name).toBeNull();
+        expect(await keptCode(codeId), name).toMatchObject({ used_at: null });
+      }
+      // A service account's code gives nothing until its slice's part builds its way in: it would act as the person who approved it.
+      const client = await aClient();
+      const account = await addServiceAccount(owner, beta.id, client.id);
+      const request = await openCompatibleRequest(app, client.id, { accountType: "service", at: T0 });
+      await useCompatibleRequest(app, request, T0);
+      const service = await addCompatibleConsent(app, beta.id, gunnarInBeta, gunnar, { clientRowId: client.id, kind: "serviceAccount", serviceAccountId: account.id });
+      const code = tokenHash();
+      expect(await issueCompatibleCode(app, beta.id, gunnar, request.id, service.id, code, T0)).toEqual(expect.any(String));
+      expect(await compatibleCodeGrant(app, client.id, code, T0)).toEqual([]);
+      expect(await redeemCompatibleCode(app, client.id, code, somePair(), { at: T0 })).toBeNull();
+    });
+
+    it("wants the redirect URI that the program sent, and the challenge of the request, and the code stays unused otherwise", async () => {
+      const client = await aClient();
+      const refused = async (code: Buffer, sent: readonly SentWithCode[]): Promise<void> => {
+        for (const each of sent) {
+          expect(await redeemCompatibleCode(app, client.id, code, somePair(), { at: T0, ...each }), JSON.stringify(each)).toBeNull();
+        }
+      };
+      const named = await aCode(client.id, { redirectUri: PROGRAM_REDIRECT_URI });
+      await refused(named, [{}, { redirectUri: OTHER_URI }, { redirectUri: `${PROGRAM_REDIRECT_URI}/` }, { redirectUri: "" }]);
+      expect(await redeemCompatibleCode(app, client.id, named, somePair(), { at: T0, redirectUri: PROGRAM_REDIRECT_URI })).toBe("issued");
+      // A program that named none need not name it here, and may name the registered one alone.
+      const unnamed = await aCode(client.id);
+      await refused(unnamed, [{ redirectUri: OTHER_URI }, { redirectUri: "" }]);
+      expect(await redeemCompatibleCode(app, client.id, unnamed, somePair(), { at: T0 })).toBe("issued");
+      const alsoUnnamed = await aCode(client.id);
+      expect(await redeemCompatibleCode(app, client.id, alsoUnnamed, somePair(), { at: T0, redirectUri: PROGRAM_REDIRECT_URI })).toBe("issued");
+      const challenged = await aCode(client.id, { challenge: CHALLENGE });
+      expect(await compatibleCodeGrant(app, client.id, challenged, T0)).toMatchObject([{ challenged: true, used: false }]);
+      await refused(challenged, [{}, { challenge: `${CHALLENGE.slice(1)}A` }]);
+      expect(await redeemCompatibleCode(app, client.id, challenged, somePair(), { at: T0, challenge: CHALLENGE })).toBe("issued");
+      // A challenge for a code without one is refused here too.
+      await refused(await aCode(client.id), [{ challenge: CHALLENGE }]);
+    });
+
+    it("stops with every other of its grant when the code comes back, a used refresh token within its minute too, and the consent and other grants live on", async () => {
+      const client = await aClient();
+      const elsewhere = await aLogin((await aClient()).id);
+      const login = await aLogin(client.id);
+      const rotated = somePair();
+      const again = somePair();
+      expect(await redeemCompatibleRefresh(app, client.id, login.pair.refresh, rotated, later(T0, 1))).toBe(true);
+      expect(await redeemCompatibleRefresh(app, client.id, login.pair.refresh, again, later(T0, 1.5))).toBe(true);
+      const pairs = [login.pair, rotated, again];
+      const back = later(T0, 1.6);
+      expect(await works(pairs, back)).toEqual([true, true, true]);
+      expect(await taken(client.id, pairs, back)).toEqual([true, true, true]);
+      // Another client's call with the code stops nothing.
+      await reuseCompatibleCode(app, (await aClient()).id, login.code, back);
+      expect(await works(pairs, back)).toEqual([true, true, true]);
+      expect(await compatibleCodeGrant(app, client.id, login.code, back)).toMatchObject([{ used: true }]);
+      expect(await redeemCompatibleCode(app, client.id, login.code, somePair(), { at: back })).toBe("reused");
+      expect(await works(pairs, back)).toEqual([false, false, false]);
+      expect(await taken(client.id, pairs, back)).toEqual([false, false, false]);
+      for (const pair of pairs) {
+        expect(await redeemCompatibleRefresh(app, client.id, pair.refresh, somePair(), back)).toBe(false);
+      }
+      expect((await owner.query("SELECT revoked_at FROM access.compatible_consents WHERE id = $1", [login.consent])).rows).toEqual([{ revoked_at: null }]);
+      expect(await works([elsewhere.pair], back)).toEqual([true]);
+      // A used code is told as used also past its end and when its consent is revoked, and an unused one never stops a token.
+      const second = await aLogin(client.id);
+      const unused = await aCode((await aClient()).id);
+      await reuseCompatibleCode(app, client.id, unused, back);
+      expect(await works([second.pair], later(T0, 11))).toEqual([true]);
+      expect(await compatibleCodeGrant(app, client.id, second.code, later(T0, 11))).toMatchObject([{ used: true }]);
+      await reuseCompatibleCode(app, client.id, second.code, later(T0, 11));
+      expect(await works([second.pair], later(T0, 11))).toEqual([false]);
+    });
+
+    it("of two redemptions of one code at once, gives one alone, and the other stops what it gave", async () => {
+      const client = await aClient();
+      const code = await aCode(client.id);
+      const [winning, losing] = pair();
+      const pid = await backendPid(losing);
+      const [given, never] = [somePair(), somePair()];
+      await begin(winning, { channel: "compatible" });
+      try {
+        expect(await redeemCompatibleCode(winning, client.id, code, given, { at: later(T0, 1) })).toBe("issued");
+        const waited = redeemCompatibleCode(losing, client.id, code, never, { at: later(T0, 1) });
+        await untilWaitingForLock(app, pid);
+        await winning.query("COMMIT");
+        expect(await waited).toBe("reused");
+      } catch (error) {
+        await winning.query("ROLLBACK");
+        throw error;
+      }
+      expect(await works([given, never], later(T0, 1))).toEqual([false, false]);
+      expect(await taken(client.id, [given], later(T0, 1))).toEqual([false]);
+    });
+
+    it.each([
+      ["reuse_compatible_code", async (connection: Client, client: string, code: Buffer, at: Date) => reuseCompatibleCode(connection, client, code, at)],
+      [
+        "redeem_compatible_code",
+        async (connection: Client, client: string, code: Buffer, at: Date) => {
+          expect(await redeemCompatibleCode(connection, client, code, somePair(), { at })).toBe("reused");
+        },
+      ],
+    ] as const)("of a refresh that has not committed when its login's used code comes back through %s stops too: the code waits for the grant's turn", async (_name, comeBack) => {
+      const client = await aClient();
+      const login = await aLogin(client.id);
+      const [refreshing, returning] = pair();
+      const pid = await backendPid(returning);
+      const next = somePair();
+      const at = later(T0, 1);
+      await begin(refreshing, { channel: "compatible" });
+      try {
+        expect(await redeemCompatibleRefresh(refreshing, client.id, login.pair.refresh, next, at)).toBe(true);
+        const waited = comeBack(returning, client.id, login.code, at);
+        await untilWaitingForLock(app, pid);
+        await refreshing.query("COMMIT");
+        await waited;
+      } catch (error) {
+        await refreshing.query("ROLLBACK");
+        throw error;
+      }
+      expect(await works([login.pair, next], at)).toEqual([false, false]);
+      expect(await taken(client.id, [login.pair, next], at)).toEqual([false, false]);
+    });
+
+    it("gives a new pair for a refresh token, also for a minute after its first use, which no later use moves, and leaves the pairs before", async () => {
+      const client = await aClient();
+      const other = await aClient();
+      const { pair: first } = await aLogin(client.id);
+      const [second, third, late] = [somePair(), somePair(), somePair()];
+      const use = (at: Date, given: TokenPair, by = client.id): Promise<boolean> => redeemCompatibleRefresh(app, by, first.refresh, given, at);
+      expect(await use(later(T0, 5), late, other.id)).toBe(false);
+      expect(await keptRefresh(first)).toMatchObject({ used_at: null, revoked_at: null });
+      expect(await use(later(T0, 5), second)).toBe(true);
+      expect(await use(later(T0, 5.5), third)).toBe(true);
+      expect(await keptRefresh(first)).toMatchObject({ used_at: later(T0, 5), revoked_at: null });
+      expect(await works([first, second, third], later(T0, 6))).toEqual([true, true, true]);
+      expect(await use(later(T0, 5.9), late, other.id)).toBe(false);
+      expect(await taken(client.id, [first], later(T0, 5.99))).toEqual([true]);
+      expect(await taken(client.id, [first], later(T0, 6))).toEqual([false]);
+      expect(await use(later(T0, 6), late)).toBe(false);
+      // A use past the minute stops nothing.
+      expect(await works([first, second, third], later(T0, 7))).toEqual([true, true, true]);
+      expect(await taken(client.id, [second, third], later(T0, 7))).toEqual([true, true]);
+      expect(await works([late], later(T0, 7))).toEqual([false]);
+    });
+
+    it("ends an access token after its hour and a refresh token after its 45 days, also one within its minute", async () => {
+      const client = await aClient();
+      const { pair: first } = await aLogin(client.id);
+      expect(await works([first], later(T0, 59))).toEqual([true]);
+      expect(await works([first], later(T0, 60))).toEqual([false]);
+      const end = later(T0, 45 * 24 * 60);
+      expect(await redeemCompatibleRefresh(app, client.id, first.refresh, somePair(), later(end, -0.5))).toBe(true);
+      expect(await taken(client.id, [first], later(end, -0.1))).toEqual([true]);
+      expect(await taken(client.id, [first], end)).toEqual([false]);
+      expect(await redeemCompatibleRefresh(app, client.id, first.refresh, somePair(), end)).toBe(false);
+    });
+
+    it("stops at once with its consent's revoke, and with its client's deletion, a used refresh token within its minute too", async () => {
+      for (const stop of ["revoke", "deletion"] as const) {
+        const client = await aClient();
+        const login = await aLogin(client.id);
+        const next = somePair();
+        expect(await redeemCompatibleRefresh(app, client.id, login.pair.refresh, next, later(T0, 1))).toBe(true);
+        await (stop === "revoke" ? revokeConsent(login.consent) : deleteClient(client.id));
+        const at = later(T0, 1.5);
+        expect(await works([login.pair, next], at), stop).toEqual([false, false]);
+        expect(await taken(client.id, [login.pair, next], at), stop).toEqual([false, false]);
+        expect(await redeemCompatibleRefresh(app, client.id, next.refresh, somePair(), at), stop).toBe(false);
+        expect(await redeemCompatibleRefresh(app, client.id, login.pair.refresh, somePair(), at), stop).toBe(false);
+      }
+    });
+
+    it("of a replaced consent lives to its end while the last consent of the chain does: only the access tokens, and none after a revoke of the last", async () => {
+      const client = await aClient({ scopes: ["bookkeeping", "salary"] });
+      const first = await aLogin(client.id);
+      const second = await aLogin(client.id, { scopes: ["salary"] });
+      const third = await aLogin(client.id);
+      const at = later(T0, 1);
+      expect(await works([first.pair, second.pair, third.pair], at)).toEqual([true, true, true]);
+      // Each keeps the scopes of its own consent, and names that consent.
+      expect(await compatibleAccessOf(app, second.pair.access, at)).toMatchObject([{ consent_id: second.consent, scopes: ["salary"] }]);
+      expect(await taken(client.id, [first.pair, second.pair, third.pair], at)).toEqual([false, false, true]);
+      expect(await redeemCompatibleRefresh(app, client.id, first.pair.refresh, somePair(), at)).toBe(false);
+      expect(await works([first.pair], later(T0, 60))).toEqual([false]);
+      await revokeConsent(third.consent);
+      expect(await works([first.pair, second.pair, third.pair], at)).toEqual([false, false, false]);
+      // A new consent after the revoke is no part of the chain, so it wakes none of them.
+      const fourth = await aLogin(client.id);
+      expect(await works([first.pair, second.pair, third.pair, fourth.pair], at)).toEqual([false, false, false, true]);
+      await deleteClient(client.id);
+      expect(await works([fourth.pair], at)).toEqual([false]);
+    });
+
+    it("is revoked by its own client alone, one live unused refresh token at a time, and its access token lives on", async () => {
+      const client = await aClient();
+      const other = await aClient();
+      const { pair: first } = await aLogin(client.id);
+      const at = later(T0, 1);
+      await revokeCompatibleRefresh(app, other.id, first.refresh, at);
+      expect(await taken(client.id, [first], at)).toEqual([true]);
+      const next = somePair();
+      expect(await redeemCompatibleRefresh(app, client.id, first.refresh, next, at)).toBe(true);
+      // A used one within its minute stays as it is, and so does an access token, by its hash.
+      await revokeCompatibleRefresh(app, client.id, first.refresh, at);
+      expect(await taken(client.id, [first, next], at)).toEqual([true, true]);
+      await revokeCompatibleRefresh(app, client.id, next.access, at);
+      await revokeCompatibleRefresh(app, client.id, tokenHash(), at);
+      expect(await works([first, next], at)).toEqual([true, true]);
+      await revokeCompatibleRefresh(app, client.id, next.refresh, at);
+      expect(await taken(client.id, [first, next], at)).toEqual([true, false]);
+      expect(await works([first, next], at)).toEqual([true, true]);
+      expect(await keptRefresh(next)).toMatchObject({ used_at: null, revoked_at: at });
+      await revokeCompatibleRefresh(app, client.id, next.refresh, later(T0, 2));
+      expect(await keptRefresh(next)).toMatchObject({ revoked_at: at });
+    });
+
+    it("has a hash of 32 bytes, once in the install, scopes as words, and keeps the times of its use and its revoke once they are set", async () => {
+      const client = await aClient();
+      const { pair: made } = await aLogin(client.id);
+      for (const bad of [Buffer.alloc(0), Buffer.alloc(31, 7), Buffer.alloc(33, 7)]) {
+        const code = await aCode(client.id);
+        await expectError(redeemCompatibleCode(app, client.id, code, { ...somePair(), access: bad }, { at: T0 }), CHECK_VIOLATION, /compatible_access_tokens_token_hash_form/);
+        await expectError(redeemCompatibleCode(app, client.id, code, { ...somePair(), refresh: bad }, { at: T0 }), CHECK_VIOLATION, /compatible_refresh_tokens_token_hash_form/);
+      }
+      const code = await aCode(client.id);
+      await expectError(redeemCompatibleCode(app, client.id, code, { ...somePair(), access: made.access }, { at: T0 }), UNIQUE_VIOLATION, /compatible_access_tokens_token_hash_key/);
+      await expectError(redeemCompatibleCode(app, client.id, code, { ...somePair(), refresh: made.refresh }, { at: T0 }), UNIQUE_VIOLATION, /compatible_refresh_tokens_token_hash_key/);
+      await expectError(
+        owner.query("INSERT INTO access.compatible_access_tokens (token_hash, consent_id, compatible_client_id, scopes, created_at, expires_at) SELECT $1, consent_id, compatible_client_id, '{}', created_at, expires_at FROM access.compatible_access_tokens WHERE token_hash = $2", [
+          tokenHash(),
+          made.access,
+        ]),
+        CHECK_VIOLATION,
+        /compatible_access_tokens_scopes_form/,
+      );
+      await owner.query("UPDATE access.compatible_access_tokens SET revoked_at = $2 WHERE token_hash = $1", [made.access, T0]);
+      await owner.query("UPDATE access.compatible_refresh_tokens SET used_at = $2, revoked_at = $2 WHERE token_hash = $1", [made.refresh, T0]);
+      for (const [table, hash, field] of [
+        ["access.compatible_access_tokens", made.access, "revoked_at"],
+        ["access.compatible_refresh_tokens", made.refresh, "used_at"],
+        ["access.compatible_refresh_tokens", made.refresh, "revoked_at"],
+      ] as const) {
+        for (const value of [later(T0, 3), null]) {
+          await expectRefusal(owner.query(`UPDATE ${table} SET ${field} = $2 WHERE token_hash = $1`, [hash, value]), "immutable_field", { field, operation: "update" });
+        }
+      }
+    });
+
+    it.each(["repeatable read", "serializable"] as const)("is neither given nor used at %s, where a use would not see another's", async (isolation) => {
+      const client = await aClient();
+      const code = await aCode(client.id);
+      const login = await aLogin((await aClient()).id);
+      const uses: readonly (() => Promise<unknown>)[] = [
+        () => redeemCompatibleCode(app, client.id, code, somePair(), { at: T0 }),
+        () => reuseCompatibleCode(app, client.id, code, T0),
+        () => redeemCompatibleRefresh(app, client.id, login.pair.refresh, somePair(), T0),
+      ];
+      for (const use of uses) {
+        await expectRefusal(inTransaction(app, { channel: "compatible", isolation }, use), "read_committed_only", { isolation });
+      }
     });
   });
 });

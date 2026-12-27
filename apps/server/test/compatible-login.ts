@@ -4,20 +4,26 @@
 // db/README.md, the clients of the compatible API). A test opens an
 // authorization request of a registered client through
 // access.open_compatible_request, as the authorization step does, reads and
-// uses it through the database's functions, and issues its code as the
-// person's approval will. An API test sends a browser to the step itself.
+// uses it through the database's functions, issues its code as the person's
+// approval does, and redeems the code and its refresh tokens as the token
+// step does. An API test sends a browser to the step itself.
 // The clients come from ./clients.ts. The times are the server's clock,
 // which the tests move forwards only.
 
 import type { Client } from "pg";
+import { expect } from "vitest";
+import { addCompatibleConsent, basicHeader, makeClient, type MadeClient, type WantedClient } from "./clients.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
-import type { OpenedOverHttp } from "./oauth.ts";
+import { approveRequest, type OpenedOverHttp } from "./oauth.ts";
 import type { SignInApp } from "./sign-in.ts";
 
-/** How long a request and a code of the compatible login live, in minutes. */
-export const COMPATIBLE_LIFETIMES = { request: 10, code: 10 } as const;
+/** How long a request, a code and the tokens of the compatible login live, in minutes. */
+export const COMPATIBLE_LIFETIMES = { request: 10, code: 10, access: 60, refresh: 45 * 24 * 60 } as const;
+
+/** How long a used refresh token is taken again, in minutes. */
+export const COMPATIBLE_REUSE_WINDOW = 1;
 
 /** The server's clock when a test names no time. */
 const AT = new Date("2090-03-15T10:00:00.000Z");
@@ -103,6 +109,155 @@ export function issueCompatibleCode(app: Client, company: string, who: Actor, re
   });
 }
 
+/** What the token step reads of a code before it signs: the row of access.compatible_code_grant. */
+export interface CompatibleCodeGrant {
+  readonly identity_id: string;
+  readonly user_number: number;
+  readonly consent_company_id: string;
+  readonly membership_id: string;
+  readonly scopes: string[];
+  readonly used: boolean;
+  readonly challenged: boolean;
+}
+
+/** What the token step reads of a refresh token before it signs: the row of access.compatible_refresh_grant. */
+export type CompatibleRefreshGrant = Omit<CompatibleCodeGrant, "used" | "challenged">;
+
+/** The grant of a code of `client` (its row's id), as the token step reads it. */
+export function compatibleCodeGrant(app: Client, client: string, code: Buffer, at = AT): Promise<CompatibleCodeGrant[]> {
+  return anonymously<CompatibleCodeGrant>(app, "SELECT * FROM access.compatible_code_grant($1, $2, $3)", [code, client, at]);
+}
+
+/** The hashes of a pair of tokens, as a test gives them to the database. */
+export interface TokenPair {
+  readonly access: Buffer;
+  readonly refresh: Buffer;
+}
+
+/** The made-up hashes of a new pair. */
+export function somePair(): TokenPair {
+  return { access: tokenHash(), refresh: tokenHash() };
+}
+
+/** What the token step sends with a code. No redirect URI and no challenge are ones that the program did not send. */
+export interface SentWithCode {
+  readonly redirectUri?: string | null | undefined;
+  readonly challenge?: string | null | undefined;
+  readonly at?: Date | undefined;
+}
+
+/** Redeems a code of `client` for `pair`, as the token step does, and gives the outcome: issued, reused, or null for a refusal. It runs in the connection's own transaction or a new one. */
+export async function redeemCompatibleCode(connection: Client, client: string, code: Buffer, pair: TokenPair = somePair(), sent: SentWithCode = {}): Promise<string | null> {
+  const at = sent.at ?? AT;
+  const found = await connection.query<{ outcome: string | null }>("SELECT access.redeem_compatible_code($1, $2, $3, $4, $5, $6, $7, $8, $9) AS outcome", [
+    code,
+    client,
+    sent.redirectUri ?? null,
+    sent.challenge ?? null,
+    pair.access,
+    pair.refresh,
+    at,
+    later(at, COMPATIBLE_LIFETIMES.access),
+    later(at, COMPATIBLE_LIFETIMES.refresh),
+  ]);
+  return found.rows[0]?.outcome ?? null;
+}
+
+/** Who approves a compatible client's request, and for which membership of which company. */
+export interface CompatibleApprover {
+  readonly company: string;
+  readonly membership: string;
+  readonly who: Actor;
+}
+
+/** A login of a compatible client as the database holds it: the consent, the code's hash and its row's id, and the pair that the code gave. */
+export interface CompatibleLogin {
+  readonly consent: string;
+  readonly code: Buffer;
+  readonly codeId: string;
+  readonly pair: TokenPair;
+}
+
+/** Approves a request of `client` (its row's id) as `approver` at `at`: a consent, which replaces a live one, and its code. */
+export async function approveCompatible(
+  app: Client,
+  client: string,
+  approver: CompatibleApprover,
+  request: NewCompatibleRequest = {},
+): Promise<Omit<CompatibleLogin, "pair">> {
+  const at = request.at ?? AT;
+  const opened = await openCompatibleRequest(app, client, request);
+  await useCompatibleRequest(app, opened, at);
+  const consent = await addCompatibleConsent(app, approver.company, approver.membership, approver.who, { clientRowId: client, scopes: request.scopes ?? ["bookkeeping"] });
+  const code = tokenHash();
+  const codeId = await issueCompatibleCode(app, approver.company, approver.who, opened.id, consent.id, code, at);
+  if (codeId === null) {
+    throw new Error("The database issued no code.");
+  }
+  return { consent: consent.id, code, codeId };
+}
+
+/** Logs a compatible client in for `approver` at `at`: an approval, and its code redeemed. */
+export async function logInCompatible(app: Client, client: string, approver: CompatibleApprover, request: NewCompatibleRequest = {}): Promise<CompatibleLogin> {
+  const approved = await approveCompatible(app, client, approver, request);
+  const pair = somePair();
+  const outcome = await redeemCompatibleCode(app, client, approved.code, pair, { redirectUri: request.redirectUri, challenge: request.challenge, at: request.at });
+  if (outcome !== "issued") {
+    throw new Error(`The code gave ${String(outcome)}, not tokens.`);
+  }
+  return { ...approved, pair };
+}
+
+/** Stops the tokens of a used code of `client`, as the token step does when the code comes back. */
+export async function reuseCompatibleCode(connection: Client, client: string, code: Buffer, at = AT): Promise<void> {
+  await connection.query("SELECT access.reuse_compatible_code($1, $2, $3)", [code, client, at]);
+}
+
+/** The grant of a refresh token of `client`, as the token step reads it. */
+export function compatibleRefreshGrant(app: Client, client: string, refresh: Buffer, at = AT): Promise<CompatibleRefreshGrant[]> {
+  return anonymously<CompatibleRefreshGrant>(app, "SELECT * FROM access.compatible_refresh_grant($1, $2, $3, $4)", [refresh, client, later(at, -COMPATIBLE_REUSE_WINDOW), at]);
+}
+
+/** Uses a refresh token of `client` for `pair`, as the token step does, and tells whether it gave the pair. It runs in the connection's own transaction or a new one. */
+export async function redeemCompatibleRefresh(connection: Client, client: string, refresh: Buffer, pair: TokenPair = somePair(), at = AT): Promise<boolean> {
+  const found = await connection.query<{ issued: boolean }>("SELECT access.redeem_compatible_refresh_token($1, $2, $3, $4, $5, $6, $7, $8) AS issued", [
+    refresh,
+    client,
+    later(at, -COMPATIBLE_REUSE_WINDOW),
+    pair.access,
+    pair.refresh,
+    at,
+    later(at, COMPATIBLE_LIFETIMES.access),
+    later(at, COMPATIBLE_LIFETIMES.refresh),
+  ]);
+  return found.rows[0]?.issued === true;
+}
+
+/** Revokes a refresh token of `client`, as the revoke endpoint does. */
+export async function revokeCompatibleRefresh(connection: Client, client: string, refresh: Buffer, at = AT): Promise<void> {
+  await connection.query("SELECT access.revoke_compatible_refresh_token($1, $2, $3)", [refresh, client, at]);
+}
+
+/** What the lookup gives of a live access token: the row of access.compatible_access_token_by_token. */
+export interface CompatibleAccessRow {
+  readonly token_id: string;
+  readonly identity_id: string;
+  readonly status: string;
+  readonly consent_id: string;
+  readonly consent_company_id: string;
+  readonly membership_id: string;
+  readonly compatible_client_id: string;
+  readonly client_id: string;
+  readonly client_name: string;
+  readonly scopes: string[];
+  readonly language: string;
+}
+
+/** The live access token of a hash, as the resolver looks it up. */
+export function compatibleAccessOf(app: Client, access: Buffer, at = AT): Promise<CompatibleAccessRow[]> {
+  return anonymously<CompatibleAccessRow>(app, "SELECT * FROM access.compatible_access_token_by_token($1, $2)", [access, at]);
+}
+
 /** The established path of the authorization step. */
 export const AUTHORIZATION_PATH = "/oauth-v1/auth";
 
@@ -140,4 +295,164 @@ export function openedStepOf(response: Response): OpenedOverHttp {
 /** Opens a request of `clientId` through the authorization step, in a browser of its own: `extra` changes the query (compatibleQuery). */
 export async function openStep(server: SignInApp, clientId: string, extra: Readonly<Record<string, string | undefined>> = {}): Promise<OpenedOverHttp> {
   return openedStepOf(await getAuthorizationStep(server, compatibleQuery(clientId, extra)));
+}
+
+// The login over HTTP, as a program written for the established system makes
+// it: the person approves its request in a browser, and the program sends the
+// code, and later each refresh token, to the token step with HTTP Basic.
+
+/** The established path of the token step. */
+export const TOKEN_PATH = "/oauth-v1/token";
+
+/** The established path of the revoke endpoint. */
+export const REVOKE_PATH = "/oauth-v1/revoke";
+
+/** The content types of the two endpoints' answers, byte for byte: one that a browser would show as a page, and plain text. */
+export const PROGRAM_HTML = "text/html; charset=UTF-8";
+export const PROGRAM_PLAIN = "text/plain;charset=UTF-8";
+
+/** A refusal of the token step or the revoke endpoint, as the program gets it: its content type and its body, byte for byte. */
+export interface ProgramRefusal {
+  readonly type: string;
+  readonly body: string;
+}
+
+const CODE_TEXT = '{"error":"invalid_grant","error_description":"Authorization code doesn\'t exist or is invalid for the client"}';
+
+/** The established refusals. A used code gets the text of any other code that does not hold, as a page's type. */
+export const PROGRAM_REFUSALS = {
+  client: { type: PROGRAM_HTML, body: '{"error":"invalid_client","error_description":"The client credentials are invalid"}' },
+  code: { type: PROGRAM_PLAIN, body: CODE_TEXT },
+  usedCode: { type: PROGRAM_HTML, body: CODE_TEXT },
+  refreshToken: { type: PROGRAM_HTML, body: '{"error":"invalid_grant","error_description":"Invalid refresh token"}' },
+} as const satisfies Readonly<Record<string, ProgramRefusal>>;
+
+/** The refusal of a request that is not well formed, with a text of NortFox's own. The body is written as every other of the compatible API: a slash is escaped. */
+export function invalidProgramRequest(text: string): ProgramRefusal {
+  return { type: PROGRAM_PLAIN, body: JSON.stringify({ error: "invalid_request", error_description: text }).replaceAll("/", "\\/") };
+}
+
+/** Expects a refusal: 400 with its body and its content type, kept by no cache, and nothing else in its head. */
+export async function expectProgramRefused(response: Response, refusal: ProgramRefusal): Promise<void> {
+  expect(await response.text()).toBe(refusal.body);
+  expect(response.status).toBe(400);
+  expect([...response.headers]).toEqual([
+    ["cache-control", "no-store"],
+    ["content-type", refusal.type],
+  ]);
+}
+
+/** A program's client: its public id, and the secret it proves itself with. */
+export type ProgramClient = Pick<MadeClient, "clientId" | "clientSecret">;
+
+/** The scopes that a program of these helpers asks for. A person needs no permission in the company to give them. */
+const PROGRAM_SCOPES = ["companyinformation", "profile"] as const;
+
+/** Registers a program's client with createClient, by `session` (makeClient), with the scopes that the helpers ask for. */
+export function makeProgram(server: SignInApp, session: string, wanted: WantedClient = {}): Promise<MadeClient> {
+  return makeClient(server, session, { scopes: PROGRAM_SCOPES, ...wanted });
+}
+
+/** Posts a form to an endpoint of the login, as the program of `client` does with HTTP Basic, or as nobody. A body given as text is sent as it is. */
+export function postAsProgram(
+  server: SignInApp,
+  path: string,
+  client: ProgramClient | undefined,
+  form: Readonly<Record<string, string>> | string,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<Response> {
+  return server.send(path, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      ...(client === undefined ? {} : { authorization: basicHeader(client.clientId, client.clientSecret) }),
+      ...headers,
+    },
+    body: typeof form === "string" ? form : new URLSearchParams(form).toString(),
+  });
+}
+
+/** Sends a code to the token step, as `client`; `extra` adds a parameter, such as code_verifier. */
+export function exchangeProgramCode(server: SignInApp, client: ProgramClient, code: string, extra: Readonly<Record<string, string>> = {}): Promise<Response> {
+  return postAsProgram(server, TOKEN_PATH, client, { grant_type: "authorization_code", code, ...extra });
+}
+
+/** Sends a refresh token to the token step, as `client`. */
+export function refreshProgram(server: SignInApp, client: ProgramClient, refreshToken: string): Promise<Response> {
+  return postAsProgram(server, TOKEN_PATH, client, { grant_type: "refresh_token", refresh_token: refreshToken });
+}
+
+/** The token step's good answer. */
+export interface ProgramTokens {
+  readonly access_token: string;
+  readonly expires_in: number;
+  readonly token_type: string;
+  readonly scope: string;
+  readonly refresh_token: string;
+}
+
+/** The tokens of a good answer of the token step, after checking its status. */
+export async function programTokensOf(response: Response): Promise<ProgramTokens> {
+  const text = await response.text();
+  if (response.status !== 200) {
+    throw new Error(`The token step answered ${String(response.status)}: ${text}`);
+  }
+  return JSON.parse(text) as ProgramTokens;
+}
+
+/** Who approves a program's request over HTTP: a session, and the company it is for. */
+export interface ApprovingSession {
+  readonly session: string;
+  readonly id: string;
+}
+
+/** Opens a request of `client` at the authorization step and approves it as asked, in the approver's browser and company, and gives the code. `extra` changes the query (compatibleQuery). */
+export async function approveProgram(server: SignInApp, client: ProgramClient, approver: ApprovingSession, extra: Readonly<Record<string, string | undefined>> = {}): Promise<string> {
+  const scope = extra["scope"] ?? PROGRAM_SCOPES.join(" ");
+  const scopes = scope.split(" ");
+  const opened = await openStep(server, client.clientId, { ...extra, scope });
+  const answer = await approveRequest(server, approver.session, opened.request, { companyId: approver.id, scopes }, { login: opened.binding });
+  const text = await answer.text();
+  const redirectTo = answer.status === 200 ? (JSON.parse(text) as { redirectTo: string }).redirectTo : undefined;
+  const code = redirectTo === undefined ? null : new URL(redirectTo).searchParams.get("code");
+  if (code === null) {
+    throw new Error(`The approval answered ${String(answer.status)}: ${text}`);
+  }
+  return code;
+}
+
+/** A whole login of a program: the approval of its request, and the tokens of its code. */
+export async function logInProgram(server: SignInApp, client: ProgramClient, approver: ApprovingSession, extra: Readonly<Record<string, string | undefined>> = {}): Promise<ProgramTokens> {
+  return programTokensOf(await exchangeProgramCode(server, client, await approveProgram(server, client, approver, extra)));
+}
+
+/** Sends a refresh token to the revoke endpoint, as `client` and as an established program sends it. */
+export function revokeAsProgram(server: SignInApp, client: ProgramClient, refreshToken: string): Promise<Response> {
+  return postAsProgram(server, REVOKE_PATH, client, { token_type_hint: "refresh_token", token: refreshToken });
+}
+
+/** Expects the revoke endpoint's one good answer, byte for byte, with nothing else in its head. */
+export async function expectRevokeAnswer(response: Response): Promise<void> {
+  expect(await response.text()).toBe('{"revoked":true}');
+  expect(response.status).toBe(200);
+  expect([...response.headers]).toEqual([
+    ["cache-control", "no-store"],
+    ["content-type", PROGRAM_HTML],
+  ]);
+}
+
+/** Reads `path` on /3 with a bearer token, as a program does. */
+export function readAsProgram(server: SignInApp, token: string, path = "/3/companyinformation"): Promise<Response> {
+  return server.send(path, { method: "GET", headers: { authorization: `Bearer ${token}` } });
+}
+
+/** Expects that an access token names an actor on /3: it reads the company's information. */
+export async function expectReads(server: SignInApp, accessToken: string): Promise<void> {
+  expect((await readAsProgram(server, accessToken)).status).toBe(200);
+}
+
+/** Expects that an access token names no actor on /3: the 401 of a token that is wrong, old or stopped. */
+export async function expectNamesNobody(server: SignInApp, accessToken: string): Promise<void> {
+  const answer = await readAsProgram(server, accessToken);
+  expect({ status: answer.status, text: await answer.text() }).toEqual({ status: 401, text: '{"message":"unauthorized"}' });
 }

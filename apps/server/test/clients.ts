@@ -39,6 +39,11 @@ export function secretHash(secret: string): Buffer {
   return createHash("sha256").update(secret, "utf8").digest();
 }
 
+/** The Authorization header of a program that proves its client with HTTP Basic (RFC 7617). */
+export function basicHeader(clientId: string, secret: string): string {
+  return `Basic ${Buffer.from(`${clientId}:${secret}`, "utf8").toString("base64")}`;
+}
+
 /** A made-up redirect URI of a program. */
 export const PROGRAM_REDIRECT_URI = "https://program.example.com/callback";
 
@@ -111,6 +116,16 @@ export async function addCompatibleClient(
     throw new Error("The client was not registered.");
   }
   return { row, secret };
+}
+
+/** The row id of a client by its client id, read past row level security by `superuser`. */
+export async function clientRowIdOf(superuser: Client, clientId: string): Promise<string> {
+  const found = await superuser.query<{ id: string }>("SELECT id FROM access.compatible_clients WHERE client_id = $1", [clientId]);
+  const [row] = found.rows;
+  if (row === undefined) {
+    throw new Error(`No client has the client id ${clientId}.`);
+  }
+  return row.id;
 }
 
 /** Makes the service account of `clientRowId` in `company` as the owner, as only the activation will, and gives its id and number. */

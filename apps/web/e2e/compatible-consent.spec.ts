@@ -16,14 +16,15 @@
 // application of both sign-ins on the page. A second test denies, in a
 // session with a current company. Nothing of the page keeps the id, the
 // answer or a password. Each document carries D23's CSP, and axe finds no
-// violation in light and in dark, on each step. The code is redeemed at the
-// token step, which comes with part 4b of the slice. The texts come from
-// the catalogue. The programs' names are made up.
+// violation in light and in dark, on each step. The program redeems its
+// code at the token step, for tokens that read the company picked on /3,
+// and once only. The texts come from the catalogue. The programs' names are
+// made up.
 
 import { randomUUID } from "node:crypto";
 import { sv, translator } from "@nortfox/i18n";
 import type { Page } from "@playwright/test";
-import { ASKED, PROGRAM_ORIGIN, answerTheProgram, openProgramRequest, registerProgram } from "./support/compatible.ts";
+import { ASKED, PROGRAM_ORIGIN, answerTheProgram, companyRead, openProgramRequest, redeem, registerProgram } from "./support/compatible.ts";
 import { expect, test } from "./support/fixture.ts";
 import { ownerClient } from "./support/invite.ts";
 import { roomFor } from "./support/pace.ts";
@@ -53,7 +54,7 @@ async function pick(page: Page, company: string): Promise<void> {
 /** Lets the step's gate open (D42): a second, after which the pointer moves to the button that is clicked. */
 const gateOpens = (page: Page) => page.waitForTimeout(1_100);
 
-test("a compatible client's activation: a sign-in on the page after a wrong password, the company list first, the scopes as asked, and back to the program with a code and the state (L18, D19, D22, D46)", async ({ page, context }) => {
+test("a compatible client's activation: a sign-in on the page after a wrong password, the company list first, the scopes as asked, and back to the program with a code and the state, and the code gives tokens that read the company picked (L18, L7, D19, D22, D46)", async ({ page, context }) => {
   const { owner, alfa, beta } = world();
   const program = await registerProgram(await ownerClient(), alfa, "Testprogrammet i webbsviten");
   const flow = await openProgramRequest(program.clientId, STATE);
@@ -135,11 +136,27 @@ test("a compatible client's activation: a sign-in on the page after a wrong pass
   const consents = (await client.listConsents()).items.map(({ kind, client: { clientId }, scopes }) => ({ kind, clientId, scopes }));
   expect(consents).toContainEqual({ kind: "user", clientId: program.clientId, scopes: [...ASKED] });
 
+  // The program redeems its code: the tokens hold the scopes in the order asked, and read the company picked, not the session's or the program's own.
+  const code = back.searchParams.get("code") ?? "";
+  const tokens = await redeem(program, code);
+  expect(tokens).toEqual({
+    status: 200,
+    type: "application/json",
+    body: { access_token: expect.stringMatching(/^eyJ[\w-]+\.[\w-]+\.[\w-]+$/), expires_in: 3600, token_type: "bearer", scope: ASKED.join(" "), refresh_token: expect.stringMatching(/^nfh_[0-9a-f]{36}$/) },
+  });
+  expect(await companyRead(String(tokens.body["access_token"]))).toEqual({ name: beta.name, databaseNumber: beta.databaseNumber });
+  // The code works once.
+  expect(await redeem(program, code)).toEqual({
+    status: 400,
+    type: "text/html; charset=UTF-8",
+    body: { error: "invalid_grant", error_description: "Authorization code doesn't exist or is invalid for the client" },
+  });
+
   // Back on the page, the request is used up, and nothing of the page keeps its id, the code, the redirect or a password.
   await page.goBack();
   await expect(page.getByText(t("consent.request-invalid"))).toBeVisible();
   const kept = await keptBy(page);
-  for (const secret of [flow.requestId, back.href, back.searchParams.get("code") ?? "", STATE, owner.password, wrongPassword]) {
+  for (const secret of [flow.requestId, back.href, code, STATE, owner.password, wrongPassword]) {
     expect(secret).not.toBe("");
     expect(kept.text.includes(secret), "a secret of the request or a password is kept").toBe(false);
   }

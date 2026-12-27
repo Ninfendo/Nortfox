@@ -97,12 +97,14 @@ const KINDS: readonly (readonly [AccountEvent["kind"], AccountEventDetails, stri
   ["api-token-created", { companyId: COMPANY.id, tokenId: IDS.tokenId, name: "Nattens export", scopes: ["bookkeeping", "settings"] }, "API-nyckel skapades - Nattens export", "API key made - Nattens export"],
   ["api-token-revoked", { companyId: COMPANY.id, tokenId: IDS.tokenId, name: "Nattens export", scopes: ["bookkeeping"] }, "API-nyckel återkallades - Nattens export", "API key revoked - Nattens export"],
   ["consent-given", { companyId: COMPANY.id, consentId: IDS.consentId, scopes: ["bookkeeping"], ...CLIENT }, "Program fick åtkomst - ”Räkenskapsassistenten”", "A program got access - “Räkenskapsassistenten”"],
+  ["consent-given", { companyId: COMPANY.id, consentId: IDS.consentId, scopes: ["bookkeeping"], ...PROGRAM }, "Program fick åtkomst - ”Orderprogrammet”", "A program got access - “Orderprogrammet”"],
   [
     "consent-revoked",
     { companyId: COMPANY.id, consentId: IDS.consentId, scopes: ["bookkeeping"], ...CLIENT },
     "Programmets åtkomst återkallades - ”Räkenskapsassistenten”",
     "The program's access revoked - “Räkenskapsassistenten”",
   ],
+  ["consent-revoked", { companyId: COMPANY.id, consentId: IDS.consentId, scopes: ["bookkeeping"], ...PROGRAM }, "Programmets åtkomst återkallades - ”Orderprogrammet”", "The program's access revoked - “Orderprogrammet”"],
   [
     "mcp-token-revoked",
     { companyId: COMPANY.id, consentId: IDS.consentId, ...CLIENT, token: "refresh", ipAddress: ADDRESS },

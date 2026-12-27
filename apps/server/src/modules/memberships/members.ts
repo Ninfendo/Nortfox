@@ -253,18 +253,25 @@ export async function writeMember(tx: Queryable, member: HeldMember, change: Mem
 }
 
 /**
- * Revokes the live API tokens and the live consents of MCP clients of a held
- * membership whose person it no longer holds, at the database's clock, with
- * the transaction's actor as the one who revoked them: a removal, a leave
- * and a disconnect. A token and a consent are bound to their membership
- * (issue 12, "API tokens" 4; choice 11), so none of them would work again
- * anyway: a removed or a left membership is final, and a new invitation
- * makes a new one. But a disconnect invites the same membership again, and
- * its tokens and its clients' tokens must not come back with an acceptance,
- * even by the same person. Revoked, they leave the lists of live tokens and
- * consents, every token of a consent is refused, and the database writes
- * each revocation in the behandlingshistorik. A deactivation revokes
- * nothing: its tokens work again once the member is active again.
+ * Revokes the live API tokens of a held membership whose person it no longer
+ * holds, and that person's live consents, of MCP clients and of the
+ * compatible API's clients, at the database's clock, with the transaction's
+ * actor as the one who revoked them: a removal, a leave and a disconnect. A
+ * token and a consent are bound to their membership (issue 12, "API tokens"
+ * 4; choice 11), so none of them would work again anyway: a removed or a left
+ * membership is final, and a new invitation makes a new one. But a disconnect
+ * invites the same membership again, and its tokens and its clients' tokens
+ * must not come back with an acceptance, even by the same person. Revoked,
+ * they leave the lists of live tokens and consents, every token of a consent
+ * is refused, and the database writes each revocation in the
+ * behandlingshistorik. A deactivation revokes nothing: its tokens work again
+ * once the member is active again.
+ *
+ * Two consents of the compatible API's clients stay, though they name the
+ * membership (slice 2e, plan D26). A service account's is the company's, and
+ * lives on when the member who activated it is gone. And one of a deleted
+ * client ended with the client, with no entry in this company, so none is
+ * written now either.
  */
 async function revokeTokens(tx: Queryable, member: HeldMember): Promise<void> {
   await tx.query(
@@ -275,6 +282,12 @@ async function revokeTokens(tx: Queryable, member: HeldMember): Promise<void> {
     "UPDATE access.consents SET revoked_at = date_trunc('milliseconds', pg_catalog.clock_timestamp()) WHERE consent_company_id = $1 AND membership_id = $2 AND revoked_at IS NULL",
     [member.companyId, member.id],
   );
+  await tx.query(
+    `UPDATE access.compatible_consents AS k SET revoked_at = date_trunc('milliseconds', pg_catalog.clock_timestamp())
+     WHERE k.consent_company_id = $1 AND k.membership_id = $2 AND k.kind = 'user' AND k.revoked_at IS NULL
+       AND k.compatible_client_id IN (SELECT c.id FROM access.compatible_consent_clients() AS c WHERE NOT c.deleted)`,
+    [member.companyId, member.id],
+  );
 }
 
 /**
@@ -282,7 +295,7 @@ async function revokeTokens(tx: Queryable, member: HeldMember): Promise<void> {
  * sessions end, by the database. The row stays, so the member stays the
  * actor on every entry. The work contacts are erased: they are profile
  * data, which only an active or inactive member keeps. The member's API
- * tokens and its consents are revoked.
+ * tokens and its consents of both kinds of client are revoked.
  */
 export async function removeMember(tx: Queryable, member: HeldMember): Promise<void> {
   await tx.query("UPDATE access.memberships SET status = 'removed' WHERE id = $1", [member.id]);

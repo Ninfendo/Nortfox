@@ -29,7 +29,7 @@ import { createApp, type AppOptions, type ServerApp } from "../src/app.ts";
 import { InstallKey } from "../src/auth/install-key.ts";
 import { PasswordHasher, type PasswordCost } from "../src/auth/password.ts";
 import { connectionConfig } from "../src/db/connect.ts";
-import { databaseOver, type Database, type Queryable, type Via } from "../src/db/database.ts";
+import { databaseOver, type Channel, type Database, type LookupQueryable, type LookupWork, type Queryable, type Via } from "../src/db/database.ts";
 import { serverHandlers } from "../src/handlers.ts";
 import { resolveActive, type MembershipRow, type ResolvedMembership } from "../src/modules/memberships/resolve.ts";
 import { OidcProviders } from "../src/modules/auth/oidc.ts";
@@ -488,6 +488,27 @@ export function buildTestApp(options: Pick<AppOptions, "database" | "resolve"> &
   assertV1Routes(app);
   assertCompatibleRoutes(app);
   return app;
+}
+
+/** A database whose every lookup finds nothing. It records each lookup's channel and the queries asked in it, and fails the test on anything else. */
+export function emptyLookups(): { readonly database: Database; readonly asked: readonly string[] } {
+  const asked: string[] = [];
+  const tx = {
+    query: (text: string) => {
+      asked.push(text);
+      return Promise.resolve({ rows: [] });
+    },
+    actAs: () => Promise.reject(new Error("The lookup found nothing, so it acts as nobody.")),
+    enter: () => Promise.reject(new Error("The lookup found nothing, so it enters no company.")),
+  } as unknown as LookupQueryable;
+  const database: Database = {
+    ...untouchedDatabase(),
+    lookup: async <T>(channel: Channel, work: LookupWork<T>): Promise<T> => {
+      asked.push(`lookup on ${channel}`);
+      return (await work(tx)).value;
+    },
+  };
+  return { database, asked };
 }
 
 /** Problem details, as a test reads them from an answer. */

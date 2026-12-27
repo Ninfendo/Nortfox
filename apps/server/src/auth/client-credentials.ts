@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// A compatible client's id and secret, and the code of its login (slice 2e,
-// Clients 1; plan D17). They
-// keep the established lengths, so a program's fields fit, with NortFox's
-// prefix, so Caddy's log filter, report() and the test scans find a leaked
-// secret (the owner's choice B of 2026-12-03): the id is nfg_ and 8 letters
-// and digits, 12 characters in all, and public; the secret is nfx_ and 28,
-// 32 in all, about 166 bits, kept only as the SHA-256 of the whole string
-// (tokenHash, tokens.ts). A code is nfe_ and 36 hexadecimal digits, 40 in
-// all and 144 bits, kept the same way. None has a token's form of 43
-// characters, so they are drawn here, beside newToken: the id and the secret
-// from the 62 letters and digits without bias, and the code from the 16
-// digits of its bytes.
+// A compatible client's id and secret, and the code and the refresh token of
+// its login (slice 2e, Clients 1; plan D17). They keep the established
+// lengths, so a program's fields fit, with NortFox's prefix, so Caddy's log
+// filter, report() and the test scans find a leaked secret (the owner's
+// choice B of 2026-12-03): the id is nfg_ and 8 letters and digits, 12
+// characters in all, and public; the secret is nfx_ and 28, 32 in all, about
+// 166 bits, kept only as the SHA-256 of the whole string (tokenHash,
+// tokens.ts). A code is nfe_ and 36 hexadecimal digits, 40 in all and 144
+// bits, and a refresh token nfh_ and 36, kept the same way. None has a
+// token's form of 43 characters, so they are drawn here, beside newToken: the
+// id and the secret from the 62 letters and digits without bias, and the code
+// and the refresh token from the 16 digits of their bytes. The access token
+// is a JWT (modules/compatible-api/login/jwt.ts).
 
 import { randomBytes } from "node:crypto";
 
@@ -44,7 +45,17 @@ export function newClientSecret(): string {
   return `nfx_${drawAlphanumeric(28)}`;
 }
 
-/** A new code of a compatible client's login: nfe_ and 18 random bytes as 36 hexadecimal digits in small letters. */
+/** 18 random bytes, 144 bits, as 36 hexadecimal digits in small letters. */
+function drawHexadecimal(): string {
+  return randomBytes(18).toString("hex");
+}
+
+/** A new code of a compatible client's login: nfe_ and 36 hexadecimal digits. */
 export function newCompatibleCode(): string {
-  return `nfe_${randomBytes(18).toString("hex")}`;
+  return `nfe_${drawHexadecimal()}`;
+}
+
+/** A new refresh token of a compatible client's login: nfh_ and 36 hexadecimal digits. */
+export function newCompatibleRefreshToken(): string {
+  return `nfh_${drawHexadecimal()}`;
 }
