@@ -7,7 +7,8 @@
 // changed is this window's: the rest of the values are the newest that it
 // has read, and a read that runs as the 400 ms end is waited for, so a
 // change saves nothing old over another window's save, also in the frame of
-// another company. The status line of the panel's header, and of the page,
+// another company, and once the person has left the frame (#253). A choice
+// that waits is sent at once when the tab goes. The status line of the panel's header, and of the page,
 // says Sparar., Sparat., or that it could not save, and then the next change
 // tries again. A value that the server
 // refuses shows its error on its own control. "Återställ" shows the default
@@ -21,11 +22,12 @@ import { sv, translator } from "@nortfox/i18n";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
-import { ANOTHER_IN_COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { openPanel, option, panel, setting } from "../../test/switcher.ts";
+import { chooseInUserMenu } from "../../test/user-menu.ts";
 import { SAVE_AFTER_MS } from "../app/appearance-changes.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 
@@ -77,6 +79,9 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
+  // The test's page has focus from the start: the first real click would give it, which is the tab's return, with one more read of the session than the test counts.
+  window.focus();
+  await expect.poll(() => document.hasFocus()).toBe(true);
 });
 
 afterEach(() => {
@@ -297,6 +302,206 @@ describe("a choice in the theme switcher", () => {
     expect(server.sent()).toEqual([{ ...DEFAULT_APPEARANCE, ...own, ...others, mode: "dark" }]);
   });
 
+  /** Moves of the person that take the frame, or its company's cache, away. */
+  const LEAVES = {
+    "opens Hantera NortFox ID": async () => {
+      await chooseInUserMenu(t("user-menu.nortfox-id"));
+      await expect.element(page.getByRole("heading", { level: 1, name: "Hantera ditt NortFox ID" })).toBeVisible();
+    },
+    "picks another company": async () => {
+      await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }).click();
+      await page.getByRole("option", { name: new RegExp(`^${COMPANY_B.name}`, "u") }).click();
+      await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`, "u") })).toBeVisible();
+    },
+  } as const;
+  type Leave = keyof typeof LEAVES;
+
+  /**
+   * A server where another window has saved Vega since this one read the
+   * values, and whose answers to this window's return are slow: the
+   * session's comes when the test gives it, or the values' never does. Each
+   * later read of the values takes its time too, and ends as `later` does.
+   */
+  function serverWithSlowReturn(slow: "the session" | "the values", later: () => Promise<MyAppearance> = () => Promise.resolve(ownAppearance({ radius: "small", style: "vega" }))) {
+    const session = deferred<Session>();
+    let company = SESSION_IN_COMPANY;
+    const getSession = vi.fn<() => Promise<Session>>(() => Promise.resolve(company)).mockResolvedValueOnce(company);
+    const getMyAppearance = vi.fn<() => Promise<MyAppearance>>(() => pause().then(later)).mockResolvedValueOnce(ownAppearance({ radius: "small" }));
+    if (slow === "the session") {
+      getSession.mockImplementationOnce(() => session.promise);
+    } else {
+      getMyAppearance.mockImplementationOnce(() => new Promise(() => undefined));
+    }
+    const selectCompany = vi.fn<() => Promise<Session>>(() => {
+      company = SESSION_IN_B;
+      return Promise.resolve(company);
+    });
+    const server = appearanceServer(undefined, { getSession, getMe: () => Promise.resolve(meIn(company, [])), getMyAppearance, selectCompany, listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
+    const sent = () => server.updateMyAppearance.mock.calls.map(([values]) => values);
+    /** The window's return, whose slow read has left. */
+    const comeBack = async () => {
+      window.dispatchEvent(new Event("focus"));
+      await expect.poll(() => (slow === "the session" ? getSession : getMyAppearance).mock.calls.length).toBe(2);
+    };
+    return { ...server, session, getSession, getMyAppearance, selectCompany, sent, comeBack };
+  }
+
+  it.each(
+    (Object.keys(LEAVES) as Leave[]).flatMap((leave) => (["the session", "the values"] as const).flatMap((slow) => (["before", "after"] as const).map((ends) => ({ leave, slow, ends })))),
+  )("keeps what another window saved when the person $leave while the return's read of $slow runs, and the 400 ms end $ends that (#253)", async ({ leave, slow, ends }) => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReturn(slow);
+    await pageFor(server);
+    await server.comeBack();
+    await option("Läge", "Mörkt").click();
+    if (ends === "before") {
+      wait.end();
+    }
+    await LEAVES[leave]();
+    if (ends === "after") {
+      wait.end();
+    }
+    if (slow === "the session") {
+      await pause();
+      expect(server.sent()).toEqual([]);
+      server.session.resolve(SESSION_IN_COMPANY);
+    }
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
+    await pause();
+    expect(server.updateMyAppearance).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what another window saved when the session's answer comes while the choice of another company runs, which has it read again (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReturn("the session");
+    const chosen = deferred<Session>();
+    server.selectCompany.mockImplementationOnce(() => chosen.promise);
+    await pageFor(server);
+    await server.comeBack();
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }).click();
+    await page.getByRole("option", { name: new RegExp(`^${COMPANY_B.name}`, "u") }).click();
+    await expect.poll(() => server.selectCompany.mock.calls.length).toBe(1);
+    server.session.resolve(SESSION_IN_COMPANY);
+    await pause();
+    expect(server.sent()).toEqual([]);
+    chosen.resolve(SESSION_IN_B);
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
+  });
+
+  it("asks for the values once, and saves over those that the window has, when they cannot be read once the person has left the frame (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReturn("the values", () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+    await pageFor(server);
+    await server.comeBack();
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await LEAVES["opens Hantera NortFox ID"]();
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", mode: "dark" }]);
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(3);
+  });
+
+  it("tries the save at once while the browser is offline, also when the last read of the values failed (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({ radius: "small" }));
+    await pageFor(server);
+    window.dispatchEvent(new Event("focus"));
+    server.session.resolve(SESSION_IN_COMPANY);
+    await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    goOffline();
+    server.read.reject(new TypeError("Failed to fetch"));
+    await pause();
+    server.updateMyAppearance.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.element(status()).toHaveTextContent(FAILED);
+    expect(server.sent()).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", mode: "dark" }]);
+  });
+
+  /** What the browser tells the page as its tab closes, reloads or leaves. */
+  const tabGoes = () => window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  /** The values of each save that was sent, and whether the browser sends it on after the page has gone. */
+  const sentOn = (server: ReturnType<typeof appearanceServer>) => server.updateMyAppearance.mock.calls.map(([values, options]) => [values, (options as { readonly keepalive?: boolean }).keepalive]);
+
+  it("is sent as the tab closes, when the 400 ms have not ended, and not again (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = appearanceServer(ownAppearance({ radius: "small" }));
+    await pageFor(server);
+    // With nothing to save, nothing is sent.
+    tabGoes();
+    expect(server.updateMyAppearance).not.toHaveBeenCalled();
+    await option("Läge", "Mörkt").click();
+    tabGoes();
+    // In the same turn: the page has no other.
+    expect(sentOn(server)).toEqual([[{ ...DEFAULT_APPEARANCE, radius: "small", mode: "dark" }, true]]);
+    expect(wait.waiting()).toBe(0);
+    // A page that the browser keeps for Back goes on where it was.
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    tabGoes();
+    expect(server.updateMyAppearance).toHaveBeenCalledTimes(1);
+  });
+
+  it("is sent as the tab closes, when it waits for a slow read, over the values that the window has, and not again once the read answers (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({ radius: "small" }));
+    await pageFor(server);
+    window.dispatchEvent(new Event("focus"));
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await pause();
+    expect(server.sent()).toEqual([]);
+    tabGoes();
+    expect(sentOn(server)).toEqual([[{ ...DEFAULT_APPEARANCE, radius: "small", mode: "dark" }, true]]);
+    server.session.resolve(SESSION_IN_COMPANY);
+    server.read.resolve(ownAppearance({ radius: "small" }));
+    await pause();
+    expect(server.sent()).toHaveLength(1);
+  });
+
+  it("is sent as the tab closes, when it waits for the save before it, whose late answer then changes nothing (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = appearanceServer();
+    const [first, second] = [deferred<MyAppearance>(), deferred<MyAppearance>()];
+    server.updateMyAppearance.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.poll(() => server.updateMyAppearance.mock.calls.length).toBe(1);
+    await option("Stil", "Vega").click();
+    wait.end();
+    await pause();
+    expect(server.updateMyAppearance).toHaveBeenCalledTimes(1);
+    tabGoes();
+    expect(sentOn(server)).toEqual([
+      [{ ...DEFAULT_APPEARANCE, mode: "dark" }, true],
+      [{ ...DEFAULT_APPEARANCE, mode: "dark", style: "vega" }, true],
+    ]);
+    second.resolve(ownAppearance({ mode: "dark", style: "vega" }));
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    first.resolve(ownAppearance({ mode: "dark" }));
+    await pause();
+    await expect.element(option("Stil", "Vega")).toBeChecked();
+    expect(server.updateMyAppearance).toHaveBeenCalledTimes(2);
+  });
+
+  it("is not sent for another person as the tab closes, when the session's answer has brought one that the page does not show yet (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({}));
+    await pageFor(server);
+    window.dispatchEvent(new Event("focus"));
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    server.session.resolve(ANOTHER_IN_COMPANY);
+    // The answer goes through the page's own promises, and React renders in a task after them.
+    for (let turn = 0; turn < 50; turn += 1) {
+      await Promise.resolve();
+    }
+    expect(option("Läge", "Mörkt").element().getAttribute("aria-checked")).toBe("true");
+    tabGoes();
+    expect(server.sent()).toEqual([]);
+  });
+
   it("keeps a change that could not be saved over what another window saved meanwhile, and saves both with the next change", async () => {
     const wait = holdSaveWait();
     const server = appearanceServer();
@@ -426,6 +631,20 @@ describe("a choice in the theme switcher", () => {
 });
 
 describe("Återställ", () => {
+  it("is sent as the tab closes, when it waits for the save before it (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = appearanceServer();
+    server.updateMyAppearance.mockImplementationOnce(() => new Promise(() => undefined));
+    await openFor(server);
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.poll(() => server.updateMyAppearance.mock.calls.length).toBe(1);
+    await resetButton().click();
+    expect(server.resetMyAppearance).not.toHaveBeenCalled();
+    window.dispatchEvent(new PageTransitionEvent("pagehide"));
+    expect(server.resetMyAppearance.mock.calls.map(([options]) => (options as { readonly keepalive?: boolean }).keepalive)).toEqual([true]);
+  });
+
   it("shows the default at once, sends one reset with a key and no save of the change that waited (I5)", async () => {
     const wait = holdSaveWait();
     const gone = deferred<undefined>();

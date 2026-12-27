@@ -118,9 +118,10 @@ export interface SessionApi {
   /** What the tab's return asks first: `check` gets the read that the return brings, and runs it, or not. Until the function that it gives back is called. */
   readonly beforeReturn: (check: (read: () => void) => void) => () => void;
   /**
-   * Ends once no read of the session runs and the page has what the last
-   * one gave: the person, the company and its cache, whose reads have
-   * started. At once when no read runs.
+   * Ends once no read of the session runs, or waits for one or for a choice
+   * of company to end, and the page has what the last one gave: the person,
+   * the company and its cache, whose reads have started. At once when there
+   * is none.
    */
   readonly readsEnded: () => Promise<void>;
 }
@@ -507,7 +508,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     };
   }, [key, cache]);
   const readsEnded = useCallback(async () => {
-    if (unshown.current) {
+    if (unshown.current || again.current !== undefined) {
       await new Promise<void>((resolve) => {
         waiting.current.push(resolve);
       });
@@ -515,7 +516,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   }, []);
   // The effects of what stands inside have run before this one, so a new company's frame has started its reads.
   useEffect(() => {
-    if (reading.current > 0) {
+    if (reading.current > 0 || again.current !== undefined) {
       return;
     }
     unshown.current = false;

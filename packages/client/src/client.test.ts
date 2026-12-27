@@ -41,6 +41,18 @@ describe("createClient", () => {
     expect(server.calls[0]?.[1].signal).toBe(controller.signal);
   });
 
+  it("asks fetch to keep a call that a page sends as it goes, and only then", async () => {
+    const server = answering(200, { status: "ok", version: "1.0.0" });
+    const client = createClient({ baseUrl: "", fetch: server.fetch });
+
+    await client.getHealth({ keepalive: true });
+    await client.getHealth({});
+    expect(server.calls.map(([, init]) => init)).toEqual([
+      { method: "GET", headers: { accept: "application/json" }, keepalive: true },
+      { method: "GET", headers: { accept: "application/json" } },
+    ]);
+  });
+
   it("throws an ApiError with the status when the server refuses", async () => {
     const client = createClient({ baseUrl: "", fetch: answering(503, {}).fetch });
     const call = client.getHealth();

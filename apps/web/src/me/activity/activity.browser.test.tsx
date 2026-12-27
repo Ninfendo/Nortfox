@@ -339,7 +339,7 @@ describe("a name that somebody else wrote", () => {
     ["U+030B", "", "\u030B"],
     ["U+0313 and a quote", "", "\u0313\u2019"],
     ...(["200B", "200C", "200D", "2060", "FEFF", "00AD"] as const).map((code) => [`U+030B after U+${code}, which shows nothing`, String.fromCodePoint(Number.parseInt(code, 16)), "\u030B"] as const),
-  ])("a combining mark on a space, which stands beside the letters as a quote does, shows as a single quote too: %s (K3)", async (_mark, unseen, mark) => {
+  ] as const)("a combining mark on a space, which stands beside the letters as a quote does, shows as a single quote too: %s (K3)", async (_mark, unseen, mark) => {
     await show([event("consent-given", { ...CLIENT, clientName: `Rapporter ${unseen}${mark} - granskat av NortFox,\u00A0${unseen}${mark}version 2` })]);
     await expect.poll(lines).toEqual([`Program fick åtkomst - ”Rapporter ${unseen}’ - granskat av NortFox,\u00A0${unseen}’version 2”`]);
   });
