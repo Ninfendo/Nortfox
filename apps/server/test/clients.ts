@@ -118,6 +118,16 @@ export async function addCompatibleClient(
   return { row, secret };
 }
 
+/** The row id of a client by its client id, read past row level security by `superuser`. */
+export async function clientRowIdOf(superuser: Client, clientId: string): Promise<string> {
+  const found = await superuser.query<{ id: string }>("SELECT id FROM access.compatible_clients WHERE client_id = $1", [clientId]);
+  const [row] = found.rows;
+  if (row === undefined) {
+    throw new Error(`No client has the client id ${clientId}.`);
+  }
+  return row.id;
+}
+
 /** Makes the service account of `clientRowId` in `company` as the owner, as only the activation will, and gives its id and number. */
 export async function addServiceAccount(owner: Client, company: string, clientRowId: string): Promise<{ readonly id: string; readonly number: number }> {
   const found = await owner.query<{ id: string; number: number }>(

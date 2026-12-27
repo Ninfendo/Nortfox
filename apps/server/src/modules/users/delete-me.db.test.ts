@@ -33,6 +33,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, bearer, postMcp, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import { BANKID_PACE_MS, bankIdSignIn, collectLogin, confirmLogin, freeNumber, startVerification, startedLogin, turnOnBankId, verifiedOrder, type FakeBankId, type StartedLogin } from "../../../test/bankid.ts";
+import { addCompatibleConsent, addServiceAccount, clientRowIdOf, type MadeClient } from "../../../test/clients.ts";
+import { PROGRAM_REFUSALS, expectNamesNobody, expectProgramRefused, logInProgram, makeProgram, refreshProgram, type ProgramTokens } from "../../../test/compatible-login.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
 import { backAt, callbackOidc, expectRefusedTo, linkAccount, linkCodeOf, linkFields, linkOidcWith, startLink, startOidc } from "../../../test/oidc.ts";
@@ -180,6 +182,10 @@ describe("deleting an identity", () => {
     let second: string;
     let tokens: readonly MadeApiToken[];
     let logins: readonly StepTokens[];
+    /** A program written for the established system, its logins in Alfa and in Beta, and Alfa's service account for it, which the person activated. */
+    let program: MadeClient;
+    let programLogins: readonly ProgramTokens[];
+    let serviceConsent: string;
     let identityBefore: Record<string, unknown> | undefined;
     let historyBefore: readonly { readonly id: string; readonly actor_id: string }[];
     let invitationsBefore: number;
@@ -216,6 +222,11 @@ describe("deleting an identity", () => {
       }
       tokens = [await makeApiToken(server, session, { name: "Alfas export" }), await makeApiToken(server, inBetaSession, { name: "Betas export" })];
       logins = [await mcpLogin(server, session, alfa.id), await mcpLogin(server, inBetaSession, beta.id)];
+      program = await makeProgram(server, delta.session);
+      programLogins = [await logInProgram(server, program, { session, id: alfa.id }), await logInProgram(server, program, { session: inBetaSession, id: beta.id })];
+      const clientRowId = await clientRowIdOf(superuser, program.clientId);
+      const { id: serviceAccountId } = await addServiceAccount(owner, alfa.id, clientRowId);
+      serviceConsent = (await addCompatibleConsent(app, alfa.id, inAlfa, { actor: person.id, kind: "user" }, { clientRowId, kind: "serviceAccount", serviceAccountId })).id;
       expect((await calls.updateUser(server, beta.session, inBeta, { active: false })).status).toBe(200);
       expect((await calls.leaveCompany(server, await sessionIn(server, person, gamma.id), gamma.id)).status).toBe(204);
       expect((await calls.removeUser(server, delta.session, inDelta)).status).toBe(204);
@@ -283,11 +294,15 @@ describe("deleting an identity", () => {
       // The invitations stay, with the address they were sent to, as the rights history needs them.
       const invitations = await superuser.query<{ count: string }>("SELECT count(*) AS count FROM access.invitations WHERE email = $1", [person.email]);
       expect(Number(invitations.rows[0]?.count)).toBe(invitationsBefore);
-      // The MCP tokens of the person's consents are revoked.
+      // The tokens of the person's consents are revoked: an MCP client's, and a program's of the compatible API.
       const live = await superuser.query(
         `SELECT 1 FROM access.oauth_access_tokens AS t JOIN access.consents AS k ON k.id = t.consent_id WHERE k.identity_id = $1 AND t.revoked_at IS NULL
          UNION ALL
-         SELECT 1 FROM access.oauth_refresh_tokens AS t JOIN access.consents AS k ON k.id = t.consent_id WHERE k.identity_id = $1 AND t.revoked_at IS NULL`,
+         SELECT 1 FROM access.oauth_refresh_tokens AS t JOIN access.consents AS k ON k.id = t.consent_id WHERE k.identity_id = $1 AND t.revoked_at IS NULL
+         UNION ALL
+         SELECT 1 FROM access.compatible_access_tokens AS t JOIN access.compatible_consents AS k ON k.id = t.consent_id WHERE k.identity_id = $1 AND t.revoked_at IS NULL
+         UNION ALL
+         SELECT 1 FROM access.compatible_refresh_tokens AS t JOIN access.compatible_consents AS k ON k.id = t.consent_id WHERE k.identity_id = $1 AND t.revoked_at IS NULL`,
         [person.id],
       );
       expect(live.rowCount).toBe(0);
@@ -310,21 +325,34 @@ describe("deleting an identity", () => {
         { consent_company_id: alfa.id, revoked_by: person.id },
         { consent_company_id: beta.id, revoked_by: person.id },
       ]);
+      // The program's too. The company's service account goes on without the person who activated it (plan D26).
+      const programConsents = await superuser.query(
+        "SELECT consent_company_id, kind, revoked_by FROM access.compatible_consents WHERE identity_id = $1 ORDER BY consent_company_id = $2 DESC, kind DESC",
+        [person.id, alfa.id],
+      );
+      expect(programConsents.rows).toEqual([
+        { consent_company_id: alfa.id, kind: "user", revoked_by: person.id },
+        { consent_company_id: alfa.id, kind: "serviceAccount", revoked_by: null },
+        { consent_company_id: beta.id, kind: "user", revoked_by: person.id },
+      ]);
+      const live = await superuser.query("SELECT id FROM access.compatible_consents WHERE identity_id = $1 AND revoked_at IS NULL", [person.id]);
+      expect(live.rows).toEqual([{ id: serviceConsent }]);
       for (const company of [alfa, beta]) {
         const entries = await superuser.query<{ heading: string; actor_id: string; actor_kind: string }>(
           `SELECT e.heading, h.actor_id, h.actor_kind FROM access.events AS e
            JOIN audit.history AS h ON h.table_name = 'access.events' AND h.row_id = e.id AND h.operation = 'INSERT'
-           WHERE e.company_id = $1 AND e.subject_id = $2 AND e.heading IN ('api-token-revoked', 'consent-revoked') ORDER BY e.heading`,
+           WHERE e.company_id = $1 AND e.subject_id = $2 AND e.heading IN ('api-token-revoked', 'client-consent-revoked', 'consent-revoked') ORDER BY e.heading`,
           [company.id, person.id],
         );
         expect(entries.rows).toEqual([
           { heading: "api-token-revoked", actor_id: person.id, actor_kind: "user" },
+          { heading: "client-consent-revoked", actor_id: person.id, actor_kind: "user" },
           { heading: "consent-revoked", actor_id: person.id, actor_kind: "user" },
         ]);
       }
     });
 
-    it("ends every login: a session, an API token, an MCP access token and an MCP refresh token are each refused on the next request", async () => {
+    it("ends every login: a session, an API token, and an access token and a refresh token of an MCP client and of a program are each refused on the next request", async () => {
       expect((await getAs(server, session, "/v1/me")).status).toBe(401);
       expect((await getAs(server, second, "/v1/me")).status).toBe(401);
       for (const made of tokens) {
@@ -333,6 +361,10 @@ describe("deleting an identity", () => {
       for (const login of logins) {
         expect((await postMcp(server.app, "tools/list", bearer(login.tokens.access_token))).status).toBe(401);
         expect(await oauthErrorOf(await refresh(server, login.clientId, login.tokens.refresh_token ?? ""))).toMatchObject({ error: "invalid_grant" });
+      }
+      for (const login of programLogins) {
+        await expectNamesNobody(server, login.access_token);
+        await expectProgramRefused(await refreshProgram(server, program, login.refresh_token), PROGRAM_REFUSALS.refreshToken);
       }
       // A refresh token that comes back revokes its family, and writes nothing in a deleted identity's Kontoaktivitet.
       expect((await heldOf(person.id))["account_events"]).toBe(0);

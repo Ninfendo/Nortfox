@@ -17,7 +17,7 @@
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ALL_PERMISSIONS, TEST_REGISTRY, appPool, appPoolHolding, testHandlers, untilAtGate, type AppPool } from "../../../test/api.ts";
-import { addCompatibleConsent, addServiceAccount, type MadeClient } from "../../../test/clients.ts";
+import { addCompatibleConsent, addServiceAccount, clientRowIdOf, type MadeClient } from "../../../test/clients.ts";
 import {
   PROGRAM_REFUSALS,
   approveProgram,
@@ -206,8 +206,7 @@ describe("a compatible client's consent and its membership", () => {
     const beta = await apiCompany(server, { app, owner }, "Testbolaget Beta AB", member.person);
     const inBeta = await logInProgram(server, program, beta);
     // The company's service account, which this member activated.
-    const [row] = (await superuser.query<{ id: string }>("SELECT id FROM access.compatible_clients WHERE client_id = $1", [program.clientId])).rows;
-    const clientRowId = row?.id ?? "";
+    const clientRowId = await clientRowIdOf(superuser, program.clientId);
     const [kept] = (await superuser.query<{ id: string }>("SELECT id FROM access.service_accounts WHERE account_company_id = $1 AND compatible_client_id = $2", [alfa.id, clientRowId])).rows;
     const account = kept ?? (await addServiceAccount(owner, alfa.id, clientRowId));
     const service = await addCompatibleConsent(app, alfa.id, member.id, { actor: member.person.id, kind: "user" }, { clientRowId, kind: "serviceAccount", serviceAccountId: account.id });
@@ -230,7 +229,6 @@ describe("a compatible client's consent and its membership", () => {
     await logInProgram(server, gone, by);
     const login = await loggedIn(member);
     expect((await writeAs(server, alfa.session, "DELETE", `/v1/clients/${gone.clientId}`, undefined)).status).toBe(204);
-    // Signed in after the deletion's session, which a leave ends.
     expect((await end(login)).status).toBe(status);
     const consents = await consentsOf(member.id);
     expect(consents.map((consent) => [consent.client_id, consent.revoked])).toEqual([
