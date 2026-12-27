@@ -318,7 +318,7 @@ with `"clientSecretFile": "/run/secrets/google-client-secret"` in the file's Goo
 
 A person signs in with BankID, and verifies a change of login data with it, through BankID's relying party API ([docs/api.md](../docs/api.md), BankID). NortFox speaks to BankID itself, over mutual TLS, with the install's own certificate. It trusts only BankID's root of the environment that `NORTFOX_BANKID_ENVIRONMENT` names, never the system's store, and no setting changes BankID's address or its root. Without BankID's settings the install has no BankID: the login page shows no BankID button, and each BankID operation answers 422 `bankid-not-configured`.
 
-**BankID on the same device comes in a later release.** On the login page, `Logga in med BankID` shows a QR code, which the person scans with the BankID app on another device. The way that opens the app on the same phone or computer comes with slice 2f's part 6.
+**On another device or on the same one.** On a computer, `Logga in med BankID` shows a QR code, which the person scans with the BankID app on another device. On a phone or a tablet it opens the BankID app there. A link in the view switches between the two. When the person is done, the app opens the install's own address again, under `NORTFOX_PUBLIC_ORIGIN`, in the same tab or in a new one.
 
 **The agreement and the certificate.** Each install needs its own BankID agreement, with a bank or a reseller that sells BankID to relying parties. NortFox is tied to none of them. With the agreement you make the install's relying party certificate with BankID Keygen, BankID's own tool, and export it as a PKCS#12 file (`.p12` or `.pfx`) with its key and a passphrase. The name that the BankID app shows, the install's display name, is set when the certificate is ordered.
 
@@ -372,7 +372,7 @@ openssl pkcs12 -legacy -in old-certificate.p12 -nodes | openssl pkcs12 -export -
 
 1. Set the BankID app to test, as BankID's Test information page says, and issue a test BankID for the personnummer on BankID's test portal.
 2. On a computer, sign in with `Logga in med BankID` and the QR code. At the first login, give the password once.
-3. Once slice 2f's part 6 is in: on an iPhone and on an Android phone, sign in with BankID on the same device, each in the default browser and in another one. Note whether the app returns to the same tab.
+3. On an iPhone and on an Android phone, sign in with BankID on the same device, each in the default browser and in another one. Note whether the app opens at the press or only by `Starta BankID-appen`, and whether it returns to the same tab.
 4. Once slice 2f's part 7 is in: change the name with `Verifiera med BankID`.
 5. Start an order, and cancel it once in the BankID app.
 
@@ -408,7 +408,7 @@ Every answer over HTTPS carries these headers: the server's, the page's, and an 
 | `Strict-Transport-Security` | `max-age=31536000` | A browser uses HTTPS alone for the host for a year. |
 | `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` | The page loads scripts, styles, fonts and images, and connects, only to its own origin: no request to another site, no inline script or style, no plugin, no base address, and forms only to its origin. No site may show a page in a frame, so the consent page of the MCP login cannot be framed (RFC 9700, 4.16). |
 | `X-Frame-Options` | `DENY` | The same, for browsers that do not read the policy. |
-| `Referrer-Policy` | `no-referrer` | No link sends a `Referer`, which would take a token in a path, such as a setup link, an invitation or an authorization request, to another site. |
+| `Referrer-Policy` | `no-referrer` | No link sends a `Referer`, which would take a token in a path, such as a setup link, an invitation or an authorization request, to another site. One link of the page has its own rule: the one that opens the BankID app on a phone or a tablet sends BankID the install's origin alone, and no path. |
 | `X-Content-Type-Options` | `nosniff` | A browser takes each answer as the type it names. |
 
 The HTTP port, `NORTFOX_HTTP_PORT`, answers only with Caddy's own redirect to HTTPS, 308, which carries none of them: `Strict-Transport-Security` must never go over plain HTTP (RFC 6797, 7.2), and a redirect has no page to frame or sniff. The browser gets them with the HTTPS answer it goes to.
