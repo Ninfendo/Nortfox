@@ -264,6 +264,21 @@ describe("the page of Hantera NortFox ID", () => {
     expect(content?.contains(menu().element())).toBe(false);
   });
 
+  it("the skip link stands over the top bar, also in a browser whose size containers are stacking contexts (#250)", async () => {
+    await renderApp(profileClient(SESSION_IN_COMPANY), "/me");
+    await expect.element(heading(1, "Hantera ditt NortFox ID")).toBeVisible();
+    // What container-type brought with it in Chrome and Edge 111 to 128, Firefox 128 to 132 and Safari 16.4 to 18.3.
+    (page.getByRole("banner").element() as HTMLElement).style.contain = "layout";
+    await userEvent.tab();
+    const skip = page.getByRole("link", { name: t("outside.skip") });
+    await expect.element(skip).toHaveFocus();
+    const { left, top, width, height } = box(skip);
+    // Its first and last letters and its middle, which stand over the link back and the greeting.
+    for (const part of [0.1, 0.5, 0.9]) {
+      expect(document.elementFromPoint(left + width * part, top + height / 2), String(part)).toBe(skip.element());
+    }
+  });
+
   it("Tillbaka till the company goes to Startsida (E3)", async () => {
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, BESIDE_THE_PROFILE), "/me");
     await back().click();
@@ -425,6 +440,24 @@ describe("the page of Hantera NortFox ID", () => {
     await userEvent.tab();
     await expect.element(link).toHaveFocus();
     await expect.poll(tip).toEqual([text]);
+  });
+
+  it("the tip of a cut company name takes no pointer, so Logga ut under it can be pressed at once (#250)", async () => {
+    // A large font in a narrow window puts Logga ut under the link back, where the tip opens.
+    const company = "Testbolaget Förvaltning AB";
+    await setDefaultFontSize(20);
+    await page.viewport(320, 740);
+    await renderApp(profileClient({ ...SESSION_IN_COMPANY, company: { ...COMPANY, name: company } }), "/me");
+    await expect.element(back(company)).toBeVisible();
+    await drawn();
+    await userEvent.hover(back(company));
+    const tip = page.getByText(t("me.page.back-to-company", { company }), { exact: true }).last();
+    await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")).not.toBeNull();
+    const covered = box(logoutButton());
+    const over = tip.element().closest("[data-slot=tooltip-content]")?.getBoundingClientRect();
+    const middle = { x: covered.left + covered.width / 2, y: covered.top + covered.height / 2 };
+    expect(over === undefined ? undefined : [over.left < middle.x, over.right > middle.x, over.top < middle.y, over.bottom > middle.y]).toEqual([true, true, true, true]);
+    expect(document.elementFromPoint(middle.x, middle.y)?.closest("button")).toBe(logoutButton().element());
   });
 
   it("no tip shows over a back link whose name shows whole", async () => {
