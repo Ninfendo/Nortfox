@@ -42,6 +42,7 @@ function Fields({ invalid }: { readonly invalid?: true }) {
   return (
     <UiProvider>
       <NumberFormProvider value="space-comma">
+        <i data-testid="border" style={{ color: "var(--input)" }} />
         <Input data-testid="input" aria-label={LABEL} aria-invalid={invalid} />
         <Combobox items={[LABEL]}>
           <ComboboxInput data-testid="combobox" aria-label={LABEL} aria-invalid={invalid} />
@@ -69,14 +70,8 @@ const FIELDS = ["input", "combobox", "select", "textarea", "checkbox", "radio"] 
 /** Each field's element that draws its border, by its name. */
 const bordered = (): [string, Element][] => [...FIELDS.map((name): [string, Element] => [name, page.getByTestId(name).element()]), ["amount", document.querySelector("[data-slot=input-group]") ?? document.body]];
 
-/** What a colour's CSS computes to on the page now. */
-function computed(colour: string): string {
-  const probe = document.body.appendChild(document.createElement("i"));
-  probe.style.color = colour;
-  const value = getComputedStyle(probe).color;
-  probe.remove();
-  return value;
-}
+/** What --input computes to on the page now. */
+const inputColour = (): string => getComputedStyle(page.getByTestId("border").element()).color;
 
 /** The lower edge of an element's border, which every style draws, in the test's own words. */
 function lowerEdge(element: Element): { readonly px: number; readonly colour: string } {
@@ -90,14 +85,14 @@ describe("the border of a field", () => {
   it.each(looks)("is --input in the style $style, $mode", async ({ style, mode }) => {
     await applyLook({ style, mode, tokens: TOKENS, fonts: { body: "inter", heading: "inter", numbers: "inter" } });
     await render(<Fields />);
-    const input = { px: 1, colour: computed("var(--input)") };
+    const input = { px: 1, colour: inputColour() };
     expect(Object.fromEntries(bordered().map(([name, element]) => [name, lowerEdge(element)]))).toEqual(Object.fromEntries([...FIELDS, "amount"].map((name) => [name, input])));
   });
 
   it.each(looks)("gives way to the one of an error, of a choice and of focus in the style $style, $mode", async ({ style, mode }) => {
     await applyLook({ style, mode, tokens: TOKENS, fonts: { body: "inter", heading: "inter", numbers: "inter" } });
     const screen = await render(<Fields invalid />);
-    const input = computed("var(--input)");
+    const input = inputColour();
     for (const [name, element] of bordered()) {
       expect(lowerEdge(element).colour, `${name} with an error`).not.toBe(input);
     }
@@ -106,7 +101,7 @@ describe("the border of a field", () => {
     await screen.rerender(<Fields />);
     for (const [name, element] of bordered()) {
       const control = name === "amount" ? element.querySelector("input") : element;
-      (control as HTMLElement).focus({ focusVisible: true } as FocusOptions);
+      (control as HTMLElement).focus({ focusVisible: true });
       await expect.poll(() => lowerEdge(element).colour, { message: `${name} with focus` }).not.toBe(input);
     }
   });

@@ -226,7 +226,7 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
         }
         try {
           // It joins a read that runs.
-          await now.fetchQuery(appearanceQuery(client));
+          await now.query(appearanceQuery(client));
         } catch (error) {
           // A read that went with the frame or the company's cache has not failed: the values are read again.
           if (!(error instanceof CancelledError)) {
