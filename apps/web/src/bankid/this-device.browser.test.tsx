@@ -399,6 +399,26 @@ describe("the switch between the devices", () => {
     expect(takeOpened()).toEqual([computerAddress(2)]);
   });
 
+  it("waits for the new order that Förläng tiden still starts, and cancels that one too", async () => {
+    runOn("windows");
+    await openBankId(server);
+    await clock.skip(275 * SECOND);
+    server.newCalls();
+    const started = deferred<undefined>();
+    server.start = (order) => (order.kind === "other-device" ? started.promise.then(() => order) : Promise.resolve(order));
+    await press(bankId.extend);
+    await press(bankId.useThisDevice);
+    // One start of the page's runs at a time, so that each has the login cookie.
+    expect(server.newCalls()).toEqual(["cancel 1", "start other-device"]);
+    expect(takeOpened()).toEqual([]);
+    started.resolve(undefined);
+    await settle();
+    // In either order: a start cancels the browser's order at the server too, and a cancel names its own.
+    expect(server.newCalls().sort()).toEqual(["cancel 2", STARTED]);
+    await expect.element(bankId.app()).toHaveAttribute("href", computerAddress(3));
+    expect(takeOpened()).toEqual([computerAddress(3)]);
+  });
+
   it("goes when the code is scanned, and at the password step", async () => {
     runOn("windows");
     await openBankId(server);

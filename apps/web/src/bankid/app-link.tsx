@@ -23,7 +23,7 @@
 // not written as it stands (eslint.config.js). The address stays in memory,
 // as the link's.
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { ownPress } from "../shared/second-click.ts";
 import { useBankIdTexts } from "./texts.ts";
 
@@ -48,7 +48,8 @@ export function AppLink({ token, phone }: AppLinkProps) {
   const link = useRef<HTMLAnchorElement>(null);
   // The order that the app was opened for last: React's development mode runs the effect twice.
   const last = useRef<string | undefined>(undefined);
-  useEffect(() => {
+  // With the link on the screen, not after it: a browser opens the app only soon after the person's press.
+  useLayoutEffect(() => {
     if (last.current !== token) {
       last.current = token;
       opening.by(link.current);

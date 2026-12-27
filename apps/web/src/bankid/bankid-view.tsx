@@ -34,12 +34,12 @@
 // opens, at the switch, and when a new order follows one that has ended, the
 // status line at the scan and when the order is complete, and the message of
 // an ended order. On this device nothing goes as the person signs, so the
-// focus stays then. At the password step it goes
-// to "Lösenord", to the message of a refused password, and to the field again
-// when it was left empty. "Förläng tiden" puts it on the QR code's button. No
-// other change here moves it, such as a new code or a new text in the status
-// line; bankid-login.tsx moves it when this file does not load, and when a
-// new try then does. Esc does nothing, since the view is no dialog.
+// focus stays then. At the password step it goes to "Lösenord", to the message
+// of a refused password, and to the field again when it was left empty.
+// "Förläng tiden" puts it on the QR code's button. No other change here moves
+// it, such as a new code or a new text in the status line; bankid-login.tsx
+// moves it when this file does not load, and when a new try then does. Esc
+// does nothing, since the view is no dialog.
 
 import { Button } from "@nortfox/ui";
 import { Smartphone } from "lucide-react";
