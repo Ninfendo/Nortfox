@@ -8,14 +8,16 @@
 # The server's paths go to the server: the API under /v1, the OAuth endpoints
 # among them, MCP at /mcp, the API's description, the OAuth discovery
 # paths under /.well-known/, the compatible API under /3, which answers
-# each path there that it does not know itself, and its authorization step,
-# /oauth-v1/auth. Every other path gets the web app's files, and a path
-# outside /assets/ and /brand-logos/ that is no file gets the web app's
-# page, index.html, as a single-page app is served. So a client that asks the server never gets the page in its
-# place, and the compose test can tell the two apart. @server matches the
-# request's URI as Caddy passes it to the server, letter case and all, and
-# no path with a dot segment: Caddy's path matcher ignores letter case and
-# cleans the path before it compares, so it would pass other paths too.
+# each path there that it does not know itself, and its login: the
+# authorization step, /oauth-v1/auth, the token step, /oauth-v1/token, and
+# the revoke endpoint, /oauth-v1/revoke. Every other path gets the web app's
+# files, and a path outside /assets/ and /brand-logos/ that is no file gets
+# the web app's page, index.html, as a single-page app is served. So a
+# client that asks the server never gets the page in its place, and the
+# compose test can tell the two apart. @server matches the request's URI as
+# Caddy passes it to the server, letter case and all, and no path with a dot
+# segment: Caddy's path matcher ignores letter case and cleans the path
+# before it compares, so it would pass other paths too.
 #
 # Every answer over HTTPS, the server's, the page's and Caddy's own errors,
 # carries five headers: HTTPS only for a year; a Content-Security-Policy that
@@ -33,17 +35,22 @@
 # 6797, 7.2), and a redirect has no page to frame or sniff. The browser gets
 # them with the HTTPS answer it goes to.
 #
-# Caddy's log replaces every NortFox token in a request's URI, and the value
-# of every code and every state parameter, and keeps no address of the
-# client: Caddy logs the URI and the addresses of a request that it cannot
-# pass to the server. A setup link, an invitation and an authorization
+# Caddy's log replaces every NortFox token in a request's URI, an access
+# token of the compatible API, a JWT, too, and the value of every code and
+# every state parameter, and keeps no address of the client: Caddy logs the
+# URI, the headers and the addresses of a request that it cannot pass to the
+# server. A setup link, an invitation and an authorization
 # request travel in a path, an OIDC provider brings the browser back with its
 # authorization code in the query (completeOidcLogin), and a program or an
 # MCP client sends a browser to log in with its own state in the query, which
-# guards it against a forged login (/oauth-v1/auth, /v1/oauth/authorize). A
-# client's address is personal data, which NortFox keeps only in a sign-in's
-# entries, so the log drops the connection's address, the client's, and an
-# X-Forwarded-For that the client or a proxy before Caddy sent.
+# guards it against a forged login (/oauth-v1/auth, /v1/oauth/authorize).
+# Caddy redacts the headers Authorization and Cookie itself. A program
+# written for the established system's older login may still send its token
+# and its secret in Access-Token and Client-Secret, which NortFox reads
+# nowhere, so the log drops those two headers. A client's address is personal
+# data, which NortFox keeps only in a sign-in's entries, so the log drops the
+# connection's address, the client's, and an X-Forwarded-For that the client
+# or a proxy before Caddy sent.
 #
 # The web app's files are its build, in the image (deploy/caddy/Dockerfile),
 # with a br, a zstd and a gzip copy of each text file, which file_server
@@ -80,10 +87,12 @@
 	log default {
 		format filter {
 			wrap json
-			request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED
+			request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]* ${1}REDACTED
 			request>remote_ip delete
 			request>client_ip delete
 			request>headers>X-Forwarded-For delete
+			request>headers>Access-Token delete
+			request>headers>Client-Secret delete
 		}
 	}
 }
@@ -98,7 +107,7 @@
 	}
 
 	@server {
-		expression `{http.request.uri}.matches("^(/v1|/v1/[^?]*|/mcp|/openapi[.]json|/[.]well-known/oauth-protected-resource|/[.]well-known/oauth-protected-resource/[^?]*|/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration|/3|/3/[^?]*|/oauth-v1/auth)([?].*)?$") && !{http.request.uri}.matches("^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)")`
+		expression `{http.request.uri}.matches("^(/v1|/v1/[^?]*|/mcp|/openapi[.]json|/[.]well-known/oauth-protected-resource|/[.]well-known/oauth-protected-resource/[^?]*|/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration|/3|/3/[^?]*|/oauth-v1/auth|/oauth-v1/token|/oauth-v1/revoke)([?].*)?$") && !{http.request.uri}.matches("^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)")`
 	}
 
 	handle @server {
