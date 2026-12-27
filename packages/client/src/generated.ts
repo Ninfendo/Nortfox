@@ -776,7 +776,7 @@ export interface LoginMethods {
 }
 
 /**
- * The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there.
+ * The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there. For a service account of a compatible client, which only the compatible API lets in, it gives the account: as the user, its id, its own number, its client's name, an empty e-mail address and the language sv; its company and its permissions; and no twoStep and no membership.
  */
 export interface Me {
   readonly user: User;
@@ -791,7 +791,7 @@ export interface Me {
   /**
    * How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.
    */
-  readonly twoStep: "new_device_90_days" | "every_login";
+  readonly twoStep?: "new_device_90_days" | "every_login";
   readonly emailChange?: EmailChange;
   /**
    * The accounts of OIDC providers linked to the person's NortFox ID, by provider: an empty list when none is. Absent through a token.
@@ -800,7 +800,7 @@ export interface Me {
   readonly company?: Company;
   readonly membership?: Membership;
   /**
-   * The permissions the request holds in that company, in alphabetical order: a member's own, the admin level's, a program administrator's while the member administers a program, and the rights of the member's program grants. A session holds those it took when it chose the company, less a right whose grant has ended since. A token holds its person's there now, on every request. Empty when the request works in no company.
+   * The permissions the request holds in that company, in alphabetical order: a member's own, the admin level's, a program administrator's while the member administers a program, and the rights of the member's program grants. A session holds those it took when it chose the company, less a right whose grant has ended since. A token holds its person's there now, on every request. A service account's token holds those that the operations under its scopes need. Empty when the request works in no company.
    */
   readonly permissions: readonly string[];
 }
@@ -1345,7 +1345,7 @@ export interface TotpEnrolment {
 }
 
 /**
- * A person: their NortFox ID, the one login identity they use for every company.
+ * A person: their NortFox ID, the one login identity they use for every company. Me says what it holds for a service account.
  */
 export interface User {
   /**
@@ -2389,7 +2389,7 @@ export interface Operations {
   /**
    * Read yourself
    *
-   * Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. Nor does it give a token the e-mail change or the linked accounts.
+   * Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. Nor does it give a token the e-mail change or the linked accounts. A service account's token works on the compatible API alone, and gets the account as its user, with its company and its permissions.
    *
    * `GET /v1/me`
    *

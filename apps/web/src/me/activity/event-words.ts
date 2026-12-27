@@ -9,7 +9,7 @@
 // writes them with its translator's text(), since lint takes no key that is
 // built at run time.
 
-import type { AccountEvent, AccountEventDetails, Me } from "@nortfox/client";
+import type { AccountEvent, AccountEventDetails, Profile } from "@nortfox/client";
 import { message, type AnyTextKey, type Message, type Translator } from "@nortfox/i18n";
 
 type Words<Value extends string> = Readonly<Record<Value, Message<AnyTextKey>>>;
@@ -57,7 +57,7 @@ export const APPLICATION_WORDS = {
 export const TWO_STEP_WORDS = {
   new_device_90_days: message("me.security.two-step.new_device_90_days"),
   every_login: message("me.security.two-step.every_login"),
-} as const satisfies Words<Me["twoStep"]>;
+} as const satisfies Words<Profile["twoStep"]>;
 
 /** The text of a value; the value itself when the page has no words for it, as when the server is newer than the tab. */
 export function wordOf(texts: Translator<AnyTextKey>, words: Words<string>, value: string): string {

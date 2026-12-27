@@ -272,8 +272,11 @@ describe("compatibleTableProblems (plan 2.3)", () => {
     expect(compatibleTableProblems([...COMPATIBLE_ROUTES, TEST_NUMBERED_ROUTE], COMPATIBLE_TEST_REGISTRY)).toEqual([]);
   });
 
-  it("ships the company read alone, an operation of the registry with a scope, and no test-only row", () => {
-    expect(COMPATIBLE_ROUTES.map((row) => [row.method, row.path, row.operation.operationId])).toEqual([["GET", "/3/companyinformation", "getCompany"]]);
+  it("ships the company read and the user read, operations of the registry with a scope, and no test-only row", () => {
+    expect(COMPATIBLE_ROUTES.map((row) => [row.method, row.path, row.operation.operationId])).toEqual([
+      ["GET", "/3/companyinformation", "getCompany"],
+      ["GET", "/3/me", "getMe"],
+    ]);
     for (const row of COMPATIBLE_ROUTES) {
       expect(REGISTRY).toContain(row.operation);
     }

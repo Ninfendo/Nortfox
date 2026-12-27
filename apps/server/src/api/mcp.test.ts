@@ -106,7 +106,7 @@ const USER = {
   },
   required: ["id", "name", "email", "number", "language"],
   additionalProperties: false,
-  description: "A person: their NortFox ID, the one login identity they use for every company.",
+  description: "A person: their NortFox ID, the one login identity they use for every company. Me says what it holds for a service account.",
 };
 
 const CHALLENGE_PATTERN = "^nfc_[A-Za-z0-9_-]{43}$";
@@ -1591,12 +1591,16 @@ const SIGN_IN_TOOLS = [
           description:
             "The permissions the request holds in that company, in alphabetical order: a member's own, the admin level's, a program administrator's while the member administers a program, and the rights of the member's program grants. " +
             "A session holds those it took when it chose the company, less a right whose grant has ended since. A token holds its person's there now, on every request. " +
+            "A service account's token holds those that the operations under its scopes need. " +
             "Empty when the request works in no company.",
         },
       },
-      required: ["user", "twoStep", "permissions"],
+      required: ["user", "permissions"],
       additionalProperties: false,
-      description: "The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there.",
+      description:
+        "The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there. " +
+        "For a service account of a compatible client, which only the compatible API lets in, it gives the account: as the user, its id, its own number, its client's name, an empty e-mail address and the language sv; " +
+        "its company and its permissions; and no twoStep and no membership.",
     },
     annotations: { readOnlyHint: true },
   },
