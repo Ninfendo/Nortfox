@@ -12,8 +12,10 @@
 // that is wider than its button breaks onto more lines, clear of the logo or
 // the icon, and the button grows with it: the name of the install's own
 // provider, of up to 100 characters, and a brand's title when the person has
-// set a large text in the browser. The caller passes the title, in the
-// screen's language.
+// set a large text in the browser. The room that the logo has at the left is
+// free at the right too, which keeps the title in the middle; a title that
+// does not fit takes that room first, so a brand's name does not break. The
+// caller passes the title, in the screen's language.
 
 import { KeyRound } from "lucide-react";
 import { cn } from "../cn.ts";
@@ -46,14 +48,14 @@ export function SignInButton({ brand, logo = false, label, className, ...props }
       variant="outline"
       data-sign-in={brand ?? "provider"}
       className={cn(
-        "relative h-auto min-h-10 w-full px-10 py-2 text-sm font-medium whitespace-normal",
+        "relative h-auto min-h-10 w-full gap-0 py-2 pr-3 pl-10 text-sm font-medium whitespace-normal after:w-7 after:content-['']",
         branded !== undefined && BRAND_COLOURS[branded],
         className,
       )}
       {...props}
     >
       <span className="absolute left-3 flex items-center">{branded === undefined ? <KeyRound aria-hidden className="size-5" /> : <BrandLogo brand={branded} />}</span>
-      <span className="min-w-0 text-center break-words">{label}</span>
+      <span className="max-w-full shrink-0 text-center break-words">{label}</span>
     </Button>
   );
 }
