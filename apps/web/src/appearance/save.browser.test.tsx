@@ -332,10 +332,18 @@ describe("a choice in the theme switcher", () => {
     } else {
       getMyAppearance.mockImplementationOnce(() => new Promise(() => undefined));
     }
-    const selectCompany = vi.fn<() => Promise<Session>>(() => {
+    let choosing = Promise.resolve();
+    const selectCompany = vi.fn<() => Promise<Session>>(async () => {
+      await choosing;
       company = SESSION_IN_B;
-      return Promise.resolve(company);
+      return company;
     });
+    /** Makes the next choice of a company wait for the test. */
+    const holdChoice = () => {
+      const held = deferred<undefined>();
+      choosing = held.promise;
+      return held;
+    };
     const server = appearanceServer(undefined, { getSession, getMe: () => Promise.resolve(meIn(company, [])), getMyAppearance, selectCompany, listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
     const sent = () => server.updateMyAppearance.mock.calls.map(([values]) => values);
     /** The window's return, whose slow read has left. */
@@ -343,7 +351,7 @@ describe("a choice in the theme switcher", () => {
       window.dispatchEvent(new Event("focus"));
       await expect.poll(() => (slow === "the session" ? getSession : getMyAppearance).mock.calls.length).toBe(2);
     };
-    return { ...server, session, getSession, getMyAppearance, selectCompany, sent, comeBack };
+    return { ...server, session, getSession, getMyAppearance, selectCompany, holdChoice, sent, comeBack };
   }
 
   it.each(
@@ -374,8 +382,7 @@ describe("a choice in the theme switcher", () => {
   it("keeps what another window saved when the session's answer comes while the choice of another company runs, which has it read again (#253)", async () => {
     const wait = holdSaveWait();
     const server = serverWithSlowReturn("the session");
-    const chosen = deferred<Session>();
-    server.selectCompany.mockImplementationOnce(() => chosen.promise);
+    const chosen = server.holdChoice();
     await pageFor(server);
     await server.comeBack();
     await option("Läge", "Mörkt").click();
@@ -386,7 +393,8 @@ describe("a choice in the theme switcher", () => {
     server.session.resolve(SESSION_IN_COMPANY);
     await pause();
     expect(server.sent()).toEqual([]);
-    chosen.resolve(SESSION_IN_B);
+    chosen.resolve(undefined);
+    await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`, "u") })).toBeVisible();
     await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
   });
 
