@@ -37,21 +37,21 @@ export type FormParameters = ReadonlyMap<string, string>;
 /** What is wrong with a form: its media type, bytes that are no text in UTF-8 or hold U+0000, or a parameter that comes more than once. */
 export type FormFault = "not-a-form" | "no-text" | "repeated";
 
-/** The parameters of a form, or its first fault. */
+/** The parameters of a form, or its first fault: the media type, then any name or value that is no text, then a parameter that comes more than once. */
 export function formOf(contentType: string | null, bytes: Uint8Array): FormParameters | FormFault {
   if (!FORM_MEDIA_TYPE.test(contentType ?? "")) {
     return "not-a-form";
   }
-  const parameters = new Map<string, string>();
+  const pairs: (readonly [name: string, value: string])[] = [];
   // Each byte as one character, as a URL's query holds them.
   for (const [name, value] of sentPairs(Buffer.from(bytes).toString("latin1"))) {
     if (name === null || value === null) {
       return "no-text";
     }
-    if (parameters.has(name)) {
-      return "repeated";
-    }
-    parameters.set(name, value);
+    pairs.push([name, value]);
   }
-  return new Map([...parameters].filter(([, value]) => value !== ""));
+  if (new Set(pairs.map(([name]) => name)).size < pairs.length) {
+    return "repeated";
+  }
+  return new Map(pairs.filter(([, value]) => value !== ""));
 }

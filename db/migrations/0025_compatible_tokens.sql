@@ -227,8 +227,8 @@ $entries$;
 -- short time after that, for a program whose answer was lost, and stays
 -- until its own end.
 --
--- The grant is a plain id, with no foreign key: the purge deletes a code at
--- its end, long before the tokens that it gave.
+-- The grant is a plain id, with no foreign key, as a code names its request.
+-- The purge keeps a used code while a token of its grant is there (below).
 CREATE TABLE access.compatible_access_tokens (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   token_hash bytea NOT NULL CONSTRAINT compatible_access_tokens_token_hash_form CHECK (octet_length(token_hash) = 32),
@@ -638,7 +638,15 @@ $erase$;
 -- The purge -----------------------------------------------------------------------------------
 --
 -- The purge, as 0024 made it, and the compatible API's access and refresh
--- tokens, each at its own end, used and revoked ones too.
+-- tokens, each at its own end, used and revoked ones too. A code that was
+-- not used goes at its end, as before. A used one stays past it while a token
+-- of its grant is left, so whenever it comes back it is found and stops them.
+--
+-- The tokens go first, so a refresh in its last moment has committed its new
+-- pair, or never will, before the codes are read. The unused codes and the
+-- used ones are two statements: the first waits for a login that uses a code
+-- in its last moment and then leaves that code, and the second reads the
+-- tokens that the login gave.
 CREATE OR REPLACE FUNCTION access.purge_expired(at timestamptz) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -672,9 +680,13 @@ BEGIN
       ELSE c.last_request_at <= purge_expired.at - interval '30 days' END
     AND NOT EXISTS (SELECT FROM access.consents AS k WHERE k.oauth_client_id = c.id);
   DELETE FROM access.compatible_requests AS r WHERE r.expires_at <= purge_expired.at;
-  DELETE FROM access.compatible_codes AS c WHERE c.expires_at <= purge_expired.at;
   DELETE FROM access.compatible_access_tokens AS t WHERE t.expires_at <= purge_expired.at;
   DELETE FROM access.compatible_refresh_tokens AS t WHERE t.expires_at <= purge_expired.at;
+  DELETE FROM access.compatible_codes AS c WHERE c.expires_at <= purge_expired.at AND c.used_at IS NULL;
+  DELETE FROM access.compatible_codes AS c
+  WHERE c.expires_at <= purge_expired.at AND c.used_at IS NOT NULL
+    AND NOT EXISTS (SELECT FROM access.compatible_access_tokens AS t WHERE t.grant_id = c.id)
+    AND NOT EXISTS (SELECT FROM access.compatible_refresh_tokens AS t WHERE t.grant_id = c.id);
   DELETE FROM access.recovery_codes AS r WHERE r.used_at IS NOT NULL;
   DELETE FROM access.email_changes AS c WHERE c.expires_at <= purge_expired.at;
   DELETE FROM access.reset_tokens AS t WHERE t.expires_at <= purge_expired.at;

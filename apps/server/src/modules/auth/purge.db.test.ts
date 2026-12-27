@@ -21,8 +21,9 @@
 // OIDC requests at their end, used ones too. Of the compatible API's login
 // (slice 2e, parts 4a and 4b), it deletes the authorization requests, the
 // codes, the access tokens and the refresh tokens at their end, used and
-// revoked ones too. And it erases what a deleted identity still holds, as
-// the deletion erases it. It deletes no identity and no consent. The tests
+// revoked ones too, but a used code only once no token of its login is
+// left, so its return stops them as long as there are any. And it erases
+// what a deleted identity still holds, as the deletion erases it. It deletes no identity and no consent. The tests
 // move the server's clock forwards only.
 
 import { randomBytes, randomUUID } from "node:crypto";
@@ -30,9 +31,11 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addCompatibleClient, addCompatibleConsent } from "../../../test/clients.ts";
 import {
+  approveCompatible,
   issueCompatibleCode,
   logInCompatible,
   openCompatibleRequest,
+  redeemCompatibleCode,
   redeemCompatibleRefresh,
   reuseCompatibleCode,
   somePair,
@@ -489,7 +492,7 @@ describe("the purge of expired login rows", () => {
 
   // The compatible API's login (slice 2e, parts 4a and 4b). A client and a consent stay: a client is never purged, and the history names both.
   describe("the rows of the compatible API's login", () => {
-    it("deletes an authorization request and a code at their end, used ones too, and keeps them until then, and the consent for good", async () => {
+    it("deletes an authorization request and a code at their end, used ones that gave no token too, and keeps them until then, and the consent for good", async () => {
       const company = await aCompany(app, "Testbolaget Gamma AB");
       const client = (await addCompatibleClient(app, company.id, company.asOwner, {}, T0)).row;
       const consent = (await addCompatibleConsent(app, company.id, company.membership, company.asOwner, { clientRowId: client.id })).id;
@@ -512,7 +515,7 @@ describe("the purge of expired login rows", () => {
       expect(await left("access.compatible_clients")).toEqual([client.id]);
     });
 
-    it("deletes an access token an hour after its issue and a refresh token 45 days after its own, used and revoked ones too, long after their code", async () => {
+    it("deletes an access token an hour after its issue and a refresh token 45 days after its own, used and revoked ones too, and their used code with the last of them", async () => {
       const company = await aCompany(app, "Testbolaget Epsilon AB");
       const client = (await addCompatibleClient(app, company.id, company.asOwner, {}, T0)).row;
       const approver = { company: company.id, membership: company.membership, who: company.asOwner };
@@ -524,8 +527,9 @@ describe("the purge of expired login rows", () => {
       expect(await redeemCompatibleRefresh(app, client.id, login.pair.refresh, next, later(T0, 30))).toBe(true);
       const [firstAccess, nextAccess] = [await idsOf("access.compatible_access_tokens", [login.pair.access]), await idsOf("access.compatible_access_tokens", [next.access])];
       const [firstRefresh, nextRefresh] = [await idsOf("access.compatible_refresh_tokens", [login.pair.refresh]), await idsOf("access.compatible_refresh_tokens", [next.refresh])];
+      // The used code stays while a token of its grant does, one of a refresh too, so its return is found and stops them.
       await purge(later(T0, 59));
-      expect(await left("access.compatible_codes")).toEqual([]);
+      expect(await left("access.compatible_codes")).toEqual([login.codeId]);
       expect(await left("access.compatible_access_tokens")).toEqual([...firstAccess, ...nextAccess].sort());
       await purge(later(T0, 60));
       expect(await left("access.compatible_access_tokens")).toEqual(nextAccess);
@@ -536,17 +540,59 @@ describe("the purge of expired login rows", () => {
       expect(await left("access.compatible_refresh_tokens")).toEqual([...firstRefresh, ...nextRefresh].sort());
       await purge(later(T0, 45 * DAY));
       expect(await left("access.compatible_refresh_tokens")).toEqual(nextRefresh);
+      expect(await left("access.compatible_codes")).toEqual([login.codeId]);
       await purge(later(T0, 45 * DAY + 30));
       expect(await left("access.compatible_refresh_tokens")).toEqual([]);
+      expect(await left("access.compatible_codes")).toEqual([]);
       // A revoked token goes at its end too, and not before.
       const stopped = await logInCompatible(app, client.id, approver, { at: later(T0, 46 * DAY) });
       await reuseCompatibleCode(app, client.id, stopped.code, later(T0, 46 * DAY + 1));
       await purge(later(T0, 46 * DAY + 59));
       expect(await left("access.compatible_access_tokens")).toHaveLength(1);
+      expect(await left("access.compatible_codes")).toEqual([stopped.codeId]);
       await purge(later(T0, 91 * DAY));
+      expect(await left("access.compatible_codes")).toEqual([]);
       expect(await left("access.compatible_access_tokens")).toEqual([]);
       expect(await left("access.compatible_refresh_tokens")).toEqual([]);
       expect(await left("access.compatible_consents")).toEqual(expect.arrayContaining([login.consent, stopped.consent]));
+    });
+
+    it("keeps the used code of a login, and of a refresh, that comes in the last moment and commits while the purge waits for it", async () => {
+      const company = await aCompany(app, "Testbolaget Zeta AB");
+      const client = (await addCompatibleClient(app, company.id, company.asOwner, {}, T0)).row;
+      const approver = { company: company.id, membership: company.membership, who: company.asOwner };
+      const [program, purger] = [await db.connect("app"), await db.connect("app")];
+      const pid = await backendPid(purger);
+      /** Runs `use` in a transaction that is still open when the purge of `at` comes, and commits it once the purge waits. */
+      const whilePurging = async (at: Date, use: () => Promise<void>): Promise<void> => {
+        await begin(program, { channel: "compatible" });
+        try {
+          await use();
+          const purged = inTransaction(purger, { channel: "rest" }, () => purger.query("SELECT access.purge_expired($1)", [at]));
+          await untilWaitingForLock(app, pid);
+          await program.query("COMMIT");
+          await purged;
+        } catch (error) {
+          await program.query("ROLLBACK");
+          throw error;
+        }
+      };
+      const { code, codeId } = await approveCompatible(app, client.id, approver, { at: T0 });
+      const [first, last] = [somePair(), somePair()];
+      await whilePurging(later(T0, 10), async () => {
+        expect(await redeemCompatibleCode(program, client.id, code, first, { at: later(T0, 9) })).toBe("issued");
+      });
+      expect(await left("access.compatible_codes")).toEqual([codeId]);
+      // The one refresh token left ends 45 days after the login, and is used a minute before that.
+      const end = later(T0, 45 * DAY + 9);
+      await whilePurging(end, async () => {
+        expect(await redeemCompatibleRefresh(program, client.id, first.refresh, last, later(end, -1))).toBe(true);
+      });
+      expect(await left("access.compatible_codes")).toEqual([codeId]);
+      expect(await left("access.compatible_refresh_tokens")).toHaveLength(1);
+      // The code goes with the last of its tokens.
+      await purge(later(end, 45 * DAY));
+      expect(await left("access.compatible_codes")).toEqual([]);
     });
 
     it("deletes a request past its end with no wait while a sign-in's row that names it is held", async () => {

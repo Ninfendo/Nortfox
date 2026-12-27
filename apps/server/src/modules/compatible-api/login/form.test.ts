@@ -80,6 +80,14 @@ describe("formOf", () => {
     expect(read(body)).toBe("no-text");
   });
 
+  it.each([
+    ["after it", "grant_type=foo&a=1&a=2&b=%FF"],
+    ["before it", "b=%FF&a=1&a=2"],
+    ["in it", "a=1&a=%FF"],
+  ])("tells of a value that is no text before a parameter that comes more than once, wherever it stands: %s", (_where, body) => {
+    expect(read(body)).toBe("no-text");
+  });
+
   it("refuses a form that is no text: a letter in Latin-1 as its byte", () => {
     expect(read(Buffer.from("code=\u00e5", "latin1"))).toBe("no-text");
   });

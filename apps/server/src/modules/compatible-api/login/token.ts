@@ -14,7 +14,7 @@
 //   the consent stays (the owner's choice of 2026-12-05, D50): a code used
 //   twice may be stolen. That is judged before the redirect URI, the
 //   verifier and the member's state, so a thief's use counts whatever it
-//   sent. The purge deletes a used code at its end, and it is unknown after.
+//   sent. The purge keeps a used code while a token that it gave is left.
 //   A verifier for a request that sent no challenge is refused as a request
 //   that is not well formed (RFC 9700, 4.8.2).
 // - refresh_token: the refresh token, the client's own, within 45 days of

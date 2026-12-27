@@ -37,6 +37,7 @@ import { challengeOf, expectNoTokensButIssuedFromSignInApps, someVerifier } from
 import { MINUTE, SECOND, expectNoSecretsAtRestFromSignInApps, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../../test/sign-in.ts";
 import { apiCompany, calls, newMember, sessionIn, type ApiCompany } from "../../../../test/users.ts";
 import { newCompatibleCode, newCompatibleRefreshToken } from "../../../auth/client-credentials.ts";
+import { purgeExpired } from "../../auth/purge.ts";
 
 const { client: INVALID_CLIENT, code: CODE_REFUSED, usedCode: CODE_USED, refreshToken: REFRESH_REFUSED } = PROGRAM_REFUSALS;
 
@@ -227,6 +228,20 @@ describe("the token step of the compatible API", () => {
       // For another client it names nothing.
       await expectProgramRefused(await exchangeProgramCode(server, other, code), CODE_REFUSED);
     });
+
+    it("that comes back after its ten minutes, and after the purge that ends the unused ones, still stops the tokens that it gave", async () => {
+      const code = await approveProgram(server, program, alfa);
+      const first = await programTokensOf(await exchangeProgramCode(server, program, code));
+      const second = await programTokensOf(await refreshProgram(server, program, first.refresh_token));
+      server.clock.advance(11 * MINUTE);
+      await purgeExpired(pool.database, server.clock.now());
+      expect(await Promise.all([first, second].map((tokens) => statusOf(tokens.access_token)))).toEqual([200, 200]);
+      await expectProgramRefused(await exchangeProgramCode(server, program, code), CODE_USED);
+      for (const tokens of [first, second]) {
+        await expectNamesNobody(server, tokens.access_token);
+      }
+      await expectProgramRefused(await refreshProgram(server, program, second.refresh_token), REFRESH_REFUSED);
+    });
   });
 
   describe("a refresh token", () => {
@@ -354,6 +369,28 @@ describe("the token step of the compatible API", () => {
       ["U+0000", "grant_type=refresh_token&refresh_token=a%00", {}, "The form must be text in UTF-8, without U+0000."],
     ])("with %s is refused with a text of NortFox's own", async (_what, body, headers, text) => {
       await expectProgramRefused(await postAsProgram(server, TOKEN_PATH, program, body, headers), invalidProgramRequest(text));
+    });
+
+    it("with two faults is told the first, in the order that docs/api.md gives them", async () => {
+      const verifier = `code_verifier=${someVerifier()}`;
+      const elsewhere = `redirect_uri=${encodeURIComponent("https://elsewhere.example.com/callback")}`;
+      const live = await approveProgram(server, program, alfa);
+      const late = await approveProgram(server, other, alfa);
+      const json = { "content-type": "application/json" };
+      const send = async (body: string, headers: Readonly<Record<string, string>> = {}, client = program): Promise<Response> => postAsProgram(server, TOKEN_PATH, client, body, headers);
+      await expectProgramRefused(await send("a=%FF", json), invalidProgramRequest("The body must be a form, application/x-www-form-urlencoded."));
+      await expectProgramRefused(await send("grant_type=foo&a=1&a=2&b=%FF"), invalidProgramRequest("The form must be text in UTF-8, without U+0000."));
+      await expectProgramRefused(await send("a=1&a=2"), invalidProgramRequest("A parameter is given more than once."));
+      await expectProgramRefused(await send(`code=${live}&${verifier}`), invalidProgramRequest("grant_type is required: authorization_code or refresh_token."));
+      await expectProgramRefused(await send(`grant_type=foo&code=${live}&${verifier}`), unsupported("foo"));
+      await expectProgramRefused(await send(`grant_type=authorization_code&${verifier}`), invalidProgramRequest("code is required."));
+      await expectProgramRefused(
+        await send(`grant_type=authorization_code&code=${live}&${verifier}&${elsewhere}`),
+        invalidProgramRequest("code_verifier was sent, but the authorization request had no code_challenge."),
+      );
+      // A code that no longer lives is told as that, whatever came with it.
+      server.clock.advance(10 * MINUTE);
+      await expectProgramRefused(await send(`grant_type=authorization_code&code=${late}&${verifier}`, {}, other), CODE_REFUSED);
     });
 
     it("past 1 MiB gets 413 with no body, whoever sends it, and is not read further (D54)", async () => {

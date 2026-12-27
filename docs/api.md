@@ -814,7 +814,7 @@ The good answer is 200, `application/json`, with `access_token`, `expires_in` (3
 
 - **The access token** is a JWT (RS256), as a program that reads its claims expects: its `tenantId` is the company's `DatabaseNumber`, and its `userId` the person's user number. A claim whose value in the established system is not known is there, and empty; the module's own page lists them. It lasts an hour. The server reads nothing of it: it keeps the token's SHA-256 and looks that up on every request, so a changed or a home-made token names nobody, and no key is published. Each process signs with a key of its own, made at its start.
 - **The refresh token** is `nfh_` and 36 hexadecimal digits in small letters. It lasts 45 days from its own issue, and each refresh gives a new pair. A refresh token works once. For 60 seconds after its first use it is taken again, each time with a new pair, so a program whose answer was lost, or that refreshes twice at once, stays logged in. The access tokens given before a refresh last out their hour.
-- **A code that comes back** is refused, and every token that its login gave stops, those of its refreshes too, since a code used twice may be stolen. The person's consent stays, and so do the tokens of the program's other logins. This holds while the server keeps the used code: a purge deletes it when its 10 minutes are over, and from then on it is a code that names nothing, which stops nothing.
+- **A code that comes back** is refused, and every token that its login gave stops, those of its refreshes too, since a code used twice may be stolen. The person's consent stays, and so do the tokens of the program's other logins. The server keeps a used code until the last token of its login has ended, so this holds also after its 10 minutes. Then a purge deletes it, and it is a code that names nothing.
 - **A refusal is not a use.** A code refused for its redirect URI or its verifier, or because the member is not active in the company, works after it, while it lasts. So does a refresh token refused for the member's state.
 
 The checks run in the order of the list, and the first fault gives the answer. Each but the first is 400 with `{"error": ..., "error_description": ...}`; the two content types are the established ones:
@@ -831,7 +831,7 @@ The checks run in the order of the list, and the first fault gives the answer. E
 | Any other `grant_type` | `unsupported_grant_type` | `Grant type "<sent>" not supported` | plain |
 | No `code` | `invalid_request` | `code is required.` | plain |
 | A code that was used before | `invalid_grant` | `Authorization code doesn't exist or is invalid for the client` | HTML |
-| A `code_verifier` for a request that sent no `code_challenge` | `invalid_request` | `code_verifier was sent, but the authorization request had no code_challenge.` | plain |
+| A `code_verifier` with a code of the client's own that still lives, whose authorization request sent no `code_challenge` | `invalid_request` | `code_verifier was sent, but the authorization request had no code_challenge.` | plain |
 | Any other code that does not hold | `invalid_grant` | `Authorization code doesn't exist or is invalid for the client` | plain |
 | No `refresh_token` | `invalid_request` | `refresh_token is required.` | plain |
 | A refresh token that does not hold | `invalid_grant` | `Invalid refresh token` | HTML |

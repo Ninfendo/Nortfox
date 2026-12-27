@@ -172,7 +172,7 @@ describe("docs/api.md's token step and revoke endpoint of the compatible API", (
   it("gives the lifetimes of a code, an access token and a refresh token, and how long a used refresh token is taken again", () => {
     expect(lineStarting(compatible, "- `redirectTo` holds `code`")).toContain(`works once, for ${code})`);
     expect(lineStarting(compatible, "| `authorization_code` | `code` |")).toContain(`within its ${code}, not used before`);
-    expect(lineStarting(compatible, "- **A code that comes back**")).toContain(`when its ${code} are over`);
+    expect(lineStarting(compatible, "- **A code that comes back**")).toContain(`also after its ${code}.`);
     expect(lineStarting(compatible, "- **The access token**")).toContain(`It lasts an ${access}.`);
     expect(lineStarting(compatible, "| `refresh_token` | `refresh_token` |")).toContain(`within its ${refresh}, and either not used before or used first within the last ${again}.`);
     const token = lineStarting(compatible, "- **The refresh token**");
@@ -200,20 +200,28 @@ describe("docs/api.md's token step and revoke endpoint of the compatible API", (
     expect(lineStarting(compatible, "- The answer is always 200")).toContain(`200 \`${await revoked.text()}\`, as \`${String(revoked.headers.get("content-type"))}\``);
   });
 
-  it("gives each refusal of the token step, with its error, its text and its type, and no other", async () => {
+  it("gives each refusal of the token step in the order of its checks, with its error, its text and its type, and no other", async () => {
     const TYPES: Readonly<Record<string, string>> = { HTML: "text/html; charset=UTF-8", plain: "text/plain;charset=UTF-8" };
     expect(lineStarting(compatible, "`HTML` is")).toContain(`\`HTML\` is \`${String(TYPES["HTML"])}\` and \`plain\` is \`${String(TYPES["plain"])}\`.`);
     const start = compatible.findIndex((line) => /^\| What is wrong +\| `error` +\| The text +\| The type +\|$/.test(line));
     const rows = compatible.slice(start + 2, compatible.findIndex((line, index) => index > start && !line.startsWith("|"))).map((row) => row.split("|").map((cell) => cell.trim()));
     const [past, ...others] = rows;
     expect(past?.slice(1, 5)).toEqual([`A body past ${limit}`, `${String(tooLarge().status)}, with no body`, "", ""]);
+    // The order of the checks, which login/token.db.test.ts proves with requests that have two faults.
     const answers = [
+      invalidRequest("cut"),
       invalidClient(),
-      invalidCode(),
-      usedCode(),
-      invalidRefreshToken(),
+      invalidRequest("not-a-form"),
+      invalidRequest("no-text"),
+      invalidRequest("repeated"),
+      invalidRequest("grantTypeMissing"),
       unsupportedGrantType("<sent>"),
-      ...(Object.keys(FORM_REFUSALS) as (keyof typeof FORM_REFUSALS)[]).map((fault) => invalidRequest(fault)),
+      invalidRequest("codeMissing"),
+      usedCode(),
+      invalidRequest("verifierUnasked"),
+      invalidCode(),
+      invalidRequest("refreshTokenMissing"),
+      invalidRefreshToken(),
     ];
     const given = await Promise.all(
       answers.map(async (answer) => {
@@ -222,7 +230,9 @@ describe("docs/api.md's token step and revoke endpoint of the compatible API", (
       }),
     );
     const written = others.map(([, , error = "", text = "", type = ""]) => [400, names([error]).join(), names([text]).join(), TYPES[type]].join(" | "));
-    expect(written.toSorted()).toEqual(given.toSorted());
+    expect(written).toEqual(given);
+    // The list above leaves no text of FORM_REFUSALS out.
+    expect(Object.values(FORM_REFUSALS).filter((text) => !given.some((answer) => answer.includes(` | ${text} | `)))).toEqual([]);
   });
 });
 

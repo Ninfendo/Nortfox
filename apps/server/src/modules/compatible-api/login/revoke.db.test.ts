@@ -231,6 +231,7 @@ describe("the revoke endpoint of the compatible API", () => {
       [JSON.stringify({ token: refreshToken }), { "content-type": "application/json" }, "The body must be a form, application/x-www-form-urlencoded."],
       [`token=${refreshToken}&token=${refreshToken}`, {}, "A parameter is given more than once."],
       [`token=${refreshToken}&token_type_hint=%FF`, {}, "The form must be text in UTF-8, without U+0000."],
+      [`token=${refreshToken}&token=${refreshToken}&token_type_hint=%FF`, {}, "The form must be text in UTF-8, without U+0000."],
     ] as const) {
       await expectProgramRefused(await postAsProgram(server, REVOKE_PATH, program, body, headers), invalidProgramRequest(text));
     }
