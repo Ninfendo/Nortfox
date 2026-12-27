@@ -11,12 +11,23 @@
 // Each parameter comes at most once, also one that the endpoint does not
 // know, so no value is checked while another is used, and one with no value
 // counts as one that was not sent.
+//
+// A form of more than 100 parameters is refused before any of them is read,
+// by its & signs alone. Reading one costs some work, and 1 MiB holds half a
+// million, which would hold the server for seconds (issue #268). No program
+// of the login sends more than a handful.
 
 import { bodyBytes } from "../wire/read.ts";
 import { sentPairs } from "./query.ts";
 
 /** A form's media type (RFC 9110, 8.3.1), with any parameters, in any case. */
 const FORM_MEDIA_TYPE = /^application\/x-www-form-urlencoded[ \t]*(;|$)/i;
+
+/** The most parameters that a form may hold, those with nothing in them too. */
+export const MAX_PARAMETERS = 100;
+
+/** The byte between two parameters, &. */
+const SEPARATOR = 0x26;
 
 /** What a request's body came to: its bytes, a body past 1 MiB, or one that ended before its end. */
 export type FormBody = { readonly kind: "read"; readonly bytes: Uint8Array } | { readonly kind: "too-large" } | { readonly kind: "cut" };
@@ -34,13 +45,28 @@ export async function readFormBody(request: Request): Promise<FormBody> {
 /** A form's parameters: each name, in its exact letters, with its one value, which is not empty. */
 export type FormParameters = ReadonlyMap<string, string>;
 
-/** What is wrong with a form: its media type, bytes that are no text in UTF-8 or hold U+0000, or a parameter that comes more than once. */
-export type FormFault = "not-a-form" | "no-text" | "repeated";
+/** What is wrong with a form: its media type, more parameters than it may hold, bytes that are no text in UTF-8 or hold U+0000, or a parameter that comes more than once. */
+export type FormFault = "not-a-form" | "too-many" | "no-text" | "repeated";
 
-/** The parameters of a form, or its first fault: the media type, then any name or value that is no text, then a parameter that comes more than once. */
+/** Whether a form holds more parameters than it may: n signs part n + 1 of them. It looks no further than the sign that is one too many. */
+function hasTooMany(bytes: Uint8Array): boolean {
+  let last = -1;
+  for (let signs = 0; signs < MAX_PARAMETERS; signs += 1) {
+    last = bytes.indexOf(SEPARATOR, last + 1);
+    if (last === -1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The parameters of a form, or its first fault: the media type, then the number of the parameters, then any name or value that is no text, then a parameter that comes more than once. */
 export function formOf(contentType: string | null, bytes: Uint8Array): FormParameters | FormFault {
   if (!FORM_MEDIA_TYPE.test(contentType ?? "")) {
     return "not-a-form";
+  }
+  if (hasTooMany(bytes)) {
+    return "too-many";
   }
   const pairs: (readonly [name: string, value: string])[] = [];
   // Each byte as one character, as a URL's query holds them.

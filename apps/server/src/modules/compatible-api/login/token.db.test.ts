@@ -363,6 +363,8 @@ describe("the token step of the compatible API", () => {
   describe("the form", () => {
     it.each([
       ["another media type", '{"grant_type":"refresh_token"}', { "content-type": "application/json" }, "The body must be a form, application/x-www-form-urlencoded."],
+      ["more than 100 parameters, empty ones too", `grant_type=refresh_token&refresh_token=a${"&".repeat(99)}`, {}, "The form holds more than 100 parameters."],
+      ["half a million parameters in 1 MiB", "a&".repeat(512 * 1024), {}, "The form holds more than 100 parameters."],
       ["a parameter twice", "grant_type=refresh_token&refresh_token=a&refresh_token=a", {}, "A parameter is given more than once."],
       ["a grant type twice", "grant_type=refresh_token&refresh_token=a&grant_type=foo", {}, "A parameter is given more than once."],
       ["bytes that are no UTF-8", "grant_type=refresh_token&refresh_token=%FF", {}, "The form must be text in UTF-8, without U+0000."],
@@ -378,7 +380,9 @@ describe("the token step of the compatible API", () => {
       const late = await approveProgram(server, other, alfa);
       const json = { "content-type": "application/json" };
       const send = async (body: string, headers: Readonly<Record<string, string>> = {}, client = program): Promise<Response> => postAsProgram(server, TOKEN_PATH, client, body, headers);
-      await expectProgramRefused(await send("a=%FF", json), invalidProgramRequest("The body must be a form, application/x-www-form-urlencoded."));
+      const many = "&".repeat(100);
+      await expectProgramRefused(await send(`a=%FF${many}`, json), invalidProgramRequest("The body must be a form, application/x-www-form-urlencoded."));
+      await expectProgramRefused(await send(`grant_type=foo&a=1&a=2&b=%FF${many}`), invalidProgramRequest("The form holds more than 100 parameters."));
       await expectProgramRefused(await send("grant_type=foo&a=1&a=2&b=%FF"), invalidProgramRequest("The form must be text in UTF-8, without U+0000."));
       await expectProgramRefused(await send("a=1&a=2"), invalidProgramRequest("A parameter is given more than once."));
       await expectProgramRefused(await send(`code=${live}&${verifier}`), invalidProgramRequest("grant_type is required: authorization_code or refresh_token."));
@@ -391,6 +395,12 @@ describe("the token step of the compatible API", () => {
       // A code that no longer lives is told as that, whatever came with it.
       server.clock.advance(10 * MINUTE);
       await expectProgramRefused(await send(`grant_type=authorization_code&code=${late}&${verifier}`, {}, other), CODE_REFUSED);
+    });
+
+    it("of 100 parameters is read as any other (issue #268)", async () => {
+      const code = await approveProgram(server, program, alfa);
+      const others = Array.from({ length: 98 }, (_, index) => `&x${String(index)}=${String(index)}`).join("");
+      await programTokensOf(await postAsProgram(server, TOKEN_PATH, program, `grant_type=authorization_code&code=${code}${others}`));
     });
 
     it("past 1 MiB gets 413 with no body, whoever sends it, and is not read further (D54)", async () => {

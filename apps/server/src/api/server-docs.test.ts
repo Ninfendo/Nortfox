@@ -35,6 +35,7 @@ import {
   unsupportedGrantType,
   usedCode,
 } from "../modules/compatible-api/login/answers.ts";
+import { MAX_PARAMETERS } from "../modules/compatible-api/login/form.ts";
 import { REDIRECT_URI_MISMATCH, REFUSALS } from "../modules/compatible-api/login/refusals.ts";
 import { WELL_KNOWN } from "../modules/oauth/metadata.ts";
 import { LIFETIMES } from "../modules/oauth/protocol.ts";
@@ -184,9 +185,11 @@ describe("docs/api.md's token step and revoke endpoint of the compatible API", (
     expect(lineStarting(compatible, "| The person approves the same client again")).toContain(`last out their ${access}, unless`);
   });
 
-  it("gives the limit of a body, at both endpoints", () => {
-    expect(lineStarting(compatible, "**The token step.**")).toContain(`of at most ${limit}, `);
-    expect(lineStarting(compatible, "**The revoke endpoint.**")).toContain(`of at most ${limit}, `);
+  it("gives the limit of a body and of its parameters, at both endpoints", () => {
+    const parameters = `${String(MAX_PARAMETERS)} parameters`;
+    expect(lineStarting(compatible, "**The token step.**")).toContain(`of at most ${limit} and ${parameters}, `);
+    expect(lineStarting(compatible, "**The revoke endpoint.**")).toContain(`of at most ${limit} and ${parameters}, `);
+    expect(lineStarting(compatible, "| More than")).toContain(`| More than ${parameters}, empty ones too |`);
     expect(lineStarting(compatible, "- The refusals are the token step's")).toContain(`a body past ${limit}, `);
   });
 
@@ -212,6 +215,7 @@ describe("docs/api.md's token step and revoke endpoint of the compatible API", (
       invalidRequest("cut"),
       invalidClient(),
       invalidRequest("not-a-form"),
+      invalidRequest("too-many"),
       invalidRequest("no-text"),
       invalidRequest("repeated"),
       invalidRequest("grantTypeMissing"),

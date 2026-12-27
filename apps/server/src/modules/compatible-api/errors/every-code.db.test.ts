@@ -277,6 +277,7 @@ const LOGIN_CASES: Readonly<Record<LoginAnswer, LoginCase>> = {
     String.raw`The body must be a form, application\/x-www-form-urlencoded.`,
     post("{}", { "content-type": "application/json" }),
   ),
+  "invalidRequest too-many": refused(PROGRAM_PLAIN, "invalid_request", "The form holds more than 100 parameters.", post("&".repeat(100))),
   "invalidRequest no-text": refused(PROGRAM_PLAIN, "invalid_request", "The form must be text in UTF-8, without U+0000.", post("grant_type=%FF")),
   "invalidRequest repeated": refused(PROGRAM_PLAIN, "invalid_request", "A parameter is given more than once.", post("code=a&code=a")),
   "invalidRequest grantTypeMissing": refused(PROGRAM_PLAIN, "invalid_request", "grant_type is required: authorization_code or refresh_token.", post({})),

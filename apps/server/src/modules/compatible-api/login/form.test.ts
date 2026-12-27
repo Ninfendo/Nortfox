@@ -4,10 +4,12 @@
 // 6749, 3.2 and appendix B): application/x-www-form-urlencoded in UTF-8, read
 // from the bytes as they came, with each parameter once. The body is read
 // before anything else, up to 1 MiB. Any fault is told apart from a value,
-// since a value that nobody sent must never be looked up.
+// since a value that nobody sent must never be looked up. A form of more
+// than 100 parameters is refused before any of them is read, so a body of
+// half a million cannot hold the server (issue #268).
 
-import { describe, expect, it } from "vitest";
-import { formOf, readFormBody, type FormFault, type FormParameters } from "./form.ts";
+import { describe, expect, it, vi } from "vitest";
+import { MAX_PARAMETERS, formOf, readFormBody, type FormFault, type FormParameters } from "./form.ts";
 
 const FORM = "application/x-www-form-urlencoded";
 
@@ -90,6 +92,44 @@ describe("formOf", () => {
 
   it("refuses a form that is no text: a letter in Latin-1 as its byte", () => {
     expect(read(Buffer.from("code=\u00e5", "latin1"))).toBe("no-text");
+  });
+
+  /** `count` parameters, each with a name of its own. */
+  function parameters(count: number): string {
+    return Array.from({ length: count }, (_, index) => `p${String(index)}=${String(index)}`).join("&");
+  }
+
+  // Issue #268: each parameter costs some work, and a body of 1 MiB can hold half a million.
+  it("takes a form of 100 parameters, and refuses one of 101, where an empty one counts too", () => {
+    expect(MAX_PARAMETERS).toBe(100);
+    expect(read(parameters(100))).toHaveLength(100);
+    expect(read(parameters(101))).toBe("too-many");
+    // One after the last sign counts, though it is empty, and so do those between two signs.
+    expect(read(`${parameters(100)}&`)).toBe("too-many");
+    expect(read(`code=a${"&".repeat(99)}`)).toEqual([["code", "a"]]);
+    expect(read(`code=a${"&".repeat(100)}`)).toBe("too-many");
+    // A sign in a value is written %26, and makes no parameter.
+    expect(read(`code=${"%26".repeat(200)}`)).toEqual([["code", "&".repeat(200)]]);
+  });
+
+  it.each([
+    ["the most empty ones that 1 MiB holds", "&".repeat(1024 * 1024)],
+    ["the most that hold a name", "a&".repeat(512 * 1024)],
+    ["one that is no text", `x=%FF&${"a=1&".repeat(100)}`],
+  ])("reads none of the parameters of a form that has too many: %s", (_form, body) => {
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      expect(read(body)).toBe("too-many");
+      expect(decode).not.toHaveBeenCalled();
+      expect(read("code=a")).toEqual([["code", "a"]]);
+      expect(decode).toHaveBeenCalledTimes(2);
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
+  it("tells of another media type before it counts", () => {
+    expect(read("&".repeat(1000), "application/json")).toBe("not-a-form");
   });
 
   it("names a parameter by its exact letters, also one that an object has already", () => {

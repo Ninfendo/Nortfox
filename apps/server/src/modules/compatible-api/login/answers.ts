@@ -13,7 +13,7 @@
 // header. mount.ts adds Cache-Control: no-store to each.
 
 import { wireText } from "../wire/json.ts";
-import type { FormFault } from "./form.ts";
+import { MAX_PARAMETERS, type FormFault } from "./form.ts";
 
 /** The content types seen, byte for byte: a refusal shown as a page, and one that is not. */
 const HTML = "text/html; charset=UTF-8";
@@ -28,6 +28,7 @@ const INVALID_REFRESH_TOKEN = "Invalid refresh token";
 export const FORM_REFUSALS = {
   cut: "The body ended before its end.",
   "not-a-form": "The body must be a form, application/x-www-form-urlencoded.",
+  "too-many": `The form holds more than ${String(MAX_PARAMETERS)} parameters.`,
   "no-text": "The form must be text in UTF-8, without U+0000.",
   repeated: "A parameter is given more than once.",
   grantTypeMissing: "grant_type is required: authorization_code or refresh_token.",

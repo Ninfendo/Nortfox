@@ -801,7 +801,7 @@ A request with a `code`, which belongs at the token step, gets 403 with no body 
 - `denyAuthorizationRequest` gives `error=access_denied` and `state`.
 - A session from a BankID login reads and denies a request, and may not approve one: 422 `bankid-session-not-allowed`, before anything else, and a sign-in with the password in the same browser still approves it.
 
-**The token step.** `POST /oauth-v1/token` is where a program trades the code, and later each refresh token, for its tokens. It takes a form, `application/x-www-form-urlencoded` in UTF-8, of at most 1 MiB, and the client proves itself with HTTP Basic, its client id and its secret, and in no other way: a `client_secret` in the form counts for nothing. A parameter without a value counts as one that was not sent, one that the step does not know is ignored, and each may come once only.
+**The token step.** `POST /oauth-v1/token` is where a program trades the code, and later each refresh token, for its tokens. It takes a form, `application/x-www-form-urlencoded` in UTF-8, of at most 1 MiB and 100 parameters, and the client proves itself with HTTP Basic, its client id and its secret, and in no other way: a `client_secret` in the form counts for nothing. A parameter without a value counts as one that was not sent, one that the step does not know is ignored, and each may come once only.
 
 | `grant_type` | Parameters | Rule |
 | --- | --- | --- |
@@ -825,6 +825,7 @@ The checks run in the order of the list, and the first fault gives the answer. E
 | A body that ended early | `invalid_request` | `The body ended before its end.` | plain |
 | No client id and secret in HTTP Basic, an unknown or a deleted client, or a wrong secret | `invalid_client` | `The client credentials are invalid` | HTML |
 | Another content type than a form's | `invalid_request` | `The body must be a form, application/x-www-form-urlencoded.` | plain |
+| More than 100 parameters, empty ones too | `invalid_request` | `The form holds more than 100 parameters.` | plain |
 | A name or a value that is not UTF-8, or holds U+0000 | `invalid_request` | `The form must be text in UTF-8, without U+0000.` | plain |
 | A parameter sent twice | `invalid_request` | `A parameter is given more than once.` | plain |
 | No `grant_type` | `invalid_request` | `grant_type is required: authorization_code or refresh_token.` | plain |
@@ -838,7 +839,7 @@ The checks run in the order of the list, and the first fault gives the answer. E
 
 `HTML` is `text/html; charset=UTF-8` and `plain` is `text/plain;charset=UTF-8`. The grant type of a service account comes with part 5 of the slice, and is not supported until then.
 
-**The revoke endpoint.** `POST /oauth-v1/revoke` is where a program gives a refresh token back, as when its user logs out. The client proves itself as at the token step, and the form, of at most 1 MiB, holds `token`, the refresh token, and `token_type_hint`, which is not needed and changes nothing. A refresh token of the client's own that was not used before is refused from then on. The access tokens it gave last out their hour.
+**The revoke endpoint.** `POST /oauth-v1/revoke` is where a program gives a refresh token back, as when its user logs out. The client proves itself as at the token step, and the form, of at most 1 MiB and 100 parameters, holds `token`, the refresh token, and `token_type_hint`, which is not needed and changes nothing. A refresh token of the client's own that was not used before is refused from then on. The access tokens it gave last out their hour.
 
 - The answer is always 200 `{"revoked":true}`, as `text/html; charset=UTF-8` with `Cache-Control: no-store`, also when nothing was revoked: for a token that names nothing, an access token, one that was used, revoked or is too old, another client's, and a form without a `token`. So it tells nothing of a token. A used refresh token is still taken again for the rest of its 60 seconds.
 - The refusals are the token step's, in its order: a body past 1 MiB, one that ended early, a client that does not prove itself, and a form that cannot be read.
