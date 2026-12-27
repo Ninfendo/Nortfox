@@ -237,6 +237,68 @@ describe("AmountField", () => {
     await expect.poll(() => shown()?.textContent).toBe(seen);
   });
 
+  it.each([
+    ["space-comma", "SEK", true, "1234567,89"],
+    ["space-comma", "SEK", false, "1234567,89 SEK"],
+    ["comma-point", "SEK", true, "1,234,567.89"],
+    ["comma-point", "EUR", false, "1,234,567.89 EUR"],
+  ] as const)("opens in %s and %s, all in SEK %s, with the caret on the side of the digit that was clicked, for each digit (#252)", async (form, currency, allSek, text) => {
+    await render(<Form form={form} currency={currency} allSek={allSek} start={123456789n} />);
+    expect(shown()?.textContent).toBe(text);
+    // The digits stand still once their font has loaded.
+    await document.fonts.ready;
+    const placed: string[] = [];
+    const wanted: string[] = [];
+    /** How many of the digits and the decimal sign, which the open field holds, stand before the character. */
+    let before = 0;
+    for (const [at, character] of Array.from(text).entries()) {
+      if (/[0-9]/u.test(character)) {
+        const { left, right } = characterAt(at);
+        for (const [side, x] of [["left", left + 0.5], ["middle", (left + right) / 2], ["right", right - 0.5]] as const) {
+          await clickAt(x);
+          await expect.element(input()).toHaveFocus();
+          // The caret stands there once the press is over, and nothing is selected.
+          await expect.poll(() => field().selectionStart === field().selectionEnd).toBe(true);
+          const caret = (field().selectionStart ?? -1) - before;
+          placed.push(`${character} ${side}: ${side === "middle" && (caret === 0 || caret === 1) ? "beside" : String(caret)}`);
+          wanted.push(`${character} ${side}: ${{ left: "0", middle: "beside", right: "1" }[side]}`);
+          field().blur();
+          await expect.poll(() => shown()?.textContent).toBe(text);
+        }
+      }
+      before += character === (form === "comma-point" ? "," : " ") ? 0 : 1;
+    }
+    expect(wanted).toHaveLength(9 * 3);
+    expect(placed).toEqual(wanted);
+  });
+
+  it("puts the caret by a click also where the text was selected whole when the field was left, as Tab selects it", async () => {
+    await render(<Form form="space-comma" start={123456789n} />);
+    (page.getByTestId("before").element() as HTMLElement).focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(input()).toHaveFocus();
+    expect([field().selectionStart, field().selectionEnd]).toEqual([0, "1234567,89".length]);
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => shown()?.textContent).toBe("1234567,89");
+    await clickAt(characterAt(0).right - 0.5);
+    await expect.element(input()).toHaveFocus();
+    await expect.poll(() => [field().selectionStart, field().selectionEnd]).toEqual([1, 1]);
+  });
+
+  it("selects what a press drags over from the closed field too, as any field does", async () => {
+    await render(<Form form="space-comma" start={123456789n} />);
+    const box = boxOf(field());
+    const y = box.height / 2;
+    await userEvent.dragAndDrop(page.elementLocator(groupOf(field())), page.elementLocator(groupOf(field())), {
+      sourcePosition: { x: characterAt("1234".length).left - box.left, y },
+      targetPosition: { x: characterAt("1234567,8".length).right - box.left, y },
+    });
+    await expect.element(input()).toHaveFocus();
+    const { selectionStart, selectionEnd, value } = field();
+    expect(selectionEnd).toBe(value.length);
+    expect(value.slice(selectionStart ?? 0)).toMatch(/^4?567,89$/u);
+  });
+
   it("opens with a click on the shown amount and with Tab, and is one Tab stop between what stands before and after it", async () => {
     await render(<Form form="space-comma" start={123450n} />);
     const box = shown()?.getBoundingClientRect();

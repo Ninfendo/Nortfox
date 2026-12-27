@@ -16,8 +16,10 @@
 // then. The shown amount is for the eye alone and takes no pointer, so a
 // click on it opens the input, as Tab does. While the input shows its own
 // text, the code stands where the amount has it, and the text ends before it
-// either way. So the digits keep their place, but for the gaps, and a click
-// opens the text where the person clicked. The input fills the box, the
+// either way. So the digits keep their place, but for the gaps and the group
+// signs, which are in the shown amount alone. A click that opens the text
+// therefore puts the caret beside the digit that the person clicked, on the
+// side of it that was clicked (caretAt). The input fills the box, the
 // code's place too, so its focus ring goes around the whole. The box is drawn
 // by the style's input group, so its border and its ring are there either
 // way. It is 144 px wide (rules.md, section 3), in a Field too, and as wide as
@@ -147,6 +149,33 @@ function read(text: string, currency: string, form: NumberForm): { readonly valu
   return reading.ok ? { value: reading.minor, error: undefined } : { value: undefined, error: reading.code };
 }
 
+/**
+ * Where in `digits`, the input's text, a press at `x` px on the amount that
+ * `shown` shows puts the caret: after each character of it whose middle is
+ * left of the press. A group sign and the currency's code are not in the text.
+ */
+function caretAt(x: number, shown: Element, digits: string): number {
+  const texts = document.createTreeWalker(shown, NodeFilter.SHOW_TEXT);
+  const character = document.createRange();
+  let read = 0;
+  let caret = 0;
+  while (texts.nextNode()) {
+    const text = texts.currentNode as Text;
+    for (let at = 0; at < text.length && read < digits.length; at += 1) {
+      if (text.data[at] === digits[read]) {
+        read += 1;
+        character.setStart(text, at);
+        character.setEnd(text, at + 1);
+        const { left, right } = character.getBoundingClientRect();
+        if ((left + right) / 2 < x) {
+          caret = read;
+        }
+      }
+    }
+  }
+  return caret;
+}
+
 /** The line under the box: the error, if there is one, in the help text's place. */
 function lineOf(error: string | undefined, hint: string | undefined): Line | undefined {
   if (error !== undefined) {
@@ -176,6 +205,7 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
   const codeId = useId();
   const lineId = useId();
   const [focused, setFocused] = useState(false);
+  const drawn = useRef<HTMLSpanElement>(null);
   const [typed, setTyped] = useState<Typed | undefined>(undefined);
   // React renders again at once, so a text that the caller's own value took the place of never shows again.
   if (typed !== undefined && typed.value !== value) {
@@ -203,7 +233,7 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
       {/* A field that is disabled is dimmed as a whole, once: some of the styles do so themselves. */}
       <span data-slot="input-group" className="cn-input-group group/input-group relative flex w-full min-w-fit items-center has-disabled:opacity-50">
         {amount !== undefined && (
-          <span aria-hidden className={cn("cn-input cn-input-group-input pointer-events-none flex h-full flex-1 items-center justify-end", !shows && "invisible")}>
+          <span ref={drawn} aria-hidden className={cn("cn-input cn-input-group-input pointer-events-none flex h-full flex-1 items-center justify-end", !shows && "invisible")}>
             <Amount minor={amount} currency={currency} allSek={allSek} />
           </span>
         )}
@@ -220,6 +250,17 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
           aria-describedby={[describedBy, code !== undefined && codeId, line !== undefined && lineId].filter(Boolean).join(" ") || undefined}
           onChange={(event) => {
             setTyped({ text: event.target.value, error: own, value });
+          }}
+          onMouseDown={({ button, clientX, currentTarget }) => {
+            if (button === 0 && shows && drawn.current !== null) {
+              const caret = caretAt(clientX, drawn.current, digits);
+              // The press gives the input focus and a caret of the browser's own first, and may have gone on to select by then.
+              window.setTimeout(() => {
+                if (currentTarget.selectionStart === currentTarget.selectionEnd) {
+                  currentTarget.setSelectionRange(caret, caret);
+                }
+              });
+            }
           }}
           onFocus={() => {
             setFocused(true);
