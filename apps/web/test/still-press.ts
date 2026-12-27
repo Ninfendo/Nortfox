@@ -8,7 +8,9 @@
 // pressByATool sends what Chromium sends for one, and
 // pressByAToolWithNoPointer what a browser sends that tells of no pointer
 // then. A key that is held down goes through the protocol too:
-// userEvent.keyboard gives no key that repeats.
+// userEvent.keyboard gives no key that repeats. A press at a place, whatever
+// stands there by then, is the second half of a double press on a control
+// that has gone.
 
 import { cdp } from "vitest/browser";
 
@@ -19,12 +21,18 @@ declare module "vitest/browser" {
   }
 }
 
-/** The middle of an element, in the outer page's pixels, where the test runner shows the test's page in a frame. */
-function middleOf(element: Element): { readonly x: number; readonly y: number } {
+/** A place in the window, in the outer page's pixels, where the test runner shows the test's page in a frame. */
+export interface Place {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** A place in an element: halfway across it, and `down` it, from 0 at its top to 1 at its bottom. */
+export function placeIn(element: Element, down = 0.5): Place {
   const own = element.getBoundingClientRect();
   const frame = window.frameElement?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
   const scale = frame.width / window.innerWidth;
-  return { x: frame.x + (own.x + own.width / 2) * scale, y: frame.y + (own.y + own.height / 2) * scale };
+  return { x: frame.x + (own.x + own.width / 2) * scale, y: frame.y + (own.y + own.height * down) * scale };
 }
 
 /**
@@ -38,10 +46,28 @@ async function send(method: Parameters<ReturnType<typeof cdp>["send"]>[0], parts
 
 /** A finger taps the element, and does not move: a pointerdown and a click, with no pointermove. */
 export async function tapWithAStillFinger(element: Element): Promise<void> {
+  await tapAt(placeIn(element));
+}
+
+/** A finger taps a place of the window, whatever stands there. */
+export async function tapAt(place: Place): Promise<void> {
   await send("Input.dispatchTouchEvent", [
-    { type: "touchStart", touchPoints: [middleOf(element)] },
+    { type: "touchStart", touchPoints: [place] },
     { type: "touchEnd", touchPoints: [] },
   ]);
+}
+
+/** The parts of a mouse's click at a place of the window, which the browser counts as the first or the second of a double-click. */
+const clickOf = (place: Place, clickCount: 1 | 2) => ["mousePressed", "mouseReleased"].map((type) => ({ type, button: "left", clickCount, pointerType: "mouse", ...place }));
+
+/** A mouse that has not moved clicks a place of the window, whatever stands there. `count` is 2 for the second half of what the system takes for a double-click. */
+export async function clickAt(place: Place, count: 1 | 2 = 1): Promise<void> {
+  await send("Input.dispatchMouseEvent", clickOf(place, count));
+}
+
+/** A mouse that has not moved clicks a place of the window twice, as fast as a double-click: the browser counts the second click as one. */
+export async function doubleClickAt(place: Place): Promise<void> {
+  await send("Input.dispatchMouseEvent", [...clickOf(place, 1), ...clickOf(place, 2)]);
 }
 
 /** A mouse or a pen that has not moved clicks the element: the focus moves there after its mousedown. */
@@ -56,7 +82,7 @@ export async function halfAClick(half: "down" | "up", element: Element): Promise
 
 /** The parts of a click with the left button, at the middle of the element. */
 async function stillButton(parts: readonly string[], pointerType: "mouse" | "pen", element: Element): Promise<void> {
-  const press = { button: "left", clickCount: 1, pointerType, ...middleOf(element) } as const;
+  const press = { button: "left", clickCount: 1, pointerType, ...placeIn(element) } as const;
   await send(
     "Input.dispatchMouseEvent",
     parts.map((type) => ({ type, ...press })),

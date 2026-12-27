@@ -1091,7 +1091,9 @@ describe("the proof of a change", () => {
     const texts = ME_TEXTS[language];
     const { client, updateMe } = personServer({ ...SESSION, user: { ...SESSION.user, language } }, { mobile: MOBILE });
     await shown(client());
-    await userEvent.click(button(texts.t("me.personal.change-row", { row: texts.t("me.personal.mobile").toLowerCase() })));
+    // With a key: "Ta bort mobilnummer" may come right under a press on "Ändra", as with the second half of a double press (shared/second-press.ts).
+    (button(texts.t("me.personal.change-row", { row: texts.t("me.personal.mobile").toLowerCase() })).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
     await userEvent.click(button(texts.t("me.personal.remove-mobile")));
     const typed = field(texts.t("login.password"));
     await expect.element(typed).toHaveFocus();

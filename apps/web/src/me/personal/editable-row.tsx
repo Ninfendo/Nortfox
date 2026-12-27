@@ -34,6 +34,9 @@
 //   it closes. A control of the row that goes with the focus on it, as when
 //   an answer comes late, gives it to the first control in its place: else
 //   the focus falls to the page's body (docs/design/rules.md, section 9).
+// - Under a double press on a button of the row another control comes, such
+//   as "Ta bort mobilnummer", or nothing that takes a focus. The page keeps
+//   the second half from both (shared/second-press.ts).
 
 import type { Operations, Profile, Session } from "@nortfox/client";
 import type { AnyTextKey, Message } from "@nortfox/i18n";

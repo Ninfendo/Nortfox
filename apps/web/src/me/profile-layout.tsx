@@ -27,7 +27,9 @@
 // focus, so a screen reader reads it and Tab goes on into the section; the
 // first section of a visit moves no focus, as a page that loads does. The
 // heading also takes the focus of a look that goes, such as a failed read's
-// "Försök igen" that succeeded. The document's title names the section.
+// "Försök igen" that succeeded. The document's title names the section. The
+// second half of a double press on what has just gone does nothing on any of
+// the pages (shared/second-press.ts).
 
 import type { Company, Session } from "@nortfox/client";
 import {
@@ -59,6 +61,7 @@ import type { Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
 import { LanguageLookProvider } from "./shared/language-look.ts";
 import { NoticeRegion } from "./shared/notices.tsx";
+import { useIgnoresSecondPress } from "./shared/second-press.ts";
 import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
 
@@ -81,6 +84,7 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
   const { user, company } = session;
   const reason = online ? undefined : t("outside.needs-connection");
   useDocumentTitle(t("me.title.section", { section: texts.text(section.name) }));
+  useIgnoresSecondPress();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const languageLook = useRef<HTMLDivElement>(null);
