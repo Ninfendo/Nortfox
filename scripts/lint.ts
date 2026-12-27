@@ -17,7 +17,9 @@
 //
 //   node --trace-gc scripts/lint.ts
 //
-// Any argument goes on to each process, such as pnpm lint --fix.
+// Any argument goes on to each process, such as pnpm lint --fix. A file is
+// linted beside the whole repository, as with one process, and the last
+// process does not warn when the file is in a folder that it leaves out.
 
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -29,7 +31,7 @@ export const OWN_PROCESS: readonly string[] = ["apps/server", "apps/web"];
 
 /** The arguments of each ESLint process: one for each folder of OWN_PROCESS, and one for all the rest. */
 export function lintRuns(): readonly (readonly string[])[] {
-  const rest = [".", ...OWN_PROCESS.flatMap((folder) => ["--ignore-pattern", `${folder}/`])];
+  const rest = [".", ...OWN_PROCESS.flatMap((folder) => ["--ignore-pattern", `${folder}/`]), "--no-warn-ignored"];
   return [...OWN_PROCESS.map((folder) => [folder]), rest].map((args) => [...args, "--max-warnings", "0"]);
 }
 

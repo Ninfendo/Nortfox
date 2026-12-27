@@ -15,22 +15,30 @@ import { OWN_PROCESS, lint, lintRuns } from "./lint.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** What an ESLint process with these arguments reads: whether it reads a file of the repository, by its path. */
-function readerOf(args: readonly string[]): (path: string) => Promise<boolean> {
+/** What the arguments of an ESLint process say: the folders that it reads, and the options that leave a file out. */
+function optionsOf(args: readonly string[]): { readonly targets: readonly string[]; readonly eslint: ESLint } {
   const targets: string[] = [];
   const ignorePatterns: string[] = [];
+  let warnIgnored = true;
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] ?? "";
     if (arg === "--ignore-pattern") {
       ignorePatterns.push(args[(at += 1)] ?? "");
     } else if (arg === "--max-warnings") {
       at += 1;
+    } else if (arg === "--no-warn-ignored") {
+      warnIgnored = false;
     } else {
-      expect(arg, "a run takes a folder and these two options alone").not.toMatch(/^-/);
+      expect(arg, "a run takes a folder and these three options alone").not.toMatch(/^-/);
       targets.push(arg);
     }
   }
-  const eslint = new ESLint({ cwd: ROOT, ignorePatterns });
+  return { targets, eslint: new ESLint({ cwd: ROOT, ignorePatterns, warnIgnored }) };
+}
+
+/** Whether an ESLint process with these arguments reads a file of the repository, by its path. */
+function readerOf(args: readonly string[]): (path: string) => Promise<boolean> {
+  const { targets, eslint } = optionsOf(args);
   return async (path) => targets.some((target) => target === "." || path.startsWith(`${target}/`)) && !(await eslint.isPathIgnored(`${ROOT}${path}`));
 }
 
@@ -76,8 +84,17 @@ describe("the processes of pnpm lint", () => {
     expect(lintRuns()).toEqual([
       ["apps/server", "--max-warnings", "0"],
       ["apps/web", "--max-warnings", "0"],
-      [".", "--ignore-pattern", "apps/server/", "--ignore-pattern", "apps/web/", "--max-warnings", "0"],
+      [".", "--ignore-pattern", "apps/server/", "--ignore-pattern", "apps/web/", "--no-warn-ignored", "--max-warnings", "0"],
     ]);
+  });
+
+  // A file given to pnpm lint goes on to each process. ESLint warns of one that the process leaves out, and a warning fails it.
+  it("take a file of a folder that another process reads, and do not warn of it", async () => {
+    const { eslint } = optionsOf(lintRuns().at(-1) ?? []);
+    for (const file of ["apps/server/src/api/report.property.test.ts", "apps/web/vite.config.ts"]) {
+      expect(existsSync(`${ROOT}${file}`), file).toBe(true);
+      expect(await eslint.lintFiles([file]), file).toEqual([]);
+    }
   });
 });
 

@@ -18,9 +18,9 @@
 // The guard reads the compose files and the Caddyfile line by line. So the
 // compose files keep to plain block YAML, and the guard refuses another form:
 // one document, one key to a line with no quotes, each value ended on the
-// line where it starts, and no anchor, alias, merge key or tag. The Caddyfile
-// keeps one directive to a line, opens a block at the end of its line and
-// closes it on a line of its own.
+// line where it starts, a list or a mapping in brackets too, and no anchor,
+// alias, merge key or tag. The Caddyfile keeps one directive to a line, opens
+// a block at the end of its line and closes it on a line of its own.
 
 import { imagesIn, isPostgres } from "./images.ts";
 
@@ -203,7 +203,7 @@ const YAML_LINE_END = /\r\n|[\n\r\u0085\u2028\u2029]/;
 function yamlLines(text: string): Line[] {
   return text
     .split(YAML_LINE_END)
-    .map((line, index) => ({ number: index + 1, text: line.replace(/(?:^|[ \t]+)#.*$/, "").replace(/[ \t]+$/, "") }))
+    .map((line, index) => ({ number: index + 1, text: CLOSED_LINE.exec(line)?.[1] ?? line.replace(/(?:^|[ \t]+)#.*$/, "").replace(/[ \t]+$/, "") }))
     .filter((line) => line.text !== "");
 }
 
@@ -264,20 +264,36 @@ const BEFORE_VALUE = /^ *(?:-(?: +|$))?(?:[A-Za-z0-9_.-]+:(?: +|$))?/;
 /** A string in quotes, from its first quote to its last. */
 const QUOTED = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'`;
 
-/** What stands between two commas in a list or a mapping in brackets: a plain word or a string in quotes, with a key before it or none. */
-const IN_BRACKETS = String.raw` *(?:[\w.-]+: +)?(?:[\w./-]+|${QUOTED}) *`;
+/**
+ * Plain text: it starts with none of YAML's signs, and holds no colon that
+ * ends a key, and no white space but spaces. A quote in it opens nothing. For
+ * YAML a no-break space at its end is a part of the value. keyOf and trimmed
+ * take it off, so the guard would find a pinned value where Compose reads
+ * another one.
+ */
+const PLAIN = String.raw`(?![-?:](?: |$))[^\s"'[\]{}!&*|>%@#,\x60](?:[^\s:]| |:(?=\S))*`;
+
+/** Plain text in brackets. A comma and a bracket end it there, and for Compose a question mark does too. */
+const PLAIN_IN_BRACKETS = String.raw`(?!-[\s,[\]{}])[^\s"'[\]{}!&*|>%@#,\x60?:](?:[^\s,[\]{}?:]|:(?=[^\s,[\]{}?])| +(?=[^\s,[\]{}?:#]))*`;
+
+/** What stands between two commas in a list or a mapping in brackets: plain text or a string in quotes, with a key of either form before it or none. */
+const IN_BRACKETS = `(?:${PLAIN_IN_BRACKETS}|${QUOTED})(?: *: +(?:${PLAIN_IN_BRACKETS}|${QUOTED}))? *`;
+
+/** What the brackets hold, with a comma after the last or none. */
+const ITEMS = ` *(?:${IN_BRACKETS}(?:, *${IN_BRACKETS})*(?:, *)?)?`;
+
+/** A string in quotes, or a list or a mapping in brackets with no other in it. */
+const CLOSED = String.raw`${QUOTED}|\[${ITEMS}\]|\{${ITEMS}\}`;
+
+/** A line with a CLOSED value, and a comment after it or none. A hash in one of the value's strings starts no comment. */
+const CLOSED_LINE = new RegExp(String.raw`(${BEFORE_VALUE.source}(?:${CLOSED}))[ \t]*(?:[ \t]#.*)?$`);
 
 /**
- * The values that end on their own line, as YAML reads them too: a string in
- * quotes; a list or a mapping in brackets with no other in it; and plain
- * text, which starts with none of YAML's signs, and holds no colon that ends
- * a key. A quote in plain text opens nothing. Every other value is refused,
- * also one that would end there, so nothing has to be known of it.
+ * The values that end on their own line, as YAML reads them too. Every other
+ * value is refused, also one that would end there, so nothing has to be known
+ * of it.
  */
-const ENDED_VALUE = new RegExp(
-  `^(?:${QUOTED}|\\[(?:${IN_BRACKETS}(?:,${IN_BRACKETS})*)?\\]|\\{(?:${IN_BRACKETS}(?:,${IN_BRACKETS})*)?\\}` +
-    String.raw`|(?![-?:](?:\s|$))[^\s"'[\]{}!&*|>%@#,\x60](?:[^:]|:(?=\S))*)$`,
-);
+const ENDED_VALUE = new RegExp(`^(?:${CLOSED}|${PLAIN})$`);
 
 /** The text of a PLAIN_LINE after its dash and its key. */
 const valueOf = (line: Line): string => line.text.replace(BEFORE_VALUE, "");
@@ -304,7 +320,9 @@ function yamlFormProblems(path: string, lines: readonly Line[]): string[] {
   const problems: string[] = [];
   const seen = new Set<string>();
   for (const [index, line] of lines.entries()) {
-    const reference = /(?:^|\s)[&*][A-Za-z0-9_-]+|<<\s*:/.test(line.text);
+    // In a string in quotes, such a sign is text.
+    const signs = givesValue(line) ? line.text.replace(new RegExp(QUOTED, "g"), '""') : line.text;
+    const reference = /(?:^|\s)[&*][A-Za-z0-9_-]+|<<\s*:/.test(signs);
     if (reference) {
       problems.push(`${path}:${String(line.number)} uses a YAML anchor, alias or merge key. The guard reads the file line by line, so the file holds none.`);
     }
@@ -316,8 +334,9 @@ function yamlFormProblems(path: string, lines: readonly Line[]): string[] {
     } else if (!reference && valueOf(line) !== "" && !givesValue(line)) {
       problems.push(
         `${path}:${String(line.number)} gives a value in a form that the guard cannot follow to its end. ` +
-          "The guard reads the file line by line, so a value ends on the line where it starts: plain text, one string in quotes, " +
-          "or one list or mapping in brackets with no other in it. It has no tag, and is no block of text.",
+          "The guard reads the file line by line, so a value ends on the line where it starts: plain text with no white space but spaces, " +
+          "one string in quotes, or one list or mapping in brackets that holds only those two. It has no tag, and is no block of text. " +
+          "Write any other list or mapping with one item or key to a line, and any other text in quotes.",
       );
     }
     const above = lines[index - 1];

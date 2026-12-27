@@ -113,8 +113,9 @@ const UNREAD = (path: string, line: number): string =>
 /** The problem of a value of a compose file that the guard cannot follow to its end. */
 const OPEN = (path: string, line: number): string =>
   `${path}:${String(line)} gives a value in a form that the guard cannot follow to its end. ` +
-  "The guard reads the file line by line, so a value ends on the line where it starts: plain text, one string in quotes, " +
-  "or one list or mapping in brackets with no other in it. It has no tag, and is no block of text.";
+  "The guard reads the file line by line, so a value ends on the line where it starts: plain text with no white space but spaces, " +
+  "one string in quotes, or one list or mapping in brackets that holds only those two. It has no tag, and is no block of text. " +
+  "Write any other list or mapping with one item or key to a line, and any other text in quotes.";
 
 /** The problem of a line of a compose file that YAML may read as more of the value above it. */
 const JOINED = (path: string, line: number): string =>
@@ -449,6 +450,9 @@ describe("the compose file", () => {
   it.each([
     ["a mapping in brackets", "{ note: a,", "name: b }"],
     ["a mapping in brackets, whose end is in a comment", "{ note: a,#}", "name: b }"],
+    ["a mapping in brackets, whose end is in a comment after a word", "{ note: a #}", "name: b }"],
+    ["a mapping in brackets, whose end is in a comment after a string", "{ note: 'a # b' # }", "name: b }"],
+    ["a mapping in brackets, whose end is in a comment with a string", '{ note: a # "b" }', "name: b }"],
   ])("fails a fifth service after %s, which goes on over the line of the file's name", (_case, open, end) => {
     const text = changed(changed(compose, "\nname: nortfox\n", "\n"), CADDY_END, `${CADDY_END}    labels: ${open}\n${end}\n${SINK_PORT}`);
     expect(composeProblems(text)).toContain(OPEN(COMPOSE, lineOf(text, `labels: ${open}`)));
@@ -489,6 +493,14 @@ describe("the compose file", () => {
     ["brackets in brackets", "note: [[a]]"],
     ["text after a string", 'note: "a" b'],
     ["a key in a value", "note: a: b"],
+    ["two keys to one text in brackets", "note: { a: b: c }"],
+    ["a mapping in a list in brackets", "note: [{ a: b }]"],
+    ["a question mark in brackets", "note: [a?b]"],
+    ["a dash alone in brackets", "note: [-]"],
+    ["a tag in brackets", "note: [!!str a]"],
+    ["text after a string in brackets", 'note: ["a" b]'],
+    ["a no-break space in plain text", "note: a\u00a0b"],
+    ["a no-break space in brackets", "note: [a\u00a0]"],
     ["an item in an item", "- - a"],
     ["an item whose key has a space in it", "- a note: b"],
     ["an item whose key is in quotes", '- "note": b'],
@@ -513,9 +525,43 @@ describe("the compose file", () => {
     expect(composeProblems(text)).toContain(UNREAD(COMPOSE, lineOf(text, "# A note.")));
   });
 
-  it("passes each form of a value that the guard can follow", () => {
-    const values = ["plain, with a \"quote\", 'one' and a #hash in it", "'it''s'", '"a \\" b"', "[]", "[a, 'b', \"c, ]\"]", "{ a: b, c: 'd }', e: \"f\" }", '"" # A note.', "-1"];
-    const text = changed(compose, CADDY_END, `${CADDY_END}    labels:\n${values.map((value, index) => `      - ${value}\n      - n${String(index)}: ${value}\n        more: ${value}\n`).join("")}`);
+  // JavaScript's trim takes these off, and YAML keeps them. So the guard would find the value that it wants, where Compose reads another one.
+  it.each([
+    ["the command that archives the WAL", "- archive_command=pgbackrest --stanza=nortfox archive-push %p", "\u00a0"],
+    ["a log setting of PostgreSQL", "- log_parameter_max_length_on_error=0", "\u3000"],
+    ["Caddy's Dockerfile", "dockerfile: deploy/caddy/Dockerfile", "\ufeff"],
+    ["the server's database", "NORTFOX_DATABASE_URL: postgres://nortfox_app@postgres:5432/nortfox", "\u2009"],
+  ])("fails a value that ends with white space of another kind than YAML's: %s", (_case, written, end) => {
+    const text = changed(compose, `${written}\n`, `${written}${end}\n`);
+    expect(composeProblems(text)).toEqual([OPEN(COMPOSE, lineOf(text, written))]);
+  });
+
+  it.each([
+    ["plain text with quotes in it, before a comment", "plain, with a \"quote\" and 'one' # A note."],
+    ["plain text with a hash in it", "it's the hash of a#b"],
+    ["a string with two single quotes in it", "'it''s'"],
+    ["a string with an escaped quote in it", '"a \\" b"'],
+    ["a string with a hash in it", '"a # b"'],
+    ["a string in single quotes with a hash in it", "'a # b'"],
+    ["a string with a hash in it, before a comment", "\"a # b\" # A 'note'."],
+    ["a string with the signs of an anchor and an alias in it", '"a # &b *c"'],
+    ["an empty string before a comment", '"" # A note.'],
+    ["a number", "-1"],
+    ["an empty list", "[]"],
+    ["an empty mapping", "{ }"],
+    ["a list of texts", "[a, 'b', \"c, ]\"]"],
+    ["a list with a hash in a string, before a comment", "['a # b', \"c # d\"] # A note."],
+    ["a list that ends with a comma", "[a, 'b', ]"],
+    ["a mount with an option", "[/tmp:size=64m]"],
+    ["a security option", "[no-new-privileges:true]"],
+    ["a host with its address", "[a=127.0.0.1, 'b=::1']"],
+    ["a list of plain texts with a quote and a hash in them", "[it's a, b#c, -d]"],
+    ["a mapping of texts", "{ a: b, c: 'd }', e: \"f\" }"],
+    ["a mapping with two words", "{ note: two words }"],
+    ["a mapping with a hash in a string", "{ note: 'a # b' }"],
+    ["a mapping with a key in quotes and one with a slash", '{ "a b": c, example.org/d: e }'],
+  ])("passes a value in a form that the guard can follow: %s", (_case, value) => {
+    const text = changed(compose, CADDY_END, `${CADDY_END}    labels:\n      - ${value}\n      - note: ${value}\n        more: ${value}\n`);
     expect(composeProblems(text)).toEqual([]);
   });
 
