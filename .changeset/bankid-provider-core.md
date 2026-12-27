@@ -2,7 +2,7 @@
 "@nortfox/server": patch
 ---
 
-The first part of the BankID provider, for the record: nothing changes for users. No install can set the provider up yet, so the login page shows no BankID, and every BankID operation still refuses with 422 `bankid-not-configured`.
+The first part of the BankID provider, for the record: nothing changes for users. On an install with no BankID set up, every BankID operation refuses with 422 `bankid-not-configured`, as before.
 
 - The server holds a provider for BankID's relying party API version 6.0, over mutual TLS. It trusts only the root of the chosen environment, BankID's production or test root, which the code pins by their SHA-256. It reads only the fields of BankID's answers that it needs.
 - A provider's error reaches a log only as its code and HTTP status, never with BankID's own text.

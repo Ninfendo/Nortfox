@@ -32,6 +32,7 @@ export const en = {
   "outside.server-failed": "The server did not answer as expected. You are not signed in.",
   "outside.timeout": "The server did not answer within 30 seconds. You are not signed in.",
   "outside.retry": "Try again",
+  "outside.cancel": "Cancel",
   "outside.copy-error-id": "Copy error ID",
 
   // The link to the operator's privacy notice, and what a screen reader hears after the words of any link to another site.

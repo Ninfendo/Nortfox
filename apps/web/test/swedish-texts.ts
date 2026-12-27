@@ -2,15 +2,16 @@
 
 // The Swedish texts that the page shows, for a test of a screen in English:
 // no page shows two languages (src/app/texts.tsx). The words of the pages
-// of /me, which load with those pages, are among them.
+// of /me and of the BankID view, which load with those, are among them.
 
 import { sv } from "@nortfox/i18n";
+import { bankidEn, bankidSv } from "@nortfox/i18n/bankid";
 import { en } from "@nortfox/i18n/en";
 import { meEn, meSv } from "@nortfox/i18n/me";
 import { SESSION } from "./fake-client.ts";
 
-const SWEDISH = { ...sv, ...meSv };
-const ENGLISH = { ...en, ...meEn };
+const SWEDISH = { ...sv, ...meSv, ...bankidSv };
+const ENGLISH = { ...en, ...meEn, ...bankidEn };
 
 /** What the page shows or reads out: each piece of its text, and each element's label, placeholder and title, but for the person's name. */
 function shownWords(): string {

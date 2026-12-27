@@ -27,7 +27,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Lets React render what a timer started. */
+/** Gives React a frame to render what a timer started, before a look at what must not show. What must show is polled for: on a slow page it comes a frame later. */
 const rendered = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 describe("the loading parts", () => {
@@ -39,9 +39,23 @@ describe("the loading parts", () => {
     await rendered();
     expect(skeletons()).toHaveLength(0);
     vi.advanceTimersByTime(1);
+    await expect.poll(() => skeletons().length).toBe(1);
+    expect(skeletons()[0]?.querySelectorAll("[data-slot=skeleton]").length).toBeGreaterThan(0);
+  });
+
+  it("show a skeleton at once in the next part of a wait that has lasted 300 ms, and else once the whole of it has", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+    await render(<Loading since={9_700} />);
+    expect(skeletons()).toHaveLength(1);
+    await render(<Loading since={9_900} />);
+    expect(skeletons()).toHaveLength(1);
+    vi.advanceTimersByTime(199);
     await rendered();
     expect(skeletons()).toHaveLength(1);
-    expect(skeletons()[0]?.querySelectorAll("[data-slot=skeleton]").length).toBeGreaterThan(0);
+    vi.advanceTimersByTime(1);
+    await expect.poll(() => skeletons().length).toBe(2);
+    now.mockRestore();
   });
 
   it("show a thin progress line on a refetch, and nothing when no refetch runs", async () => {

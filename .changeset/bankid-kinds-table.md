@@ -2,7 +2,7 @@
 "@nortfox/server": patch
 ---
 
-The table of BankID orders gets ready for the two kinds of order, for the record: nothing changes for users. No install can set a BankID provider up yet, so every BankID operation still refuses with 422 `bankid-not-configured`.
+The table of BankID orders gets ready for the two kinds of order, for the record: nothing changes for users. On an install with no BankID set up, every BankID operation refuses with 422 `bankid-not-configured`, as before.
 
 - Migration 0018 gives each BankID order its kind: for another device, by the QR code, or for this device, by the BankID app on the same device. An order for this device keeps the hash of its nonce and the address it started from, sealed under the install key. Every order of the API is still for another device.
 - An order for this device that BankID has completed waits in a new held status until its nonce comes back. The database moves it on only with the right nonce, once.
