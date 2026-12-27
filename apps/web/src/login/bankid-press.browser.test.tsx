@@ -20,17 +20,18 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { WITH_BANKID, bankId, loginClient, openBankId, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
-import { BOTH_LINKS, refusal } from "../../test/fake-client.ts";
+import { BOTH_LINKS, SESSION, SIGNED_OUT, companiesPage, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
 import { holdOrderClock } from "../../test/order-clock.ts";
 import { drawn, noticeLink } from "../../test/privacy-notice.ts";
-import { holdKey } from "../../test/still-press.ts";
+import { holdKey, pressWithAStill } from "../../test/still-press.ts";
 import { ClientContext } from "../api/client.ts";
 import { leaving } from "../api/navigate.ts";
 import { showAppearance } from "../app/look.ts";
 import { SessionProvider } from "../app/session.tsx";
 import { bankIdFile } from "../bankid/bankid-login.tsx";
+import { SECOND_CLICK_MS, forgetSecondClick } from "../shared/second-click.ts";
 import { LoginPage } from "./login-page.tsx";
 
 const { t } = translator("sv", sv);
@@ -63,8 +64,9 @@ const LOOKS: readonly (readonly [number, number])[] = [
 let clock: HeldClock;
 let server: BankIdServer;
 
-/** The login page alone, with the notice that the router gives it, such as after a reset, and the operator's links. */
+/** The login page alone, with the notice that the router gives it, such as after a reset, and the operator's links: a page that the browser has loaded, which knows no press of the one that the test showed before. */
 async function openLogin(notice?: Message) {
+  forgetSecondClick();
   const shown = await render(
     <MemoryRouter initialEntries={["/login"]}>
       <ClientContext value={loginClient(server, { getOperatorLinks: () => Promise.resolve(BOTH_LINKS) })}>
@@ -323,6 +325,83 @@ describe("a double-click on Verifiera", () => {
     await expect.element(bankId.password()).toHaveAccessibleDescription(t("login.password-missing"));
     await expect.element(bankId.password()).toHaveFocus();
     expect(server.newCalls()).toEqual([]);
+  });
+});
+
+describe("a double-click on Verifiera whose sign-in succeeds between its halves (#274)", () => {
+  /** A mark where the middle of `element` is now, which stays there and takes no press. */
+  function markOn(element: Element): HTMLElement {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const mark = document.createElement("div");
+    mark.style.cssText = `position: fixed; pointer-events: none; left: ${String(left + width / 2 - 1)}px; top: ${String(top + height / 2 - 1)}px; width: 2px; height: 2px`;
+    document.body.append(mark);
+    onTestFinished(() => {
+      mark.remove();
+    });
+    return mark;
+  }
+
+  /** A mouse that stands still at `mark` clicks there, by the page's clock at `at`: the browser's own click, whatever time the machine took to come to it. Gives what the mouse was on. */
+  async function clickAt(mark: Element, at: number): Promise<EventTarget | null> {
+    let on: EventTarget | null = null;
+    const hears = (event: MouseEvent) => {
+      Object.defineProperty(event, "timeStamp", { value: at });
+      on = event.target;
+    };
+    for (const type of ["mousedown", "click"] as const) {
+      window.addEventListener(type, hears, { capture: true });
+    }
+    await pressWithAStill("mouse", mark);
+    for (const type of ["mousedown", "click"] as const) {
+      window.removeEventListener(type, hears, { capture: true });
+    }
+    await settle();
+    return on;
+  }
+
+  it.each([
+    ["after a wrong password, whose message has pushed the button down to where a company comes", true],
+    ["at the first password", false],
+  ])("chooses no company and leaves the focus in the picker's search field, %s; half a second after the press the picker takes each click", async (_when, wrongFirst) => {
+    await page.viewport(360, 800);
+    const companies = madeUpCompanies(3);
+    const selectCompany = vi.fn(() => new Promise<never>(() => undefined));
+    let signedIn = false;
+    await openBankId(server, {
+      methods: { getSession: () => (signedIn ? Promise.resolve(SESSION) : Promise.reject(SIGNED_OUT())), listCompanies: () => Promise.resolve(companiesPage(companies)), selectCompany },
+    });
+    await drawn();
+    server.collect = () => Promise.resolve({ status: "password-step" });
+    await clock.pass(SECOND);
+    await expect.element(bankId.password()).toHaveFocus();
+    await bankId.password().fill("elins lösenord i testet");
+    if (wrongFirst) {
+      server.confirm = () => Promise.reject(refusal(422, "sign-in-failed", t("problem.sign-in-failed.bankid-password")));
+      await bankId.verify().click();
+      await expect.element(bankId.alert()).toHaveFocus();
+      await secondClickPassed();
+    }
+    server.confirm = () => {
+      signedIn = true;
+      return Promise.resolve();
+    };
+    const button = bankId.verify().element();
+    const mark = markOn(button);
+    const first = performance.now();
+    expect(button.contains((await clickAt(mark, first)) as Node)).toBe(true);
+    const search = page.getByPlaceholder(t("companies.search"));
+    await expect.element(search).toHaveFocus();
+    const company = new RegExp(companies.map(({ name }) => name).join("|"), "u");
+    await expect.element(page.getByRole("button", { name: company }).first()).toBeVisible();
+    const second = (await clickAt(mark, first + 300)) as Element;
+    expect(selectCompany).not.toHaveBeenCalled();
+    await expect.element(search).toHaveFocus();
+    // Where the second half came down: on a company, which takes a click once the half second is over, or beside the search field, which loses the focus then.
+    expect(company.test(second.closest("button")?.textContent ?? "")).toBe(wrongFirst);
+    expect(search.element().contains(second)).toBe(false);
+    await clickAt(mark, performance.now() + SECOND_CLICK_MS);
+    expect(selectCompany).toHaveBeenCalledTimes(wrongFirst ? 1 : 0);
+    await expect.element(search).not.toHaveFocus();
   });
 });
 

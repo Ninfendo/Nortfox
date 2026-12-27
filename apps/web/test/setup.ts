@@ -5,12 +5,16 @@
 // root of the app puts the default look on the page when a test renders it.
 // A test fails when the page called a method that its made-up client lacks
 // (fake-client.ts, #209): the page would show a failure that the test did
-// not ask for.
+// not ask for. The half second after a press in which the page takes no click
+// ends with the test (src/shared/second-click.ts): the next one runs in the
+// same page, and its first click is no half of a double-click.
 
 import { afterEach, expect } from "vitest";
+import { forgetSecondClick } from "../src/shared/second-click.ts";
 import "../src/styles.css";
 import { takeMissingCalls } from "./fake-client.ts";
 
 afterEach(() => {
+  forgetSecondClick();
   expect(takeMissingCalls(), "the methods that the page called and the test's client lacks").toEqual([]);
 });

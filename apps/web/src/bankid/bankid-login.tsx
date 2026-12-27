@@ -21,6 +21,8 @@
 // "Försök igen", and the view's own "Förläng tiden" and "Verifiera". Without
 // it that half could press "Avbryt", open the operator's notice, whose link is
 // the page's last line, or take the focus from where the press had put it.
+// That half second goes on when BankID has left the card, as when the right
+// password has brought the company picker (issue #274).
 //
 // When the file does not load, the page stays: the failure shows in the card,
 // with "Försök igen" and "Avbryt", so the person can sign in another way.
@@ -96,7 +98,9 @@ export function BankIdLogin({ onLeave, ...shown }: BankIdLoginProps) {
     setEntry((times) => times + 1);
   }, []);
   // With the press on the screen, not after it: the next event may be the second half already.
-  useLayoutEffect(() => ignoreSecondClick(), [since]);
+  useLayoutEffect(() => {
+    ignoreSecondClick();
+  }, [since]);
   useEffect(() => {
     let gone = false;
     const again = () => {

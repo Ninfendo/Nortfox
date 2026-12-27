@@ -83,7 +83,11 @@ export function LoginPage({ notice }: LoginPageProps) {
   }, [client]);
 
   // With the buttons and the form on the screen, not after it: the next event may be the second half already.
-  useLayoutEffect(() => (card === "form-again" ? ignoreSecondClick() : undefined), [card]);
+  useLayoutEffect(() => {
+    if (card === "form-again") {
+      ignoreSecondClick();
+    }
+  }, [card]);
 
   useEffect(() => {
     if (card === "form-again") {

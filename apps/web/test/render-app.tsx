@@ -9,7 +9,9 @@
 // history.state (nowhere.ts): a memory router writes none, so a token
 // passed as router state would pass unseen there (plan 2.17). It puts the
 // test page's own address and state back when the test ends. Slices 2f and
-// 2g use it too.
+// 2g use it too. Each stands for a page that the browser has loaded, which
+// knows no press of a page that the same test showed before
+// (src/shared/second-click.ts).
 
 import type { Operations } from "@nortfox/client";
 import { useLayoutEffect } from "react";
@@ -18,6 +20,7 @@ import { onTestFinished } from "vitest";
 import type { FrameProps } from "../src/frame/frame.tsx";
 import { render } from "vitest-browser-react";
 import { Root } from "../src/root.tsx";
+import { forgetSecondClick } from "../src/shared/second-click.ts";
 
 let here = "";
 
@@ -33,6 +36,7 @@ function Where() {
 /** Shows the app at `path` with the client, and the frame's menu, pages and place a test gives; location() gives the app's address now. */
 export async function renderApp(client: Operations, path = "/", frame: FrameProps = {}) {
   here = path;
+  forgetSecondClick();
   const shown = await render(
     <MemoryRouter initialEntries={[path]}>
       <Root client={client} frame={frame} />
@@ -55,6 +59,7 @@ export async function renderAppInHistory(client: Operations, address: string, fr
   });
   history.replaceState(null, "", address);
   here = address;
+  forgetSecondClick();
   const shown = await render(
     <BrowserRouter>
       <Root client={client} frame={frame} />
