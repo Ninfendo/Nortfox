@@ -38,7 +38,8 @@
 //   with calls at the same time.
 //
 // Kontoaktivitet records each change of the e-mail address, the mobile
-// number and the personnummer.
+// number, the language and the personnummer. A value that is sent again as it
+// was is no change.
 
 import { addPersonalIdentityNumber, confirmPersonalEmail, updateMe, type Profile, type User } from "@nortfox/contract";
 import { handlePerson, ok, refused, type RuleRefusal } from "../../api/operation.ts";
@@ -87,21 +88,25 @@ export const updateMeHandler = handlePerson<typeof updateMe, Verified | undefine
     const names: Pick<User, "name" | "firstName" | "lastName"> =
       firstName === undefined || lastName === undefined ? before.user : { name: wholeName(firstName, lastName), firstName, lastName };
     const mobile = body.mobile === undefined ? (before.mobile ?? null) : body.mobile;
+    const language = body.language ?? before.user.language;
     await tx.query("UPDATE access.identities SET name = $2, first_name = $3, last_name = $4, mobile = $5, language = $6 WHERE id = $1", [
       person,
       names.name,
       names.firstName ?? null,
       names.lastName ?? null,
       mobile,
-      body.language ?? before.user.language,
+      language,
     ]);
     if (mobile !== (before.mobile ?? null)) {
       await addAccountEvent(tx, person, { kind: "mobile-changed", details: changeDetails(request) });
     }
+    if (language !== before.user.language) {
+      await addAccountEvent(tx, person, { kind: "language-changed", details: changeDetails(request, { language }) });
+    }
     // The check refused a new address on an install with no mail set up.
     if (body.email !== undefined && body.email !== before.user.email && services.mail !== undefined) {
       // The code mail is in the person's language, as this change leaves it (plan D9).
-      await openEmailChange(tx, services.mail, services.installKey, { person, name: names.name, email: body.email, language: body.language ?? before.user.language }, at);
+      await openEmailChange(tx, services.mail, services.installKey, { person, name: names.name, email: body.email, language }, at);
     }
     return ok(await readProfile(tx, person, at));
   }, passwordOf),

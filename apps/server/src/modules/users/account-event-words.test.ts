@@ -13,20 +13,22 @@ import { ACCOUNT_EVENT_KINDS, AccountEventDetails } from "@nortfox/contract";
 import { meEn, meSv } from "@nortfox/i18n/me";
 import { describe, expect, it } from "vitest";
 
-const { application, outcome, twoStep } = AccountEventDetails.shape;
+const { application, language, outcome, twoStep } = AccountEventDetails.shape;
 
 /** Each set of values that has words, by the start of their keys. */
 const VALUES: readonly (readonly [string, readonly string[]])[] = [
   // A sign-in says how it went, so its words are its outcomes'.
   ["me.activity.kind.", ACCOUNT_EVENT_KINDS.filter((kind) => kind !== "sign-in")],
   ["me.activity.sign-in.", outcome.unwrap().options],
+  // A change of Språk names the new value in its words. Its kind's own words are those of an event that names none.
+  ["me.activity.language.", language.unwrap().options],
   // A sign-in on the web says nothing of where it was made.
   ["me.activity.application.", application.unwrap().options.filter((value) => value !== "web")],
   ["me.security.two-step.", twoStep.unwrap().options],
 ];
 
 describe("the words of Kontoaktivitet", () => {
-  it.each(VALUES)("each event kind, both outcomes of a sign-in, each two-step choice and each application but web has its words in Swedish and English: %s (K4)", (start, values) => {
+  it.each(VALUES)("each event kind, both outcomes of a sign-in, each language, each two-step choice and each application but web has its words in Swedish and English: %s (K4)", (start, values) => {
     expect(values.length).toBeGreaterThan(0);
     for (const catalogue of [meSv, meEn]) {
       const keys = Object.keys(catalogue).filter((key) => key.startsWith(start));

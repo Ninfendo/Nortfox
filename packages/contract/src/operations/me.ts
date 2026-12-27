@@ -544,7 +544,8 @@ export type RecoveryCode = z.infer<typeof RecoveryCode>;
 /**
  * The kinds of event in Kontoaktivitet, the person's own events across
  * companies (issue 12, The login identity 11; plan 2.10). The list is
- * NortFox's own: no help page names the events.
+ * NortFox's own: the established system's page names only a few events, a
+ * change of Språk among them (issue #148).
  */
 export const ACCOUNT_EVENT_KINDS = [
   "sign-in",
@@ -555,6 +556,7 @@ export const ACCOUNT_EVENT_KINDS = [
   "password-changed",
   "email-changed",
   "mobile-changed",
+  "language-changed",
   "personal-identity-number-added",
   "totp-changed",
   "two-step-changed",
@@ -594,6 +596,7 @@ export const AccountEventDetails = z
     step: z.enum(["password", "totp"]).optional().meta({ description: "The sign-in step that a lock stopped." }),
     until: z.iso.datetime().optional().meta({ description: "When a lock ends." }),
     twoStep: TwoStep.optional(),
+    language: z.enum(LANGUAGES).optional().meta({ description: "The new value of Språk: sv (Svenska) or en (English)." }),
     companyId: z.uuid().optional().meta({ description: "The company: one made or left, or the one a token or a consent works in." }),
     name: z.string().optional().meta({ description: "The name of the company made or left, or of the API token." }),
     tokenId: z.uuid().optional().meta({ description: "The API token's id." }),
@@ -639,7 +642,7 @@ export const listMyActivity = defineOperation({
   summary: "Read your Kontoaktivitet",
   description:
     "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, " +
-    "each change of their login data, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. " +
+    "each change of their login data and of their language, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. " +
     "It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
   output: AccountActivity,
   permission: "signed-in",
