@@ -40,8 +40,8 @@ const UTF8 = new TextDecoder("utf-8", { fatal: true });
 /** Text of JSON's whitespace alone. */
 const BLANK = /^[ \t\r\n]*$/;
 
-/** The body's bytes, or undefined for a body past the limit. A read that fails throws. */
-async function bodyBytes(request: Request): Promise<Uint8Array | undefined> {
+/** The body's bytes, or undefined for a body past the limit. A read that fails throws. The login's forms are read with it too (login/form.ts). */
+export async function bodyBytes(request: Request): Promise<Uint8Array | undefined> {
   if (Number(request.headers.get("content-length")) > BODY_LIMIT) {
     return undefined;
   }

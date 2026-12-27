@@ -12,8 +12,9 @@
 // only for a client its own consents name (D55). The database stamps the
 // times, keeps a client's id, company and registration, freezes a deleted
 // client, and keeps one live consent per person, client and company, and one
-// live service account's consent per client and company. The companies, the
-// people and the programs are made up.
+// live service account's consent per client and company. A consent that
+// another replaced names it, and only the replacement sets that (D24). The
+// companies, the people and the programs are made up.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
@@ -96,6 +97,11 @@ describe("the tables of the compatible API's clients", () => {
   /** A client by its id and secret, as the token step will ask it, with no company. */
   async function bySecret(clientId: string, secret: string): Promise<ClientBySecret[]> {
     return inTransaction(app, {}, async () => (await app.query<ClientBySecret>("SELECT * FROM access.compatible_client_by_secret($1, $2)", [clientId, secretHash(secret)])).rows);
+  }
+
+  /** The consent that took the place of `consent`, or null. */
+  async function replacedBy(consent: string): Promise<string | null | undefined> {
+    return (await owner.query<{ replaced_by: string | null }>("SELECT replaced_by FROM access.compatible_consents WHERE id = $1", [consent])).rows[0]?.replaced_by;
   }
 
   describe("the clients", () => {
@@ -333,6 +339,7 @@ describe("the tables of the compatible API's clients", () => {
         ["approved_at", T0],
         ["revoked_at", T0],
         ["revoked_by", gunnar.actor],
+        ["replaced_by", consent.id],
       ] as const) {
         await expectRefusal(
           asMember(
@@ -386,6 +393,8 @@ describe("the tables of the compatible API's clients", () => {
         [second.id, true, null],
       ]);
       expect(rows.rows[0]?.revoked_at).toBe(second.approved_at);
+      expect(await replacedBy(first.id)).toBe(second.id);
+      expect(await replacedBy(second.id)).toBeNull();
       // Beta's owner's consent of the same client is their own, beside Gunnar's.
       const owners = await addCompatibleConsent(app, beta.id, beta.membership, beta.asOwner, { clientRowId: client.row.id });
       expect(owners.revoked_at).toBeNull();
@@ -419,6 +428,7 @@ describe("the tables of the compatible API's clients", () => {
       const second = await addCompatibleConsent(app, beta.id, beta.membership, beta.asOwner, { clientRowId: client.row.id, kind: "serviceAccount", serviceAccountId: account.id });
       const live = await owner.query("SELECT id FROM access.compatible_consents WHERE compatible_client_id = $1 AND revoked_at IS NULL", [client.row.id]);
       expect(live.rows).toEqual([{ id: second.id }]);
+      expect(await replacedBy(first.id)).toBe(second.id);
       // A service account of another client, or of another company, is refused; and so is a service account's consent without one, or a person's with one.
       await expectError(
         addCompatibleConsent(app, beta.id, gunnarInBeta, gunnar, { clientRowId: client.row.id, kind: "serviceAccount", serviceAccountId: otherAccount.id }),
@@ -465,6 +475,37 @@ describe("the tables of the compatible API's clients", () => {
       }
       await expectError(app.query("DELETE FROM access.compatible_consents"), INSUFFICIENT_PRIVILEGE);
       await expectRefusal(owner.query("DELETE FROM access.compatible_consents WHERE id = $1", [consent.id]), "append_only", { table: "access.compatible_consents", operation: "DELETE" });
+    });
+
+    it("lets only a replacement name the consent that took another's place: no given, changed or cleared one, and none with a revoke, for every role", async () => {
+      const client = await addCompatibleClient(app, alfa.id, alfa.asOwner, {}, T0);
+      const first = await addCompatibleConsent(app, beta.id, gunnarInBeta, gunnar, { clientRowId: client.row.id });
+      const second = await addCompatibleConsent(app, beta.id, gunnarInBeta, gunnar, { clientRowId: client.row.id });
+      const third = await addCompatibleConsent(app, beta.id, gunnarInBeta, gunnar, { clientRowId: client.row.id });
+      const refused = { field: "replaced_by", operation: "update" };
+      const settings = { company: beta.id, ...gunnar, channel: "rest" };
+      for (const role of [app, owner]) {
+        // A live consent, alone and with its revoke; a replaced one, to another and to none; and one that a person revoked.
+        for (const [id, set, value] of [
+          [third.id, "replaced_by = $2", first.id],
+          [third.id, "revoked_at = pg_catalog.clock_timestamp(), replaced_by = $2", first.id],
+          [first.id, "replaced_by = $2", third.id],
+          [first.id, "replaced_by = $2", null],
+        ] as const) {
+          await expectRefusal(
+            inTransaction(role, settings, () => role.query(`UPDATE access.compatible_consents SET ${set} WHERE id = $1`, [id, value])),
+            "immutable_field",
+            refused,
+          );
+        }
+      }
+      expect([await replacedBy(first.id), await replacedBy(second.id), await replacedBy(third.id)]).toEqual([second.id, third.id, null]);
+      await asMember(app, beta.id, gunnar, "UPDATE access.compatible_consents SET revoked_at = pg_catalog.clock_timestamp() WHERE id = $1", [third.id]);
+      expect(await replacedBy(third.id)).toBeNull();
+      await expectRefusal(asMember(app, beta.id, gunnar, "UPDATE access.compatible_consents SET replaced_by = $2 WHERE id = $1", [third.id, first.id]), "immutable_field", refused);
+      // A new consent after a revoke replaces none, so the revoked one never leads to it.
+      await addCompatibleConsent(app, beta.id, gunnarInBeta, gunnar, { clientRowId: client.row.id });
+      expect(await replacedBy(third.id)).toBeNull();
     });
   });
 

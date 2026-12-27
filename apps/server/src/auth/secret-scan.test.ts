@@ -38,7 +38,8 @@ import type { MailMessage } from "../mail/mailer.ts";
 import { emailCodeMail, invitationLink, invitationMail, resetLink, resetMail } from "../mail/texts.ts";
 import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
 import { newToken, TOKEN_LETTERS, type TokenKind } from "./tokens.ts";
-import { newClientId, newClientSecret, newCompatibleCode } from "./client-credentials.ts";
+import { newSigningKey, signAccessToken } from "../modules/compatible-api/login/jwt.ts";
+import { newClientId, newClientSecret, newCompatibleCode, newCompatibleRefreshToken } from "./client-credentials.ts";
 
 describe("the scan of a database row", () => {
   const row = (fields: Record<string, unknown>): string => JSON.stringify({ id: "0d1a5c3e-1234-4567-8901-123456789012", at: "2090-03-15T10:00:00.123456+00:00", ...fields });
@@ -831,6 +832,77 @@ describe("the scan of the MCP login's answers", () => {
         scan([leak]);
       }, leak).toThrow("A token reached an answer, a tool result or a report.");
     }
+  });
+});
+
+// A compatible client's tokens (slice 2e, D17, D18): an access token, which
+// is a JWT and has no prefix of NortFox's, and a refresh token, nfh_ and 36
+// hexadecimal digits. The token step's good answer may hold one of each, and
+// nothing else may hold either. A JWT is random over hundreds of characters,
+// so it may hold another token's pattern by chance, and is read whole.
+describe("the scans and a compatible client's tokens", () => {
+  const key = newSigningKey();
+  const newAccessToken = (): string => signAccessToken(key, { userNumber: 1, databaseNumber: 100001, clientId: newClientId(), scopes: ["bookkeeping"], at: new Date("2090-03-15T10:00:00.000Z") });
+  const access = newAccessToken();
+  const refreshed = newCompatibleRefreshToken();
+  const answer = (changes: Readonly<Record<string, unknown>> = {}): string =>
+    JSON.stringify({ access_token: access, expires_in: 3600, token_type: "bearer", scope: "bookkeeping", refresh_token: refreshed, ...changes });
+
+  function scan(bodies: string[], reports: unknown[] = []): void {
+    expectNoTokensButIssued({ bodies, reports });
+  }
+
+  it("find each, once and whole, in any text", () => {
+    expect(tokensIn(answer())).toEqual([access, refreshed]);
+    expect(tokensIn(`token=${access}; and ${refreshed}.`)).toEqual([access, refreshed]);
+    expect(tokensIn(JSON.stringify({ id: "0d1a5c3e-1234-4567-8901-123456789012", details: { token: access } }))).toEqual([access]);
+    // One whose signature holds the pattern of another token is one token.
+    const byChance = `${access.slice(0, -60)}nfo_${"A".repeat(56)}`;
+    expect(tokensIn(byChance)).toEqual([byChance]);
+  });
+
+  it("let both through in the answer that gives them, and in no other", () => {
+    expect(() => {
+      scan([answer(), ""]);
+    }).not.toThrow();
+    const leaks: [string[], unknown[]][] = [
+      [[answer(), JSON.stringify({ message: "unauthorized", token: access })], []],
+      [[answer(), JSON.stringify({ error: "invalid_grant", error_description: `No ${refreshed}.` })], []],
+      [[answer()], [new Error(`It failed for ${access}.`)]],
+      [[answer()], [new Error(`It failed for ${refreshed}.`)]],
+    ];
+    for (const [bodies, reports] of leaks) {
+      expect(() => {
+        scan(bodies, reports);
+      }).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+
+  it("fail on such an answer with another field or another kind of token, or with a second token", () => {
+    for (const leak of [
+      answer({ note: "x" }),
+      answer({ refresh_token: newToken("mcpRefresh") }),
+      answer({ refresh_token: access }),
+      answer({ access_token: newToken("mcpAccess") }),
+      answer({ access_token: refreshed }),
+      answer({ access_token: `${access} ${newAccessToken()}` }),
+      answer({ scope: `bookkeeping ${refreshed}` }),
+      answer({ token_type: "Bearer" }),
+      answer({ token_type: refreshed }),
+      answer({ expires_in: refreshed }),
+      // Every answer of this step gives a refresh token.
+      JSON.stringify({ access_token: access, expires_in: 3600, token_type: "bearer", scope: "bookkeeping" }),
+    ]) {
+      expect(() => {
+        scan([leak]);
+      }, leak).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+
+  it("read a list's cursor by its form beside one, and take no other text of three parts for one", () => {
+    const cursor = signCursor(CURSOR_KEY, { operationId: "listCustomers", companyId: "5d1e7c3a-9b2f-4e8d-a6c4-1f0e2d3c4b5a" }, ["Testbolaget AB"]);
+    expect(tokensIn(JSON.stringify({ nextCursor: cursor, note: access }))).toEqual([access]);
+    expect(tokensIn("at Object.handler.run (src/api/operation.ts:12:3) of nortfox.example.com")).toEqual([]);
   });
 });
 

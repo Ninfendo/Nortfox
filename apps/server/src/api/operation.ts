@@ -1375,7 +1375,8 @@ function newCompanyFrame(settings: PersonSettings, run: (tx: Queryable, companyI
  * companies, and each consent's tokens stay apart: a token never gets the
  * answer that a token of another consent stored, such as a company that it
  * did not make. A refresh keeps the consent, so a retry with the new access
- * token replays. A session's call holds none.
+ * token replays. A session's call holds none. The compatible API takes no
+ * key, so a key of a compatible client's token is a fault of the server.
  */
 function keyViaOf(credential: Credential): KeyVia | undefined {
   switch (credential.kind) {
@@ -1385,6 +1386,8 @@ function keyViaOf(credential: Credential): KeyVia | undefined {
       return { kind: "api-token", id: credential.tokenId };
     case "mcp-token":
       return { kind: "mcp-consent", id: credential.consentId };
+    case "compatible-token":
+      throw new Error("The compatible API takes no idempotency key, and this call has one.");
   }
 }
 
@@ -1422,8 +1425,8 @@ function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCa
     handler.run({ context, tx, company, request, now: deps.now, later, services: deps.services, checked }, input);
   const keyed = (stores: KeyStores, via?: KeyVia): Omit<KeyedWrite, "operation" | "frame"> | undefined =>
     key === undefined ? undefined : { actorId: context.personId, input, key, ...stores, via };
-  // A person's own keys, which belong to no company: the call's token is in the fingerprint.
-  const ownKeys = (): Omit<KeyedWrite, "operation" | "frame"> | undefined => keyed({ store: personKeys }, keyViaOf(context.credential));
+  // A person's own keys, which belong to no company: the call's token is in the fingerprint. A call with no key asks for none.
+  const ownKeys = (): Omit<KeyedWrite, "operation" | "frame"> | undefined => (key === undefined ? undefined : keyed({ store: personKeys }, keyViaOf(context.credential)));
   if (isCompanyInput(source)) {
     const companyId = inputValue(input, source.input);
     if (!inTokenCompany(context, companyId)) {

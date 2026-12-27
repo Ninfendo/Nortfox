@@ -98,6 +98,8 @@ async function signInRows(owner: Client): Promise<string> {
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_codes AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_requests AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_codes AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_access_tokens AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_refresh_tokens AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.identity_id) FROM access.password_credentials AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.known_devices AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.reset_tokens AS t),

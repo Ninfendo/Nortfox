@@ -730,6 +730,8 @@ describe("the Caddyfile", () => {
       "/3",
       "/3/*",
       "/oauth-v1/auth",
+      "/oauth-v1/token",
+      "/oauth-v1/revoke",
     ]);
     expect(BROWSER_HEADERS).toEqual([
       ["Strict-Transport-Security", "max-age=31536000"],
@@ -746,7 +748,7 @@ describe("the Caddyfile", () => {
   it("matches the server's paths on the URI as it goes to the server, in their letter case and with no dot segment", () => {
     expect(SERVER_MATCHER).toBe(
       "expression `{http.request.uri}.matches(\"^(/v1|/v1/[^?]*|/mcp|/openapi[.]json|/[.]well-known/oauth-protected-resource|/[.]well-known/oauth-protected-resource/[^?]*|" +
-        "/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration|/3|/3/[^?]*|/oauth-v1/auth)([?].*)?$\") && " +
+        "/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration|/3|/3/[^?]*|/oauth-v1/auth|/oauth-v1/token|/oauth-v1/revoke)([?].*)?$\") && " +
         "!{http.request.uri}.matches(\"^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)\")`",
     );
     expect(GLOBAL_OPTIONS).toEqual([
@@ -757,10 +759,12 @@ describe("the Caddyfile", () => {
       "log default {",
       "format filter {",
       "wrap json",
-      "request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED",
+      "request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]* ${1}REDACTED",
       "request>remote_ip delete",
       "request>client_ip delete",
       "request>headers>X-Forwarded-For delete",
+      "request>headers>Access-Token delete",
+      "request>headers>Client-Secret delete",
       "}",
       "}",
     ]);
@@ -775,14 +779,22 @@ describe("the Caddyfile", () => {
     return uri.replaceAll(new RegExp(pattern, "g"), to.replace("${1}", "$1"));
   }
 
-  // What stands in the query of each step that a program, an MCP client or a provider sends a browser to.
+  /** A made-up access token of the compatible API, a JWT, whose signature holds the form of another token. */
+  const JWT = "eyJ0eXAiOiJKV1QifQ.eyJ1c2VySWQiOjF9.c2ln-bmF0dX_nfo_Jl";
+
+  // What stands in the query of each step that a program, an MCP client or a provider sends a browser to, and an access token that a program puts in an address by mistake.
   it.each([
     ["/oauth-v1/auth?client_id=nfg_AAAAAAAA&response_type=code&state=made-up%26state&scope=bookkeeping", "/oauth-v1/auth?client_id=REDACTED&response_type=code&state=REDACTED&scope=bookkeeping"],
     ["/oauth-v1/auth?state=first&state=last", "/oauth-v1/auth?state=REDACTED&state=REDACTED"],
     ["/oauth-v1/auth?code=made-up&state=", "/oauth-v1/auth?code=REDACTED&state=REDACTED"],
     ["/v1/oauth/authorize?code_challenge_method=S256&state=made-up-state", "/v1/oauth/authorize?code_challenge_method=S256&state=REDACTED"],
     ["/v1/auth/oidc/google/callback?state=made-up&code=made-up-code", "/v1/auth/oidc/google/callback?state=REDACTED&code=REDACTED"],
+    [`/3/companyinformation?access_token=${JWT}&limit=1`, "/3/companyinformation?access_token=REDACTED&limit=1"],
+    [`/3/${JWT}/x`, "/3/REDACTED/x"],
+    [`/oauth-v1/revoke?token=${JWT.slice(0, -18)}`, "/oauth-v1/revoke?token=REDACTED"],
+    ["/oauth-v1/token?refresh_token=nfh_0123456789abcdef0123456789abcdef0123&client_secret=nfx_AbCdEfGhIjKlMnOpQrStUvWx1234", "/oauth-v1/token?refresh_token=REDACTED&client_secret=REDACTED"],
     ["/v1/company?estate=1", "/v1/company?estate=1"],
+    ["/3/eyJvdXJuYWw/x.y", "/3/eyJvdXJuYWw/x.y"],
   ])("logs %s with no code, no state and no token in it", (uri, kept) => {
     expect(logged(uri)).toBe(kept);
   });
@@ -811,7 +823,7 @@ describe("the Caddyfile", () => {
     expect(reachesServer(uri)).toBe(true);
   });
 
-  it.each(["/3x", "/3x/companyinformation", "/30/companyinformation", "/3/../v1/company", "/3/%2e%2e/v1/company", "/3/./companyinformation", "/oauth-v1/token", "/OAUTH-V1/token", "/x/3/companyinformation"])(
+  it.each(["/3x", "/3x/companyinformation", "/30/companyinformation", "/3/../v1/company", "/3/%2e%2e/v1/company", "/3/./companyinformation", "/x/3/companyinformation"])(
     "gives %s the web app's page",
     (uri) => {
       expect(reachesServer(uri)).toBe(false);
@@ -822,12 +834,32 @@ describe("the Caddyfile", () => {
     expect(reachesServer(uri)).toBe(true);
   });
 
-  it.each(["/OAUTH-V1/auth", "/oauth-v1/AUTH", "/oauth-v1x", "/oauth-v1", "/oauth-v1/", "/oauth-v1/auth/", "/oauth-v1/auth/x", "/oauth-v1/authorize", "/oauth-v1/../v1/company", "/oauth-v1/./auth", "/oauth-v1%2Fauth"])(
-    "gives %s the web app's page: only the authorization step's own path reaches the server",
-    (uri) => {
-      expect(reachesServer(uri)).toBe(false);
-    },
-  );
+  it.each(["/oauth-v1/token", "/oauth-v1/revoke", "/oauth-v1/revoke?x=1"])("passes %s, where a program gets its tokens and gives one back, to the server", (uri) => {
+    expect(reachesServer(uri)).toBe(true);
+  });
+
+  it.each([
+    "/OAUTH-V1/auth",
+    "/oauth-v1/AUTH",
+    "/OAUTH-V1/token",
+    "/oauth-v1/Revoke",
+    "/oauth-v1x",
+    "/oauth-v1",
+    "/oauth-v1/",
+    "/oauth-v1/auth/",
+    "/oauth-v1/auth/x",
+    "/oauth-v1/token/",
+    "/oauth-v1/tokens",
+    "/oauth-v1/revoke/x",
+    "/oauth-v1/authorize",
+    "/oauth-v1/../v1/company",
+    "/oauth-v1/./auth",
+    "/oauth-v1/x/../token",
+    "/oauth-v1%2Fauth",
+    "/oauth-v1%2Ftoken",
+  ])("gives %s the web app's page: only the login's own three paths reach the server", (uri) => {
+    expect(reachesServer(uri)).toBe(false);
+  });
 
   const MATCHER =
     `deploy/caddy/Caddyfile: @server must hold one line alone, ${SERVER_MATCHER}. It matches exactly the server's paths, ${SERVER_PATHS.join(", ")}, ` +
@@ -841,11 +873,15 @@ describe("the Caddyfile", () => {
     "such as a 502 while the server restarts. With defer, such an error would go without them.";
   const GLOBAL =
     "deploy/caddy/Caddyfile: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, " +
-    "and log default, whose format filter wraps json, has request>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED, " +
-    "and deletes request>remote_ip, request>client_ip and request>headers>X-Forwarded-For, and nothing else. " +
-    "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request, an OIDC provider's code or the state of a program's login travels in the URI, " +
+    "and log default, whose format filter wraps json, has request>uri regexp " +
+    "([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]* ${1}REDACTED, " +
+    "and deletes request>remote_ip, request>client_ip, request>headers>X-Forwarded-For, request>headers>Access-Token and request>headers>Client-Secret, and nothing else. " +
+    "Caddy logs the URI, the headers and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request, an OIDC provider's code or the state of a program's login travels in the URI, " +
+    "where a program may put its access token, a JWT, by mistake; an older program sends its token and its secret in the headers Access-Token and Client-Secret; " +
     "and a client's address is personal data, which NortFox keeps only in a sign-in's entries.";
   const PATH_LINES = SERVER_PATHS.map((path) => `\t\tpath ${path}\n`).join("");
+  /** The log filter's line of a request's URI, as the Caddyfile writes it. */
+  const URI_FILTER = "\t\t\trequest>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]* ${1}REDACTED\n";
   const PROXY = "deploy/caddy/Caddyfile: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.";
   /** The problem of a block of the web app's files, as the guard writes it for a line too many there. */
   const BLOCK = (head: string): string => {
@@ -870,8 +906,10 @@ describe("the Caddyfile", () => {
     ["the compatible API's paths dropped", "|/3|/3/[^?]*|", "|", MATCHER],
     ["the compatible API's paths below /3 alone", "|/3|/3/[^?]*|", "|/3/[^?]*|", MATCHER],
     ["any path that starts with /3", "|/3|/3/[^?]*|", "|/3[^?]*|", MATCHER],
-    ["the authorization step's path dropped", "|/oauth-v1/auth)", ")", MATCHER],
-    ["the whole of /oauth-v1", "|/oauth-v1/auth)", "|/oauth-v1/[^?]*)", MATCHER],
+    ["the authorization step's path dropped", "|/oauth-v1/auth|", "|", MATCHER],
+    ["the token step's path dropped", "|/oauth-v1/token|", "|", MATCHER],
+    ["the revoke endpoint's path dropped", "|/oauth-v1/revoke)", ")", MATCHER],
+    ["the whole of /oauth-v1", "|/oauth-v1/auth|/oauth-v1/token|/oauth-v1/revoke)", "|/oauth-v1/[^?]*)", MATCHER],
     ["a path added", "|/mcp|", "|/mcp|/admin/[^?]*|", MATCHER],
     ["the whole of /.well-known", "|/[.]well-known/openid-configuration|", "|/[.]well-known/[^?]*|", MATCHER],
     ["a path in any letter case", "{http.request.uri}.matches(\"^(", "{http.request.uri}.matches(\"(?i)^(", MATCHER],
@@ -886,12 +924,16 @@ describe("the Caddyfile", () => {
     ["the headers set as the answer goes out, which skips Caddy's own errors", '\t\tX-Content-Type-Options "nosniff"\n', '\t\tX-Content-Type-Options "nosniff"\n\t\tdefer\n', HEADERS],
     [
       "no log filter",
-      "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n" +
-        "\t\t\trequest>remote_ip delete\n\t\t\trequest>client_ip delete\n\t\t\trequest>headers>X-Forwarded-For delete\n\t\t}\n\t}\n",
+      "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n" +
+        `${URI_FILTER}\t\t\trequest>remote_ip delete\n\t\t\trequest>client_ip delete\n\t\t\trequest>headers>X-Forwarded-For delete\n` +
+        "\t\t\trequest>headers>Access-Token delete\n\t\t\trequest>headers>Client-Secret delete\n\t\t}\n\t}\n",
       "",
       GLOBAL,
     ],
-    ["a log that keeps the tokens", "\t\t\trequest>uri regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n", "", GLOBAL],
+    ["a log that keeps the tokens", URI_FILTER, "", GLOBAL],
+    ["a log that keeps a program's access token, a JWT", "|eyJ[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]* ${1}", " ${1}", GLOBAL],
+    ["a log that keeps an older program's token", "\t\t\trequest>headers>Access-Token delete\n", "", GLOBAL],
+    ["a log that keeps an older program's secret", "\t\t\trequest>headers>Client-Secret delete\n", "", GLOBAL],
     ["a log filter of one token kind", "|nf[a-z]_", "|nfq_", GLOBAL],
     ["a log that keeps every code and state", "regexp ([?&](?:code|state)=)[^&]*|nf[a-z]_", "regexp nf[a-z]_", GLOBAL],
     ["a log that keeps an OIDC provider's code", "(?:code|state)=", "(?:state)=", GLOBAL],
@@ -1062,7 +1104,7 @@ describe("the dev server's proxy", () => {
       expect(pattern.test(path), path).toBe(true);
       expect(pattern.test(`${path}?a=1`), `${path}?a=1`).toBe(true);
     }
-    for (const path of ["/", "/login", "/companies", "/30", "/3x", "/v10", "/v1x", "/mcpx", "/mcp/x", "/.well-known/x", "/oauth/authorize", "/oauth-v1/token", "/oauth-v1x", "/brand-logos/google.svg", "/assets/index.js", "/@vite/client"]) {
+    for (const path of ["/", "/login", "/companies", "/30", "/3x", "/v10", "/v1x", "/mcpx", "/mcp/x", "/.well-known/x", "/oauth/authorize", "/oauth-v1/tokens", "/oauth-v1x", "/brand-logos/google.svg", "/assets/index.js", "/@vite/client"]) {
       expect(pattern.test(path), path).toBe(false);
     }
   });

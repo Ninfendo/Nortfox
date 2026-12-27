@@ -28,7 +28,7 @@
 // The person, the company and the client are made up. It prints a line for
 // each check that passed, and stops at the first that fails.
 
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import {
   Client as McpClient,
@@ -38,33 +38,13 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
-import { ApiError, createClient, type Company, type FetchFunction, type Operations } from "@nortfox/client";
-
-/** A setting that run.sh gives the script. */
-function setting(name: string): string {
-  const value = process.env[name];
-  if (value === undefined || value === "") {
-    throw new Error(`${name} is not set. run.sh sets it.`);
-  }
-  return value;
-}
+import { ApiError, createClient, type Company, type Operations } from "@nortfox/client";
+import { Browser, check, expectBrowserHeaders, passed, setting, totpCode, totpStep, type Person } from "./support.ts";
 
 /** The install's origin, Caddy's HTTPS port on localhost. */
 const ORIGIN = setting("NORTFOX_COMPOSE_ORIGIN");
 /** The link that the setup command printed in the stack. */
 const SETUP_LINK = setting("NORTFOX_SETUP_LINK");
-
-/** The headers that Caddy sets on every answer over HTTPS (deploy/caddy/Caddyfile; scripts/guards/deploy.ts). */
-const BROWSER_HEADERS: readonly (readonly [string, string])[] = [
-  ["Strict-Transport-Security", "max-age=31536000"],
-  [
-    "Content-Security-Policy",
-    "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-  ],
-  ["X-Frame-Options", "DENY"],
-  ["Referrer-Policy", "no-referrer"],
-  ["X-Content-Type-Options", "nosniff"],
-];
 
 /** The made-up person and company. */
 const PERSON = { firstName: "Elsa", lastName: "Lind", email: "elsa.lind@example.org", password: "compose-testets-lösenord" } as const;
@@ -73,88 +53,9 @@ const COMPANY = { name: "Testbolaget Alfa AB", organizationNumber: "556000-0167"
 /** Where the MCP client says the browser comes back. Nothing listens there: the script takes the redirect itself. */
 const REDIRECT_URI = "http://127.0.0.1:33418/callback";
 
-function check(ok: boolean, problem: string): asserts ok {
-  if (!ok) {
-    throw new Error(`compose-test: ${problem}`);
-  }
-}
-
-function passed(what: string): void {
-  console.log(`compose-test: ok, ${what}`);
-}
-
 /** The media type of an answer, without its parameters. */
 function mediaTypeOf(answer: Response): string {
   return (answer.headers.get("content-type") ?? "").replace(/;.*$/s, "").trim().toLowerCase();
-}
-
-/** Fails unless the answer to `path` carries each of the five headers once, with its value. */
-function expectBrowserHeaders(answer: Response, path: string): void {
-  for (const [name, value] of BROWSER_HEADERS) {
-    const found = answer.headers.get(name);
-    check(found === value, `${path} answers ${name}: ${found ?? "nothing"}, not ${value}.`);
-  }
-}
-
-/**
- * The person's browser, on a page of the install: it keeps the cookies that
- * the install sets and sends them back, sends the page's origin with every
- * request that is not a GET, as a browser does, and follows no redirect by
- * itself.
- */
-class Browser {
-  readonly cookies = new Map<string, string>();
-
-  readonly fetch: FetchFunction = async (input, init) => {
-    const headers = new Headers(init.headers);
-    if (this.cookies.size > 0) {
-      headers.set("cookie", [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; "));
-    }
-    if (init.method !== undefined && init.method !== "GET" && init.method !== "HEAD") {
-      headers.set("origin", ORIGIN);
-    }
-    const answer = await fetch(input, { ...init, headers, redirect: "manual" });
-    for (const line of answer.headers.getSetCookie()) {
-      const [pair = ""] = line.split(";");
-      const name = pair.slice(0, pair.indexOf("=")).trim();
-      const value = pair.slice(pair.indexOf("=") + 1).trim();
-      if (value === "" || /;\s*max-age=0(?:;|$)/i.test(line)) {
-        this.cookies.delete(name);
-      } else {
-        this.cookies.set(name, value);
-      }
-    }
-    return answer;
-  };
-}
-
-/** The bytes of a base32 text (RFC 4648), as the otpauth URI holds the TOTP secret. */
-function base32Bytes(text: string): Buffer {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const bytes: number[] = [];
-  let bits = 0;
-  let value = 0;
-  for (const char of text.replace(/=+$/, "").toUpperCase()) {
-    const digit = alphabet.indexOf(char);
-    check(digit >= 0, `the TOTP secret holds ${char}, which is no base32 digit.`);
-    value = (value << 5) | digit;
-    bits += 5;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push((value >>> bits) & 0xff);
-      value &= (1 << bits) - 1;
-    }
-  }
-  return Buffer.from(bytes);
-}
-
-/** The six digits of a TOTP secret at a time (RFC 6238): HMAC-SHA1 over the 30-second step. */
-function totpCode(secret: Buffer, at: number): string {
-  const step = Buffer.alloc(8);
-  step.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
-  const mac = createHmac("sha1", secret).update(step).digest();
-  const offset = mac.readUInt8(mac.length - 1) & 0x0f;
-  return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 
 /** The MCP client's side of the login, as a native client keeps it. The script opens its authorization URL in place of a browser. */
@@ -274,14 +175,15 @@ async function firstSteps(browser: Browser, client: Operations): Promise<Company
   check(secret !== null, "the setup's otpauth URI holds no secret.");
   const signIn = await client.loginWithPassword({ identifier: PERSON.email, password: PERSON.password });
   check(signIn.outcome === "totp-required" && signIn.challenge !== undefined, `the password login answered ${signIn.outcome}, not the TOTP step.`);
-  const signedInAt = Date.now();
-  await client.verifyTotp({ challenge: signIn.challenge, code: totpCode(base32Bytes(secret), signedInAt) });
+  const step = totpStep(Date.now());
+  await client.verifyTotp({ challenge: signIn.challenge, code: totpCode(secret, step) });
   check(browser.cookies.has("__Host-nortfox-session"), "the TOTP step set no session cookie.");
-  // The browser suite signs the same made-up person in on the login page, after this test (run.sh). The
-  // server takes each step of a secret once, so the file names the step used here, and the suite takes a later one.
+  // compatible-login.ts and the browser suite sign the same made-up person in after this test (run.sh). The
+  // server takes each step of a secret once, so the file names the step used here, and each takes a later one.
   const personFile = process.env["NORTFOX_E2E_PERSON"];
   if (personFile !== undefined && personFile !== "") {
-    writeFileSync(personFile, JSON.stringify({ email: PERSON.email, password: PERSON.password, totpSecret: secret, totpStepUsed: Math.floor(signedInAt / 30_000) }), { mode: 0o600 });
+    const known: Person = { email: PERSON.email, password: PERSON.password, totpSecret: secret, totpStepUsed: step };
+    writeFileSync(personFile, JSON.stringify(known), { mode: 0o600 });
   }
   const company = await client.createCompany(COMPANY, { idempotencyKey: randomUUID() });
   check(company.name === COMPANY.name, `createCompany made ${company.name}.`);
@@ -371,7 +273,7 @@ async function limitOfOwnAddress(): Promise<void> {
 
 async function main(): Promise<void> {
   await serverPathsAndThePage();
-  const browser = new Browser();
+  const browser = new Browser(ORIGIN);
   const client = createClient({ baseUrl: ORIGIN, fetch: browser.fetch });
   const company = await firstSteps(browser, client);
   await mcpTokenOnV1(await mcpLogin(browser, client, company));

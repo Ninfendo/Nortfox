@@ -6,17 +6,28 @@
 // and its stack. It never logs a database error's detail, where, hint or
 // internal query, nor the parameters of a statement: they can hold a row
 // with a person's data, or a secret. It also takes every token
-// (nf?_...), every personnummer form (8 or 6 digits and 4, with or without a
-// hyphen or a plus) and every e-mail address out of the message and the stack.
+// (nf?_..., and a compatible client's, which is a JWT), every personnummer
+// form (8 or 6 digits and 4, with or without a hyphen or a plus) and every
+// e-mail address out of the message and the stack.
 
 import { DatabaseError } from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TEST_INSTALL_KEY, TEST_PUBLIC_ORIGIN, CURSOR_KEY, TEST_VERSION, principalOf, testResolver, untouchedDatabase } from "../../test/api.ts";
 import { createApp } from "../app.ts";
 import { newToken } from "../auth/tokens.ts";
+import { newSigningKey, signAccessToken } from "../modules/compatible-api/login/jwt.ts";
 import { errorReport, reportSafely, scrub } from "./report.ts";
 
 const TOKEN = newToken("session");
+
+/** An access token of the compatible API, as the server gives one. */
+const JWT = signAccessToken(newSigningKey(), {
+  userNumber: 1,
+  databaseNumber: 1000,
+  clientId: "nfg_Ab12Cd34",
+  scopes: ["companyinformation"],
+  at: new Date("2090-08-12T10:00:00.000Z"),
+});
 
 /** A database error as the driver gives it, with every field PostgreSQL can send. */
 function databaseError(): DatabaseError {
@@ -46,6 +57,13 @@ describe("scrubbing a text", () => {
     ["a session token", `The cookie held ${TOKEN}.`, "The cookie held [token]."],
     ["a token of any kind", `Bearer nft_${"A".repeat(43)} and nfo_${"b".repeat(43)}`, "Bearer [token] and [token]"],
     ["a cut token", "nfs_abc", "[token]"],
+    ["a compatible client's token, a JWT", `Bearer ${JWT}, and ${JWT}.`, "Bearer [token], and [token]."],
+    [
+      "a JWT with no signature, or cut in it or in its claims",
+      `${JWT.slice(0, JWT.lastIndexOf(".") + 1)} ${JWT.slice(0, -300)} ${JWT.slice(0, JWT.lastIndexOf(".") - 40)}`,
+      "[token] [token] [token]",
+    ],
+    ["a JWT that holds the form of another token and of a personnummer, whole", "eyJnfs_a-9001012385.eyJ900101-2385_nfh_b.nfx_c-199001012385 here", "[token] here"],
     ["a personnummer of 12 digits with a hyphen", "pnr 19900101-2385 here", "pnr [personnummer] here"],
     ["a personnummer of 12 digits", "pnr 199001012385 here", "pnr [personnummer] here"],
     ["a personnummer of 10 digits with a hyphen", "pnr 900101-2385 here", "pnr [personnummer] here"],
@@ -66,9 +84,9 @@ describe("scrubbing a text", () => {
     expect(scrub(text)).toBe(scrubbed);
   });
 
-  it("leaves what is not one alone: a longer run of digits, a date, a uuid's parts, and a package path with @", () => {
+  it("leaves what is not one alone: a longer run of digits, a date, a uuid's parts, a word that starts as a JWT does, and a package path with @", () => {
     const text =
-      "at 1730000000000 on 2026-11-04 in 2c0e8400-e29b-41d4-a716-44665544000a " +
+      "at 1730000000000 on 2026-11-04 in 2c0e8400-e29b-41d4-a716-44665544000a of eyJhbG and heyJude.example " +
       "(file:///repo/node_modules/.pnpm/@hono+node-server@2.1.5/node_modules/@hono/node-server/dist/index.mjs:12:34)";
     expect(scrub(text)).toBe(text);
   });

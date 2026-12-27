@@ -8,11 +8,9 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { connectAs } from "./cluster.ts";
 import { inTransaction } from "./database.ts";
-import type { ActorKind } from "./every-table.ts";
+import type { ActorKind, ViaKind } from "./every-table.ts";
 import { addIdentity } from "./identities.ts";
 
-/** What an integration acts through (decision 2): an API token or an MCP client. */
-export type ViaKind = "api-token" | "mcp-client";
 
 /** Who acts in a transaction. An integration names the token or the client it acts through. */
 export interface Actor {
@@ -29,8 +27,8 @@ export function someUser(): Actor {
 
 /**
  * An integration that acts for the person `actor`, made up for one test,
- * through a made-up API token or MCP client: as a request with a token
- * sets it.
+ * through a made-up API token, MCP client or client of the compatible API:
+ * as a request with a token sets it.
  */
 export function someIntegration(actor: string = randomUUID(), viaKind: ViaKind = "api-token"): Actor {
   return { actor, kind: "integration", viaKind, viaId: randomUUID() };

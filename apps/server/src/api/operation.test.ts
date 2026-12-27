@@ -1063,6 +1063,51 @@ describe("runOperation for a signed-in person's operation", () => {
     expect(seen[0]?.later).toBeTypeOf("function");
   });
 
+  // A compatible client's request carries no idempotency key: /3 has none.
+  // So a person's operation called there asks nothing of a key, and a key
+  // that comes with such a credential all the same is a fault of the server.
+  it("runs an operation called through a compatible client, which sends no key, and takes a key there for a fault", async () => {
+    const compatible: RequestContext = {
+      ...(await principalOf(COMPANY, { via: { kind: "compatible-client", id: "8b7a6c5d-4e3f-4210-9fed-cba987654321" } })),
+      credential: {
+        kind: "compatible-token",
+        tokenId: "1f2e3d4c-5b6a-4798-8a9b-0c1d2e3f4a5b",
+        clientId: "nfg_AbCd1234",
+        clientName: "Testprogrammet",
+        consentId: "2a3b4c5d-6e7f-4801-92a3-b4c5d6e7f809",
+        scopes: new Set(["profile"]),
+      },
+      channel: "compatible",
+    };
+    const settings = { actorId: compatible.personId, actorKind: "integration", via: compatible.via, channel: "compatible" };
+    const { database, transactions } = recordingDatabase();
+    const read = handlePerson(testGetPerson, ({ context }) => Promise.resolve(ok({ personId: context.personId })));
+    expect(await runOperation(read, call(compatible), runnerDeps(database))).toEqual({ ok: true, status: 200, output: { personId: compatible.personId } });
+    const testNoteThing = defineOperation({
+      id: "testNoteThing",
+      method: "post",
+      path: "/v1/test-notes",
+      tags: ["test"],
+      summary: "Note a thing",
+      description: "Notes a thing for the person. Only the tests serve it.",
+      output: NoBody,
+      status: 204,
+      permission: "signed-in",
+      scope: "profile",
+      tool: "Notes a thing for the person. Only the tests serve it.",
+      writes: true,
+    });
+    const write = handlePerson(testNoteThing, () => Promise.resolve(ok({})));
+    expect(await runOperation(write, call(compatible), runnerDeps(database))).toMatchObject({ ok: true, status: 204 });
+    expect(transactions).toEqual([
+      { mode: "read", settings, ended: "commit" },
+      { mode: "write", settings, ended: "commit" },
+    ]);
+    const keyed: OperationCall = { ...call(compatible), idempotency: { key: "k-1" } };
+    await expect(Promise.resolve().then(() => runOperation(write, keyed, runnerDeps(database)))).rejects.toThrow("The compatible API takes no idempotency key, and this call has one.");
+    expect(transactions).toHaveLength(2);
+  });
+
   /** Answers each lookup of a person's key with the next of `lookups`, and the key's insert with a row. */
   function personKeyAnswers(lookups: readonly (readonly QueryResultRow[])[]): Answering {
     let lookup = 0;

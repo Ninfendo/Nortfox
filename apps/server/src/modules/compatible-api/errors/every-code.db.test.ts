@@ -6,17 +6,47 @@
 // 403 have capitalised keys, a 400 and the 500 lower-case ones, and the
 // routing and path-id errors no wrapper. A code that the catalogue adds
 // fails the last test here until a request gives it. The 404's shape comes
-// from a test-only row with 2000424, a code seen live (plan D44). Part 4b
-// of the slice adds the login's answers, which have no code of the
-// catalogue.
+// from a test-only row with 2000424, a code seen live (plan D44).
+//
+// The login's answers have no code of the catalogue, so they come after it,
+// each from a real request: every fixed text of the authorization step, and
+// every answer of the token step and of the revoke endpoint, with its status,
+// its content type and its body, byte for byte. An answer that the login
+// gains fails here until a request gives it. The rules behind them are tested
+// beside the login itself (../login).
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, bearer, buildTestApp, testResolver, tokenPrincipalOf, type AppPool } from "../../../../test/api.ts";
+import { someCompatibleSecret, type MadeClient } from "../../../../test/clients.ts";
+import {
+  PROGRAM_HTML,
+  PROGRAM_PLAIN,
+  REVOKE_PATH,
+  TOKEN_PATH,
+  approveProgram,
+  compatibleQuery,
+  exchangeProgramCode,
+  expectNamesNobody,
+  expectReads,
+  getAuthorizationStep,
+  logInProgram,
+  makeProgram,
+  postAsProgram,
+  programTokensOf,
+  refreshProgram,
+  revokeAsProgram,
+} from "../../../../test/compatible-login.ts";
 import { COMPATIBLE_TEST_REGISTRY, COMPATIBLE_TEST_ROUTES, FAILING_NUMBER, compatibleTestHandlers } from "../../../../test/compatible.ts";
 import { freshDatabase, type TestDatabase } from "../../../../test/database.ts";
 import { addCompany, addFiscalYear, someUser } from "../../../../test/ledger.ts";
+import { expectNoTokensButIssuedFromSignInApps, someVerifier } from "../../../../test/oauth.ts";
+import { HOUR, expectNoSecretsAtRestFromSignInApps, signInApp, testClock, type SignInApp } from "../../../../test/sign-in.ts";
+import { apiCompany, type ApiCompany } from "../../../../test/users.ts";
 import type { ServerApp } from "../../../app.ts";
+import { newCompatibleCode } from "../../../auth/client-credentials.ts";
+import * as answers from "../login/answers.ts";
+import { REDIRECT_URI_MISMATCH, REFUSALS } from "../login/refusals.ts";
 import { CATALOGUE } from "./catalogue.ts";
 
 /** The start of an escape, a backslash and u, so each expected escape below names its code unit in hex. */
@@ -140,5 +170,190 @@ describe("every code of the compatible catalogue", () => {
 
   it("has a request for each code of the catalogue", () => {
     expect(Object.keys(CASES).sort()).toEqual(Object.keys(CATALOGUE).sort());
+  });
+});
+
+/** The programs of the login's cases, and who lets them in: one that sends no challenge, and one that must. */
+interface Login {
+  readonly server: SignInApp;
+  readonly alfa: ApiCompany;
+  readonly program: MadeClient;
+  readonly strict: MadeClient;
+}
+
+/** A request of the login, and the answer it gets: no content type is null, and no body "". */
+interface LoginCase {
+  readonly send: (login: Login) => Promise<Response>;
+  readonly status: number;
+  readonly type: string | null;
+  readonly text: string;
+}
+
+/** A request to the authorization step that gets a fixed text: `extra` changes a good query (compatibleQuery), and `raw` goes after it. */
+function step(text: string, extra: Readonly<Record<string, string | undefined>>, raw = "", which: "program" | "strict" = "program"): LoginCase {
+  return {
+    send: ({ server, ...programs }) => getAuthorizationStep(server, `${compatibleQuery(programs[which].clientId, { scope: "companyinformation", ...extra })}${raw}`),
+    status: 400,
+    type: "text/plain; charset=utf-8",
+    text,
+  };
+}
+
+/** The request that gives each fixed text of the authorization step. */
+const STEP_CASES: Readonly<Record<keyof typeof REFUSALS, LoginCase>> = {
+  unknownClient: step("Invalid client: The client id supplied is invalid", { client_id: "nfg_AbCd1234" }),
+  implicitGrant: step("implicit grant type not supported", { response_type: "token" }),
+  stateMissing: step("The state parameter is required", { state: undefined }),
+  scopeUnsupported: step("An unsupported scope was requested", { scope: "salary" }),
+  serviceAccountNotAllowed: step("Client does not allow service account", { account_type: "service" }),
+  repeatedParameter: step("A parameter is given more than once: only state may be.", {}, "&scope=companyinformation"),
+  responseTypeMissing: step("response_type is required, and is code.", { response_type: undefined }),
+  responseTypeOther: step("response_type must be code.", { response_type: "id_token" }),
+  stateNoText: step("state must be text in UTF-8, without U+0000.", { state: undefined }, "&state=%FF"),
+  scopeMissing: step("scope is required: the names of the scopes, separated by spaces.", { scope: undefined }),
+  accessTypeOther: step("access_type must be offline, or be left out.", { access_type: "online" }),
+  accountTypeOther: step("account_type must be service, or be left out.", { account_type: "person" }),
+  challengeMissing: step("code_challenge is required: PKCE with the method S256.", {}, "", "strict"),
+  challengeMethod: step("code_challenge_method is required, and is S256.", { code_challenge: "a".repeat(43), code_challenge_method: "plain" }),
+  challengeForm: step("code_challenge must be BASE64URL(SHA256(code_verifier)) without padding: 43 characters.", { code_challenge: "a".repeat(42), code_challenge_method: "S256" }),
+};
+
+/** A 400 of the token step or of the revoke endpoint, with its code and its text as the wire writes them. */
+function refused(type: typeof PROGRAM_HTML | typeof PROGRAM_PLAIN, error: string, description: string, send: LoginCase["send"]): LoginCase {
+  return { send, status: 400, type, text: `{"error":"${error}","error_description":"${description}"}` };
+}
+
+/** Posts a form to the token step, as the program. */
+function post(form: Readonly<Record<string, string>> | string, headers: Readonly<Record<string, string>> = {}): LoginCase["send"] {
+  return ({ server, program }) => postAsProgram(server, TOKEN_PATH, program, form, headers);
+}
+
+/** A form that ends before its end, as when its client closes the connection: the read of its body fails. */
+function cutForm({ server }: Login): Promise<Response> {
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.error(new Error("The test's client closed its connection."));
+    },
+  });
+  return server.send(TOKEN_PATH, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body, duplex: "half" });
+}
+
+/** The established text of a code that is refused. */
+const NO_CODE = "Authorization code doesn't exist or is invalid for the client";
+
+/** An answer of the token step or of the revoke endpoint: a function of login/answers.ts, and for invalidRequest each of its texts. */
+type LoginAnswer = Exclude<keyof typeof answers, "FORM_REFUSALS" | "invalidRequest"> | `invalidRequest ${keyof typeof answers.FORM_REFUSALS}`;
+
+/** The request that gives each of them. The good answer's tokens are written as their kinds. */
+const LOGIN_CASES: Readonly<Record<LoginAnswer, LoginCase>> = {
+  tokensAnswer: {
+    send: async ({ server, program, alfa }) => exchangeProgramCode(server, program, await approveProgram(server, program, alfa)),
+    status: 200,
+    type: "application/json",
+    text: '{"access_token":"<JWT>","expires_in":3600,"token_type":"bearer","scope":"companyinformation profile","refresh_token":"<nfh>"}',
+  },
+  revokedAnswer: {
+    send: async ({ server, program, alfa }) => revokeAsProgram(server, program, (await logInProgram(server, program, alfa)).refresh_token),
+    status: 200,
+    type: PROGRAM_HTML,
+    text: '{"revoked":true}',
+  },
+  invalidClient: refused(PROGRAM_HTML, "invalid_client", "The client credentials are invalid", ({ server, program }) =>
+    postAsProgram(server, REVOKE_PATH, { clientId: program.clientId, clientSecret: someCompatibleSecret() }, { token: "made-up" }),
+  ),
+  invalidCode: refused(PROGRAM_PLAIN, "invalid_grant", NO_CODE, ({ server, program }) => exchangeProgramCode(server, program, newCompatibleCode())),
+  usedCode: refused(PROGRAM_HTML, "invalid_grant", NO_CODE, async ({ server, program, alfa }) => {
+    const code = await approveProgram(server, program, alfa);
+    await programTokensOf(await exchangeProgramCode(server, program, code));
+    return exchangeProgramCode(server, program, code);
+  }),
+  invalidRefreshToken: refused(PROGRAM_HTML, "invalid_grant", "Invalid refresh token", ({ server, program }) => refreshProgram(server, program, "made-up")),
+  unsupportedGrantType: refused(PROGRAM_PLAIN, "unsupported_grant_type", String.raw`Grant type \"password\" not supported`, post({ grant_type: "password" })),
+  tooLarge: { send: post("a".repeat(1024 * 1024 + 1)), status: 413, type: null, text: "" },
+  "invalidRequest cut": refused(PROGRAM_PLAIN, "invalid_request", "The body ended before its end.", cutForm),
+  "invalidRequest not-a-form": refused(
+    PROGRAM_PLAIN,
+    "invalid_request",
+    String.raw`The body must be a form, application\/x-www-form-urlencoded.`,
+    post("{}", { "content-type": "application/json" }),
+  ),
+  "invalidRequest no-text": refused(PROGRAM_PLAIN, "invalid_request", "The form must be text in UTF-8, without U+0000.", post("grant_type=%FF")),
+  "invalidRequest repeated": refused(PROGRAM_PLAIN, "invalid_request", "A parameter is given more than once.", post("code=a&code=a")),
+  "invalidRequest grantTypeMissing": refused(PROGRAM_PLAIN, "invalid_request", "grant_type is required: authorization_code or refresh_token.", post({})),
+  "invalidRequest codeMissing": refused(PROGRAM_PLAIN, "invalid_request", "code is required.", post({ grant_type: "authorization_code" })),
+  "invalidRequest refreshTokenMissing": refused(PROGRAM_PLAIN, "invalid_request", "refresh_token is required.", post({ grant_type: "refresh_token" })),
+  "invalidRequest verifierUnasked": refused(
+    PROGRAM_PLAIN,
+    "invalid_request",
+    "code_verifier was sent, but the authorization request had no code_challenge.",
+    async ({ server, program, alfa }) => exchangeProgramCode(server, program, await approveProgram(server, program, alfa), { code_verifier: someVerifier() }),
+  ),
+};
+
+describe("every answer of the compatible API's login", () => {
+  let db: TestDatabase;
+  let pool: AppPool;
+  let login: Login;
+
+  beforeAll(async () => {
+    db = await freshDatabase();
+    pool = appPool(db, 4);
+    const server = signInApp(pool.database, { clock: testClock(new Date()) });
+    const alfa = await apiCompany(server, { app: await db.connect("app"), owner: await db.connect("owner") }, "Testbolaget Alfa AB");
+    const program = await makeProgram(server, alfa.session);
+    login = { server, alfa, program, strict: await makeProgram(server, alfa.session, { name: "Kassasystemet", pkceRequired: true }) };
+  });
+
+  afterAll(async () => {
+    await pool.pool.end();
+    await db.close();
+  });
+
+  /** What a program gets, with a token in its body written as its kind, and whether a cache may keep it. */
+  async function answerOf(response: Response): Promise<Omit<LoginCase, "send"> & { readonly cache: string | null }> {
+    const text = (await response.text()).replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/, "<JWT>").replace(/nfh_[0-9a-f]{36}/, "<nfh>");
+    return { status: response.status, type: response.headers.get("content-type"), text, cache: response.headers.get("cache-control") };
+  }
+
+  it.each(Object.entries(STEP_CASES))("gives the authorization step's text %s through a request", async (_name, { send, ...wanted }) => {
+    expect(await answerOf(await send(login))).toEqual({ ...wanted, cache: "no-store" });
+  });
+
+  it("gives the authorization step's JSON of a redirect URI that differs, and its bare 403 of a code", async () => {
+    const differs = await getAuthorizationStep(login.server, compatibleQuery(login.program.clientId, { redirect_uri: "https://elsewhere.example.com/callback" }));
+    expect(await answerOf(differs)).toEqual({ status: 400, type: "application/json", text: REDIRECT_URI_MISMATCH, cache: "no-store" });
+    const code = await getAuthorizationStep(login.server, `code=${newCompatibleCode()}`);
+    expect(await answerOf(code)).toEqual({ status: 403, type: null, text: "", cache: "no-store" });
+  });
+
+  it.each(Object.entries(LOGIN_CASES))("gives %s of the token step and the revoke endpoint through a request, byte for byte", async (_name, { send, ...wanted }) => {
+    expect(await answerOf(await send(login))).toEqual({ ...wanted, cache: "no-store" });
+  });
+
+  it("has a request for each text and each answer", () => {
+    expect(Object.keys(STEP_CASES).sort()).toEqual(Object.keys(REFUSALS).sort());
+    const named = Object.keys(answers).filter((name) => name !== "FORM_REFUSALS" && name !== "invalidRequest");
+    expect(Object.keys(LOGIN_CASES).sort()).toEqual([...named, ...Object.keys(answers.FORM_REFUSALS).map((fault) => `invalidRequest ${fault}`)].sort());
+  });
+
+  it("gives a wrong, an old and a stopped access token of the login the 401 of /3", async () => {
+    const { server, alfa, program } = login;
+    const old = await logInProgram(server, program, alfa);
+    await expectReads(server, old.access_token);
+    await expectNamesNobody(server, `${old.access_token}x`);
+    server.clock.advance(HOUR);
+    await expectNamesNobody(server, old.access_token);
+    const code = await approveProgram(server, program, alfa);
+    const { access_token: stopped } = await programTokensOf(await exchangeProgramCode(server, program, code));
+    await expectReads(server, stopped);
+    await exchangeProgramCode(server, program, code);
+    await expectNamesNobody(server, stopped);
+  });
+
+  it("leaves no token in an answer that does not give it or in a report, and none in clear in the database", async () => {
+    await login.server.app.afterAnswer.idle();
+    expect(login.server.reports).toEqual([]);
+    expectNoTokensButIssuedFromSignInApps();
+    await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

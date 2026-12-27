@@ -6,11 +6,12 @@
 //
 // - Each request runs in one transaction. Before the work's first query, one
 //   statement sets the company, the actor, its kind, the channel and, for an
-//   integration, the via: the API token or the MCP client it acts through
-//   (decision 2). It uses set_config(name, value, true), which does what
-//   SET LOCAL does and takes bind parameters. An integration names a via,
-//   and a user or the system user none, or the transaction throws before any
-//   statement: the database refuses a write otherwise. A person's transaction sets no company, and an
+//   integration, the via: the API token, the MCP client or the compatible
+//   client it acts through (decision 2). It uses set_config(name, value,
+//   true), which does what SET LOCAL does and takes bind parameters. An
+//   integration names a via, and a user or the system user none, or the
+//   transaction throws before any statement: the database refuses a write
+//   otherwise. A person's transaction sets no company, and an
 //   anonymous one only the channel: what a form leaves out is set to '',
 //   which the database reads as unset. A read or a write in a company takes
 //   its company only as a company access that the one membership function
@@ -30,16 +31,16 @@
 //   a default of the connection's never changes them.
 // - A lookup is the transaction of a credential that is found before its
 //   person is known: the resolver's, before the request's own, and the use of
-//   an MCP client's code or refresh token, or of a password reset link. It
-//   writes, at READ COMMITTED, and starts with only the channel set, since
-//   it finds the credential through the lookup functions before it knows the
-//   person. The work may then set the person once, with actAs: the actor and
-//   its kind, a user or an integration with its via, never the internal
-//   system user. A
-//   second actAs throws. After that it may enter one company, with enter:
-//   only with a membership that the one membership function gave in this
-//   same lookup, to the person it acts as (modules/memberships/resolve.ts).
-//   Anything else, and a second enter, throws before any statement.
+//   an MCP client's or a compatible client's code or refresh token, or of a
+//   password reset link. It writes, at READ COMMITTED, and starts with only
+//   the channel set, since it finds the credential through the lookup
+//   functions before it knows the person. The work may then set the person
+//   once, with actAs: the actor and its kind, a user or an integration with
+//   its via, never the internal system user. A second actAs throws. After
+//   that it may enter one company, with enter: only with a membership that
+//   the one membership function gave in this same lookup, to the person it
+//   acts as (modules/memberships/resolve.ts). Anything else, and a second
+//   enter, throws before any statement.
 // - A person's transaction (person) is a read or a write as the person, in
 //   no company at first. It may set its company once: with enter, from a
 //   membership that the one membership function gave in it, to its person,
@@ -79,13 +80,13 @@ export type ActorKind = "user" | "system" | "integration";
  */
 export type Channel = "rest" | "mcp" | "compatible";
 
-/** What an integration acts through (decision 2): an API token, or an MCP client. */
-export type ViaKind = "api-token" | "mcp-client";
+/** What an integration acts through (decision 2): an API token, an MCP client, or a client of the compatible API (slice 2e). */
+export type ViaKind = "api-token" | "mcp-client" | "compatible-client";
 
 /**
- * The API token or the MCP client an integration acts through, by its id:
- * the token's, or the client's. The behandlingshistorik records it beside
- * the person and the kind.
+ * The API token, the MCP client or the compatible client an integration acts
+ * through, by its row's id. The behandlingshistorik records it beside the
+ * person and the kind.
  */
 export interface Via {
   readonly kind: ViaKind;
@@ -233,7 +234,7 @@ const SETTINGS = `SELECT pg_catalog.set_config('nortfox.company_id', $1, true), 
 const SET_PERSON = `SELECT pg_catalog.set_config('nortfox.actor_id', $1, true), pg_catalog.set_config('nortfox.actor_kind', $2, true),
   pg_catalog.set_config('nortfox.via_kind', $3, true), pg_catalog.set_config('nortfox.via_id', $4, true)`;
 
-const VIA_MISSING = "An integration acts through an API token or an MCP client: its transaction names the via.";
+const VIA_MISSING = "An integration acts through an API token, an MCP client or a compatible client: its transaction names the via.";
 
 const VIA_NOT_ITS = "Only an integration acts through a token or a client: a transaction of a user or of the system user names no via.";
 
