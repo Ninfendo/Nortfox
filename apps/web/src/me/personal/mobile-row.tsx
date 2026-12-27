@@ -10,17 +10,17 @@ import { message } from "@nortfox/i18n";
 import { useNotices } from "../shared/notices.tsx";
 import { useMeTexts } from "../texts.ts";
 import { EditableRow, Missing, RowTextField } from "./editable-row.tsx";
-import type { TakeProfile } from "./me-changes.ts";
+import type { PersonOnPage } from "./me-changes.ts";
 
 const MISSING = { mobile: message("me.refusal.mobile") };
 
 export interface MobileRowProps {
   readonly session: Session;
   readonly mobile: string | undefined;
-  readonly takeProfile: TakeProfile;
+  readonly person: PersonOnPage;
 }
 
-export function MobileRow({ session, mobile, takeProfile }: MobileRowProps) {
+export function MobileRow({ session, mobile, person }: MobileRowProps) {
   const { t } = useMeTexts();
   const { say } = useNotices();
   return (
@@ -32,7 +32,7 @@ export function MobileRow({ session, mobile, takeProfile }: MobileRowProps) {
       changeOf={(values) => ({ mobile: values.mobile === "" ? null : values.mobile })}
       removal={mobile === undefined ? undefined : t("me.personal.remove-mobile")}
       bankId="updateMe"
-      takeProfile={takeProfile}
+      person={person}
       onSaved={(_, saved) => {
         say(saved.mobile === "" ? message("me.notice.mobile-removed") : message("me.notice.mobile-saved"));
       }}

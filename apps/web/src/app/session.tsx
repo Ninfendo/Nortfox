@@ -54,7 +54,9 @@
 // read of the session fails, as with the network that lost the answer, the
 // tab may still show the person as they were. So it takes them from getMe's
 // answer, whichever page reads it, or reads the session again when the
-// browser is online again, until one of them has answered.
+// browser is online again, until one of them has answered. An answer that
+// comes late may be from before what the tab has heard of the person since:
+// personNews counts that.
 // "Fortsätt" of the idle warning reads the session too (idle.tsx): that
 // read asks nothing else, and one that fails leaves the page as it is and
 // tells why. At the tab's return the warning goes first: past the page's
@@ -71,7 +73,7 @@
 // network that comes and goes would keep the session with no one there.
 
 import type { Me, Session, User } from "@nortfox/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { call, failureOf, onSignedOut, sessionOfNow, signedInOnPage, type Failure } from "../api/call.ts";
@@ -120,9 +122,11 @@ export interface SessionApi {
    * languageChanged alone changes. A read that began before may hold the
    * person as they were: its answer is dropped, and the read is made again.
    * A choice's answer that comes after keeps this person, and when it holds
-   * another, the session is read once the choices have ended.
+   * another, the session is read once the choices have ended. `over` gives
+   * what the tab takes from the answer, over the person as the tab has them
+   * now, when the answer may be from before some of that; else all of it.
    */
-  readonly userChanged: (user: User) => void;
+  readonly userChanged: (user: User, over?: (now: User) => User) => void;
   /** "Språk" saved a language: the session takes it from updateMe's answer, as userChanged takes the rest, and nothing else of that answer. */
   readonly languageChanged: (user: User) => void;
   /**
@@ -132,6 +136,13 @@ export interface SessionApi {
    * answered, also when both fail now.
    */
   readonly readPersonAgain: () => void;
+  /**
+   * How many times the tab has heard of the person's own data: from a read of
+   * getMe or of the session, or from a change that is made, or may be. A call
+   * whose answer finds another count than there was as it was sent may be
+   * older than what the page shows.
+   */
+  readonly personNews: () => number;
   /** Reads the session, and nothing else: "Fortsätt" of the idle warning, so the server counts a call. Gives the failure, which leaves the page as it is. */
   readonly keep: () => Promise<Failure | undefined>;
   /** What the tab's return asks first: `check` gets the read that the return brings, and runs it, or not. Until the function that it gives back is called. */
@@ -282,6 +293,8 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   // answer. A read's answer that comes after one may hold the person as they
   // were: the read is made again.
   const users = useRef(0);
+  // Each answer of a read that tells of the person: getMe's and the session's.
+  const told = useRef(0);
   // The person as the tab has them, from the last read, choice or change, also while the session could not be read. A
   // choice's answer may hold them as they were, so the tab keeps these.
   const mine = useRef<User | undefined>(undefined);
@@ -323,8 +336,8 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     }
   }, []);
   const userChanged = useCallback(
-    (user: User) => {
-      changePerson(user.id, ({ language }) => ({ ...user, language }));
+    (user: User, over: (now: User) => User = () => user) => {
+      changePerson(user.id, (now) => ({ ...over(now), language: now.language }));
     },
     [changePerson],
   );
@@ -380,6 +393,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         unsure.current = false;
         if (next.status === "signed-in") {
           mine.current = next.session.user;
+          told.current += 1;
           tabs.current?.tellIdleTimeout(next.session.idleTimeout);
           if (why !== "kept") {
             readAgainWithSession(shown.current, next.session);
@@ -556,6 +570,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     void shown.current?.cache.invalidateQueries({ queryKey: ME_QUERY_KEY });
     reads.run("kept");
   }, [reads]);
+  const personNews = useCallback(() => users.current + told.current, []);
   const keep = useCallback(() => reads.once("kept"), [reads]);
   const beforeReturn = useCallback((check: (read: () => void) => void) => {
     returning.current = check;
@@ -571,6 +586,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     shown.current = { key, cache };
     const heard = cache.getQueryCache().subscribe((event) => {
       if (event.type === "updated" && event.action.type === "success") {
+        told.current += event.query.queryHash === hashKey(ME_QUERY_KEY) ? 1 : 0;
         takeFromMe();
       }
     });
@@ -599,8 +615,8 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     }
   }, [readsDone]);
   const api = useMemo(
-    () => ({ state, taken, idleTimeout, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, languageChanged, readPersonAgain, keep, beforeReturn, readsEnded }),
-    [state, idleTimeout, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, languageChanged, readPersonAgain, keep, beforeReturn, readsEnded],
+    () => ({ state, taken, idleTimeout, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, languageChanged, readPersonAgain, personNews, keep, beforeReturn, readsEnded }),
+    [state, idleTimeout, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, languageChanged, readPersonAgain, personNews, keep, beforeReturn, readsEnded],
   );
   return (
     <SessionContext value={api}>

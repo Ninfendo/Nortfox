@@ -23,7 +23,7 @@ import { useOnline } from "../../app/online.ts";
 import { useNotices } from "../shared/notices.tsx";
 import { useMeTexts } from "../texts.ts";
 import { Missing, Row, useRowFocus } from "./editable-row.tsx";
-import type { TakeProfile } from "./me-changes.ts";
+import type { PersonOnPage } from "./me-changes.ts";
 import { PinDialog } from "./pin-dialog.tsx";
 
 export interface PinRowProps {
@@ -31,10 +31,10 @@ export interface PinRowProps {
   readonly me: Me;
   /** Whether the install offers BankID; false until it is known. */
   readonly bankId: boolean;
-  readonly takeProfile: TakeProfile;
+  readonly person: PersonOnPage;
 }
 
-export function PinRow({ session, me: { user, personalIdentityNumber }, bankId, takeProfile }: PinRowProps) {
+export function PinRow({ session, me: { user, personalIdentityNumber }, bankId, person }: PinRowProps) {
   const { t } = useMeTexts();
   const { online } = useOnline();
   const { say } = useNotices();
@@ -82,9 +82,9 @@ export function PinRow({ session, me: { user, personalIdentityNumber }, bankId, 
         onClose={() => {
           setOpen(false);
         }}
-        onAdded={(profile) => {
+        person={person}
+        onAdded={() => {
           setAdded(true);
-          takeProfile(profile);
           say(message("me.notice.pin"));
         }}
         finalFocus={first}

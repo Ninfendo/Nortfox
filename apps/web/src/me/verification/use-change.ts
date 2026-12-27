@@ -20,21 +20,27 @@
 // change again, at most five times, and after that the server has failed.
 // Nothing goes once the view that holds the hook has closed: the person gave
 // up on the change, and one that the server did not make must not be made by
-// a try of the page's own. But the server may make it in a while, so the page
-// reads the person's data again when the last of those tries would have gone.
+// a try of the page's own.
 //
 // A try that got no answer, as when the network dropped it, may have made
-// the change all the same. "Försök igen" settles it, with the same key. A
-// person who gives up on it closes the view instead, and the page then reads
-// the person's data again, so it shows what the server has. The answer that
-// "Försök igen" then gets may be the first try's, from before a change that
-// another tab has made since. So the page takes it, and reads the person's
-// data again too, as after a choice of company that is tried again. It does
-// so as well when another change got its answer while this one ran, as when
-// the person closed a slow change's dialog and changed another row: each
-// answer holds the whole person, and this one may be from before the other.
-// The session does these reads (readPersonAgain, app/session.tsx), since it
-// outlives the view, and the company that the page shows then.
+// the change all the same, or the server may be at it still. "Försök igen"
+// settles it, with the same key. A person who gives up on it closes the view
+// instead, and the page then reads the person's data again, so it shows what
+// the server has: at once, and once more after five seconds, since the
+// server may have made the change only then.
+//
+// An answer holds the whole person, and may be older than what the page
+// shows. "Försök igen" may get the first try's answer, from before a change
+// that another tab has made since. And while a slow change runs whose dialog
+// the person closed, the page may take another change's answer, or read what
+// another tab saved. So an answer comes with what the page `had` before the
+// first try that may have made the change: what the page has got since is not
+// the caller's to take back (personal/me-changes.ts). And when a try before
+// it got no answer, or the page has heard anything of the person since then,
+// the page reads the person's data again too, as after a choice of company
+// that is tried again. The session does these reads, and counts what the page
+// hears (readPersonAgain and personNews, app/session.tsx), since it outlives
+// the view, and the company that the page shows then.
 //
 // The state is the component's own. No change goes through TanStack Query's
 // mutations, whose cache would keep the password.
@@ -50,6 +56,8 @@ const PROOFS: ReadonlySet<string> = new Set(["password", "oldPassword", "newPass
 /** How long a change waits before it goes again while the server works on its key, and how many times it does. */
 const WAIT_MS = 1000;
 const MOST_RETRIES = 5;
+/** When the page reads the person a second time, after a change that got no answer and that the person gave up on: when a change in use would have gone for the last time. */
+const READ_LATER_MS = MOST_RETRIES * WAIT_MS;
 
 /** What a change sends beside its input: the signal that gives up on it, and its idempotency key. */
 export interface ChangeOptions {
@@ -57,12 +65,12 @@ export interface ChangeOptions {
   readonly idempotencyKey: string;
 }
 
-/** How a try of a change ended: its answer, or why there is none. No failure is given when the view closed first, or when the same change ran already. */
-export type Outcome<T> = { readonly done: true; readonly answer: T } | { readonly done: false; readonly failure: Failure | undefined };
+/** How a try of a change ended: its answer, with what the page had before the change, or why there is none. No failure is given when the view closed first, or when the same change ran already. */
+export type Outcome<T, H = undefined> = { readonly done: true; readonly answer: T; readonly had: H } | { readonly done: false; readonly failure: Failure | undefined };
 
-export interface Change<I, T> {
+export interface Change<I, T, H = undefined> {
   /** Sends the change; `again` from "Försök igen", whose failure stays shown while it runs. A change that runs takes no other. */
-  readonly run: (input: I, again?: boolean) => Promise<Outcome<T>>;
+  readonly run: (input: I, again?: boolean) => Promise<Outcome<T, H>>;
   readonly busy: boolean;
   /** Whether the server still works on an earlier try, so the change waits to go again. */
   readonly waits: boolean;
@@ -76,11 +84,15 @@ export interface Change<I, T> {
   readonly reset: () => void;
 }
 
-/** A change that has not ended: what it changes, as text, its key, and whether a try with that key got no answer, so the next one may get an old one. */
-interface Kept {
+/** A change that has not ended, as its last try was sent. */
+interface Kept<H> {
+  /** What it changes, as text. */
   readonly what: string;
   readonly key: string;
+  /** Whether a try with that key got no answer, so the next one may get an old one. */
   unanswered: boolean;
+  /** What the page had, and how much it had heard of the person, before the first try that may have made the change. */
+  readonly before: { readonly had: H; readonly news: number };
 }
 
 const NOTHING = { done: false, failure: undefined } as const;
@@ -110,40 +122,41 @@ export function useClosed(): () => boolean {
   return useCallback(() => !open.current, []);
 }
 
-/** A change of the person's NortFox ID, which `send` sends with its key. */
-export function useChange<I extends object, T>(send: (input: I, options: ChangeOptions) => Promise<T>): Change<I, T> {
+/** A change of the person's NortFox ID, which `send` sends with its key; `had` gives what the page has of what the answer holds, for a caller that puts the answer there. */
+export function useChange<I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, had?: () => H): Change<I, T, H> {
   const { online, recheck } = useOnline();
   const [busy, setBusy] = useState(false);
   const [waits, setWaits] = useState(false);
   const [failure, setFailure] = useState<Failure | undefined>(undefined);
-  const kept = useRef<Kept | undefined>(undefined);
+  const kept = useRef<Kept<H> | undefined>(undefined);
   const running = useRef(false);
   const closed = useClosed();
-  const { readPersonAgain } = useSession();
+  const { readPersonAgain, personNews } = useSession();
   // Whether a try got no answer, and none has come since: the change may be made.
   const unsure = useRef(false);
   const settle = useCallback(() => {
     if (unsure.current) {
       unsure.current = false;
       readPersonAgain();
+      setTimeout(readPersonAgain, READ_LATER_MS);
     }
   }, [readPersonAgain]);
   // The view closes.
   useEffect(() => settle, [settle]);
-  /** The view has closed while the server works on the change: the page reads the person again when the last of the tries that were left would have gone. */
-  const readLater = (tries: number) => {
-    setTimeout(readPersonAgain, tries * WAIT_MS);
-  };
+  /** How much the page has heard of the person, the answers of the tab's changes among it. */
+  const news = () => answers + personNews();
 
-  const run = async (input: I, again = false): Promise<Outcome<T>> => {
+  const run = async (input: I, again = false): Promise<Outcome<T, H>> => {
     if (running.current) {
       return NOTHING;
     }
     const what = whatOf(input);
-    const change: Kept = kept.current?.what === what ? kept.current : { what, key: crypto.randomUUID(), unanswered: false };
+    const last = kept.current?.what === what ? kept.current : undefined;
+    // Tries that were refused made nothing, so the answer is from after this moment, unless one of them got none.
+    const before = last?.unanswered === true ? last.before : { had: had?.() as H, news: news() };
+    const change: Kept<H> = { what, key: last?.key ?? crypto.randomUUID(), unanswered: last?.unanswered ?? false, before };
     kept.current = change;
     running.current = true;
-    const before = answers;
     setBusy(true);
     if (!again) {
       setFailure(undefined);
@@ -155,12 +168,12 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
           kept.current = undefined;
           unsure.current = false;
           setFailure(undefined);
-          if (change.unanswered || answers !== before) {
+          if (change.unanswered || news() !== before.news) {
             // In a timer, which comes once the caller has the answer and has put it in the cache: that ends a read which runs.
             setTimeout(readPersonAgain);
           }
           answers += 1;
-          return { done: true, answer };
+          return { done: true, answer, had: before.had };
         } catch (error) {
           const failed = failureOf(error);
           const conflict = conflictOf(failed);
@@ -171,11 +184,7 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
             change.unanswered = true;
           }
           if (closed()) {
-            if (inUse && left > 0) {
-              readLater(left);
-            } else {
-              settle();
-            }
+            settle();
             return NOTHING;
           }
           if (!inUse || left === 0) {
@@ -185,7 +194,7 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
             }
             // A reset meanwhile has taken the change away, with what it would show.
             if (kept.current === change) {
-              setFailure((before) => failureAfter(before, shown));
+              setFailure((showed) => failureAfter(showed, shown));
             }
             if (conflict === "answer-shown-once") {
               kept.current = undefined;
@@ -198,7 +207,6 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
           setTimeout(resolve, WAIT_MS);
         });
         if (closed()) {
-          readLater(MOST_RETRIES - retries - 1);
           return NOTHING;
         }
       }

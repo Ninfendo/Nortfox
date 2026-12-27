@@ -20,7 +20,7 @@ import { useInstallQuery, useSessionQuery } from "../shared/session-query.ts";
 import { useMeTexts } from "../texts.ts";
 import { EmailRow } from "./email-row.tsx";
 import { LanguageRow } from "./language-row.tsx";
-import { useTakeProfile } from "./me-changes.ts";
+import { usePersonOnPage } from "./me-changes.ts";
 import { MobileRow } from "./mobile-row.tsx";
 import { NameRow } from "./name-row.tsx";
 import { PinRow } from "./pin-row.tsx";
@@ -46,15 +46,15 @@ interface DetailsProps {
 
 function Details({ session, me, bankId, showMeanwhile }: DetailsProps) {
   const { t } = useMeTexts();
-  const takeProfile = useTakeProfile(showMeanwhile);
+  const person = usePersonOnPage(session, me, showMeanwhile);
   return (
     <>
       <CardHeading>{t("me.sections.personal")}</CardHeading>
       <Card>
-        <PinRow session={session} me={me} bankId={bankId} takeProfile={takeProfile} />
-        <NameRow session={session} user={me.user} takeProfile={takeProfile} />
-        <EmailRow session={session} me={me} takeProfile={takeProfile} />
-        <MobileRow session={session} mobile={me.mobile} takeProfile={takeProfile} />
+        <PinRow session={session} me={me} bankId={bankId} person={person} />
+        <NameRow session={session} user={me.user} person={person} />
+        <EmailRow session={session} me={me} person={person} />
+        <MobileRow session={session} mobile={me.mobile} person={person} />
       </Card>
       <CardHeading>{t("me.personal.settings")}</CardHeading>
       <Card>

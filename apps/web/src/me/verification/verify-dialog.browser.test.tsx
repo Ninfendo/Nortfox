@@ -22,7 +22,7 @@ interface Names {
   readonly firstName: string;
   readonly lastName: string;
 }
-type Props = VerifyDialogProps<Names, string>;
+type Props = VerifyDialogProps<Names, string, string>;
 
 const NAMES: Names = { firstName: "Elin", lastName: "Sten" };
 const SAVED = "made-up-answer";
@@ -49,6 +49,9 @@ function write() {
   return { calls, send, last };
 }
 
+/** What the made-up row has before its change, which the dialog gives back with the answer. */
+const HAD = "made-up values of before";
+
 /** A made-up row whose "Spara" opens the dialog, and which holds what the dialog told it. */
 function Row({ onDone, onClose, ...props }: Partial<Props> & Pick<Props, "send">) {
   const [open, setOpen] = useState(false);
@@ -70,8 +73,9 @@ function Row({ onDone, onClose, ...props }: Partial<Props> & Pick<Props, "send">
         finalFocus={() => opener.current}
         {...props}
         open={open}
-        onDone={(answer) => {
-          onDone?.(answer);
+        had={() => HAD}
+        onDone={(answer, had) => {
+          onDone?.(answer, had);
         }}
         onClose={() => {
           setOpen(false);
@@ -216,7 +220,7 @@ describe("the verification dialog", () => {
     await userEvent.keyboard("{Enter}");
     last().resolve(SAVED);
     await expect.element(dialog()).not.toBeInTheDocument();
-    expect(onDone.mock.calls).toEqual([[SAVED]]);
+    expect(onDone.mock.calls).toEqual([[SAVED, HAD]]);
     expect(calls).toHaveLength(1);
     await expect.poll(() => document.activeElement).toBe(after);
     after.remove();
@@ -519,7 +523,7 @@ describe("a dialog that closes while its change runs", () => {
     await userEvent.click(opener());
     await expect.element(password()).toHaveFocus();
     first.resolve(SAVED);
-    await expect.poll(() => onDone.mock.calls).toEqual([[SAVED]]);
+    await expect.poll(() => onDone.mock.calls).toEqual([[SAVED, HAD]]);
     await expect.element(dialog()).toBeVisible();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(calls).toHaveLength(1);

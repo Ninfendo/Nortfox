@@ -33,9 +33,9 @@ const wrong = () => refusal(422, "verification-failed", "Made-up detail of verif
 const getSession = vi.fn(() => Promise.resolve(SESSION));
 const CLIENT = fakeClient({ getSession });
 
-/** The hook on the write `send`, on a page whose data cache is `cache`. */
-const hookOf = <I extends object, T>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient()) =>
-  renderHook(() => useChange<I, T>(send), {
+/** The hook on the write `send`, on a page whose data cache is `cache`; `had` gives what the page has as a change is sent. */
+const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient(), had?: () => H) =>
+  renderHook(() => useChange<I, T, H>(send, had), {
     wrapper: ({ children }) => createElement(ClientContext, { value: CLIENT }, createElement(SessionProvider, null, createElement(QueryClientProvider, { client: cache }, children))),
   });
 
@@ -154,6 +154,37 @@ describe("the key of a change", () => {
     expect(hook.result.current).toMatchObject({ busy: false, failure: undefined });
     void hook.result.current.run(NAME);
     await expect.poll(() => new Set(write.keys).size).toBe(2);
+  });
+});
+
+describe("what the page had as a change was sent", () => {
+  /** A change whose tries end as `answers` say, one after the other, on a page that has "page 1" at the first try, "page 2" at the next one, and so on. Gives what the last one's outcome says that the page had. */
+  async function hadAfter(...answers: readonly unknown[]) {
+    let tries = 0;
+    const left = [...answers];
+    const hook = await hookOf<Named, unknown, string>(
+      () => {
+        const answer = left.shift();
+        return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+      },
+      new QueryClient(),
+      () => `page ${String(tries)}`,
+    );
+    let last: unknown;
+    for (const [index] of answers.entries()) {
+      tries = index + 1;
+      await hook.act(async () => {
+        last = await hook.result.current.run(NAME, index > 0);
+      });
+    }
+    return last;
+  }
+
+  it("comes with the answer, from before the first try that may have made the change: a try after no answer may get that one's answer, and a refused one made nothing", async () => {
+    expect(await hadAfter(SAVED)).toEqual({ done: true, answer: SAVED, had: "page 1" });
+    expect(await hadAfter(dropped(), SAVED)).toEqual({ done: true, answer: SAVED, had: "page 1" });
+    expect(await hadAfter(wrong(), SAVED)).toEqual({ done: true, answer: SAVED, had: "page 2" });
+    expect(await hadAfter(wrong(), dropped(), wrong(), SAVED)).toEqual({ done: true, answer: SAVED, had: "page 2" });
   });
 });
 
@@ -340,13 +371,24 @@ describe("a change that may be made though no answer came (issue #148)", () => {
   };
   const NOTHING_READ = { getMe: 0, getSession: 0 };
   const EACH_ONCE = { getMe: 1, getSession: 1 };
+  const EACH_TWICE = { getMe: 2, getSession: 2 };
+  /** Up to the second read after a change that got no answer, five seconds after the first one, and long past it. */
+  async function expectOneMoreRead(read: () => typeof EACH_ONCE) {
+    await vi.advanceTimersByTimeAsync(4990);
+    expect(read()).toEqual(EACH_ONCE);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(read()).toEqual(EACH_TWICE);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(read()).toEqual(EACH_TWICE);
+  }
   /** Time for a read that must not come. */
   const aWhile = () => new Promise((resolve) => setTimeout(resolve, 50));
 
   it.each([
     ["the server failed", refusal(500, "internal-error", "Made-up.")],
     ["the network dropped it", dropped()],
-  ])("when the person gives up on it, by closing its view, getMe and the session are read again, once: %s", async (_, failure) => {
+  ])("when the person gives up on it, by closing its view, getMe and the session are read again at once, and once more after five seconds, since the server may be done with it only then: %s", async (_, failure) => {
+    holdTimers();
     const { run, unmount } = await changeOf(failure);
     const read = readsAgain();
     await run(NAME);
@@ -354,11 +396,11 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     expect(read()).toEqual(NOTHING_READ);
     await unmount();
     expect(read()).toEqual(EACH_ONCE);
-    await aWhile();
-    expect(read()).toEqual(EACH_ONCE);
+    await expectOneMoreRead(read);
   });
 
   it("a refusal of the next try settles nothing: the first may be made still", async () => {
+    holdTimers();
     const { run, unmount } = await changeOf(dropped(), refusal(429, "too-many-attempts", "Made-up."));
     const read = readsAgain();
     await run(NAME);
@@ -415,6 +457,23 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     await expect.poll(read).toEqual({ getMe: loaded.getMe + 1, getSession: loaded.getSession + 1 });
   });
 
+  it("an answer that comes after the page has read the person since the change was sent may be from before what it read: both are read again once the page has taken it", async () => {
+    const slow = held<typeof SAVED>();
+    const { result } = await hookOf<Named, typeof SAVED>((_, options) => slow.call(options));
+    const read = readsAgain();
+    const outcome = result.current.run(NAME);
+    await expect.poll(() => slow.keys).toHaveLength(1);
+    // The tab comes back, and reads what another tab has saved meanwhile.
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => read().getSession).toBe(1);
+    await aWhile();
+    const before = read();
+    slow.answer().resolve(SAVED);
+    expect(await outcome).toMatchObject({ done: true });
+    expect(read()).toEqual(before);
+    await expect.poll(read).toEqual({ getMe: before.getMe + 1, getSession: before.getSession + 1 });
+  });
+
   it("another change's answer after it is the server's own of that moment, so nothing is read again", async () => {
     const { run, unmount } = await changeOf(dropped(), SAVED);
     const read = readsAgain();
@@ -425,10 +484,12 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     expect(read()).toEqual(NOTHING_READ);
   });
 
-  it("a try that ends without an answer after its view has closed reads it again too, and a refused one does not", async () => {
-    for (const [failure, reads] of [
-      [dropped(), EACH_ONCE],
-      [wrong(), NOTHING_READ],
+  it("a try that ends without an answer after its view has closed reads it again too, at once and once more after five seconds, and a refused one does not", async () => {
+    holdTimers();
+    for (const [failure, reads, later] of [
+      [dropped(), EACH_ONCE, EACH_TWICE],
+      [inUse(), EACH_ONCE, EACH_TWICE],
+      [wrong(), NOTHING_READ, NOTHING_READ],
     ] as const) {
       getSession.mockClear();
       const write = held<typeof SAVED>();
@@ -441,16 +502,20 @@ describe("a change that may be made though no answer came (issue #148)", () => {
       write.answer().reject(failure);
       expect(await outcome).toEqual({ done: false, failure: undefined });
       expect(read()).toEqual(reads);
+      await vi.advanceTimersByTimeAsync(4990);
+      expect(read()).toEqual(reads);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(read()).toEqual(later);
+      // The change itself does not go again: the person gave up on it.
+      expect(write.keys).toHaveLength(1);
     }
   });
-
-  const EACH_TWICE = { getMe: 2, getSession: 2 };
 
   it.each([
     { waited: 0, tries: 1, when: "at once" },
     { waited: 2500, tries: 3, when: "after two more tries" },
     { waited: 4500, tries: 5, when: "before the last try" },
-  ])("a change that the server still works on as its view closes $when is read again at the close, and once more when the last try would have gone: the server may be done then", async ({ waited, tries }) => {
+  ])("a change that the server still works on as its view closes $when is read again at the close, and once more after five seconds: the server may be done then", async ({ waited, tries }) => {
     holdTimers();
     const { calls, result, act, unmount } = await changeOf(...Array.from({ length: 6 }, inUse));
     const read = readsAgain();
@@ -461,34 +526,12 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     expect(calls).toHaveLength(tries);
     await unmount();
     expect(read()).toEqual(EACH_ONCE);
-    await vi.advanceTimersByTimeAsync(4990 - waited);
-    expect(read()).toEqual(EACH_ONCE);
-    await vi.advanceTimersByTimeAsync(20);
-    expect(read()).toEqual(EACH_TWICE);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(read()).toEqual(EACH_TWICE);
+    await expectOneMoreRead(read);
     // The change itself does not go again: the person gave up on it.
     expect(calls).toHaveLength(tries);
   });
 
-  it("a try whose view has closed as the server says that it works on the change is read again when the last try would have gone, and not before the server can be done", async () => {
-    holdTimers();
-    const write = held<typeof SAVED>();
-    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
-    const read = readsAgain();
-    const outcome = hook.result.current.run(NAME);
-    await hook.unmount();
-    expect(read()).toEqual(NOTHING_READ);
-    write.answer().reject(inUse());
-    expect(await outcome).toEqual({ done: false, failure: undefined });
-    await vi.advanceTimersByTimeAsync(4990);
-    expect(read()).toEqual(NOTHING_READ);
-    await vi.advanceTimersByTimeAsync(20);
-    expect(read()).toEqual(EACH_ONCE);
-    expect(write.keys).toHaveLength(1);
-  });
-
-  it("a change that the server worked on through the last try is read again once, as its view closes", async () => {
+  it("a change that the server worked on through the last try is read again as its view closes, and once more after five seconds", async () => {
     holdTimers();
     const { result, act, unmount } = await changeOf(...Array.from({ length: 6 }, inUse));
     const read = readsAgain();
@@ -498,11 +541,12 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(result.current.failure).toEqual({ kind: "server-failed" });
     await unmount();
-    await vi.advanceTimersByTimeAsync(10_000);
     expect(read()).toEqual(EACH_ONCE);
+    await expectOneMoreRead(read);
   });
 
   it("a try again whose view has closed as its answer comes reads both again after it too, since the answer may be the first try's", async () => {
+    holdTimers();
     const write = held<typeof SAVED>();
     const read = readsAgain();
     const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
@@ -519,6 +563,7 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     expect(read()).toEqual(EACH_ONCE);
     write.answer().resolve(SAVED);
     expect(await second).toEqual({ done: true, answer: SAVED });
-    await expect.poll(read).toEqual({ getMe: 2, getSession: 2 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read()).toEqual(EACH_TWICE);
   });
 });

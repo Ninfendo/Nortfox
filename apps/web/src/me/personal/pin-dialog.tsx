@@ -19,7 +19,7 @@
 // it shows the one that goes. A dialog that was closed meanwhile and opened
 // again closes once the number is added, since there is none to add then.
 
-import type { Problem, Profile, Session } from "@nortfox/client";
+import type { Problem, Session } from "@nortfox/client";
 import { useRef, useState } from "react";
 import { useClient } from "../../api/client.ts";
 import { TextField } from "../../shared/fields.tsx";
@@ -27,6 +27,7 @@ import { useMeCache } from "../shared/me-cache.ts";
 import { useMeTexts } from "../texts.ts";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
+import type { PersonOnPage } from "./me-changes.ts";
 import { personalIdentityNumberOf } from "./pin-field.ts";
 
 /** What a refusal says of the number. */
@@ -38,12 +39,13 @@ export interface PinDialogProps {
   readonly email: string;
   readonly open: boolean;
   readonly onClose: () => void;
-  /** The number is added. */
-  readonly onAdded: (profile: Profile) => void;
+  readonly person: PersonOnPage;
+  /** The number is added, and the page has the server's answer. */
+  readonly onAdded: () => void;
   readonly finalFocus: () => HTMLElement | null;
 }
 
-export function PinDialog({ session, email, open, onClose, onAdded, finalFocus }: PinDialogProps) {
+export function PinDialog({ session, email, open, onClose, person, onAdded, finalFocus }: PinDialogProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
@@ -70,14 +72,16 @@ export function PinDialog({ session, email, open, onClose, onAdded, finalFocus }
       primary={{ label: t("me.personal.pin-save") }}
       change={{ personalIdentityNumber: number ?? "" }}
       send={(change, { password }, options) => client.addPersonalIdentityNumber({ ...change, password }, options)}
-      onDone={(profile) => {
+      had={person.now}
+      onDone={(profile, had) => {
         close();
-        onAdded(profile);
+        person.takeProfile(profile, had);
+        onAdded();
       }}
       onRefused={({ code }) => {
         // Another tab has added a number: the row shows it, behind the dialog, which says why it adds none.
         if (code === "personal-identity-number-set") {
-          readAgain();
+          void readAgain();
         }
         return false;
       }}

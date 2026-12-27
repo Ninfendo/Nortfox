@@ -64,7 +64,7 @@ export interface OwnFields {
   readonly takes: (problem: Problem) => boolean;
 }
 
-export interface VerifyDialogProps<B extends object, T> {
+export interface VerifyDialogProps<B extends object, T, H = undefined> {
   readonly session: Session;
   readonly open: boolean;
   /** What the change sends, without its verification. */
@@ -73,8 +73,10 @@ export interface VerifyDialogProps<B extends object, T> {
   readonly send: (change: B, verification: Verification, options: ChangeOptions) => Promise<T>;
   /** The change's operation, when BankID may verify it too; without one only the password may. */
   readonly bankId?: BankIdOperation | undefined;
+  /** What the page has of what the answer holds, asked as the change is sent: onDone gets it back, since an answer that comes late may be older than what the page has then (use-change.ts). */
+  readonly had?: (() => H) | undefined;
   /** The change is made. The dialog has closed, or closed before the answer came. */
-  readonly onDone: (answer: T) => void;
+  readonly onDone: (answer: T, had: H) => void;
   /** Whether the opener shows this refusal itself, on a field of its page. The dialog then closes. */
   readonly onRefused?: ((problem: Problem) => boolean) | undefined;
   /** Closes the dialog. */
@@ -97,7 +99,7 @@ function keepsFocus(event: MouseEvent): void {
   }
 }
 
-export function VerifyDialog<B extends object, T>(props: VerifyDialogProps<B, T>) {
+export function VerifyDialog<B extends object, T, H = undefined>(props: VerifyDialogProps<B, T, H>) {
   const { open, onClose, finalFocus, fields } = props;
   const password = useRef<HTMLInputElement>(null);
   // Set while the dialog is open.
@@ -141,19 +143,19 @@ export function VerifyDialog<B extends object, T>(props: VerifyDialogProps<B, T>
   );
 }
 
-interface VerifyFormProps<B extends object, T> {
-  readonly dialog: VerifyDialogProps<B, T>;
+interface VerifyFormProps<B extends object, T, H> {
+  readonly dialog: VerifyDialogProps<B, T, H>;
   readonly passwordField: RefObject<HTMLInputElement | null>;
 }
 
 /** What the dialog holds while it is open, with the password in its state. */
-function VerifyForm<B extends object, T>({ dialog, passwordField }: VerifyFormProps<B, T>) {
-  const { session, change, send, bankId, onDone, onRefused, onClose, title, text, primary, notDone, fields } = dialog;
+function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFormProps<B, T, H>) {
+  const { session, change, send, had, bankId, onDone, onRefused, onClose, title, text, primary, notDone, fields } = dialog;
   const texts = useMeTexts();
   const { t } = texts;
   const [password, setPassword] = useState("");
   const [missing, setMissing] = useState(false);
-  const { run, busy, waits, failure, online, clear } = useChange((input: { readonly change: B; readonly password: string }, options) => send(input.change, { password: input.password }, options));
+  const { run, busy, waits, failure, online, clear } = useChange((input: { readonly change: B; readonly password: string }, options) => send(input.change, { password: input.password }, options), had);
   const closed = useClosed();
 
   /** What a refusal says of "Lösenord", in the change's verification or beside its fields. Other refusals point at the verification too, and say nothing of the password. */
@@ -190,7 +192,7 @@ function VerifyForm<B extends object, T>({ dialog, passwordField }: VerifyFormPr
       if (!closed()) {
         onClose();
       }
-      onDone(outcome.answer);
+      onDone(outcome.answer, outcome.had);
     } else if (outcome.failure?.kind === "refused" && onRefused?.(outcome.failure.problem) === true) {
       onClose();
     }

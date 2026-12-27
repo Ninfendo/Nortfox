@@ -437,6 +437,120 @@ describe("the code step", () => {
     expect(keys[1]).not.toBe(keys[0]);
   });
 
+  it.each([
+    { to: "the same address", email: NEW },
+    { to: "another address", email: "elin.annan@example.org" },
+  ])("a wrong code for a change that was begun again elsewhere, to $to, says so on the field of the new change's step, until the next try", async ({ email }) => {
+    const later = "2026-12-30T10:31:00.000Z";
+    const server = personServer(SESSION, WAITING);
+    await shown(server.client());
+    // Begun again on a phone, so this page has not read it.
+    server.becomes(changed(server.me(), { email }, later));
+    await give(WRONG_CODE);
+    await expect.element(page.getByText(WAITS(email, later), { exact: true })).toBeVisible();
+    await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
+    await expect.element(code()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(code()).toHaveFocus();
+    expect(valueIn("Verifieringskod")).toBe("");
+    // A code of fewer digits says that, and the next whole one starts clean.
+    await give("41730");
+    await expect.element(code()).toHaveAccessibleDescription("Ange koden med sex siffror.");
+    const answer = deferred<Profile>();
+    server.confirmPersonalEmail.mockImplementationOnce(() => answer.promise);
+    await give(CODE);
+    await expect.poll(() => server.confirmPersonalEmail.mock.calls.length).toBe(2);
+    await expect.element(code()).toHaveAttribute("aria-invalid", "false");
+    await expect.element(code()).toHaveAccessibleDescription(WAITS(email, later));
+    answer.resolve(profileOf(changeEnded(server.me(), "confirmed")));
+    await expect.poll(() => valueOf(LABEL)).toBe(email);
+  });
+
+  it("the text of such a wrong code stands inside the window with its field, also when a longer address pushes both down", async () => {
+    await page.viewport(320, 568);
+    const later = "2026-12-30T10:31:00.000Z";
+    const long = `elin.${"sten-kilvant-".repeat(4)}ny@example.org`;
+    const server = personServer(SESSION, WAITING);
+    await shown(server.client());
+    server.becomes(changed(server.me(), { email: long }, later));
+    await userEvent.fill(code(), WRONG_CODE);
+    // The field as low as it can be, with its text under the window.
+    window.scrollTo(0, window.scrollY + code().element().getBoundingClientRect().bottom + 4 - window.innerHeight);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(WAITS(long, later), { exact: true })).toBeInTheDocument();
+    await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
+    await expect.poll(() => (code().element().closest("form")?.querySelector("[role=alert]")?.getBoundingClientRect().bottom ?? Infinity) <= window.innerHeight).toBe(true);
+  });
+
+  it("a wrong code for the change that waits still moves the page once: the read after it leaves a person who has scrolled on where they are", async () => {
+    await page.viewport(320, 568);
+    const server = personServer(SESSION, WAITING);
+    await shown(server.client());
+    await userEvent.fill(code(), WRONG_CODE);
+    const slow = deferred<undefined>();
+    server.getMe.mockImplementationOnce(async () => {
+      await slow.promise;
+      return server.me();
+    });
+    const reads = server.getMe.mock.calls.length;
+    await userEvent.keyboard("{Enter}");
+    await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(reads + 1);
+    await aWhile();
+    window.scrollTo(0, 0);
+    expect(code().element().getBoundingClientRect().top).toBeGreaterThan(window.innerHeight);
+    slow.resolve(undefined);
+    await aWhile();
+    expect(window.scrollY).toBe(0);
+    await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
+  });
+
+  it("a late answer of another row, from before the change of the address, leaves the code step with what is typed in it, and says nothing of an end", async () => {
+    const server = personServer();
+    const late = deferred<Profile>();
+    server.updateMe.mockImplementationOnce((body) => {
+      server.becomes(changed(server.me(), body));
+      return late.promise;
+    });
+    await shown(server.client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    const saved = profileOf(server.me());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(save()).toHaveFocus();
+    await userEvent.click(cancel());
+    await sendTo(NEW);
+    await userEvent.fill(code(), "4173");
+    const typedIn = code().element();
+    const alerts: string[] = [];
+    const observer = new MutationObserver(() => {
+      alerts.push(...page.getByRole("alert").elements().map((one) => one.textContent));
+    });
+    observer.observe(document.body, { subtree: true, childList: true });
+    // The page reads the person again after it, and the server takes its time.
+    const slow = deferred<undefined>();
+    server.getMe.mockImplementationOnce(async () => {
+      await slow.promise;
+      return server.me();
+    });
+    const reads = server.getMe.mock.calls.length;
+    late.resolve(saved);
+    await expect.element(notice("Namnet är sparat.")).toBeVisible();
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(reads + 1);
+    await aWhile();
+    expect(valueIn("Verifieringskod")).toBe("4173");
+    slow.resolve(undefined);
+    await aWhile();
+    observer.disconnect();
+    expect(alerts).toEqual([]);
+    expect(code().element()).toBe(typedIn);
+    expect(valueIn("Verifieringskod")).toBe("4173");
+    await expect.element(code()).toHaveFocus();
+    expect(valueOf("Namn")).toBe("Elina Sten Kilvant");
+  });
+
   it("Avbryt on the code step sends nothing, and Esc neither: the row shows the old address", async () => {
     const { client, updateMe, confirmPersonalEmail, getMe } = personServer(SESSION, WAITING);
     const app = await shown(client());

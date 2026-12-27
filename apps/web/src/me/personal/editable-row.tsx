@@ -52,7 +52,7 @@ import { focusWrong } from "../shared/in-view.ts";
 import { useMeTexts } from "../texts.ts";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { VerifyDialog, type BankIdOperation } from "../verification/verify-dialog.tsx";
-import type { TakeProfile } from "./me-changes.ts";
+import type { PersonOnPage } from "./me-changes.ts";
 
 /** A row's place in its card, which measures itself in the browser's own font size (personal-page.tsx). */
 const PLACE = "p-4 wrap-anywhere";
@@ -142,13 +142,13 @@ export interface EditableRowProps<F extends string> {
   readonly bankId?: BankIdOperation | undefined;
   /** What stands in the place of the value and "Ändra" while a saved change waits for more, such as the code of a new address. It calls `moveFocus` before it goes. */
   readonly step?: ((moveFocus: () => void) => ReactNode) | undefined;
-  readonly takeProfile: TakeProfile;
+  readonly person: PersonOnPage;
   /** The change is saved, and the page has the server's answer. */
   readonly onSaved: (profile: Profile, values: Values<F>) => void;
 }
 
 /** A row whose value the person can change. */
-export function EditableRow<F extends string>({ session, label, children, values, fields, missing, changeOf, removal, bankId, step, takeProfile, onSaved }: EditableRowProps<F>) {
+export function EditableRow<F extends string>({ session, label, children, values, fields, missing, changeOf, removal, bankId, step, person, onSaved }: EditableRowProps<F>) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
@@ -271,8 +271,9 @@ export function EditableRow<F extends string>({ session, label, children, values
         change={changeOf(next)}
         send={(change, verification, options) => client.updateMe({ ...change, verification }, options)}
         bankId={bankId}
-        onDone={(profile) => {
-          takeProfile(profile);
+        had={person.now}
+        onDone={(profile, had) => {
+          person.takeProfile(profile, had);
           setDraft((now) => (now === undefined || ends(now) ? undefined : now));
           onSaved(profile, next);
         }}

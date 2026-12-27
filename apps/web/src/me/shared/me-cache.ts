@@ -15,8 +15,8 @@ import { ME_QUERY_KEY } from "../../app/session.tsx";
 export interface MeCache {
   /** The data cache that the page has now. */
   readonly now: () => QueryClient;
-  /** Reads getMe again: what the page shows of the person may have changed on the server. */
-  readonly readAgain: () => void;
+  /** Reads getMe again: what the page shows of the person may have changed on the server. Ends once the cache has the answer, or the read has failed. */
+  readonly readAgain: () => Promise<void>;
 }
 
 export function useMeCache(): MeCache {
@@ -28,9 +28,7 @@ export function useMeCache(): MeCache {
   return useMemo(
     () => ({
       now: () => now.current,
-      readAgain: () => {
-        void now.current.invalidateQueries({ queryKey: ME_QUERY_KEY });
-      },
+      readAgain: () => now.current.invalidateQueries({ queryKey: ME_QUERY_KEY }),
     }),
     [],
   );

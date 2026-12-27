@@ -23,6 +23,11 @@
 // "Ändra" starts a new one. The step then shows again on the next visit to
 // the section, or for another change.
 //
+// A wrong code may be the code of a change that was begun again elsewhere,
+// as on a phone. The read after it then brings the new change, whose step
+// takes the old one's place with an empty field. It says that the code was
+// wrong all the same, until the next try: else the code would just vanish.
+//
 // The code step takes the focus when it comes after a save, and its text,
 // which says where the code went, describes the field: so a screen reader
 // reads it then. The step is no dialog, so the person may go on to another
@@ -31,13 +36,14 @@
 // window, with the field, which has the focus already (shared/in-view.ts).
 
 import type { Me, Profile, Session } from "@nortfox/client";
-import { formatInstant, message } from "@nortfox/i18n";
+import { formatInstant, message, type AnyTextKey, type Message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { CircleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useClient } from "../../api/client.ts";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
+import { ME_QUERY_KEY } from "../../app/session.tsx";
 import { CodeField, EmailField } from "../../shared/fields.tsx";
 import { browserZone } from "../activity/when.ts";
 import { goneFrom } from "../shared/gone-from.ts";
@@ -49,7 +55,7 @@ import { ChangeFailure } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange, useClosed } from "../verification/use-change.ts";
 import { EditableRow, RowForm } from "./editable-row.tsx";
-import type { TakeProfile } from "./me-changes.ts";
+import type { PersonHad, PersonOnPage } from "./me-changes.ts";
 
 const MISSING = { email: message("recovery.new-email-missing") };
 
@@ -68,24 +74,41 @@ interface Seen {
   readonly closed: boolean;
 }
 
+/** Why the server refused a code, for the step of the change that took the place of the one that the code was for. */
+interface Refused {
+  /** That change. */
+  readonly at: string;
+  readonly text: Message<AnyTextKey>;
+}
+
 export interface EmailRowProps {
   readonly session: Session;
   readonly me: Me;
-  readonly takeProfile: TakeProfile;
+  readonly person: PersonOnPage;
 }
 
-export function EmailRow({ session, me: { user, emailChange }, takeProfile }: EmailRowProps) {
+export function EmailRow({ session, me: { user, emailChange }, person }: EmailRowProps) {
   const { t } = useMeTexts();
   const { say } = useNotices();
+  const { now, readAgain } = useMeCache();
   const [seen, setSeen] = useState<Seen | undefined>(undefined);
   // The change whose code this row had sent.
   const [sent, setSent] = useState<string | undefined>(undefined);
+  const [refused, setRefused] = useState<Refused | undefined>(undefined);
   const id = emailChange === undefined ? undefined : idOf(emailChange);
   // React renders again at once with the new state, before the children render.
   if (id !== undefined && id !== seen?.id) {
     setSeen({ id, old: user.email, closed: false });
   }
   const open = seen?.closed === false;
+  /** The code was refused: the page reads whether its change waits still. */
+  const readAfter = async (text: Refused["text"]) => {
+    await readAgain();
+    const waits = now().getQueryData<Me>(ME_QUERY_KEY)?.emailChange;
+    if (waits !== undefined && idOf(waits) !== id) {
+      setRefused({ at: idOf(waits), text });
+    }
+  };
   return (
     <EditableRow
       session={session}
@@ -93,7 +116,7 @@ export function EmailRow({ session, me: { user, emailChange }, takeProfile }: Em
       values={{ email: user.email }}
       missing={MISSING}
       changeOf={(values) => values}
-      takeProfile={takeProfile}
+      person={person}
       onSaved={({ emailChange: waits }, { email }) => {
         // No code was sent when the address was the person's already.
         setSent(waits?.email === email ? idOf(waits) : undefined);
@@ -110,8 +133,14 @@ export function EmailRow({ session, me: { user, emailChange }, takeProfile }: Em
                 key={id}
                 change={emailChange}
                 sentNow={id === sent}
-                onDone={(profile) => {
-                  takeProfile(profile);
+                refused={refused?.at === id ? refused?.text : undefined}
+                person={person}
+                onTry={() => {
+                  setRefused(undefined);
+                }}
+                onRefused={(text) => void readAfter(text)}
+                onDone={(profile, had) => {
+                  person.takeProfile(profile, had);
                   say(message("me.notice.email"));
                 }}
                 onClose={() => {
@@ -143,35 +172,42 @@ interface CodeStepProps {
   readonly change: EmailChange;
   /** Whether the row has just had the code sent; else it says when the code stops working. */
   readonly sentNow: boolean;
+  /** Why the server refused the code that was sent for the change before this one. */
+  readonly refused: Refused["text"] | undefined;
+  readonly person: PersonOnPage;
+  /** A code is on its way, or one is too short: `refused` is over. */
+  readonly onTry: () => void;
+  /** The server refused the code. */
+  readonly onRefused: (text: Refused["text"]) => void;
   /** The new address is the person's. The step has closed, or closed before the answer came. */
-  readonly onDone: (profile: Profile) => void;
+  readonly onDone: (profile: Profile, had: PersonHad) => void;
   readonly onClose: () => void;
 }
 
 /** "Verifieringskod", which makes the new address the person's. What it holds goes with it. */
-function CodeStep({ change, sentNow, onDone, onClose }: CodeStepProps) {
+function CodeStep({ change, sentNow, refused, person, onTry, onRefused, onDone, onClose }: CodeStepProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
-  const { readAgain } = useMeCache();
   const input = useRef<HTMLInputElement>(null);
   const textId = useId();
   const [code, setCode] = useState("");
   const [short, setShort] = useState(false);
-  const { run, busy, waits, failure, online, clear } = useChange((body: { readonly code: string }, options) => client.confirmPersonalEmail(body, options));
+  const { run, busy, waits, failure, online, clear } = useChange((body: { readonly code: string }, options) => client.confirmPersonalEmail(body, options), person.now);
   const closed = useClosed();
   // A file that fails must not reload the page under what the person types, or while the code runs.
   useHoldsReload(code !== "");
-  const wrong = failure?.kind === "refused" ? fieldText(failure.problem, "/code") : undefined;
+  const wrong = failure === undefined ? refused : failure.kind === "refused" ? fieldText(failure.problem, "/code") : undefined;
   useEffect(() => {
     if (wrong !== undefined && !goneFrom(input.current?.form)) {
       focusWrong(input.current);
     }
-  }, [failure]);
+  }, [failure, refused]);
 
   const submit = async (again: boolean) => {
     const tooShort = code.length < 6;
     flushSync(() => {
+      onTry();
       setShort(tooShort);
       if (tooShort) {
         clear();
@@ -186,9 +222,12 @@ function CodeStep({ change, sentNow, onDone, onClose }: CodeStepProps) {
       if (!closed()) {
         onClose();
       }
-      onDone(outcome.answer);
-    } else if (outcome.failure?.kind === "refused" && fieldText(outcome.failure.problem, "/code") !== undefined) {
-      readAgain();
+      onDone(outcome.answer, outcome.had);
+    } else {
+      const text = outcome.failure?.kind === "refused" ? fieldText(outcome.failure.problem, "/code") : undefined;
+      if (text !== undefined) {
+        onRefused(text);
+      }
     }
   };
 

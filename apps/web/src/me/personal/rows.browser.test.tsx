@@ -16,13 +16,32 @@
 import type { Me, Operations, Profile, Session } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
 import { QueryClient } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, SESSION, SESSION_IN_COMPANY, WHOLE_NAME_ONLY, deferred, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
-import { PASSWORD, button, cancel, changed, dialog, field, notice, open, password, personServer, profileOf, row, save, valueOf, verify } from "../../../test/personal-rows.ts";
+import {
+  EXPIRES_AT,
+  PASSWORD,
+  WRONG_CODE,
+  button,
+  cancel,
+  changeEnded,
+  changed,
+  dialog,
+  field,
+  notice,
+  open,
+  password,
+  personServer,
+  profileOf,
+  row,
+  save,
+  valueOf,
+  verify,
+} from "../../../test/personal-rows.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderApp, renderAppInHistory } from "../../../test/render-app.tsx";
 import { chooseInUserMenu, userMenuButton } from "../../../test/user-menu.ts";
@@ -655,8 +674,27 @@ describe("the page after a change (plan 2.5)", () => {
     server.becomes(changed(server.me(), { mobile: OTHER_MOBILE }));
     change.resolve(profileOf(server.me()));
     await expect.poll(() => valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
-    expect(server.getMe).toHaveBeenCalledTimes(3);
+    // The read that the change cut short is made again, and one more tells whether the news had more than the answer.
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(4);
     await expect.poll(() => document.querySelector("#content [data-slot=refreshing]")).toBeNull();
+    expect(server.getMe).toHaveBeenCalledTimes(4);
+  });
+
+  it("a change that is sent while another tab's news has emptied getMe's answer shows over what the section shows meanwhile", async () => {
+    const server = personServer(SESSION_IN_COMPANY, { mobile: MOBILE });
+    await shown(server.client());
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), OTHER_MOBILE);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    const never = deferred<Me>();
+    server.getMe.mockImplementation(() => never.promise);
+    anotherTabTells("company");
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(2);
+    await verify();
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    await expect.poll(() => valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+    expect(server.updateMe).toHaveBeenCalledTimes(1);
   });
 
   it("a change whose dialog closed while it ran is saved all the same: the notice says so, and the open row closes", async () => {
@@ -804,8 +842,8 @@ describe("the page after a change (plan 2.5)", () => {
     expect([server.getMe.mock.calls.length, server.getSession.mock.calls.length]).toEqual([2, sessions + 1]);
   });
 
-  /** Gives Namn a new first name whose change is made and whose answer is lost, up to the dialog's failure or, offline, to its button's reason. */
-  async function loseAnswer(server: ReturnType<typeof personServer>, meanwhile: () => void = () => undefined) {
+  /** Gives Namn a new first name whose change is made and whose answer is lost, up to the dialog's failure or, offline, to its button's reason. It is the page's change number `which`. */
+  async function loseAnswer(server: ReturnType<typeof personServer>, which = 1, meanwhile: () => void = () => undefined) {
     server.updateMe.mockImplementationOnce((body) => {
       server.becomes(changed(server.me(), body));
       meanwhile();
@@ -815,7 +853,7 @@ describe("the page after a change (plan 2.5)", () => {
     await userEvent.fill(field("Förnamn"), "Elina");
     await userEvent.keyboard("{Enter}");
     await verify();
-    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(which);
   }
   const greeting = () => page.getByText(/^Välkommen /u).element().textContent;
   /** These reads of the server fail from now on, until the function that it gives is called. */
@@ -834,7 +872,7 @@ describe("the page after a change (plan 2.5)", () => {
   it("a change whose answer was lost with the network shows in the row and the greeting once the browser is online again, also when the person gave up on it offline", async () => {
     const server = personServer();
     await shown(server.client());
-    await loseAnswer(server, () => {
+    await loseAnswer(server, 1, () => {
       goOffline();
     });
     await expect.element(button("Verifiera")).toHaveAccessibleDescription("Kräver anslutning");
@@ -852,7 +890,7 @@ describe("the page after a change (plan 2.5)", () => {
   it("the picker's page shows what such a change gave too, when the person went there before the browser was online again", async () => {
     const server = personServer(SESSION);
     await shown(server.client(BESIDE_THE_PROFILE));
-    await loseAnswer(server, () => {
+    await loseAnswer(server, 1, () => {
       goOffline();
     });
     server.getSession.mockImplementation(() => (navigator.onLine ? Promise.resolve({ ...SESSION, user: server.me().user }) : Promise.reject(dropped())));
@@ -976,6 +1014,210 @@ describe("the page after a change (plan 2.5)", () => {
     await expect.element(notice("Namnet är sparat.")).toBeVisible();
     await expect.poll(() => [valueOf("Namn"), valueOf("Mobilnummer")]).toEqual(["Elina Sten Kilvant", OTHER_MOBILE]);
     expect(server.updateMe).toHaveBeenCalledTimes(2);
+  });
+
+  /** Every name that the row and the greeting have shown from now on, for a value that must not come back, also not for a moment. */
+  function namesShown() {
+    const seen = new Set<string>();
+    const look = () => {
+      seen.add(`${valueOf("Namn") ?? "open"} / ${greeting()}`);
+    };
+    const observer = new MutationObserver(look);
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    onTestFinished(() => {
+      observer.disconnect();
+    });
+    look();
+    return () => [...seen];
+  }
+
+  /** Changes the mobile number, which the server saves at once while its answer waits on the network, and closes the dialog and the row. Gives what brings the answer. */
+  async function slowMobile(server: ReturnType<typeof personServer>) {
+    const late = deferred<Profile>();
+    server.updateMe.mockImplementationOnce((body) => {
+      server.becomes(changed(server.me(), body));
+      return late.promise;
+    });
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), OTHER_MOBILE);
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    const saved = profileOf(server.me());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(save()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(button("Ändra mobilnummer")).toHaveFocus();
+    return () => {
+      late.resolve(saved);
+    };
+  }
+
+  const NEW_NAME = "Elina Sten Kilvant / Välkommen Elina";
+
+  it.each([
+    { reads: "answer", fail: [] },
+    { reads: "fail", fail: ["getMe", "getSession"] },
+  ] as const)("an answer from before what the page has read of another tab since then leaves that on the page, also when the reads after it $reads", async ({ fail }) => {
+    const server = personServer(SESSION, { mobile: MOBILE });
+    await shown(server.client());
+    const answer = await slowMobile(server);
+    // Another tab saves a new name, and the person comes back to this one.
+    server.becomes(changed(server.me(), { firstName: "Elina", lastName: "Sten Kilvant" }));
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => [valueOf("Namn"), greeting()]).toEqual(["Elina Sten Kilvant", "Välkommen Elina"]);
+    failReads(server, ...fail);
+    const names = namesShown();
+    const reads = server.getMe.mock.calls.length;
+    answer();
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    expect(valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+    // The page cannot know what else has changed, so it asks.
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(reads + 1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(names()).toEqual([NEW_NAME]);
+    expect(valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+  });
+
+  it("an answer to a name from before what the page has read of another tab's last name leaves the whole name, and mixes no two", async () => {
+    const server = personServer(SESSION, { mobile: MOBILE });
+    const late = deferred<Profile>();
+    server.updateMe.mockImplementationOnce((body) => {
+      server.becomes(changed(server.me(), body));
+      return late.promise;
+    });
+    await shown(server.client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    const saved = profileOf(server.me());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(save()).toHaveFocus();
+    await userEvent.click(cancel());
+    // The other tab had the old first name.
+    server.becomes(changed(server.me(), { firstName: "Elin", lastName: "Sten" }));
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => [valueOf("Namn"), greeting()]).toEqual(["Elin Sten", "Välkommen Elin"]);
+    failReads(server, "getMe", "getSession");
+    const names = namesShown();
+    late.resolve(saved);
+    await expect.element(notice("Namnet är sparat.")).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(names()).toEqual(["Elin Sten / Välkommen Elin"]);
+  });
+
+  it("an answer from before a change in this tab whose own answer was lost leaves the name that the page has read since", async () => {
+    const server = personServer(SESSION, { mobile: MOBILE });
+    await shown(server.client());
+    const answer = await slowMobile(server);
+    await loseAnswer(server, 2);
+    await expect.element(button(t("outside.retry"))).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await userEvent.click(cancel());
+    await expect.poll(() => [valueOf("Namn"), greeting()]).toEqual(["Elina Sten Kilvant", "Välkommen Elina"]);
+    const names = namesShown();
+    answer();
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(names()).toEqual([NEW_NAME]);
+    expect(valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+  });
+
+  it("an answer that comes while the page reads what such a change gave takes the place of no read: the new name shows once the server has answered", async () => {
+    const server = personServer(SESSION, { mobile: MOBILE });
+    await shown(server.client());
+    const answer = await slowMobile(server);
+    await loseAnswer(server, 2);
+    await expect.element(button(t("outside.retry"))).toBeVisible();
+    const slow = deferred<undefined>();
+    server.getMe.mockImplementationOnce(async () => {
+      await slow.promise;
+      return server.me();
+    });
+    const reads = server.getMe.mock.calls.length;
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(reads + 1);
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await userEvent.click(cancel());
+    answer();
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    slow.resolve(undefined);
+    await expect.poll(() => [valueOf("Namn"), greeting()]).toEqual(["Elina Sten Kilvant", "Välkommen Elina"]);
+    expect(valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+  });
+
+  it("a read of getMe alone that an answer cuts short is made again: it may have been about to tell what another tab changed", async () => {
+    const server = personServer(SESSION, { mobile: MOBILE, emailChange: { email: "elin.ny@example.org", expiresAt: EXPIRES_AT } });
+    await shown(server.client());
+    const answer = await slowMobile(server);
+    // Another tab ends the change of the address, and a wrong code here reads getMe again.
+    server.becomes(changeEnded(server.me(), "confirmed"));
+    const slow = deferred<undefined>();
+    server.getMe.mockImplementationOnce(async () => {
+      await slow.promise;
+      return server.me();
+    });
+    await userEvent.fill(field("Verifieringskod"), WRONG_CODE);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(2);
+    answer();
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    slow.resolve(undefined);
+    await expect.poll(() => valueOf("Personlig e-post")).toBe("elin.ny@example.org");
+    expect(valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+  });
+
+  it("the right password after a wrong one saves the name over the one that another tab gave in between", async () => {
+    const server = personServer();
+    server.updateMe.mockImplementationOnce(() => Promise.reject(refusal(422, "verification-failed", "Made-up detail.", { pointer: "/verification" })));
+    await shown(server.client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.fill(field("Efternamn"), "Ek");
+    await userEvent.keyboard("{Enter}");
+    await verify("another-made-up-password");
+    await expect.element(password()).toHaveAccessibleDescription("Lösenordet stämmer inte.");
+    server.becomes(changed(server.me(), { firstName: "Ellen", lastName: "Sten Kilvant" }));
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(greeting).toBe("Välkommen Ellen");
+    await expect.poll(() => document.querySelector("#content [data-slot=refreshing]")).toBeNull();
+    const reads = server.getMe.mock.calls.length;
+    await verify();
+    await expect.element(notice("Namnet är sparat.")).toBeVisible();
+    expect([valueOf("Namn"), greeting()]).toEqual(["Elina Ek", "Välkommen Elina"]);
+    // The refused try made nothing, so the answer is the server's own of this moment.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(server.getMe).toHaveBeenCalledTimes(reads);
+  });
+
+  it("a change that the server makes just after the person gave up on it shows too, once the page has read it a second time", async () => {
+    const server = personServer();
+    await shown(server.client());
+    server.updateMe.mockImplementationOnce(() => Promise.reject(dropped()));
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.element(button(t("outside.retry"))).toBeVisible();
+    const reads = server.getMe.mock.calls.length;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    await userEvent.keyboard("{Escape}");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(server.getMe).toHaveBeenCalledTimes(reads + 1);
+    server.becomes(changed(server.me(), { firstName: "Elina", lastName: "Sten Kilvant" }));
+    await vi.advanceTimersByTimeAsync(4500);
+    vi.useRealTimers();
+    await expect.poll(greeting).toBe("Välkommen Elina");
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await userEvent.click(cancel());
+    await expect.poll(() => valueOf("Namn")).toBe("Elina Sten Kilvant");
+    expect(server.getMe).toHaveBeenCalledTimes(reads + 2);
   });
 
   it("a value that another tab changed while the row stands open leaves what the person types, and shows when the row closes", async () => {

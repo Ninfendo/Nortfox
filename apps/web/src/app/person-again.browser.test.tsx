@@ -11,7 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
-import { renderSession, shownStatus } from "../../test/session-probe.tsx";
+import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { useChoose, type Chooser } from "../companies/choose.tsx";
 import { ME_QUERY_KEY, READ_AGAIN_WITH_SESSION, keyOf, useSession, type SessionApi } from "./session.tsx";
 
@@ -77,12 +77,57 @@ describe("a change of the person's own data", () => {
     await expect.poll(person).toEqual(ELINA);
   });
 
+  it("gives the tab only what the caller takes of it, over the person as the tab has them, when the answer may be older than some of that", async () => {
+    await tab();
+    api?.userChanged(ELINA);
+    // An answer from before the name, with a new address.
+    const late: User = { ...ELIN, email: "elin.ny@example.org" };
+    api?.userChanged(late, (now) => ({ ...now, email: late.email, language: "en" }));
+    await pause();
+    // The language is "Språk"'s alone, whatever the caller takes.
+    expect(person()).toEqual({ ...ELINA, email: late.email });
+  });
+
   it("of another person changes nothing", async () => {
     await tab();
     api?.userChanged({ ...ELINA, id: "0b7a3c5e-1d2f-4a6b-8c9d-0e1f2a3b4c5d" });
     api?.languageChanged({ ...ELIN, id: "0b7a3c5e-1d2f-4a6b-8c9d-0e1f2a3b4c5d", language: "en" });
     await pause();
     expect(person()).toEqual(ELIN);
+  });
+});
+
+describe("what the tab hears of the person", () => {
+  it("counts, by which an answer that comes late knows that it may be old: each read of getMe or of the session that answers, each change that is made, and each that may be", async () => {
+    const { getSession, getMe, onReturn } = await tab();
+    const heard = () => api?.personNews() ?? 0;
+    /** Whether `happens` moves the count. */
+    const counts = async (happens: () => unknown) => {
+      const before = heard();
+      await happens();
+      await pause();
+      return heard() > before;
+    };
+    const cache = seenCaches.at(-1);
+    expect(await counts(() => undefined)).toBe(false);
+    // getMe alone, as after a refused code.
+    expect(await counts(() => cache?.invalidateQueries({ queryKey: ME_QUERY_KEY }))).toBe(true);
+    expect([getMe.mock.calls.length, getSession.mock.calls.length]).toEqual([1, 0]);
+    // Another read tells nothing of the person, nor does one that fails.
+    expect(await counts(() => cache?.invalidateQueries({ queryKey: ["made-up", "on-return"] }))).toBe(false);
+    expect(onReturn).toHaveBeenCalledTimes(1);
+    getMe.mockRejectedValueOnce(failed());
+    expect(await counts(() => cache?.invalidateQueries({ queryKey: ME_QUERY_KEY }))).toBe(false);
+    getSession.mockRejectedValueOnce(failed());
+    expect(await counts(() => api?.keep())).toBe(false);
+    // The session alone, as at "Fortsätt" of the idle warning.
+    expect(await counts(() => api?.keep())).toBe(true);
+    expect(await counts(() => api?.userChanged(ELINA))).toBe(true);
+    expect(await counts(() => api?.languageChanged({ ...ELINA, language: "en" }))).toBe(true);
+    // At once, before the reads that it brings have answered.
+    const before = heard();
+    api?.readPersonAgain();
+    expect(heard()).toBeGreaterThan(before);
   });
 });
 
