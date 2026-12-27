@@ -13,7 +13,8 @@
 // it, as when "Försök igen" gets a 503, whose look has none, focus goes to
 // "Fortsätt". While the browser is offline the bar says what needs the
 // connection, and "Fortsätt" is aria-disabled with the reason, which Esc
-// hides, as it does on any button.
+// hides, as it does on any button. The reason stands under "Fortsätt", since
+// the bar stands right above it.
 //
 // "Fortsätt" can lie over a control of the page, such as a company of the
 // picker. So the dialog stays half a second after a press, busy, also when
@@ -117,7 +118,7 @@ function Warning({ left, open, kept, onPress, onKeep, popup, button }: WarningPr
       {!online && <OfflineBar text={t("idle.offline")} />}
       {failure !== undefined && <RowFailure failure={failure} failedText={t("idle.failed")} onRetry={() => void press()} inForm busy={busy} />}
       <DialogFooter>
-        <Button ref={button} type="button" busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")} onClick={() => void press()}>
+        <Button ref={button} type="button" busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")} reasonUnder onClick={() => void press()}>
           {t("idle.continue")}
         </Button>
       </DialogFooter>

@@ -15,6 +15,7 @@
 
 import type { LoginMethods, Operations, Session } from "@nortfox/client";
 import { OPERATION_MAP } from "@nortfox/client/operation-map";
+import { APPEARANCE_SETTINGS } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { withMeTexts } from "@nortfox/i18n/me";
@@ -37,6 +38,7 @@ import {
   meIn,
   refusal,
 } from "../../test/fake-client.ts";
+import { ownAppearance } from "../../test/appearance-server.ts";
 import { holdIdleClock, type IdleClock } from "../../test/idle-clock.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
@@ -978,6 +980,38 @@ describe("Fortsätt calls getSession only", () => {
     await userEvent.keyboard("{Escape}");
     await expectKept();
     expect(app.names()).toEqual(["getSession"]);
+  });
+
+  it.each(APPEARANCE_SETTINGS.style.flatMap((style) => (["sv", "en"] as const).map((language) => [style, language] as const)))("shows the reason of Fortsätt clear of the offline text on a narrow screen: %s, %s (#257)", async (style, language) => {
+    const texts = { sv: t, en: english.t }[language];
+    await page.viewport(360, 740);
+    const app = browserWith({ ...QUARTER, user: { ...QUARTER.user, language } }, { getMyAppearance: () => Promise.resolve(ownAppearance({ style })) });
+    await renderApp(app.client, "/");
+    await expect.element(page.getByRole("heading", { level: 1, name: texts("start.title") })).toBeVisible();
+    await expect.poll(() => document.documentElement.classList.contains(`style-${style}`), { timeout: 10_000 }).toBe(true);
+    await settle();
+    to(12, 30);
+    await expect.element(continueButton(texts)).toHaveFocus();
+    goOffline();
+    const words = dialog(texts).getByText(texts("idle.offline"));
+    await expect.element(words).toBeVisible();
+    const tip = () => document.querySelector("[data-slot=reason-tip]");
+    await expect.poll(() => tip()?.textContent).toBe(texts("outside.needs-connection"));
+    await document.fonts.ready;
+    for (const width of [320, 360]) {
+      await page.viewport(width, 740);
+      await expect.poll(() => document.documentElement.clientWidth).toBe(width);
+      // The dialog zooms in as it opens, and the tip follows the window.
+      await expect.poll(() => dialog(texts).element().getAnimations({ subtree: true })).toEqual([]);
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      const [text, over] = [words.element().getBoundingClientRect(), tip()?.getBoundingClientRect()];
+      const meets = over !== undefined && over.top < text.bottom && over.bottom > text.top && over.left < text.right && over.right > text.left;
+      expect([over !== undefined, meets], `${String(width)} px`).toEqual([true, false]);
+      // It stands under the button, and whole in the window.
+      expect(over?.top).toBeGreaterThan(continueButton(texts).element().getBoundingClientRect().bottom);
+      expect(over?.bottom).toBeLessThanOrEqual(740);
+    }
   });
 
   it("hides the reason over Fortsätt with Esc while the browser is offline, sends nothing, and leaves Kortkommandon open behind it", async () => {

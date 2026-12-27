@@ -7,7 +7,8 @@
 // with its positioner, would take the web app's first file over its budget.
 // It stands above its control, or under it where the window has no room
 // above, inside the window's edges, and follows the control when the page
-// scrolls. Esc hides it. It is drawing only: the control carries the same
+// scrolls. It does not know what stands there, so a control with a text right
+// above it asks for it under itself. Esc hides it. It is drawing only: the control carries the same
 // text as its accessible description, so the tooltip is hidden from a
 // screen reader, and it takes no click.
 
@@ -21,12 +22,14 @@ const EDGE = 8;
 export interface ReasonTipProps {
   /** The control that the tooltip stands over. */
   readonly control: HTMLElement;
+  /** Whether it stands under the control, unless the window has room only above. */
+  readonly under: boolean;
   /** Hides the tooltip, as Esc does. */
   readonly onHide: () => void;
   readonly children: ReactNode;
 }
 
-export function ReasonTip({ control, onHide, children }: ReasonTipProps) {
+export function ReasonTip({ control, under, onHide, children }: ReasonTipProps) {
   const [{ left, top }, setPlace] = useState({ left: 0, top: 0 });
   // Places the tooltip before the browser paints it, and again as the page scrolls or the window changes.
   const placed = useCallback(
@@ -36,9 +39,11 @@ export function ReasonTip({ control, onHide, children }: ReasonTipProps) {
         const { width, height } = tip.getBoundingClientRect();
         const middle = over.left + (over.width - width) / 2;
         const above = over.top - height - GAP;
+        const below = over.bottom + GAP;
+        const fits = under && below + height <= document.documentElement.clientHeight - EDGE;
         setPlace({
           left: Math.max(EDGE, Math.min(middle, document.documentElement.clientWidth - width - EDGE)),
-          top: above < EDGE ? over.bottom + GAP : above,
+          top: fits || above < EDGE ? below : above,
         });
       };
       place();
@@ -49,7 +54,7 @@ export function ReasonTip({ control, onHide, children }: ReasonTipProps) {
         window.removeEventListener("resize", place);
       };
     },
-    [control],
+    [control, under],
   );
   useEffect(() => {
     const pressed = (event: KeyboardEvent) => {

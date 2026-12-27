@@ -119,6 +119,24 @@ describe("Button", () => {
     await expect.poll(tip).toBeNull();
   });
 
+  it("shows its reason under it where the caller asks for it there, and over it where the window has no room under (#257)", async () => {
+    await page.viewport(360, 640);
+    const shownIn = (top: number) => (
+      <div style={{ paddingTop: top }}>
+        <Button disabledReason={REASON} reasonUnder>
+          {LABEL}
+        </Button>
+      </div>
+    );
+    const { rerender } = await render(shownIn(80));
+    const element = page.getByRole("button", { name: LABEL }).element();
+    await userEvent.tab();
+    await expect.poll(() => (tip()?.getBoundingClientRect().top ?? 0) - element.getBoundingClientRect().bottom).toBeCloseTo(6, 0);
+    await rerender(shownIn(600));
+    window.dispatchEvent(new Event("resize"));
+    await expect.poll(() => element.getBoundingClientRect().top - (tip()?.getBoundingClientRect().bottom ?? 0)).toBeCloseTo(6, 0);
+  });
+
   it("keeps a description that the caller gives beside its reason", async () => {
     await render(
       <>
