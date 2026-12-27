@@ -12,7 +12,8 @@ import { StrictMode, useLayoutEffect } from "react";
 import { BrowserRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { autoStartToken, bankIdServer, orderId, qrCode, type BankIdServer } from "../../test/bankid.ts";
+import { allHeard, anotherBankIdTab } from "../../test/bankid-tabs.ts";
+import { autoStartToken, bankIdServer, nonceOfOrder, orderId, qrCode, type BankIdServer } from "../../test/bankid.ts";
 import { seeCaches } from "../../test/cached.ts";
 import { SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
@@ -718,6 +719,184 @@ describe("an order for this device", () => {
       await order.leave();
       expect(heard.mock.calls.map(([name]) => name)).toContain("visibilitychange");
     });
+  });
+});
+
+describe("the nonce of an order for this device", () => {
+  /** A collect of the order `number` that has its own nonce. */
+  const withNonce = (number: number) => `collect ${String(number)} nonce=${nonceOfOrder(number)}`;
+
+  /** The tab that the BankID app opened gives the nonce of the order `number`: whether this page says that it has it. */
+  async function give(number: number, purpose = "login"): Promise<boolean> {
+    const tab = anotherBankIdTab();
+    tab.say({ purpose, nonce: nonceOfOrder(number) });
+    // The nonce first, and then the page's answer to it.
+    await allHeard();
+    await allHeard();
+    return tab.heard.some((data) => JSON.stringify(data) === JSON.stringify({ taken: nonceOfOrder(number) }));
+  }
+
+  it("goes with every collect from when it comes until the order ends, one after a failure or a wait too, and the page asks no sooner for it", async () => {
+    const order = await keep({ kind: "this-device" });
+    await clock.pass(SECOND);
+    server.newCalls();
+    expect(await give(1)).toBe(true);
+    expect(server.newCalls()).toEqual([]);
+    await clock.pass(2 * SECOND);
+    expect(server.newCalls()).toEqual([withNonce(1), withNonce(1)]);
+    server.collect = () => Promise.reject(SERVER_FAILED());
+    await clock.pass(SECOND);
+    server.collect = () => Promise.reject(BUSY(3));
+    await clock.pass(SECOND);
+    server.collect = () => Promise.resolve(pending("userSign"));
+    await clock.pass(3 * SECOND);
+    expect(server.newCalls()).toEqual([withNonce(1), withNonce(1), withNonce(1)]);
+    server.collect = () => Promise.resolve({ status: "complete" });
+    await clock.pass(SECOND);
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+    expect(order.signedIn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(order.shown)).not.toContain(nonceOfOrder(1));
+  });
+
+  it("goes with the next collect when it comes while one is under way, and once the browser is online when it comes before", async () => {
+    const order = await keep({ kind: "this-device" });
+    const under = deferred<BankIdLoginStatus>();
+    server.collect = () => under.promise;
+    await clock.pass(SECOND);
+    expect(await give(1)).toBe(true);
+    server.collect = (answer) => Promise.resolve(answer);
+    goOffline();
+    await expect.poll(order.online).toBe(false);
+    under.resolve(pending("userSign"));
+    await clock.pass(2 * SECOND);
+    expect(server.newCalls()).toEqual(["start this-device returnPath=/login", "collect 1"]);
+    goOnline();
+    await settle();
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+  });
+
+  it("is the order's own: a new order starts without one, and gets its own", async () => {
+    const order = await keep({ kind: "this-device" });
+    expect(await give(1)).toBe(true);
+    server.collect = () => Promise.resolve(failed("userCancel"));
+    await clock.pass(SECOND);
+    server.collect = (answer) => Promise.resolve(answer);
+    await order.retry();
+    await clock.pass(SECOND);
+    expect(server.newCalls()).toEqual(["start this-device returnPath=/login", withNonce(1), "start this-device returnPath=/login", "collect 2"]);
+    expect(await give(2)).toBe(true);
+    await clock.pass(SECOND);
+    expect(server.newCalls()).toEqual([withNonce(2)]);
+  });
+
+  it("is refused with the login's failure when it is not the order's, and the page asks no more", async () => {
+    const order = await keep({ kind: "this-device" });
+    expect(await give(7)).toBe(true);
+    server.collect = () => Promise.reject(refusal(422, "sign-in-failed", "Made-up detail of sign-in-failed."));
+    await clock.pass(SECOND);
+    expect(order.ended().end).toMatchObject({ why: "call", failure: { kind: "refused", problem: { code: "sign-in-failed" } } });
+    server.newCalls();
+    await clock.pass(MINUTE);
+    expect(server.newCalls()).toEqual([]);
+  });
+
+  it.each<readonly [string, () => Promise<unknown>]>([
+    ["is for another device", () => keep()],
+    [
+      "has not answered its start",
+      () => {
+        server.start = () => new Promise(() => undefined);
+        return keep({ kind: "this-device" });
+      },
+    ],
+    [
+      "has failed",
+      async () => {
+        await keep({ kind: "this-device" });
+        server.collect = () => Promise.resolve(failed("userCancel"));
+        await clock.pass(SECOND);
+      },
+    ],
+    [
+      "follows a failed one, and has not answered its start",
+      async () => {
+        const order = await keep({ kind: "this-device" });
+        server.collect = () => Promise.resolve(failed("userCancel"));
+        await clock.pass(SECOND);
+        server.start = () => new Promise(() => undefined);
+        await order.retry();
+      },
+    ],
+    [
+      "waits for the person's password",
+      async () => {
+        await keep({ kind: "this-device" });
+        server.collect = () => Promise.resolve({ status: "password-step" });
+        await clock.pass(SECOND);
+      },
+    ],
+    [
+      "is complete",
+      async () => {
+        await keep({ kind: "this-device", signedIn: () => new Promise(() => undefined) });
+        server.collect = () => Promise.resolve({ status: "complete" });
+        await clock.pass(SECOND);
+      },
+    ],
+    [
+      "was cancelled",
+      async () => {
+        const order = await keep({ kind: "this-device" });
+        await order.cancel();
+      },
+    ],
+    [
+      "was cancelled before its start had answered",
+      async () => {
+        const started = deferred<undefined>();
+        server.start = (made) => started.promise.then(() => made);
+        const order = await keep({ kind: "this-device" });
+        await order.cancel();
+        started.resolve(undefined);
+        await settle();
+      },
+    ],
+    [
+      "gave way to one for another device",
+      async () => {
+        const order = await keep({ kind: "this-device" });
+        await order.cancel();
+        await order.change("other-device");
+      },
+    ],
+    [
+      "went with its page",
+      async () => {
+        const order = await keep({ kind: "this-device" });
+        await order.leave();
+      },
+    ],
+  ])("is not taken for an order that %s", async (_what, bring) => {
+    await bring();
+    expect(await give(1)).toBe(false);
+    server.newCalls();
+    await clock.pass(2 * SECOND);
+    expect(server.newCalls().filter((called) => called.includes("nonce"))).toEqual([]);
+  });
+
+  it("of a verification does not come to a sign-in", async () => {
+    await keep({ kind: "this-device" });
+    expect(await give(1, "verification")).toBe(false);
+    expect(await give(1)).toBe(true);
+  });
+
+  it("comes once to an order in React's development mode, which opens a page twice", async () => {
+    await keep({ kind: "this-device", strict: true });
+    const tab = anotherBankIdTab();
+    tab.say({ purpose: "login", nonce: nonceOfOrder(1) });
+    await expect.poll(() => tab.heard).toEqual([{ taken: nonceOfOrder(1) }]);
+    await allHeard();
+    expect(tab.heard.filter((data) => typeof data === "object")).toHaveLength(1);
   });
 });
 

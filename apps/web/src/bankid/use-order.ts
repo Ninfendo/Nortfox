@@ -43,17 +43,23 @@
 //   has signed the person in at the server, so the page goes on to the
 //   session whatever the person has done meanwhile. So a collect that runs is
 //   never given up.
+// - The BankID app gives an order for this device a nonce once the person is
+//   done, in the tab that it opens, and the page gets it from there
+//   (nonce-tabs.ts), from when the order has its id until it has ended. It
+//   goes with every collect from then on, since the server says nothing of
+//   who has signed before it has it. A new order starts without one.
 // - "Avbryt" cancels the order at the server, one whose start still runs too,
 //   once that has answered; how the cancel ends shows nowhere. A page that
 //   goes cancels nothing: the server does so at the browser's next start.
 //
 // The order's id, its codes and its tokens stay here and in what the view
-// shows: no storage, no history state and no data cache holds them, so the
+// shows, and its nonce stays here: no storage, no history state and no data cache holds them, so the
 // calls go through call() and not through a query or a mutation.
 
 import type { BankIdLoginStatus, BankIdOrder, Operations } from "@nortfox/client";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { CALL_TIMEOUT_MS, failureOf, type Failure } from "../api/call.ts";
+import { hearNonce, type NoncePurpose } from "./nonce-tabs.ts";
 
 /** How the person uses the BankID app: on another device, which scans the QR code, or on this one. */
 export type OrderKind = BankIdOrder["kind"];
@@ -63,6 +69,8 @@ export type CollectBody = Omit<Parameters<Operations["collectBankIdLogin"]>[0], 
 
 /** What the order is for: its calls, each through call(), and what follows it. */
 export interface OrderUse {
+  /** Only a nonce of this purpose comes to the order. */
+  readonly purpose: NoncePurpose;
   /** Starts an order. A start may wait for another one of the page's: it leaves only if `wanted` still says that the view wants the order, and fails otherwise. */
   readonly start: (kind: OrderKind, wanted: () => boolean) => Promise<BankIdOrder>;
   readonly collect: (orderId: string, body: CollectBody) => Promise<BankIdLoginStatus>;
@@ -184,6 +192,8 @@ interface Order {
   readonly kind: OrderKind;
   /** Its id, once its start has answered. */
   id?: string;
+  /** Its nonce, once the BankID app has brought it: only an order for this device gets one. */
+  nonce?: string;
   /** Whether its start is under way. */
   starting: boolean;
   /** Whether the person cancelled it before its start had answered. */
@@ -250,6 +260,8 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
   let late = 0;
   // The call that waits for the browser to be online.
   let held: (() => void) | undefined;
+  // Stops the page from hearing the nonce of its order, while it does.
+  let hears: (() => void) | undefined;
 
   const show = (next: OrderState) => {
     if (!closed) {
@@ -260,9 +272,12 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
   /** Whether the order has ended for the view, so the page asks nothing more: an answer may still be on its way. */
   const rests = () => shown.phase === "ended" && !shown.retrying;
   const pending = () => (shown.phase === "pending" ? shown : NEW);
+  /** No call goes for the order any more, so its nonce is of no use either. */
   const stopAsking = () => {
     orderWait.stop(ask);
     held = undefined;
+    hears?.();
+    hears = undefined;
   };
   const stopTime = () => {
     orderWait.stop(tick);
@@ -340,7 +355,7 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
         started(order, answer);
       }, fails);
     } else {
-      given.use.collect(id, {}).then((answer) => {
+      given.use.collect(id, order.nonce === undefined ? {} : { nonce: order.nonce }).then((answer) => {
         collected(order, id, answer, isLate);
       }, fails);
     }
@@ -374,6 +389,9 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
       show({ ...pending(), qrData, warning: undefined });
       displayEnds ??= clock() + DISPLAY_MS;
     } else {
+      hears = hearNonce(given.use.purpose, (nonce) => {
+        order.nonce = nonce;
+      });
       show({ ...pending(), autoStartToken, warning: undefined });
     }
     look();
@@ -404,6 +422,7 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
     }
     order.failingFor = undefined;
     if (status === "password-step") {
+      stopAsking();
       stopTime();
       show({
         phase: "password-step",

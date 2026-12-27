@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { lacking } from "../../test/older-browser.ts";
-import { GoTo, SERVER_PATH, appPath, useGo } from "./go.tsx";
+import { GoTo, SERVER_PATH, appPath, isAppPath, useGo } from "./go.tsx";
 
 /** A path of each kind that Caddy passes to the server (scripts/guards/deploy.ts), with a query or a hash too. */
 const SERVER_PATHS = [
@@ -184,6 +184,22 @@ describe.each(BROWSERS)("in $browser", ({ setUp }) => {
         },
       );
       expect(() => appPath("/companies")).toThrow("The app moves only to a path of its own.");
+    });
+  });
+
+  describe("isAppPath", () => {
+    it("says of each path what appPath does with it, and throws on none, so a page may ask about an address that it did not make", () => {
+      const given: readonly unknown[] = [...builtPaths(), ...SERVER_PATHS, ...READ_APART, "/", "/login?error=x#top", "/companies?next=/../v1//x", "//example.org/x", "/\t/example.org/x", "https://example.org/x", "login", "", "?x=1", 0, null, undefined];
+      const taken = given.filter((path) => {
+        try {
+          return appPath(path as string) === path;
+        } catch {
+          return false;
+        }
+      });
+      expect(given.filter((path) => isAppPath(path))).toEqual(taken);
+      expect(taken).toContain("/login?error=x#top");
+      expect(taken).not.toContain("//example.org/x");
     });
   });
 

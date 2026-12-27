@@ -55,6 +55,7 @@ function startBody(kind: OrderKind, path: string): StartBody {
 /** A sign-in with BankID on the page at `path`, its path with its query; `signedIn` reads the session that it gave, as useSession's does. */
 export function loginOrder(client: Operations, signedIn: () => Promise<void>, path: string): OrderUse {
   return {
+    purpose: "login",
     start: (kind, wanted) => startAlone(client, startBody(kind, path), wanted),
     collect: (orderId, body) => call((options) => client.collectBankIdLogin({ orderId, ...body }, options), { signsIn: ({ status }) => status === "complete" }),
     cancel: (orderId) => call((options) => client.cancelBankIdLogin({ orderId }, options)),

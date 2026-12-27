@@ -19,6 +19,9 @@ export const qrCode = (number: number, collects: number): string => `bankid.made
 /** What starts the BankID app on this device for the order `number`: only an order for this device has it. */
 export const autoStartToken = (number: number): string => `made-up-auto-start-token-of-order-${String(number)}`;
 
+/** The nonce in the return URL of the order `number`, in the server's form: only an order for this device has one. */
+export const nonceOfOrder = (number: number): string => `nfn_${`MadeUpNonceOfOrder-${String(number)}_`.padEnd(43, "0")}`;
+
 export interface BankIdServer {
   /** The four operations, for the test's client. */
   readonly operations: Pick<Operations, "startBankIdLogin" | "collectBankIdLogin" | "cancelBankIdLogin" | "confirmBankIdLogin">;
