@@ -10,9 +10,11 @@
 // method of the slice and the same second step as any sign-in, and then
 // reads the request, approves it in one of their companies, or denies it: an
 // MCP client's with some or all of the scopes asked, and a compatible
-// client's with the scopes as asked. Each of the three works only in the
-// browser that started the request, which holds its login cookie, and a
-// request is approved or denied once. Each answer of the two that end the
+// client's with the scopes as asked. A compatible client may ask for its
+// service account in the company instead of the person's own login: then only
+// a system administrator of that company may approve. Each of the three works
+// only in the browser that started the request, which holds its login cookie,
+// and a request is approved or denied once. Each answer of the two that end the
 // request is the redirect back to the client: with the code and the state
 // for an approval, and with access_denied and the state for a denial. An MCP
 // client's names the issuer too (RFC 9207), and a compatible client's names
@@ -106,9 +108,12 @@ export const approveAuthorizationRequest = defineOperation({
     "where the person must be an active member. An MCP client's gets the scopes given, which must be among those asked, or 422 scope-not-requested; " +
     "a compatible client's gets the scopes as asked, so every one of them must be given, and no other, or 422 scopes-as-asked. " +
     "The person's live consent for the same client and company is revoked: an MCP client's tokens are then refused from the next request. " +
+    "A compatible client's request for its service account (serviceAccount in getAuthorizationRequest) gives the account's consent in place of the person's, and makes the account the first time. " +
+    "Only a system administrator of the company, who holds clients:admin, may approve one: for anyone else the redirect holds error=access_denied and error_description=Missing system administrator, " +
+    "nothing is made, and the request is used. " +
     "The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. " +
     "The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. " +
-    "A compatible client that asks for a scope whose operations the person may call none of in the company gets no consent and no code: " +
+    "A compatible client that asks, for the person's own login, for a scope whose operations the person may call none of in the company gets no consent and no code: " +
     "the redirect holds error=access_denied and error_description=Not licensed for requested scope, and the request is used. " +
     "Any other company, also one that does not exist, gets 422 company-not-available. " +
     "A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. " +

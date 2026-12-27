@@ -163,8 +163,7 @@ describe("the kind of actor of each request", () => {
     const beta = await apiCompany(server, { app, owner }, "Testbolaget Beta AB");
     await addBooksYear(app, beta.id, "2090-01-01", "2090-12-31", beta.asOwner);
     const program = await makeProgram(server, beta.session, { scopes: ["bookkeeping"] });
-    const approver = { company: beta.id, membership: beta.membership, who: beta.asOwner };
-    const account = await logInServiceAccount(server, { app, superuser }, program, approver, ["bookkeeping"]);
+    const account = await logInServiceAccount(server, superuser, program, beta, ["bookkeeping"]);
     const book = async (): Promise<{ status: number; text: string }> => {
       const answer = await asToken(server, account.tokens.access_token, "POST", "/3/testmembervouchers");
       return { status: answer.status, text: await answer.text() };

@@ -12,9 +12,7 @@
 
 import type { Client } from "pg";
 import { expect } from "vitest";
-import { newCompatibleCode } from "../src/auth/client-credentials.ts";
-import { tokenHash as hashOf } from "../src/auth/tokens.ts";
-import { addCompatibleConsent, basicHeader, clientRowIdOf, makeClient, type MadeClient, type WantedClient } from "./clients.ts";
+import { addCompatibleConsent, basicHeader, makeClient, type MadeClient, type WantedClient } from "./clients.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
@@ -367,6 +365,8 @@ export const PROGRAM_PLAIN = "text/plain;charset=UTF-8";
 export interface ProgramRefusal {
   readonly type: string;
   readonly body: string;
+  /** 400 when it is left out. */
+  readonly status?: number;
 }
 
 const CODE_TEXT = '{"error":"invalid_grant","error_description":"Authorization code doesn\'t exist or is invalid for the client"}';
@@ -377,6 +377,7 @@ export const PROGRAM_REFUSALS = {
   code: { type: PROGRAM_PLAIN, body: CODE_TEXT },
   usedCode: { type: PROGRAM_HTML, body: CODE_TEXT },
   refreshToken: { type: PROGRAM_HTML, body: '{"error":"invalid_grant","error_description":"Invalid refresh token"}' },
+  tenant: { type: PROGRAM_PLAIN, body: '{"error":"invalid_request","error_description":"Tenant does not exist."}', status: 403 },
 } as const satisfies Readonly<Record<string, ProgramRefusal>>;
 
 /** The refusal of a request that is not well formed, with a text of NortFox's own. The body is written as every other of the compatible API: a slash is escaped. */
@@ -384,10 +385,10 @@ export function invalidProgramRequest(text: string): ProgramRefusal {
   return { type: PROGRAM_PLAIN, body: JSON.stringify({ error: "invalid_request", error_description: text }).replaceAll("/", "\\/") };
 }
 
-/** Expects a refusal: 400 with its body and its content type, kept by no cache, and nothing else in its head. */
+/** Expects a refusal: its status, its body and its content type, kept by no cache, and nothing else in its head. */
 export async function expectProgramRefused(response: Response, refusal: ProgramRefusal): Promise<void> {
   expect(await response.text()).toBe(refusal.body);
-  expect(response.status).toBe(400);
+  expect(response.status).toBe(refusal.status ?? 400);
   expect([...response.headers]).toEqual([
     ["cache-control", "no-store"],
     ["content-type", refusal.type],
@@ -434,22 +435,47 @@ export function refreshProgram(server: SignInApp, client: ProgramClient, refresh
   return postAsProgram(server, TOKEN_PATH, client, { grant_type: "refresh_token", refresh_token: refreshToken });
 }
 
-/** The token step's good answer. */
-export interface ProgramTokens {
+/** Asks the token step for a service account's token with the client's own credentials, for the company of the tenant id: its number as the program knows it, or nothing for a request without the header. `form` adds a parameter, such as scope. */
+export function askForAccount(server: SignInApp, client: ProgramClient, tenantId: number | string | undefined, form: Readonly<Record<string, string>> = {}): Promise<Response> {
+  return postAsProgram(server, TOKEN_PATH, client, { grant_type: "client_credentials", ...form }, tenantId === undefined ? {} : { TenantId: String(tenantId) });
+}
+
+/** The token step's good answer to client credentials: an access token, and no refresh token. */
+export interface AccountTokens {
   readonly access_token: string;
   readonly expires_in: number;
   readonly token_type: string;
   readonly scope: string;
+}
+
+/** The token step's good answer to a code and to a refresh token. */
+export interface ProgramTokens extends AccountTokens {
   readonly refresh_token: string;
 }
 
-/** The tokens of a good answer of the token step, after checking its status. */
-export async function programTokensOf(response: Response): Promise<ProgramTokens> {
+/** The JSON of a good answer of the token step, after checking its status. */
+async function goodAnswerOf(response: Response): Promise<unknown> {
   const text = await response.text();
   if (response.status !== 200) {
     throw new Error(`The token step answered ${String(response.status)}: ${text}`);
   }
-  return JSON.parse(text) as ProgramTokens;
+  return JSON.parse(text);
+}
+
+/** The tokens of a good answer of the token step to a code or a refresh token, after checking its status. */
+export async function programTokensOf(response: Response): Promise<ProgramTokens> {
+  return (await goodAnswerOf(response)) as ProgramTokens;
+}
+
+/** The access token of a service account, which the token step gives for the client's own credentials (askForAccount), after checking the status. */
+export async function accountTokensOf(...asked: Parameters<typeof askForAccount>): Promise<AccountTokens> {
+  return (await goodAnswerOf(await askForAccount(...asked))) as AccountTokens;
+}
+
+/** The claims of an access token that name its subject, its company, its client and its scopes. */
+export function claimsOf(accessToken: string): Readonly<Record<"userId" | "tenantId" | "clientId" | "scope", unknown>> {
+  const { userId, tenantId, clientId, scope } = JSON.parse(Buffer.from(accessToken.split(".")[1] ?? "", "base64url").toString("utf8")) as Readonly<Record<string, unknown>>;
+  return { userId, tenantId, clientId, scope };
 }
 
 /** Who approves a program's request over HTTP: a session, and the company it is for. */
@@ -486,24 +512,32 @@ export interface ServiceAccountLogin {
   readonly tokens: ProgramTokens;
 }
 
-/** A code of the service account of `client`, in clear, with the account and its consent: the activation as an approval by `approver` leaves it in the database, at the server's clock. */
+/** The live consent of the service account of `client` in `company`, with the account, read past row level security by `superuser`, or undefined. */
+export async function serviceAccountOf(superuser: Client, client: Pick<ProgramClient, "clientId">, company: string): Promise<Omit<ServiceAccountLogin, "tokens"> | undefined> {
+  const found = await superuser.query<Omit<ServiceAccountLogin, "tokens">>(
+    `SELECT a.id, a.number, k.id AS consent FROM access.service_accounts AS a
+     JOIN access.compatible_clients AS c ON c.id = a.compatible_client_id
+     JOIN access.compatible_consents AS k ON k.service_account_id = a.id AND k.revoked_at IS NULL
+     WHERE c.client_id = $1 AND a.account_company_id = $2`,
+    [client.clientId, company],
+  );
+  return found.rows[0];
+}
+
+/** A code of the service account of `client`, in clear, with the account and its consent: `approver`, a system administrator, activates it in their company at the authorization step and in their browser. */
 export async function approveServiceAccount(
   server: SignInApp,
-  connections: { readonly app: Client; readonly superuser: Client },
+  superuser: Client,
   client: ProgramClient,
-  approver: Omit<CompatibleApprover, "serviceAccount">,
+  approver: ApprovingSession,
   scopes: readonly string[] = PROGRAM_SCOPES,
 ): Promise<Omit<ServiceAccountLogin, "tokens"> & { readonly code: string }> {
-  const { app, superuser } = connections;
-  const rowId = await clientRowIdOf(superuser, client.clientId);
-  const id = await activateServiceAccount(app, rowId, approver);
-  const [account] = (await superuser.query<{ number: number }>("SELECT number FROM access.service_accounts WHERE id = $1", [id])).rows;
-  if (id === null || account === undefined) {
+  const code = await approveProgram(server, client, approver, { account_type: "service", scope: scopes.join(" ") });
+  const account = await serviceAccountOf(superuser, client, approver.id);
+  if (account === undefined) {
     throw new Error("The activation made no service account.");
   }
-  const code = newCompatibleCode();
-  const { consent } = await approveCompatible(app, rowId, { ...approver, serviceAccount: id }, { scopes, at: server.clock.now() }, hashOf(code));
-  return { id, number: account.number, consent, code };
+  return { ...account, code };
 }
 
 /** A whole login of a program's service account: its activation, and the tokens that the token step gives the program for its code. */
