@@ -13,9 +13,14 @@
 // "Avbryt" stands under all of these from the press on, so a file that is
 // slow, or never comes, leaves the way back too. It is one button for as long
 // as BankID has the card, and keeps the focus when the view comes. It cancels
-// the view's order, when there is one, and gives the login page back. It may
-// stand where the press was, so it takes no click for the half second in which
-// the second half of a double-click comes.
+// the view's order, when there is one, and gives the login page back.
+//
+// The page takes no click for half a second after each press that puts other
+// controls where the pressed one was, since the second half of a double-click
+// comes in that time (shared/second-click.ts): the press that opened the view,
+// "Försök igen", and the view's own "Förläng tiden" and "Verifiera". Without
+// it that half could press "Avbryt", open the operator's notice, whose link is
+// the page's last line, or take the focus from where the press had put it.
 //
 // When the file does not load, the page stays: the failure shows in the card,
 // with "Försök igen" and "Avbryt", so the person can sign in another way.
@@ -25,13 +30,13 @@
 // the look stays when it may not.
 
 import { Button } from "@nortfox/ui";
-import { useCallback, useEffect, useRef, useState, type ComponentType, type MouseEvent, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type Ref } from "react";
 import { loadQuietly, reloadsForLook } from "../app/chunk-reload.tsx";
 import { ServerFailed } from "../app/failure.tsx";
 import { Loading } from "../app/loading.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { FocusedHeading } from "../shared/focused-heading.tsx";
-import { mayBeSecondClick } from "../shared/second-click.ts";
+import { ignoreSecondClick } from "../shared/second-click.ts";
 
 export interface BankIdLoginProps {
   readonly online: boolean;
@@ -53,6 +58,8 @@ export interface BankIdViewProps extends Omit<BankIdLoginProps, "onLeave"> {
   readonly ref: Ref<BankIdViewHandle>;
   /** When the wait for the first QR code began, with the wait for the view's file, on the page's clock. */
   readonly since: number;
+  /** A press of "Förläng tiden", "Försök igen" or "Verifiera" puts other controls under the pointer: the page takes no second half of a double-click. */
+  readonly onPress: () => void;
   /** A new order has taken the place of a message that had the focus: the heading takes it. */
   readonly onAnew: () => void;
   /** The card's heading, while the view shows a step that has one of its own; none gives the view's. */
@@ -78,13 +85,18 @@ export function BankIdLogin({ onLeave, ...shown }: BankIdLoginProps) {
   // Another number each time that the heading takes the focus anew.
   const [entry, setEntry] = useState(0);
   const [title, setTitle] = useState<string | undefined>(undefined);
-  // When the file was asked for, by the press on BankID's button or on "Försök igen".
+  // When the person last pressed a button that puts other controls under the pointer, from BankID's on. The wait for the file and for the first code began at such a press.
   const [since, setSince] = useState(() => performance.now());
+  const pressed = useCallback(() => {
+    setSince(performance.now());
+  }, []);
   const look = useRef<HTMLDivElement>(null);
   const view = useRef<BankIdViewHandle>(null);
   const anew = useCallback(() => {
     setEntry((times) => times + 1);
   }, []);
+  // With the press on the screen, not after it: the next event may be the second half already.
+  useLayoutEffect(() => ignoreSecondClick(), [since]);
   useEffect(() => {
     let gone = false;
     const again = () => {
@@ -111,25 +123,15 @@ export function BankIdLogin({ onLeave, ...shown }: BankIdLoginProps) {
   useEffect(() => {
     look.current?.focus();
   }, [failed]);
-  const cancel = {
-    // The mousedown would take the focus from the heading.
-    onMouseDown: (event: MouseEvent) => {
-      if (mayBeSecondClick(event, since)) {
-        event.preventDefault();
-      }
-    },
-    onClick: (event: MouseEvent) => {
-      if (!mayBeSecondClick(event, since)) {
-        view.current?.cancel();
-        onLeave();
-      }
-    },
+  const cancel = () => {
+    view.current?.cancel();
+    onLeave();
   };
   return (
     <>
       <FocusedHeading key={entry} level={1} text={title ?? t("login.with-bankid")} />
       {file !== undefined ? (
-        <file.BankIdView {...shown} ref={view} since={since} onAnew={anew} onTitle={setTitle} />
+        <file.BankIdView {...shown} ref={view} since={since} onPress={pressed} onAnew={anew} onTitle={setTitle} />
       ) : failed === undefined ? (
         <div aria-busy>
           <Loading since={since} />
@@ -140,18 +142,18 @@ export function BankIdLogin({ onLeave, ...shown }: BankIdLoginProps) {
           text={t("app.page-failed")}
           busy={failed !== asked}
           onRetry={() => {
-            setSince(performance.now());
+            pressed();
             setAsked(asked + 1);
           }}
         />
       )}
       {/* One element with two looks, so it keeps the focus: a button, and a link at a step with a heading of its own, whose primary is its own button (login.md, section 4). */}
       {title === undefined ? (
-        <Button type="button" variant="outline" className="h-10 w-full" {...cancel}>
+        <Button type="button" variant="outline" className="h-10 w-full" onClick={cancel}>
           {t("outside.cancel")}
         </Button>
       ) : (
-        <Button type="button" variant="link" {...cancel}>
+        <Button type="button" variant="link" onClick={cancel}>
           {t("outside.cancel")}
         </Button>
       )}

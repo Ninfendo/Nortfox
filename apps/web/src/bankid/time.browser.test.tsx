@@ -11,7 +11,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
-import { bankId, openBankId, pressCancel } from "../../test/bankid-view.ts";
+import { bankId, openBankId, pressCancel, pressRetry, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { refusal } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
@@ -74,13 +74,16 @@ describe("Förläng tiden", () => {
   it("gives 5 minutes again with a new order, cancels the old one, and puts the focus on the QR code, ten times in a row", async () => {
     await openBankId(server);
     const button = bankId.code().element();
+    let taken = Promise.resolve();
     for (let time = 1; time <= 10; time += 1) {
       // Each time a little later, down to the last second.
       const left = 31 - 3 * time;
       await untilLeft(left);
       expect(bankId.time()).toBe(`0:${String(left).padStart(2, "0")}`);
       server.newCalls();
+      await taken;
       await bankId.extend().click();
+      taken = secondClickPassed();
       await settle();
       given += 300 - left;
       expect(bankId.time(), `time ${String(time)}`).toBe("5:00");
@@ -197,7 +200,7 @@ describe("the time-out", () => {
           resolve(order);
         };
       });
-    await bankId.retry().click();
+    await pressRetry();
     await settle();
     expect(server.newCalls()).toEqual(["start other-device"]);
     await expect.element(bankId.retry()).toHaveAttribute("aria-busy", "true");

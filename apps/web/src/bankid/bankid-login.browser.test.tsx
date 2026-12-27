@@ -14,7 +14,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
-import { bankId, loginClient, pressCancel } from "../../test/bankid-view.ts";
+import { bankId, loginClient, pressCancel, pressRetry, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { deferred } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
@@ -123,6 +123,7 @@ describe("the view's file", () => {
     asked.mockImplementation(load);
     const started = deferred<undefined>();
     server.start = (order) => started.promise.then(() => order);
+    await secondClickPassed();
     const since = performance.now();
     await bankId.retry().click();
     // The wait is a new one, so its skeleton comes 300 ms after this press.
@@ -194,7 +195,7 @@ describe("the view's file", () => {
     await expect.element(failed()).toBeVisible();
     const came = deferred<undefined>();
     asked.mockImplementation(() => came.promise.then(() => load()));
-    await bankId.retry().click();
+    await pressRetry();
     await expect.element(bankId.retry()).toHaveAttribute("aria-busy", "true");
     await expect.element(failed()).toBeVisible();
     await expect.element(bankId.retry()).toHaveFocus();
@@ -210,7 +211,7 @@ describe("the view's file", () => {
     vi.spyOn(bankIdFile, "load").mockImplementation(doesNotLoad);
     await press();
     await expect.element(failed()).toBeVisible();
-    await bankId.retry().click();
+    await pressRetry();
     await expect.poll(() => reload.mock.calls.length).toBe(1);
     expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
     expect(failed().elements()).toHaveLength(1);
@@ -223,7 +224,7 @@ describe("the view's file", () => {
     const asked = vi.spyOn(bankIdFile, "load").mockImplementation(doesNotLoad);
     await press();
     await expect.element(failed()).toBeVisible();
-    await bankId.retry().click();
+    await pressRetry();
     await expect.poll(() => asked.mock.calls.length).toBe(2);
     await expect.element(bankId.alert()).toHaveFocus();
     await expect.element(bankId.retry()).not.toHaveAttribute("aria-busy");
@@ -239,6 +240,7 @@ describe("the view's file", () => {
     const asked = vi.spyOn(bankIdFile, "load").mockImplementation(doesNotLoad);
     await press();
     await expect.element(failed()).toBeVisible();
+    await secondClickPassed();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => {
       vi.useRealTimers();
@@ -260,7 +262,7 @@ describe("the view's file", () => {
     await expect.element(failed()).toBeVisible();
     const gave = deferred<undefined>();
     asked.mockImplementation(() => gave.promise.then(() => doesNotLoad()));
-    await bankId.retry().click();
+    await pressRetry();
     goOffline();
     gave.resolve(undefined);
     await expect.element(bankId.retry()).not.toHaveAttribute("aria-busy");
@@ -269,7 +271,7 @@ describe("the view's file", () => {
     expect(reload).not.toHaveBeenCalled();
     asked.mockImplementation(load);
     goOnline();
-    await bankId.retry().click();
+    await pressRetry();
     await expect.element(bankId.code()).toBeVisible();
   });
 
@@ -280,7 +282,7 @@ describe("the view's file", () => {
     await expect.element(failed()).toBeVisible();
     const gave = deferred<undefined>();
     asked.mockImplementation(() => gave.promise.then(() => doesNotLoad()));
-    await bankId.retry().click();
+    await pressRetry();
     await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     gave.resolve(undefined);

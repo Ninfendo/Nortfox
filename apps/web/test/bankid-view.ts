@@ -57,16 +57,28 @@ function one(selector: string): HTMLElement {
   return first;
 }
 
-/** Lets the time pass in which "Avbryt" takes no click once the view has opened, and the login page none once it has closed (src/shared/second-click.ts). */
+/** Lets the time pass in which the page takes no click: after the view has opened or closed, and after "Försök igen", "Förläng tiden" and "Verifiera" (src/shared/second-click.ts). */
 export const secondClickPassed = (): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, SECOND_CLICK_MS);
   });
 
-/** Presses "Avbryt", once it takes the click. */
+/** Presses "Avbryt", once the page takes the click. */
 export async function pressCancel(): Promise<void> {
   await secondClickPassed();
   await bankId.cancel().click();
+}
+
+/** Presses "Försök igen", once the page takes the click. */
+export async function pressRetry(): Promise<void> {
+  await secondClickPassed();
+  await bankId.retry().click();
+}
+
+/** Presses "Verifiera", once the page takes the click. */
+export async function pressVerify(): Promise<void> {
+  await secondClickPassed();
+  await bankId.verify().click();
 }
 
 /** The made-up client of the page. It has no session: a test that signs the person in gives its own getSession, and the person then has a company. */
@@ -82,15 +94,17 @@ export function loginClient(server: BankIdServer, methods: Partial<Operations> =
   });
 }
 
-/** Opens the login page at `path`, in a memory router or as `render` does, and BankID's view on it by a `press`: its first order has started and answered, as far as the server lets it. */
+/** Opens the login page at `path`, in a memory router or as `render` does, and BankID's view on it by a `press`: its first order has started and answered, as far as the server lets it, and the page takes the next click. */
 export async function openBankId(
   server: BankIdServer,
   { path = "/login", methods = {}, press = "click", render = renderApp }: { readonly path?: string; readonly methods?: Partial<Operations>; readonly press?: "click" | "dblClick"; readonly render?: (client: Operations, address: string) => ReturnType<typeof renderApp> } = {},
 ) {
   const app = await render(loginClient(server, methods), path);
   await bankId.opens()[press]();
+  const taken = secondClickPassed();
   // "Avbryt" shows before the view's file has come; this region comes with the view.
   await vi.waitFor(() => bankId.spoken(), { timeout: 10_000 });
+  await taken;
   await settle();
   return app;
 }

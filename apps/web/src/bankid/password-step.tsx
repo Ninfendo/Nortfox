@@ -33,11 +33,13 @@ export interface PasswordStepProps {
   readonly online: boolean;
   /** The call failed while the browser says it is offline. */
   readonly onOffline: () => void;
+  /** The person sends the password: the message or the field's text that comes or goes moves the buttons, so the page takes no second half of a double-click. */
+  readonly onPress: () => void;
   /** The card's heading while the step shows, and its own again after it. */
   readonly onTitle: (title: string | undefined) => void;
 }
 
-export function PasswordStep({ confirm, online, onOffline, onTitle }: PasswordStepProps) {
+export function PasswordStep({ confirm, online, onOffline, onPress, onTitle }: PasswordStepProps) {
   const { t } = useBankIdTexts();
   const intro = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -77,6 +79,7 @@ export function PasswordStep({ confirm, online, onOffline, onTitle }: PasswordSt
 
   /** Sends the password once the field holds one; else says on the field that it is missing. */
   const submit = (again: boolean) => {
+    onPress();
     setMissing(password === "");
     if (password === "") {
       setShown(undefined);

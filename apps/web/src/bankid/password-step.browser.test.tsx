@@ -14,7 +14,7 @@ import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import type { Operations } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { bankId, openBankId, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
+import { bankId, openBankId, pressCancel, pressRetry, pressVerify, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { seeCaches } from "../../test/cached.ts";
 import { BOTH_LINKS, COMPANY, SESSION, SIGNED_OUT, deferred, refusal } from "../../test/fake-client.ts";
@@ -156,9 +156,10 @@ describe("a password", () => {
     const read = deferred<undefined>();
     const app = await atStep(sessionAfter(read.promise));
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.verify()).toHaveAttribute("aria-busy", "true");
     // Neither another press nor Enter in the field sends the used order again.
+    await secondClickPassed();
     await bankId.verify().click({ force: true });
     await bankId.password().click();
     await userEvent.keyboard("{Enter}");
@@ -183,7 +184,7 @@ describe("a password", () => {
   it("that is wrong shows the server's refusal over the field, with the focus on it, and the order waits for another try", async () => {
     await atStep(sessionAfter());
     await bankId.password().fill("fel lösenord i testet");
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.alert()).toHaveFocus();
     expect(bankId.alert().element().textContent).toBe(t("problem.sign-in-failed.bankid-password"));
     expect(bankId.alert().element().getAttribute("data-look")).toBe("refusal");
@@ -195,7 +196,7 @@ describe("a password", () => {
     await clock.pass(5 * SECOND);
     expect(server.newCalls()).toEqual(["confirm 1 with fel lösenord i testet"]);
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
     expect(server.newCalls()).toEqual([`confirm 1 with ${PASSWORD}`]);
   });
@@ -203,9 +204,9 @@ describe("a password", () => {
   it("that is wrong twice gives a new message, which takes the focus again", async () => {
     await atStep(sessionAfter());
     await bankId.password().fill("fel lösenord i testet");
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.alert()).toHaveFocus();
-    await bankId.verify().click();
+    await pressVerify();
     await expect.poll(() => server.calls.filter((call) => call.startsWith("confirm"))).toHaveLength(2);
     await expect.element(bankId.alert()).toHaveFocus();
   });
@@ -213,12 +214,12 @@ describe("a password", () => {
   it("that is sent after a wrong one takes the old message away while the server checks it", async () => {
     await atStep(sessionAfter());
     await bankId.password().fill("fel lösenord i testet");
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.alert()).toHaveFocus();
     const answer = deferred<undefined>();
     server.confirm = () => answer.promise;
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.verify()).toHaveAttribute("aria-busy", "true");
     expect(bankId.alert().elements()).toEqual([]);
     answer.reject(WRONG());
@@ -228,11 +229,11 @@ describe("a password", () => {
   it("that is missing gets the login page's own text on the field, with the focus there, and nothing is sent", async () => {
     await atStep(sessionAfter());
     await bankId.password().fill("fel lösenord i testet");
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.alert()).toHaveFocus();
     server.newCalls();
     await bankId.password().fill("");
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.password()).toHaveFocus();
     await expect.element(bankId.password()).toHaveAccessibleDescription(t("login.password-missing"));
     expect(bankId.password().element().getAttribute("aria-invalid")).toBe("true");
@@ -241,7 +242,7 @@ describe("a password", () => {
     expect(server.newCalls()).toEqual([]);
     // Spaces alone are a password.
     await bankId.password().fill(" ");
-    await bankId.verify().click();
+    await pressVerify();
     await expect.poll(() => server.newCalls()).toEqual(["confirm 1 with  "]);
     expect(bankId.password().element().getAttribute("aria-invalid")).not.toBe("true");
   });
@@ -253,7 +254,7 @@ describe("a password", () => {
     await atStep();
     server.confirm = () => Promise.reject(error);
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.alert()).toHaveFocus();
     expect(bankId.alert().element().getAttribute("data-look")).toBe("warning");
     expect(bankId.alert().element().textContent).toBe(error.problem?.detail);
@@ -266,7 +267,7 @@ describe("a password", () => {
   it("whose session does not come, as in a browser that kept no cookie, shows the login's failure text under the view's own heading", async () => {
     await atStep();
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.alert()).toHaveFocus();
     expect(bankId.alert().element().textContent).toBe("Inloggningen misslyckades. Försök igen eller logga in på annat sätt.");
     await expect.element(bankId.heading()).toBeVisible();
@@ -275,7 +276,7 @@ describe("a password", () => {
     // "Försök igen" starts a new order, whose code shows, and the used one is not cancelled.
     server.newCalls();
     server.collect = (pending) => Promise.resolve(pending);
-    await bankId.retry().click();
+    await pressRetry();
     await expect.element(bankId.code()).toBeVisible();
     expect(server.newCalls()).toEqual(["start other-device"]);
   });
@@ -287,7 +288,7 @@ describe("a password that the server gave no answer to", () => {
     const { confirm } = server;
     server.confirm = () => Promise.reject(refusal(500, "internal-error", "Made-up detail of internal-error.", { errorId: ERROR_ID }));
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.alert()).toHaveFocus();
     await expect.element(bankId.alert().getByText(t("outside.server-failed"))).toBeVisible();
     await expect.element(page.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
@@ -296,7 +297,7 @@ describe("a password that the server gave no answer to", () => {
     const answer = deferred<undefined>();
     server.confirm = (password) => answer.promise.then(() => confirm(password));
     server.newCalls();
-    await bankId.retry().click();
+    await pressRetry();
     await expect.element(bankId.retry()).toHaveAttribute("aria-busy", "true");
     await expect.element(bankId.verify()).toHaveAttribute("aria-busy", "true");
     await expect.element(bankId.retry()).toHaveFocus();
@@ -310,11 +311,11 @@ describe("a password that the server gave no answer to", () => {
     await atStep();
     server.confirm = () => Promise.reject(dropped());
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.retry()).toBeVisible();
     server.newCalls();
     await bankId.password().fill("");
-    await bankId.retry().click();
+    await pressRetry();
     await expect.element(bankId.password()).toHaveFocus();
     await expect.element(bankId.password()).toHaveAccessibleDescription(t("login.password-missing"));
     expect(bankId.alert().getByText(t("outside.server-failed")).elements()).toEqual([]);
@@ -325,14 +326,14 @@ describe("a password that the server gave no answer to", () => {
     await atStep();
     server.confirm = () => Promise.reject(dropped());
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.retry()).toBeVisible();
     server.confirm = () => {
       // The browser knows, and has not told the page yet.
       vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
       return Promise.reject(dropped());
     };
-    await bankId.retry().click();
+    await pressRetry();
     await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
     await expect.element(bankId.retry()).toHaveAttribute("aria-disabled", "true");
     await expect.element(bankId.retry()).toHaveFocus();
@@ -384,7 +385,7 @@ describe("Avbryt", () => {
     server.cancel = () => Promise.reject(refusal(422, "sign-in-failed", t("problem.sign-in-failed.bankid-order")));
     await clock.pass(10 * MINUTE);
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.alert()).toHaveFocus();
     expect(bankId.alert().element().textContent).toBe(t("problem.sign-in-failed.bankid-password"));
     await pressCancel();
@@ -398,7 +399,7 @@ describe("Avbryt", () => {
     const answer = deferred<undefined>();
     server.confirm = (password) => answer.promise.then(() => confirm(password));
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await pressCancel();
     await expect.element(bankId.opens()).toHaveFocus();
     answer.resolve(undefined);
@@ -414,7 +415,7 @@ describe("the password", () => {
     await signs();
     server.confirm = () => Promise.reject(WRONG());
     await bankId.password().fill(PASSWORD);
-    await bankId.verify().click();
+    await pressVerify();
     await expect.element(bankId.alert()).toHaveFocus();
     await expectNowhere(PASSWORD);
     await caches.expectNotCached(PASSWORD);

@@ -51,11 +51,19 @@ function waitingOf(state: OrderState) {
   return state.phase === "pending" ? state : undefined;
 }
 
-export function BankIdView({ ref, since, online, onOffline, onSignedIn, onAnew, onTitle }: BankIdViewProps) {
+export function BankIdView({ ref, since, online, onOffline, onSignedIn, onPress, onAnew, onTitle }: BankIdViewProps) {
   const client = useClient();
   const use = useMemo(() => loginOrder(client, onSignedIn), [client, onSignedIn]);
   const { state, extend, retry, cancel } = useOrder({ use, kind: "other-device", online, onOffline });
   useImperativeHandle(ref, () => ({ cancel }), [cancel]);
+  const extended = () => {
+    onPress();
+    extend();
+  };
+  const retried = () => {
+    onPress();
+    retry();
+  };
   const status = useRef<HTMLParagraphElement>(null);
   const ended = state.phase === "ended" ? state : undefined;
   const step = state.phase === "password-step" ? state : undefined;
@@ -83,15 +91,15 @@ export function BankIdView({ ref, since, online, onOffline, onSignedIn, onAnew, 
     <>
       {warning !== undefined && <Look look="warning" text={refusalSaid(warning.problem)} />}
       {step !== undefined ? (
-        <PasswordStep confirm={step.confirm} online={online} onOffline={onOffline} onTitle={onTitle} />
+        <PasswordStep confirm={step.confirm} online={online} onOffline={onOffline} onPress={onPress} onTitle={onTitle} />
       ) : ended === undefined ? (
         <div aria-busy={loads || undefined} className="flex flex-col gap-3">
-          {code !== undefined && <QrWay {...code} online={online} onExtend={extend} />}
+          {code !== undefined && <QrWay {...code} online={online} onExtend={extended} />}
           {scanned && <Smartphone aria-hidden className="size-8 self-center" />}
           {loads && <Loading since={state.phase === "starting" ? since : undefined} />}
         </div>
       ) : (
-        <OrderEnded end={ended.end} way="other-device" retrying={ended.retrying} online={online} onRetry={retry} />
+        <OrderEnded end={ended.end} way="other-device" retrying={ended.retrying} online={online} onRetry={retried} />
       )}
       <StatusLine ref={status} way="other-device" waits={waiting !== undefined} hintCode={waiting?.hintCode} />
       <TimeSpoken secondsLeft={code?.secondsLeft} />

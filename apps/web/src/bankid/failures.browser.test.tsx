@@ -12,7 +12,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { bankId, openBankId } from "../../test/bankid-view.ts";
+import { bankId, openBankId, pressRetry } from "../../test/bankid-view.ts";
 import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { refusal } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
@@ -95,7 +95,7 @@ describe("a 500 or no answer in the middle of an order", () => {
     expect(bankId.retry().element().classList.contains("cn-button-variant-default")).toBe(true);
     server.newCalls();
     answers();
-    await bankId.retry().click();
+    await pressRetry();
     await expect.element(bankId.code()).toBeVisible();
     await expect.element(bankId.heading()).toHaveFocus();
     expect(server.newCalls()).toEqual(["cancel 1", "start other-device"]);

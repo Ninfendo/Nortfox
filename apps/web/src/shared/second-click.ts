@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The second half of a double-click, where the first half has put something
-// else under the pointer: it would press what the person never saw. A part
-// of the page that closes at a press, and gives its place to other controls,
-// has the page take no click for that long: the BankID view's "Avbryt"
-// (login/login-page.tsx). That button takes none itself for as long after the
-// view has opened, since it may stand where the press was
-// (bankid/bankid-login.tsx). The dialog of the idle warning stays as long
-// itself (app/idle-dialog.tsx).
+// else under the pointer: it would press what the person never saw, or take
+// the focus from where the press has put it. So a part of the page whose
+// press gives a control's place to others has the page take no click for that
+// long: the BankID view as it opens and at its own buttons
+// (bankid/bankid-login.tsx), and the login page as that view closes
+// (login/login-page.tsx). The dialog of the idle warning stays as long itself
+// (app/idle-dialog.tsx).
 
 /** How long after a press the second half of a double-click may come, in milliseconds. */
 export const SECOND_CLICK_MS = 500;
 
 /** Whether an event may be of the second half of a double-click whose first half was at `since`, on the page's clock (performance.now()). The time is the event's own, so a page that was busy meanwhile says the same. */
-export function mayBeSecondClick(event: { readonly timeStamp: number }, since: number): boolean {
+function mayBeSecondClick(event: { readonly timeStamp: number }, since: number): boolean {
   return event.timeStamp - since < SECOND_CLICK_MS;
 }
 
