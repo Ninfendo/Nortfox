@@ -112,7 +112,7 @@ export function RadioOption({ className, children, ...props }: WithClassName<Rad
   return (
     <Label data-slot="radio-option" className={cn("min-h-7 min-w-0 font-normal", className)}>
       <RadioGroupItem {...props} />
-      <span className={cn("min-w-0", props.disabled === true && "opacity-50")}>{children}</span>
+      <span className={cn("min-w-0 wrap-anywhere", props.disabled === true && "opacity-50")}>{children}</span>
     </Label>
   );
 }

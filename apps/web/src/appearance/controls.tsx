@@ -51,7 +51,7 @@ type Level = 2 | 3 | 4;
 function Heading({ level, id, children }: { readonly level: Level; readonly id: string; readonly children: string }) {
   const Tag = ({ 2: "h2", 3: "h3", 4: "h4" } as const)[level];
   return (
-    <Tag id={id} className={level === 2 ? "text-base font-medium" : "text-sm font-medium"}>
+    <Tag id={id} className={cn("min-w-0 font-medium wrap-anywhere", level === 2 ? "text-base" : "text-sm")}>
       {children}
     </Tag>
   );

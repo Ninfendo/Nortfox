@@ -891,6 +891,37 @@ describe("the page Mitt utseende", () => {
     expect(document.documentElement.scrollWidth).toBe(360);
   });
 
+  it.each(
+    ([["the default look", {}, "style-nova"], ["Sera with JetBrains Mono", { style: "sera", body: "jetbrains-mono" }, "style-sera"]] as const).flatMap(([look, saved, className]) => ([768, 780, 800] as const).map((width) => ({ look, saved, className, width }))),
+  )("scrolls sideways nowhere, and ends every word and control inside its column, beside the open menu at $width px with a default font of 32 px, in $look (#252)", async ({ saved, className, width }) => {
+    await setDefaultFontSize(32);
+    try {
+      await show("Mitt utseende", ownAppearance(saved));
+      await page.viewport(width, 800);
+      await expect.poll(() => document.documentElement.clientWidth).toBe(width);
+      await expect.poll(() => document.documentElement.classList.contains(className), { timeout: 10_000 }).toBe(true);
+      // The page's layout asks for its fonts, and then they load.
+      document.body.getBoundingClientRect();
+      await document.fonts.ready;
+      await motionEnded();
+      const content = document.querySelector<HTMLElement>("#content");
+      expect([document.documentElement.scrollWidth, content?.scrollWidth]).toEqual([width, content?.clientWidth]);
+      const edge = (content?.getBoundingClientRect().left ?? 0) + (content?.clientWidth ?? 0);
+      const margin = Number.parseFloat(getComputedStyle(content ?? document.body).paddingRight);
+      const outside = [...(content?.querySelectorAll("h2, h3, p, label, button, [role=radio]") ?? [])].flatMap((part) => {
+        const words = document.createRange();
+        words.selectNodeContents(part);
+        const right = Math.max(part.getBoundingClientRect().right, words.getBoundingClientRect().right);
+        // An amount never breaks, so Talformat's examples may go on into the page's margin.
+        const end = part.querySelector("[data-slot=amount]") === null ? edge - margin : edge;
+        return right > end + 0.5 ? [`${part.textContent || nameOf(part)}: ${String(Math.round(right - end))} px`] : [];
+      });
+      expect(outside).toEqual([]);
+    } finally {
+      await setDefaultFontSize(16);
+    }
+  });
+
   it.each(["light", "dark"] as const)("keeps the swatches' own colours in a %s contrast theme, and rings the chosen one, whose tile has its check", async (scheme) => {
     await setColourScheme(scheme);
     await setForcedColours("active");
