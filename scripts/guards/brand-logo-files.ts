@@ -13,7 +13,9 @@
 //   a text in a test or a style sheet's data: URL;
 // - that is a picture by its bytes, or holds an <svg> element or a picture in
 //   base64, whatever its colours, when its path or its text has the name of a
-//   brand's logo, such as bankid-logo, BankIdLogo or BANKID_LOGO;
+//   brand's logo: the brand beside one of the words for a picture in
+//   PICTURE_WORDS, such as bankid-logo, BankIdIcon or BANKID_MARK, or a file
+//   that has the brand's name alone, such as bankid.tsx;
 // - that holds BankID's own blue, but for the brand's rules and this guard;
 // - whose SHA-256 is that of one of BankID's approved logo files.
 //
@@ -23,7 +25,8 @@
 // Another encoding, such as hex, it does not read.
 //
 // Code, texts and settings may name a brand, and so may their files' names
-// and folders.
+// and folders. So a logo that is drawn in code in a neutral colour, under a
+// name of none of these kinds, passes: whoever reads the change sees it.
 
 import { createHash } from "node:crypto";
 
@@ -55,8 +58,17 @@ const SIGNATURES = ["\u0089PNG", "\u00FF\u00D8\u00FF", "GIF8", "RIFF", "%PDF", "
  */
 const BRAND = /bank[-_ ]?id|(?<!\p{L})(?:google(?!apis)|(?<!schemas[.-])microsoft(?! visio)|apple(?:[-_ ]?logo|(?!\p{L}|-touch-icon|-system| color emoji)))/iu;
 
+/** The four brands, as a file, a component, a constant or a class has their names. */
+const IN_NAMES = "bank[-_]?id|google|microsoft|(?<!pine)apple";
+
+/** The words for a logo or for a picture that such a name puts beside the brand. */
+const PICTURE_WORDS = "logo|(?:word)?mark|icon|symbol|emblem|glyph|picture|image|img|svg|png";
+
 /** The name of a brand's logo, as a file, a component, a constant or a class has it. Prose, such as "the BankID logo", is none. */
-const BRAND_LOGO = /(?:bank[-_]?id|google|microsoft|(?<!pine)apple)[-_/]?logo|logo[-_]?(?:bank[-_]?id|google|microsoft|apple)/iu;
+const BRAND_LOGO = new RegExp(`(?:${IN_NAMES})[-_/]?(?:${PICTURE_WORDS})|(?:${PICTURE_WORDS})[-_]?(?:${IN_NAMES})`, "iu");
+
+/** The name of a file that is a brand's name alone, whatever its ending: beside a picture, that of the brand's logo. */
+const BRAND_ALONE = new RegExp(`^(?:${IN_NAMES})(?:\\.\\w+)?$`, "iu");
 
 /** What may stand before the root of an SVG document: a byte order mark and white space, the declaration, a comment, or a DOCTYPE. */
 const BEFORE_ROOT = /\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!doctype[^[>]*(?:\[[\s\S]*?\]\s*)?>/iuy;
@@ -167,7 +179,7 @@ export function logoFileProblem(path: string, file: Buffer, listed: ReadonlySet<
   if (drawings.some((drawing) => BRAND.test(drawing))) {
     return "it holds a drawing that names a brand";
   }
-  if (path !== OWN_TEST && (hasPicture || drawings.length + embedded.length > 0) && (BRAND_LOGO.test(path) || BRAND_LOGO.test(text))) {
+  if (path !== OWN_TEST && (hasPicture || drawings.length + embedded.length > 0) && (BRAND_ALONE.test(name) || BRAND_LOGO.test(path) || BRAND_LOGO.test(text))) {
     return "it holds a picture, and names a brand's logo";
   }
   if (!NAMES_THE_BLUE.has(path) && BANKID_BLUE.test(text)) {

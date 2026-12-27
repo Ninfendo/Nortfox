@@ -149,7 +149,33 @@ describe("the guard of the logo files", () => {
     }
   });
 
-  it.each(["apps/web/src/login/bankid-logo.tsx", "packages/ui/src/components/BankIdLogo.tsx", "apps/web/src/bankid/logo.tsx", "apps/web/src/login/google_logo.ts", "apps/web/src/login/logo-apple.css"])("refuses a drawing in any colour in %s, whose name says that it holds a brand's logo", (path) => {
+  it.each([
+    "apps/web/src/login/bankid-logo.tsx",
+    "packages/ui/src/components/BankIdLogo.tsx",
+    "apps/web/src/bankid/logo.tsx",
+    "apps/web/src/login/google_logo.ts",
+    "apps/web/src/login/logo-apple.css",
+    // The other words for a logo.
+    "packages/ui/src/brands/BankIdIcon.tsx",
+    "packages/ui/src/brands/bankid-mark.tsx",
+    "packages/ui/src/brands/bankid_wordmark.tsx",
+    "packages/ui/src/brands/google-symbol.ts",
+    "packages/ui/src/brands/AppleGlyph.tsx",
+    "packages/ui/src/brands/microsoft-emblem.tsx",
+    "apps/web/src/login/bankid-picture.tsx",
+    "apps/web/src/login/imageGoogle.ts",
+    "apps/web/src/login/bankid-img.ts",
+    "apps/web/test/bankid-svg.ts",
+    "apps/web/test/bankid-png.ts",
+    "apps/web/src/bankid/icon.tsx",
+    // The brand's name alone.
+    "packages/ui/src/brands/bankid.tsx",
+    "packages/ui/src/brands/BankID.tsx",
+    "packages/ui/src/brands/bank-id.css",
+    "packages/ui/src/brands/google.tsx",
+    "packages/ui/src/brands/microsoft.ts",
+    "packages/ui/src/brands/apple.ts",
+  ])("refuses a drawing in any colour in %s, whose name says that it holds a brand's logo", (path) => {
     for (const colour of ["#fff", "black", "currentColor"]) {
       expect(logoFileProblem(path, bytes(`export const Picture = () => (\n  ${drawing("", colour)}\n);\n`)), colour).toBe("it holds a picture, and names a brand's logo");
     }
@@ -162,6 +188,10 @@ describe("the guard of the logo files", () => {
     ["a constant whose name has the brand last", (picture: string) => `const logoGoogle = '${picture}';\n`],
     ["a class of a style sheet", (picture: string) => `.microsoft-logo { background: url("data:image/svg+xml,${encodeURIComponent(picture)}"); }\n`],
     ["a class with a picture in base64", (picture: string) => `.apple-logo { background: url(data:image/svg+xml;base64,${bytes(picture).toString("base64")}); }\n`],
+    ["an icon's component", (picture: string) => `export const BankIdIcon = () => ${picture};\n`],
+    ["a mark's component", (picture: string) => `export function BankIdMark() {\n  return ${picture};\n}\n`],
+    ["an icon's class", (picture: string) => `.icon-google { background: url("data:image/svg+xml,${encodeURIComponent(picture)}"); }\n`],
+    ["a constant for a drawing", (picture: string) => `const svgApple = '${picture}';\n`],
     ["a constant with a picture that is no drawing", () => `const BANKID_LOGO = "data:image/png;base64,${bytes("made up").toString("base64")}";\n`],
   ])("refuses a picture in any colour beside the name of a brand's logo, that of %s", (_case, inFile) => {
     expect(logoFileProblem("apps/web/src/login/button.tsx", bytes(inFile(drawing("", "currentColor"))))).toBe("it holds a picture, and names a brand's logo");
@@ -222,6 +252,24 @@ describe("the guard of the logo files", () => {
     const zip = (entry: string) => Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), MADE_UP, bytes(entry)]);
     expect(logoFileProblem("docs/pictures.bin", zip("BankID_logo.svg"))).toBe("it holds a picture, and names a brand's logo");
     expect(logoFileProblem("docs/pictures.bin", zip("mark.svg"))).toBeUndefined();
+  });
+
+  it.each(["apps/web/test/bankid.b64", "apps/web/test/bankid.txt", "apps/web/test/bankid", "apps/web/test/bankid-png.ts", "apps/web/test/google.json"])("refuses a picture that %s holds in base64", (path) => {
+    for (const picture of [PNG, bytes(drawing("", "#fff"))]) {
+      const base64 = picture.toString("base64");
+      for (const text of [base64, `export const PICTURE = "data:image/png;base64,${base64}";\n`]) {
+        expect(logoFileProblem(path, bytes(text))).toBe("it holds a picture, and names a brand's logo");
+        expect(logoFileProblem("apps/web/test/mark.txt", bytes(text))).toBeUndefined();
+      }
+    }
+    // The same names with no picture, such as a made-up server of a test.
+    expect(logoFileProblem(path, bytes("made up"))).toBeUndefined();
+  });
+
+  it("takes a drawing in a file whose name has a brand beside a word that is none for a logo", () => {
+    for (const path of ["apps/web/src/bankid/bankid-view.tsx", "apps/web/src/login/bankid-button.tsx", "apps/web/src/login/with-google.tsx", "apps/web/src/login/brand-buttons.browser.test.tsx", "packages/ui/src/brands/pineapple.tsx", "packages/ui/src/brands/apples.tsx"]) {
+      expect(logoFileProblem(path, bytes(`export const Arrow = () => ${drawing("", "currentColor")};\n`)), path).toBeUndefined();
+    }
   });
 
   it("takes the name of a brand's logo with no picture beside it, and a picture beside a logo of no brand", () => {
