@@ -12,7 +12,9 @@
 // server's own text follows the page's language with app/server-text.ts,
 // once the texts of the language that it was written in have loaded: until
 // then it shows as the server wrote it, as after a sign-in on the invitation
-// page (invitations/existing-identity.tsx).
+// page (invitations/existing-identity.tsx). A view whose words are in a
+// catalogue of their own, as BankID's (bankid/texts.ts), writes them itself
+// and gives the words.
 
 import type { FieldProblem, Problem } from "@nortfox/client";
 import type { Message, Translator } from "@nortfox/i18n";
@@ -30,8 +32,8 @@ interface NotDone {
   readonly notDone: Message;
 }
 
-/** What a page says, in no language yet. */
-export type Said = Message | Written | NotDone;
+/** What a page says, in no language yet, or in the words that a view has written with its own catalogue. */
+export type Said = Message | Written | NotDone | string;
 
 /** The server's text of a refusal. */
 export function refusalSaid({ code, detail }: Problem): Said {
@@ -45,6 +47,9 @@ export function fieldSaid({ detail }: FieldProblem): Said {
 
 /** What a page says, in the language of `texts`. */
 export function wordsOf(said: Said, texts: Translator): string {
+  if (typeof said === "string") {
+    return said;
+  }
   if ("written" in said) {
     return serverTextIn(texts, said.keys, said.written);
   }

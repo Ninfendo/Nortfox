@@ -10,7 +10,8 @@
 // others, all of one size. On the login page they come before the password
 // form, each in view without scrolling at 1280 by 800 and at 360 by 640, as
 // Apple asks (login.md). The long name of a provider of the install's own
-// breaks onto more lines, whole, so the page never scrolls sideways. Each goes to its
+// breaks onto more lines, whole, and so does a brand's title when the browser's
+// text is large, so the page never scrolls sideways. Each goes to its
 // start through goToServer. No image's address holds an id or a name from the
 // answer. The repository holds no logo: no image is loaded as a brand's.
 
@@ -21,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { NO_LINKS, SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
+import { setDefaultFontSize } from "../../test/font-size.ts";
 import { lacking } from "../../test/older-browser.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderInLanguage } from "../../test/texts.tsx";
@@ -182,6 +184,33 @@ describe("the sign-in buttons", () => {
     expect(title.getBoundingClientRect().bottom).toBeLessThan(box.bottom);
   });
 
+  it.each([
+    [320, 640],
+    [360, 640],
+    [1280, 800],
+  ])("show each title whole inside its button at %i by %i with a default font of 32 px in the browser, and the page does not scroll sideways (login.md, sections 1 and 2)", async (width, height) => {
+    onTestFinished(() => setDefaultFontSize(16));
+    await setDefaultFontSize(32);
+    await page.viewport(width, height);
+    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve({ ...METHODS, bankId: true, logos: ["bankid", "google", "microsoft", "apple"] }), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
+    await renderApp(client, "/login");
+    await expect.element(page.getByRole("button", { name: t("login.with-bankid") })).toBeVisible();
+    // The page's own font, whose letters are wider than the browser's, comes after the first paint.
+    await document.fonts.ready;
+    expect(getComputedStyle(document.documentElement).fontSize).toBe("32px");
+    expect(buttons()).toHaveLength(5);
+    for (const button of buttons()) {
+      const box = button.getBoundingClientRect();
+      // The letters, which may run out of the title's own box.
+      const letters = document.createRange();
+      letters.selectNodeContents([...button.querySelectorAll("span")].at(-1) ?? button);
+      const title = letters.getBoundingClientRect();
+      expect(title.width, button.textContent).toBeGreaterThan(0);
+      expect([title.left > box.left, title.right < box.right, title.top > box.top, title.bottom < box.bottom], button.textContent).toEqual([true, true, true, true]);
+    }
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+  });
+
   it("go to each provider's start through goToServer, with its id", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     await render(<SignInButtons methods={METHODS} online />);
@@ -228,16 +257,20 @@ describe("the sign-in buttons", () => {
     expect(buttons().map((button) => button.textContent)).toEqual([t("login.with-google")]);
   });
 
-  it("show BankID's logo when the install serves its file, and NortFox's own BankID button when it does not; BankID starts nothing until slice 2f", async () => {
+  it("show BankID's logo when the install serves its file, and NortFox's own BankID button when it does not; both open BankID's view, and neither leaves the page", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
-    const shown = await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: ["bankid"] }} online />);
+    const onBankId = vi.fn();
+    const shown = await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: ["bankid"] }} online onBankId={onBankId} />);
     const bankId = () => page.getByRole("button", { name: t("login.with-bankid") });
     expect([...bankId().element().querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual(["/brand-logos/bankid.svg"]);
     await bankId().click();
-    expect(to).not.toHaveBeenCalled();
+    expect(onBankId).toHaveBeenCalledTimes(1);
     await shown.unmount();
-    await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: [] }} online />);
+    await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: [] }} online onBankId={onBankId} />);
     expect(bankId().element().querySelectorAll("img")).toHaveLength(0);
+    await bankId().click();
+    expect(onBankId).toHaveBeenCalledTimes(2);
+    expect(to).not.toHaveBeenCalled();
   });
 
   it("need a connection while the browser is offline", async () => {

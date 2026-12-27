@@ -8,16 +8,20 @@
 // to show what each line holds.
 
 import { describe, expect, it } from "vitest";
+import { withBankIdTexts } from "./bankid.ts";
+import { bankidEn } from "./catalogue/bankidEn.ts";
+import { bankidSv } from "./catalogue/bankidSv.ts";
 import { en } from "./catalogue/en.ts";
 import { meEn } from "./catalogue/meEn.ts";
 import { meSv } from "./catalogue/meSv.ts";
 import { sv } from "./catalogue/sv.ts";
 import { withMeTexts } from "./me.ts";
 import { message, translator } from "./translate.ts";
-import type { Catalogue, MeCatalogue } from "./types.ts";
+import type { BankIdCatalogue, Catalogue, MeCatalogue } from "./types.ts";
 
 type Lacking = Omit<typeof en, "health.checking">;
 type MeLacking = Omit<typeof meEn, "me.page.title">;
+type BankIdLacking = Omit<typeof bankidEn, "bankid-view.extend">;
 
 describe("the catalogues' types", () => {
   it("take the real catalogues", () => {
@@ -90,5 +94,36 @@ describe("the catalogues' types", () => {
     expect(() => t("me.page.back-to-company")).toThrow('The text me.page.back-to-company needs the value "company".');
     // @ts-expect-error A key that no catalogue has is a type error.
     expect(() => t("me.page.nowhere")).toThrow("The catalogue has no text me.page.nowhere.");
+  });
+
+  it("hold the catalogues of the BankID view to each other too", () => {
+    const swedish: BankIdCatalogue = bankidSv;
+    const english: BankIdCatalogue = bankidEn;
+    expect(Object.keys(english)).toEqual(Object.keys(swedish));
+    const lacking = { ...bankidEn } as BankIdLacking;
+    // @ts-expect-error A key missing in bankidEn is a type error.
+    const refused: BankIdCatalogue = lacking;
+    expect(refused).toBe(lacking);
+    // @ts-expect-error An extra key in bankidEn is a type error.
+    const extra = { ...bankidEn, "bankid-view.elsewhere": "A text that the source does not have." } satisfies BankIdCatalogue;
+    expect(extra).toHaveProperty(["bankid-view.elsewhere"]);
+  });
+
+  it("refuse a bankid-view. key to a translator that does not hold those texts, the one of Hantera NortFox ID too", () => {
+    const texts = translator("sv", sv);
+    // @ts-expect-error The first file's translator takes no bankid-view. key.
+    expect(() => texts.t("bankid-view.extend")).toThrow("The catalogue has no text bankid-view.extend.");
+    // @ts-expect-error Nor a message of one.
+    expect(() => texts.text(message("bankid-view.extend"))).toThrow("The catalogue has no text bankid-view.extend.");
+    // @ts-expect-error Nor does the one of the pages of /me.
+    expect(() => withMeTexts(texts).t("bankid-view.extend")).toThrow("The catalogue has no text bankid-view.extend.");
+  });
+
+  it("hold a bankid-view. key's values to its placeholders", () => {
+    const { t } = withBankIdTexts(translator("sv", sv));
+    // @ts-expect-error A placeholder needs its value.
+    expect(() => t("bankid-view.time-left")).toThrow('The text bankid-view.time-left needs the value "time".');
+    // @ts-expect-error A count text needs its count.
+    expect(() => t("bankid-view.minutes-left")).toThrow('The text bankid-view.minutes-left needs the value "count", a number.');
   });
 });

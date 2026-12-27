@@ -10,12 +10,15 @@
 // an area: a whole page that loads, while the session is read, while the
 // person's texts come and while the page's file comes, one after the other.
 // These are one wait to the person, so its 300 ms count from the first, and
-// the skeleton that one of them showed stays in the next. A page whose file
-// needs the connection says so in the skeleton's place while the browser is
-// offline, as a list does (list-failure.tsx).
+// the skeleton that one of them showed stays in the next. So it is in a part
+// of a page that waits for one thing after another, as BankID's view does for
+// its file and then for its first QR code: it says when the wait began
+// (Loading's since). A page whose file needs the connection says so in the
+// skeleton's place while the browser is offline, as a list does
+// (list-failure.tsx).
 
 import { Skeleton } from "@nortfox/ui";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 /** How long a place loads before its skeleton shows. */
 export const SKELETON_AFTER_MS = 300;
@@ -31,17 +34,27 @@ function Rows({ rows }: { readonly rows: number }) {
   );
 }
 
-/** A skeleton of `rows` rows, shown once its place has loaded for 300 ms. */
-export function Loading({ rows = 3 }: { readonly rows?: number }) {
+/**
+ * A skeleton of `rows` rows, shown once its place has loaded for 300 ms. In a
+ * part of a wait that began before it, `since` is when that was, on the
+ * page's clock (performance.now()): the 300 ms count from then, and a
+ * skeleton that the part before has shown stays.
+ */
+export function Loading({ rows = 3, since }: { readonly rows?: number; readonly since?: number | undefined }) {
   const [shown, setShown] = useState(false);
-  useEffect(() => {
+  // Before the browser paints, as PageLoading's, so the skeleton does not blink between two parts.
+  useLayoutEffect(() => {
+    const left = since === undefined ? SKELETON_AFTER_MS : since + SKELETON_AFTER_MS - performance.now();
+    if (left <= 0) {
+      setShown(true);
+    }
     const wait = window.setTimeout(() => {
       setShown(true);
-    }, SKELETON_AFTER_MS);
+    }, left);
     return () => {
       window.clearTimeout(wait);
     };
-  }, []);
+  }, [since]);
   return shown ? <Rows rows={rows} /> : null;
 }
 

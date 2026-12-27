@@ -310,7 +310,7 @@ describe("the limit in the app", () => {
 
   /** The detail of a 429 that the address's bucket gives, and the one that a login cookie's bucket gives. */
   const ADDRESS_DETAIL = "För många begäranden från den här adressen. Vänta så många sekunder som Retry-After anger innan nästa.";
-  const COOKIE_DETAIL = "För många begäranden för den här webbläsarens BankID-inloggning. Vänta så många sekunder som Retry-After anger innan nästa.";
+  const COOKIE_DETAIL = "För många begäranden för den här webbläsarens inloggning med BankID. Vänta så många sekunder som Retry-After anger innan nästa.";
 
   async function expectLimited(response: Response, detail = ADDRESS_DETAIL): Promise<void> {
     expect(response.status).toBe(429);

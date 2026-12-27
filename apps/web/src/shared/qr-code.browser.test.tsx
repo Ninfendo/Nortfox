@@ -20,6 +20,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
+import { paintedModules } from "../../test/painted-code.ts";
 import { showAppearance } from "../app/look.ts";
 import { QrCode } from "./qr-code.tsx";
 
@@ -52,27 +53,6 @@ function modulesOf(path: string, size: number): boolean[][] {
   return matrix;
 }
 
-/** The modules of the picture that the screen shows of the code: whether each is dark at its centre, or "neither" for a colour that is not black or white. */
-async function paintedModules(svg: Element, size: number): Promise<(boolean | "neither")[][]> {
-  const base64 = await page.screenshot({ element: svg, save: false });
-  const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))]));
-  const canvas = new OffscreenCanvas(picture.width, picture.height);
-  const context = canvas.getContext("2d");
-  if (context === null) {
-    throw new Error("The browser gives no canvas to read the picture.");
-  }
-  context.drawImage(picture, 0, 0);
-  const { data } = context.getImageData(0, 0, picture.width, picture.height);
-  const at = (module: number, length: number) => Math.floor(((module + 0.5) * length) / size);
-  return Array.from({ length: size }, (_row, y) =>
-    Array.from({ length: size }, (_column, x) => {
-      const pixel = (at(y, picture.height) * picture.width + at(x, picture.width)) * 4;
-      const colour = [...data.slice(pixel, pixel + 3)];
-      return colour.every((part) => part < 32) ? true : colour.every((part) => part > 223) ? false : "neither";
-    }),
-  );
-}
-
 afterEach(async () => {
   await setForcedColours("none");
   await setColourScheme("light");
@@ -97,6 +77,26 @@ describe("QrCode", () => {
       expect(data.every((row) => row[edge] === false)).toBe(true);
     }
     expect(svg.getBoundingClientRect().width).toBe(200);
+  });
+
+  it("is hidden from a screen reader when it has no label, and fits in a button that has the name", async () => {
+    await render(
+      <button type="button" aria-label={t("invitation.qr-code")}>
+        <QrCode text={URI} />
+      </button>,
+    );
+    const button = page.getByRole("button", { name: t("invitation.qr-code") });
+    await expect.element(button).toBeVisible();
+    const svg = button.element().querySelector("svg");
+    expect(svg?.getAttribute("aria-hidden")).toBe("true");
+    expect(svg?.hasAttribute("role")).toBe(false);
+    expect(svg?.hasAttribute("aria-label")).toBe(false);
+    expect(svg?.getBoundingClientRect().width).toBe(200);
+    // HTML lets a button hold no div.
+    expect(button.element().querySelectorAll("div")).toHaveLength(0);
+    const tile = svg?.parentElement;
+    expect(tile === null || tile === undefined ? undefined : tile.getBoundingClientRect().width).toBe(200);
+    expect(tile === null || tile === undefined ? "" : getComputedStyle(tile).backgroundColor).toBe("rgb(255, 255, 255)");
   });
 
   it("refuses a path with any part that is not a rectangle of one row", () => {
