@@ -8,8 +8,11 @@
 // the consent's person, by whoever acted, at the consent's own time. So it
 // is for the person and a system administrator, in a browser and through a
 // token, for a new activation that takes the old one's place, and for a
-// removal, a leave and a disconnect. The program's own requests, for tokens
-// and to revoke one, leave none. The app changes and deletes none of them.
+// removal, a leave and a disconnect. The consent of the program's service
+// account in the company leaves the same entries, about the system
+// administrator who activated it, but no row in that person's Kontoaktivitet:
+// it is the company's. The program's own requests, for tokens and to revoke
+// one, leave none. The app changes and deletes none of them.
 // modules/clients/history.db.test.ts holds the same rows at the database.
 // The people, the company and the programs are made up.
 
@@ -18,14 +21,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
 import type { MadeClient } from "../../../test/clients.ts";
 import {
+  accountTokensOf,
   approveProgram,
+  approveServiceAccount,
   exchangeProgramCode,
   expectRevokeAnswer,
   logInProgram,
+  logInServiceAccount,
   makeProgram,
   programTokensOf,
   refreshProgram,
   revokeAsProgram,
+  serviceAccountOf,
   type ApprovingSession,
 } from "../../../test/compatible-login.ts";
 import { INSUFFICIENT_PRIVILEGE, expectError, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
@@ -222,6 +229,89 @@ describe("the entries of a compatible client's consent", () => {
       { ...old, heading: REVOKED, ...inBrowser(person) },
       { ...current, details: { ...current.details, scopes: ["profile"] }, heading: GIVEN, ...inBrowser(person) },
     ]);
+  });
+
+  describe("of its service account", () => {
+    /** A new admin of Alfa, in a browser of their own. */
+    async function newAdmin(): Promise<ApprovingSession & { readonly member: TestMember }> {
+      const member = await newMember(server, { app, owner }, alfa);
+      expect((await calls.updateUser(server, alfa.session, member.id, { adminLevel: "admin" })).status).toBe(200);
+      return { session: await sessionIn(server, member.person, alfa.id), id: alfa.id, member };
+    }
+
+    /** What every entry of the account's consent holds: about the system administrator who activated it. */
+    const accountEntry = (client: MadeClient, person: string, consentId: string, scopes: readonly string[] = SCOPES) => {
+      const entry = entryOf(client, person, consentId);
+      return { ...entry, details: { ...entry.details, kind: "serviceAccount", scopes } };
+    };
+
+    /** The rows of `person`'s Kontoaktivitet that are about a consent. */
+    async function consentsInActivity(person: string): Promise<unknown[]> {
+      return (await superuser.query<Record<string, unknown>>("SELECT kind, details FROM access.account_events WHERE identity_id = $1 AND kind LIKE 'consent-%'", [person])).rows;
+    }
+
+    it("an activation leaves one, by the system administrator, beside their sign-in, and the program's own requests leave none (L16)", async () => {
+      const program = await makeProgram(server, alfa.session, { name: "Orderprogrammet" });
+      const by = await newAdmin();
+      const person = by.member.person.id;
+      const account = await approveServiceAccount(server, superuser, program, by);
+      const given = { ...accountEntry(program, person, account.consent), heading: GIVEN, ...inBrowser(person) };
+      expect(await entriesOf(program)).toEqual([given]);
+      const signIns = async (): Promise<unknown[]> =>
+        (
+          await superuser.query<Record<string, unknown>>(
+            "SELECT company_id, subject_id, details ->> 'application' AS application, details ->> 'clientName' AS name FROM access.events WHERE heading = 'sign-in' AND details ->> 'clientId' = $1",
+            [program.clientId],
+          )
+        ).rows;
+      const signIn = { company_id: alfa.id, subject_id: person, application: "compatible-client", name: "Orderprogrammet" };
+      expect(await signIns()).toEqual([signIn]);
+
+      const tokens = await programTokensOf(await exchangeProgramCode(server, program, account.code));
+      const next = await programTokensOf(await refreshProgram(server, program, tokens.refresh_token));
+      await accountTokensOf(server, program, alfa.row.database_number);
+      await expectRevokeAnswer(await revokeAsProgram(server, program, next.refresh_token));
+      expect(await entriesOf(program)).toEqual([given]);
+      expect(await signIns()).toEqual([signIn]);
+      expect(await consentsInActivity(person)).toEqual([]);
+    });
+
+    it("a second activation, by another system administrator, leaves two by them: the old consent revoked, about its own activator, and the new one given", async () => {
+      const program = await makeProgram(server, alfa.session, { name: "Orderprogrammet" });
+      const [first, second] = [await newAdmin(), await newAdmin()];
+      const [old, current] = [await logInServiceAccount(server, superuser, program, first), await approveServiceAccount(server, superuser, program, second, ["profile"])];
+      const [before, now] = [first.member.person.id, second.member.person.id];
+      expect(await entriesOf(program)).toEqual([
+        { ...accountEntry(program, before, old.consent), heading: GIVEN, ...inBrowser(before) },
+        { ...accountEntry(program, before, old.consent), heading: REVOKED, ...inBrowser(now) },
+        { ...accountEntry(program, now, current.consent, ["profile"]), heading: GIVEN, ...inBrowser(now) },
+      ]);
+      expect([...(await consentsInActivity(before)), ...(await consentsInActivity(now))]).toEqual([]);
+    });
+
+    it.each(ENDINGS.filter(([how]) => how.startsWith("a revoke")))("%s leaves one about the activator, by whoever acted (L16)", async (_how, end) => {
+      const program = await makeProgram(server, alfa.session, { name: "Orderprogrammet" });
+      const by = await newAdmin();
+      const person = by.member.person.id;
+      const { consent } = await logInServiceAccount(server, superuser, program, by);
+      const actor = await end({ program, by, consent });
+      const entry = accountEntry(program, person, consent);
+      expect(await entriesOf(program)).toEqual([
+        { ...entry, heading: GIVEN, ...inBrowser(person) },
+        { ...entry, heading: REVOKED, ...actor },
+      ]);
+      expect(await consentsInActivity(person)).toEqual([]);
+    });
+
+    it.each(ENDINGS.filter(([how]) => !how.startsWith("a revoke")))("%s of the activator leaves none, since the account goes on (D26)", async (_how, end) => {
+      const program = await makeProgram(server, alfa.session, { name: "Orderprogrammet" });
+      const by = await newAdmin();
+      const person = by.member.person.id;
+      const { consent } = await logInServiceAccount(server, superuser, program, by);
+      await end({ program, by, consent });
+      expect(await entriesOf(program)).toEqual([{ ...accountEntry(program, person, consent), heading: GIVEN, ...inBrowser(person) }]);
+      expect((await serviceAccountOf(superuser, program, alfa.id))?.consent).toBe(consent);
+    });
   });
 
   it("a revoke that finds no live consent leaves none, and the app changes and deletes none", async () => {
