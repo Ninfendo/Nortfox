@@ -112,7 +112,7 @@ function newest<T extends object>(things: Things<T>, now: T, before: T, answer: 
 /** getMe's answer after a change that answered `profile`. */
 function withProfile(me: Me, profile: Profile, had: PersonHad): Me {
   const others = Object.fromEntries(Object.entries(me).filter(([field]) => !(field in OF_PROFILE))) as Omit<Me, keyof typeof OF_PROFILE>;
-  return { ...others, ...newest<Omit<Profile, "user">>(OF_PROFILE, me, had.me, profile, had), user: newest(OF_USER, me.user, had.me.user, profile.user, had) };
+  return { ...others, ...newest<Pick<Me, keyof typeof OF_PROFILE>>(OF_PROFILE, me, had.me, profile, had), user: newest(OF_USER, me.user, had.me.user, profile.user, had) };
 }
 
 /** The person on the page that shows `me` in `session`; `showMeanwhile` changes what it shows while the cache holds no answer. */

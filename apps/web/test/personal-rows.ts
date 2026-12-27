@@ -23,7 +23,7 @@ export const WRONG_CODE = "417306";
 export const EXPIRES_AT = "2026-12-30T10:20:00.000Z";
 
 /** The person's profile, as updateMe and confirmPersonalEmail answer it: getMe's fields that are the person's own login data. */
-export function profileOf({ user, twoStep, personalIdentityNumber, mobile, emailChange }: Me): Profile {
+export function profileOf({ user, twoStep = "new_device_90_days", personalIdentityNumber, mobile, emailChange }: Me): Profile {
   return {
     user,
     twoStep,

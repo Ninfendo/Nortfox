@@ -328,7 +328,7 @@ describe("a change of another thing", () => {
     await aWhile();
     server.failReads();
     const seen = seenOf(() => `${String(valueOf("Namn"))} / ${greeting()}`);
-    number.resolve({ user: SESSION.user, twoStep: server.me().twoStep, mobile: SECOND });
+    number.resolve({ user: SESSION.user, twoStep: "new_device_90_days", mobile: SECOND });
     await expect.poll(mobile).toBe(SECOND);
     await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
     await aWhile();
