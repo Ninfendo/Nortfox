@@ -116,6 +116,60 @@ test("fails a fetch of the server's path that is written by hand in the app's ow
   expect((await asked).resourceType()).toBe("fetch");
 });
 
+// A document of about:blank or of srcdoc takes its base for an address from
+// the page that opened it. The code catches every error, as the app's may, so
+// only the request itself can fail these.
+const OTHER_DOCUMENTS: readonly (readonly [name: string, fetchThere: () => Promise<void>])[] = [
+  [
+    "a frame of about:blank",
+    async () => {
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      try {
+        await frame.contentWindow?.fetch("/v1/health");
+      } catch {
+        // The probe looks at the request alone.
+      }
+    },
+  ],
+  [
+    "a frame of srcdoc",
+    async () => {
+      const frame = document.createElement("iframe");
+      frame.srcdoc = "<p>Made up</p>";
+      const loaded = new Promise((resolve) => {
+        frame.addEventListener("load", resolve);
+      });
+      document.body.append(frame);
+      await loaded;
+      try {
+        await frame.contentWindow?.fetch("/v1/health");
+      } catch {
+        // The probe looks at the request alone.
+      }
+    },
+  ],
+  [
+    "a window of about:blank",
+    async () => {
+      try {
+        await window.open("about:blank")?.fetch("/v1/health");
+      } catch {
+        // The probe looks at the request alone.
+      }
+    },
+  ],
+];
+
+for (const [name, fetchThere] of OTHER_DOCUMENTS) {
+  test(`fails a fetch of the server's path that is written by hand through ${name}`, async ({ page, context }) => {
+    test.fail();
+    const asked = context.waitForEvent("request", (request) => request.url().endsWith("/v1/health"));
+    await page.evaluate(fetchThere);
+    expect((await asked).resourceType()).toBe("fetch");
+  });
+}
+
 test("fails a request to the server's path that is not the client's fetch: an image of /v1", async ({ page }) => {
   test.fail();
   const asked = page.waitForRequest((request) => request.url().endsWith("/v1/health"));

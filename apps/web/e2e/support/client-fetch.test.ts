@@ -59,7 +59,9 @@ beforeAll(async () => {
 
 beforeEach(() => {
   sent = [];
+  vi.stubGlobal("origin", SITE);
   vi.stubGlobal("location", new URL(`${SITE}/login`));
+  vi.stubGlobal("document", { baseURI: `${SITE}/login` });
   vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
     sent.push({ input: input instanceof Request ? input.url : String(input), headers: new Headers(init?.headers) });
     return Promise.resolve(Response.json({}));
@@ -146,6 +148,26 @@ describe("the wrapper", () => {
     expect(sent.at(-1)?.headers.get("accept")).toBe("text/plain");
     await fetch(new Request(`${SITE}/v1/session`, { headers: { accept: "text/plain" } }), { headers: { "accept-language": "sv" } });
     expect(Object.fromEntries(sent.at(-1)?.headers ?? [])).toEqual({ "accept-language": "sv", [CALLER_HEADER]: caller() });
+  });
+
+  it("reads an address as the page's own fetch does, also in a frame or a window of about:blank, whose own address is no base for one", async () => {
+    open();
+    vi.stubGlobal("location", new URL("about:blank"));
+    await fetch("/v1/session");
+    expect(sent.at(-1)?.input).toBe("/v1/session");
+    // Marked, though this file has no address of a site.
+    expect(caller()).toBe("code in no file");
+    // A page may name another base for its addresses, and then the request goes there.
+    vi.stubGlobal("document", { baseURI: "https://other.example/" });
+    await fetch("/v1/session");
+    expect(caller()).toBeUndefined();
+  });
+
+  it("hands an address that it cannot read to the page's own fetch, which refuses it, and throws nothing itself", async () => {
+    open();
+    await fetch("https://");
+    expect(sent.at(-1)?.input).toBe("https://");
+    expect(caller()).toBeUndefined();
   });
 
   it("leaves a request to another origin as it is", async () => {

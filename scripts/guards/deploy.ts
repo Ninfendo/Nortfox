@@ -17,9 +17,10 @@
 //
 // The guard reads the compose files and the Caddyfile line by line. So the
 // compose files keep to plain block YAML, and the guard refuses another form:
-// one document, one key to a line with no quotes, and no anchor, alias or
-// merge key. The Caddyfile keeps one directive to a line, opens a block at
-// the end of its line and closes it on a line of its own.
+// one document, one key to a line with no quotes, each value ended on the
+// line where it starts, and no anchor, alias, merge key or tag. The Caddyfile
+// keeps one directive to a line, opens a block at the end of its line and
+// closes it on a line of its own.
 
 import { imagesIn, isPostgres } from "./images.ts";
 
@@ -192,8 +193,8 @@ const YAML_LINE_END = /\r\n|[\n\r\u0085\u2028\u2029]/;
 function yamlLines(text: string): Line[] {
   return text
     .split(YAML_LINE_END)
-    .map((line, index) => ({ number: index + 1, text: line.replace(/\s+#.*$/, "").trimEnd() }))
-    .filter((line) => line.text.trim() !== "" && !line.text.trimStart().startsWith("#"));
+    .map((line, index) => ({ number: index + 1, text: line.replace(/(?:^|[ \t]+)#.*$/, "").replace(/[ \t]+$/, "") }))
+    .filter((line) => line.text !== "");
 }
 
 /** The entry of `key` among the lines of a block: the key at the block's first indent, and the lines under it. */
@@ -247,23 +248,73 @@ const sameLines = (found: readonly string[], wanted: readonly string[]): boolean
 /** A line that the guard reads: an item of a list, or one plain key, indented with spaces. */
 const PLAIN_LINE = /^ *(?:-|[A-Za-z0-9_.-]+:)(?: |$)/;
 
+/** What stands before a value on a PLAIN_LINE: the indent, an item's dash, and a plain key. */
+const BEFORE_VALUE = /^ *(?:-(?: +|$))?(?:[A-Za-z0-9_.-]+:(?: +|$))?/;
+
+/** A string in quotes, from its first quote to its last. */
+const QUOTED = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'`;
+
+/** What stands between two commas in a list or a mapping in brackets: a plain word or a string in quotes, with a key before it or none. */
+const IN_BRACKETS = String.raw` *(?:[\w.-]+: +)?(?:[\w./-]+|${QUOTED}) *`;
+
 /**
- * What the guard cannot read: a key given twice under one parent, an anchor,
- * alias or merge key, and any line that is no PLAIN_LINE, such as the start
- * of a second document or a key in quotes. Compose reads those, and merges
- * every document, so each could set what no check sees (issue #210).
+ * The values that end on their own line, as YAML reads them too: a string in
+ * quotes; a list or a mapping in brackets with no other in it; and plain
+ * text, which starts with none of YAML's signs, and holds no colon that ends
+ * a key. A quote in plain text opens nothing. Every other value is refused,
+ * also one that would end there, so nothing has to be known of it.
+ */
+const ENDED_VALUE = new RegExp(
+  `^(?:${QUOTED}|\\[(?:${IN_BRACKETS}(?:,${IN_BRACKETS})*)?\\]|\\{(?:${IN_BRACKETS}(?:,${IN_BRACKETS})*)?\\}` +
+    String.raw`|(?![-?:](?:\s|$))[^\s"'[\]{}!&*|>%@#,\x60](?:[^:]|:(?=\S))*)$`,
+);
+
+/** The text of a PLAIN_LINE after its dash and its key. */
+const valueOf = (line: Line): string => line.text.replace(BEFORE_VALUE, "");
+
+/** Whether a line is a PLAIN_LINE with a value that ends on it. */
+const givesValue = (line: Line): boolean => PLAIN_LINE.test(line.text) && ENDED_VALUE.test(valueOf(line));
+
+/** Whether a line continues the mapping that starts beside the dash of the item right above it. */
+function continuesItem(above: Line, line: Line): boolean {
+  const dash = /^ *- +(?=[A-Za-z0-9_.-]+:(?: |$))/.exec(above.text)?.[0];
+  return dash?.length === indentOf(line.text) && keyOf(line.text) !== undefined;
+}
+
+/**
+ * What the guard cannot read: a key given twice under one parent; an anchor,
+ * alias or merge key; any line that is no PLAIN_LINE, such as the start of a
+ * second document or a key in quotes; a value that is no ENDED_VALUE, such as
+ * a string that goes on over the next lines; and a line further in than one
+ * that has a value, which YAML may read as more of that value. Compose reads
+ * each of those, and merges every document, so each could set what no check
+ * sees, or hide from Compose what a check sees (issue #210).
  */
 function yamlFormProblems(path: string, lines: readonly Line[]): string[] {
   const problems: string[] = [];
   const seen = new Set<string>();
   for (const [index, line] of lines.entries()) {
-    if (/(?:^|\s)[&*][A-Za-z0-9_-]+|<<\s*:/.test(line.text)) {
+    const reference = /(?:^|\s)[&*][A-Za-z0-9_-]+|<<\s*:/.test(line.text);
+    if (reference) {
       problems.push(`${path}:${String(line.number)} uses a YAML anchor, alias or merge key. The guard reads the file line by line, so the file holds none.`);
     }
     if (!PLAIN_LINE.test(line.text)) {
       problems.push(
         `${path}:${String(line.number)} is neither an item of a list nor a plain key, indented with spaces. ` +
           "The guard reads the file line by line, so the file holds one document, and each key in it stands on its own line with no quotes.",
+      );
+    } else if (!reference && valueOf(line) !== "" && !givesValue(line)) {
+      problems.push(
+        `${path}:${String(line.number)} gives a value in a form that the guard cannot follow to its end. ` +
+          "The guard reads the file line by line, so a value ends on the line where it starts: plain text, one string in quotes, " +
+          "or one list or mapping in brackets with no other in it. It has no tag, and is no block of text.",
+      );
+    }
+    const above = lines[index - 1];
+    if (above !== undefined && givesValue(above) && indentOf(line.text) > indentOf(above.text) && !continuesItem(above, line)) {
+      problems.push(
+        `${path}:${String(line.number)} stands further in than the line above it, which has a value already. ` +
+          "YAML reads an item there as more of that value, and the guard as an item of its own.",
       );
     }
     // The key of a list item belongs to that item; any other key to the nearest line above it that sits further out.
@@ -625,6 +676,11 @@ function testComposeProblems(path: string, name: string, script: string, text: s
     const allowed = TEST_COMPOSE_KEYS.get(rule);
     for (const [key, entry] of keysIn(block)) {
       const at = where === "" ? key : `${where}.${key}`;
+      if (entry.value.startsWith("{")) {
+        problems.push(
+          `${path}:${String(entry.line)} gives ${at} as a mapping in brackets. The guard reads a mapping's keys from their lines, so each key of it stands on a line of its own.`,
+        );
+      }
       if (allowed === "any") {
         walk(entry.block, at, `${rule}.*`);
       } else if (allowed?.includes(key) === true) {

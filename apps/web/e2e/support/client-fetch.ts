@@ -2,10 +2,11 @@
 
 // How the fixture tells the generated client's fetch from another one
 // (issue #260). The browser says of a request only that a fetch made it. So
-// an init script puts a wrapper in place of each page's fetch, before the
-// page's own scripts run. On a request to the site's origin the wrapper
-// writes, in a header, where in the page's code it was called: the file, the
-// line and the column, as Chromium gives them in an error's stack.
+// an init script puts a wrapper in place of each page's fetch, and of each
+// frame's, before the page's own scripts run. On a request to the site's
+// origin the wrapper writes, in a header, where in the page's code it was
+// called: the file, the line and the column, as Chromium gives them in an
+// error's stack.
 //
 // The client calls the page's fetch in one place, createSend in
 // packages/client/src/runtime.ts. The fixture finds that place in the file
@@ -38,7 +39,10 @@ export const CALLER_HEADER = "x-nortfox-suite-caller";
 export function markFetches(header: string): void {
   const send = globalThis.fetch;
   globalThis.fetch = (input, init) => {
-    if (new URL(input instanceof Request ? input.url : input, location.href).origin !== location.origin) {
+    // As fetch itself does, against the document's base: a frame or a window of about:blank has the base and the origin of the page that
+    // opened it, not its own address's. An address that cannot be read goes to fetch as it is, which refuses it. The wrapper must not throw
+    // here: the page's code could catch that, and with no request nothing would tell of the call.
+    if (URL.parse(input instanceof Request ? input.url : input, document.baseURI)?.origin !== origin) {
       return send(input, init);
     }
     // The first line is the error's name, the second is this function, and the third is the code that called it.

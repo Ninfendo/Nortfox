@@ -88,7 +88,7 @@ export const test = base.extend<GuardOptions & { readonly guard: undefined }>({
           return false;
         });
         if (!fromClient) {
-          faults.push(`a fetch of the server's path ${path} that is not the client's, from ${caller ?? "a place that no init script reached"}`);
+          faults.push(`a fetch of the server's path ${path} that is not the client's, from ${caller ?? "a place that the init script did not mark"}`);
         }
       };
       await context.addInitScript(markFetches, CALLER_HEADER);
