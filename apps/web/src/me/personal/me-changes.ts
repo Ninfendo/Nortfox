@@ -3,7 +3,8 @@
 // What the page does with the profile that a change of the person's own data
 // answers (plan 2.5, G9; issue #148): updateMe, confirmPersonalEmail and
 // addPersonalIdentityNumber. The session takes the person, with no call, so
-// the user menu and the greeting show a new name at once. getMe's answer in
+// the user menu and the greeting show a new name at once. It keeps its
+// language, which "Språk" may have changed since. getMe's answer in
 // the cache takes exactly the profile: a field that the profile lacks, such
 // as a mobile number that was taken away or a change of the e-mail address
 // that has ended, goes from it too, and what the profile does not hold, the

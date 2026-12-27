@@ -11,7 +11,9 @@
 // row is the last of the page, and on a phone the header is above the window
 // then: why a choice made here failed gets the focus, which brings it into
 // view (docs/design/rules.md, section 9), but not from another place of the
-// page, where the person has gone meanwhile.
+// page, where the person has gone meanwhile, nor from the row's own list when
+// they have opened it again: its keys need the focus, and a screen reader
+// reads why all the same.
 
 import type { Session } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
@@ -34,6 +36,8 @@ export function LanguageRow({ session }: { readonly session: Session }) {
   const look = useLanguageLook();
   // Whether a change runs that was chosen here, and not in the look's "Försök igen", which keeps the focus.
   const chosenHere = useRef(false);
+  // Whether the list is open. One that closes has the focus in it still for a moment.
+  const listOpen = useRef(false);
   const { chosen, failed } = language;
   // Before the list has gone, so it does not take the focus back to the control.
   useLayoutEffect(() => {
@@ -41,7 +45,7 @@ export function LanguageRow({ session }: { readonly session: Session }) {
       chosenHere.current = false;
       // A quick answer comes while the list closes, with the focus in it.
       const inList = list.current?.contains(document.activeElement) === true;
-      if (failed !== undefined && (inList || !goneFrom(row.current))) {
+      if (failed !== undefined && !listOpen.current && (inList || !goneFrom(row.current))) {
         look.current?.focus();
       }
     }
@@ -59,6 +63,9 @@ export function LanguageRow({ session }: { readonly session: Session }) {
         onValueChange={(value: Language) => {
           chosenHere.current = true;
           language.choose(value);
+        }}
+        onOpenChange={(open) => {
+          listOpen.current = open;
         }}
         readOnly={!online}
       >

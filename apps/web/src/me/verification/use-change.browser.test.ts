@@ -334,8 +334,8 @@ describe("a change that ends after its view has closed", () => {
 
 describe("a change that may be made though no answer came (issue #148)", () => {
   /** What the page has read again since it loaded: getMe, in its cache, and the session, whose person the top bar and the user menu show. */
-  const readsAgain = (cache: QueryClient) => {
-    const asked = vi.spyOn(cache, "invalidateQueries");
+  const readsAgain = () => {
+    const asked = vi.spyOn(QueryClient.prototype, "invalidateQueries").mockClear();
     return () => ({ getMe: asked.mock.calls.filter(([filters]) => filters?.queryKey?.[0] === "me").length, getSession: getSession.mock.calls.length - 1 });
   };
   const NOTHING_READ = { getMe: 0, getSession: 0 };
@@ -347,8 +347,8 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     ["the server failed", refusal(500, "internal-error", "Made-up.")],
     ["the network dropped it", dropped()],
   ])("when the person gives up on it, by closing its view, getMe and the session are read again, once: %s", async (_, failure) => {
-    const { run, cache, unmount } = await changeOf(failure);
-    const read = readsAgain(cache);
+    const { run, unmount } = await changeOf(failure);
+    const read = readsAgain();
     await run(NAME);
     // While the view is open, "Försök igen" settles it, with the same key.
     expect(read()).toEqual(NOTHING_READ);
@@ -359,8 +359,8 @@ describe("a change that may be made though no answer came (issue #148)", () => {
   });
 
   it("a refusal of the next try settles nothing: the first may be made still", async () => {
-    const { run, cache, unmount } = await changeOf(dropped(), refusal(429, "too-many-attempts", "Made-up."));
-    const read = readsAgain(cache);
+    const { run, unmount } = await changeOf(dropped(), refusal(429, "too-many-attempts", "Made-up."));
+    const read = readsAgain();
     await run(NAME);
     await run(NAME, true);
     await unmount();
@@ -369,8 +369,8 @@ describe("a change that may be made though no answer came (issue #148)", () => {
 
   it("nothing is read again after a refusal alone, after an answer to the first try or to another change's, or when nothing was sent", async () => {
     for (const answers of [[], [wrong()], [SAVED], [wrong(), SAVED]]) {
-      const { run, cache, unmount } = await changeOf(...answers);
-      const read = readsAgain(cache);
+      const { run, unmount } = await changeOf(...answers);
+      const read = readsAgain();
       for (const [index] of answers.entries()) {
         await run(NAME, index > 0);
       }
@@ -382,8 +382,8 @@ describe("a change that may be made though no answer came (issue #148)", () => {
   });
 
   it("the answer to a try after it may be the first try's, from before what another tab has changed since: both are read again once the page has taken it", async () => {
-    const { run, act, result, cache, unmount } = await changeOf(dropped(), SAVED);
-    const read = readsAgain(cache);
+    const { run, act, result, unmount } = await changeOf(dropped(), SAVED);
+    const read = readsAgain();
     await run(NAME);
     // Not before the caller has the answer, which it puts in the cache: that would cancel the read. `run` answers here only once React has settled, which may be later.
     let taken: unknown;
@@ -398,9 +398,26 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     expect(read()).toEqual(EACH_ONCE);
   });
 
+  it("an answer that comes after another change's may be from before that change: both are read again once the page has taken it", async () => {
+    const slow = held<typeof SAVED>();
+    const first = await hookOf<Named, typeof SAVED>((_, options) => slow.call(options));
+    const outcome = first.result.current.run(NAME);
+    const { run } = await changeOf(SAVED);
+    const read = readsAgain();
+    // Each of the two hooks stands in a session of its own, which it has read.
+    const loaded = read();
+    await run({ ...NAME, name: "Elin Kilvant" });
+    // The first answer is the server's own of that moment.
+    expect(read()).toEqual(loaded);
+    slow.answer().resolve(SAVED);
+    expect(await outcome).toMatchObject({ done: true });
+    expect(read()).toEqual(loaded);
+    await expect.poll(read).toEqual({ getMe: loaded.getMe + 1, getSession: loaded.getSession + 1 });
+  });
+
   it("another change's answer after it is the server's own of that moment, so nothing is read again", async () => {
-    const { run, cache, unmount } = await changeOf(dropped(), SAVED);
-    const read = readsAgain(cache);
+    const { run, unmount } = await changeOf(dropped(), SAVED);
+    const read = readsAgain();
     await run(NAME);
     await run({ ...NAME, name: "Elin Kilvant" });
     await unmount();
@@ -415,9 +432,8 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     ] as const) {
       getSession.mockClear();
       const write = held<typeof SAVED>();
-      const cache = new QueryClient();
-      const read = readsAgain(cache);
-      const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), cache);
+      const read = readsAgain();
+      const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
       const outcome = hook.result.current.run(NAME);
       await expect.poll(() => write.keys).toHaveLength(1);
       await hook.unmount();
@@ -428,23 +444,68 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     }
   });
 
-  it("a change that the server still works on as its view closes is read again, once", async () => {
+  const EACH_TWICE = { getMe: 2, getSession: 2 };
+
+  it.each([
+    { waited: 0, tries: 1, when: "at once" },
+    { waited: 2500, tries: 3, when: "after two more tries" },
+    { waited: 4500, tries: 5, when: "before the last try" },
+  ])("a change that the server still works on as its view closes $when is read again at the close, and once more when the last try would have gone: the server may be done then", async ({ waited, tries }) => {
     holdTimers();
-    const { cache, result, act, unmount } = await changeOf(inUse(), SAVED);
-    const read = readsAgain(cache);
+    const { calls, result, act, unmount } = await changeOf(...Array.from({ length: 6 }, inUse));
+    const read = readsAgain();
     await act(() => {
       void result.current.run(NAME);
     });
+    await act(() => vi.advanceTimersByTimeAsync(waited));
+    expect(calls).toHaveLength(tries);
     await unmount();
-    await vi.advanceTimersByTimeAsync(5000);
+    expect(read()).toEqual(EACH_ONCE);
+    await vi.advanceTimersByTimeAsync(4990 - waited);
+    expect(read()).toEqual(EACH_ONCE);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(read()).toEqual(EACH_TWICE);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(read()).toEqual(EACH_TWICE);
+    // The change itself does not go again: the person gave up on it.
+    expect(calls).toHaveLength(tries);
+  });
+
+  it("a try whose view has closed as the server says that it works on the change is read again when the last try would have gone, and not before the server can be done", async () => {
+    holdTimers();
+    const write = held<typeof SAVED>();
+    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
+    const read = readsAgain();
+    const outcome = hook.result.current.run(NAME);
+    await hook.unmount();
+    expect(read()).toEqual(NOTHING_READ);
+    write.answer().reject(inUse());
+    expect(await outcome).toEqual({ done: false, failure: undefined });
+    await vi.advanceTimersByTimeAsync(4990);
+    expect(read()).toEqual(NOTHING_READ);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(read()).toEqual(EACH_ONCE);
+    expect(write.keys).toHaveLength(1);
+  });
+
+  it("a change that the server worked on through the last try is read again once, as its view closes", async () => {
+    holdTimers();
+    const { result, act, unmount } = await changeOf(...Array.from({ length: 6 }, inUse));
+    const read = readsAgain();
+    await act(() => {
+      void result.current.run(NAME);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(result.current.failure).toEqual({ kind: "server-failed" });
+    await unmount();
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(read()).toEqual(EACH_ONCE);
   });
 
   it("a try again whose view has closed as its answer comes reads both again after it too, since the answer may be the first try's", async () => {
     const write = held<typeof SAVED>();
-    const cache = new QueryClient();
-    const read = readsAgain(cache);
-    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), cache);
+    const read = readsAgain();
+    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
     await hook.act(async () => {
       const first = hook.result.current.run(NAME);
       await Promise.resolve();

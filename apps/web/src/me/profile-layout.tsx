@@ -122,7 +122,8 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
         </header>
         <div className="mx-auto grid w-full max-w-[960px] grid-cols-[13rem_minmax(0,1fr)] gap-x-8 gap-y-6 px-4 py-6 max-[768px]:grid-cols-1">
           <SideMenu section={section} sections={sections} />
-          <main id="content" tabIndex={-1} className="min-w-0 outline-none">
+          {/* A control that the page scrolls to keeps room for its focus ring. */}
+          <main id="content" tabIndex={-1} className="min-w-0 outline-none **:scroll-my-2">
             <section key={section.path} aria-labelledby={headingId} className="flex flex-col gap-4">
               <h2 ref={heading} id={headingId} tabIndex={-1} className="text-xl font-semibold wrap-anywhere outline-none">
                 {texts.text(section.heading)}

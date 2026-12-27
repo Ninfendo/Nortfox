@@ -18,7 +18,10 @@
 // While the server still works on an earlier call with the key it answers
 // 409 idempotency-key-in-use. The hook then waits a second and sends the
 // change again, at most five times, and after that the server has failed.
-// Nothing goes once the view that holds the hook has closed.
+// Nothing goes once the view that holds the hook has closed: the person gave
+// up on the change, and one that the server did not make must not be made by
+// a try of the page's own. But the server may make it in a while, so the page
+// reads the person's data again when the last of those tries would have gone.
 //
 // A try that got no answer, as when the network dropped it, may have made
 // the change all the same. "Försök igen" settles it, with the same key. A
@@ -26,8 +29,12 @@
 // the person's data again, so it shows what the server has. The answer that
 // "Försök igen" then gets may be the first try's, from before a change that
 // another tab has made since. So the page takes it, and reads the person's
-// data again too, as after a choice of company that is tried again
-// (app/session.tsx).
+// data again too, as after a choice of company that is tried again. It does
+// so as well when another change got its answer while this one ran, as when
+// the person closed a slow change's dialog and changed another row: each
+// answer holds the whole person, and this one may be from before the other.
+// The session does these reads (readPersonAgain, app/session.tsx), since it
+// outlives the view, and the company that the page shows then.
 //
 // The state is the component's own. No change goes through TanStack Query's
 // mutations, whose cache would keep the password.
@@ -35,7 +42,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, failureAfter, failureOf, type Failure } from "../../api/call.ts";
 import { useOnline } from "../../app/online.ts";
-import { useMeCache } from "../shared/me-cache.ts";
+import { useSession } from "../../app/session.tsx";
 
 /** The fields that prove who sends a change, which no key's change is known by. */
 const PROOFS: ReadonlySet<string> = new Set(["password", "oldPassword", "newPassword", "code", "verification"]);
@@ -78,6 +85,9 @@ interface Kept {
 
 const NOTHING = { done: false, failure: undefined } as const;
 
+/** How many changes of the tab's have had their answer. */
+let answers = 0;
+
 /** What an input changes: the whole of it but the proofs. */
 function whatOf(input: object): string {
   return JSON.stringify(input, (name, value: unknown) => (PROOFS.has(name) ? undefined : value));
@@ -109,7 +119,7 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
   const kept = useRef<Kept | undefined>(undefined);
   const running = useRef(false);
   const closed = useClosed();
-  const { readPersonAgain } = useMeCache();
+  const { readPersonAgain } = useSession();
   // Whether a try got no answer, and none has come since: the change may be made.
   const unsure = useRef(false);
   const settle = useCallback(() => {
@@ -120,6 +130,10 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
   }, [readPersonAgain]);
   // The view closes.
   useEffect(() => settle, [settle]);
+  /** The view has closed while the server works on the change: the page reads the person again when the last of the tries that were left would have gone. */
+  const readLater = (tries: number) => {
+    setTimeout(readPersonAgain, tries * WAIT_MS);
+  };
 
   const run = async (input: I, again = false): Promise<Outcome<T>> => {
     if (running.current) {
@@ -129,6 +143,7 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
     const change: Kept = kept.current?.what === what ? kept.current : { what, key: crypto.randomUUID(), unanswered: false };
     kept.current = change;
     running.current = true;
+    const before = answers;
     setBusy(true);
     if (!again) {
       setFailure(undefined);
@@ -140,24 +155,31 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
           kept.current = undefined;
           unsure.current = false;
           setFailure(undefined);
-          if (change.unanswered) {
+          if (change.unanswered || answers !== before) {
             // In a timer, which comes once the caller has the answer and has put it in the cache: that ends a read which runs.
             setTimeout(readPersonAgain);
           }
+          answers += 1;
           return { done: true, answer };
         } catch (error) {
           const failed = failureOf(error);
           const conflict = conflictOf(failed);
-          if (failed.kind !== "refused" || conflict === "idempotency-key-in-use") {
+          const inUse = conflict === "idempotency-key-in-use";
+          const left = MOST_RETRIES - retries;
+          if (failed.kind !== "refused" || inUse) {
             unsure.current = true;
             change.unanswered = true;
           }
           if (closed()) {
-            settle();
+            if (inUse && left > 0) {
+              readLater(left);
+            } else {
+              settle();
+            }
             return NOTHING;
           }
-          if (conflict !== "idempotency-key-in-use" || retries === MOST_RETRIES) {
-            const shown: Failure = conflict === "idempotency-key-in-use" ? { kind: "server-failed" } : failed;
+          if (!inUse || left === 0) {
+            const shown: Failure = inUse ? { kind: "server-failed" } : failed;
             if (shown.kind === "offline") {
               recheck();
             }
@@ -176,6 +198,7 @@ export function useChange<I extends object, T>(send: (input: I, options: ChangeO
           setTimeout(resolve, WAIT_MS);
         });
         if (closed()) {
+          readLater(MOST_RETRIES - retries - 1);
           return NOTHING;
         }
       }

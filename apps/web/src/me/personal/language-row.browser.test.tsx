@@ -182,6 +182,41 @@ describe("Språk", () => {
     await expect.element(field("Mobilnummer")).toHaveFocus();
   });
 
+  it.each([
+    [320, 568],
+    [1280, 800],
+  ])("the focus stays in the list that the person has opened again before the change failed, and the list works on: %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    const { client, updateMe } = personServer();
+    const answer = deferred<Profile>();
+    updateMe.mockImplementationOnce(() => answer.promise);
+    await shown(client());
+    await choose("Engelska");
+    const list = () => page.getByRole("listbox").elements();
+    await expect.poll(list).toEqual([]);
+    await expect.element(select()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    // The option that is chosen while the change runs.
+    await expect.element(option("Engelska")).toHaveFocus();
+    const before = window.scrollY;
+    answer.reject(failed());
+    // The list hides the page behind it from the accessibility tree.
+    await expect.poll(() => document.querySelector("header [role=alert]")?.textContent).toContain(t("user-menu.language-failed"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(list()).toHaveLength(1);
+    expect(list()[0]?.contains(document.activeElement)).toBe(true);
+    // The page did not go to the message at its top. The browser may scroll by that message's height, so what the person sees stands still.
+    expect(window.scrollY).toBeGreaterThanOrEqual(before);
+    // The keys move in the list still, and a choice tries again and closes it.
+    await userEvent.keyboard("{Home}");
+    await expect.element(option("Svenska")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(option("Engelska")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(select("Language")).toHaveFocus();
+    expect(updateMe).toHaveBeenCalledTimes(2);
+  });
+
   it("a change that finds the browser offline leaves the focus on Språk, since the offline bar says why", async () => {
     const { client, updateMe } = personServer();
     await shown(client());

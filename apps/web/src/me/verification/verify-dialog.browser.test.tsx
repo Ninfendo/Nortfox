@@ -348,11 +348,16 @@ describe("a closed dialog holds no password", () => {
   ])("after %s, at once, also while it fades, and it opens empty again", async (_, close) => {
     const { send, last } = write();
     const closed = vi.fn(() => held());
-    await openDialog({
-      send,
-      onClose: () => {
-        requestAnimationFrame(closed);
-      },
+    await openDialog({ send });
+    // The page as it stands when the dialog starts to fade.
+    const observer = new MutationObserver(() => {
+      if (document.querySelector("[role=dialog][data-closed]") !== null) {
+        closed();
+      }
+    });
+    observer.observe(document, { subtree: true, attributeFilter: ["data-closed"] });
+    onTestFinished(() => {
+      observer.disconnect();
     });
     await userEvent.fill(password(), PASSWORD);
     expect(held()).toContain(PASSWORD);

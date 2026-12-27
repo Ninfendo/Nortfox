@@ -14,7 +14,10 @@
 //   stays, and is compared with the new value, and a field that they have
 //   not typed in shows the new one.
 // - Then the verification dialog (verification/verify-dialog.tsx) asks for
-//   the proof and sends the change with updateMe. A 400 at one of the row's
+//   the proof and sends the change with updateMe. It sends what the fields
+//   behind it hold then, also when a value has changed since "Spara": the
+//   names go together, and another tab's last name must not be undone by
+//   one that the row no longer shows. A 400 at one of the row's
 //   fields closes the dialog and shows there. The dialog stands beside the
 //   row, not in it: React brings its key presses to the elements that it
 //   stands in, and its Esc must not close the row.
@@ -42,6 +45,7 @@ import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { useOnline } from "../../app/online.ts";
 import { TextField, type TextFieldProps } from "../../shared/fields.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
+import { focusWrong } from "../shared/in-view.ts";
 import { useMeTexts } from "../texts.ts";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { VerifyDialog, type BankIdOperation } from "../verification/verify-dialog.tsx";
@@ -112,8 +116,8 @@ interface Draft<F extends string> {
   readonly typed: Partial<Values<F>>;
   /** What is wrong with each field. */
   readonly wrong: ByField<F, Text | undefined>;
-  /** The values that the verification dialog asks the proof of, while it is open. */
-  readonly asks: Values<F> | undefined;
+  /** What the verification dialog asks the proof of, while it is open: the values that the fields hold, or that the row's value goes. */
+  readonly asks: "values" | "removal" | undefined;
 }
 
 export interface EditableRowProps<F extends string> {
@@ -174,23 +178,26 @@ export function EditableRow<F extends string>({ session, label, children, values
     moveFocus();
     setDraft(undefined);
   };
-  const ask = (next: Values<F>, button: HTMLElement | null) => {
+  const ask = (what: "values" | "removal", button: HTMLElement | null) => {
     opener.current = button;
-    setDraft((before) => before && { ...before, asks: next });
+    setDraft((before) => before && { ...before, asks: what });
   };
+  /** What the row's change saves. */
+  const next = each((name) => (draft?.asks === "removal" ? "" : held[name].trim()));
   const save = (button: HTMLElement | null) => {
-    const next = each((name) => held[name].trim());
     // A value may have a space of its own first or last, as a mobile number that the recovery screen saved.
     if (same(next, each((name) => values[name].trim()))) {
       close();
     } else if (flushSync(() => show(each((name) => (next[name] === "" ? missing[name] : undefined))))) {
-      wrongField(row)?.focus();
+      focusWrong(wrongField(row));
     } else {
-      ask(next, button);
+      ask("values", button);
     }
   };
-  const asked = draft?.asks ?? values;
   const typed = draft?.typed;
+  /** Whether what the row now holds is over once `next` is saved: its dialog asks for just that, or nothing was typed since it was sent. A field that nobody typed in shows what was saved. */
+  const ends = (now: Draft<F>) =>
+    now.asks === undefined ? now.typed === typed : same(each((name) => (now.asks === "removal" ? "" : (now.typed[name] ?? next[name]).trim())), next);
   return (
     <>
       <div ref={row} className={cn(PLACE, draft === undefined && [COLUMNS, step === undefined ? WITH_BUTTON : WITH_VALUE])} onFocus={onFocus} onBlur={onBlur}>
@@ -236,10 +243,7 @@ export function EditableRow<F extends string>({ session, label, children, values
                     disabledReason={reason}
                     onClick={(event) => {
                       show(each(nothing));
-                      ask(
-                        each(() => ""),
-                        event.currentTarget,
-                      );
+                      ask("removal", event.currentTarget);
                     }}
                   >
                     {removal}
@@ -261,13 +265,13 @@ export function EditableRow<F extends string>({ session, label, children, values
       <VerifyDialog
         session={session}
         open={draft?.asks !== undefined}
-        change={changeOf(asked)}
+        change={changeOf(next)}
         send={(change, verification, options) => client.updateMe({ ...change, verification }, options)}
         bankId={bankId}
         onDone={(profile) => {
           takeProfile(profile);
-          setDraft((now) => (now === undefined || (now.asks === undefined ? now.typed === typed : same(now.asks, asked)) ? undefined : now));
-          onSaved(profile, asked);
+          setDraft((now) => (now === undefined || ends(now) ? undefined : now));
+          onSaved(profile, next);
         }}
         onRefused={(problem) => show(each((name) => fieldText(problem, `/${name}`)))}
         onClose={() => {

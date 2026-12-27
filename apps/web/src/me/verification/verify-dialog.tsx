@@ -13,7 +13,9 @@
 // - The focus starts in "Lösenord", or in the change's own field, and Tab
 //   stays inside. Esc and "Avbryt" close the dialog, and the focus goes to
 //   what the opener says: the control that opened it, or the one that stands
-//   there once the change is saved. A press outside does nothing, and leaves
+//   there once the change is saved. Once the dialog has gone, and the page
+//   shows its notice and the saved value, the page brings that control into
+//   the window (shared/in-view.ts). A press outside does nothing, and leaves
 //   the focus in the field: the second half of a double-click on "Spara"
 //   falls there, and what was typed must not go with a stray one.
 // - An empty password sends nothing. A wrong one shows on the field, and a
@@ -37,8 +39,10 @@
 import type { Operations, Problem, Session, Verification } from "@nortfox/client";
 import { Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@nortfox/ui";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { PasswordField } from "../../shared/fields.tsx";
+import { bringIntoView, focusWrong } from "../shared/in-view.ts";
 import { useSecretView } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure } from "./change-failure.tsx";
@@ -112,7 +116,19 @@ export function VerifyDialog<B extends object, T>(props: VerifyDialogProps<B, T>
   // The key takes the form, with the password, from the document as the dialog closes, not when it has faded.
   return (
     // The dialog opens from the opener alone, so it asks for one change only: to close.
-    <Dialog open={open} onOpenChange={onClose} disablePointerDismissal>
+    <Dialog
+      open={open}
+      onOpenChange={onClose}
+      onOpenChangeComplete={(opened) => {
+        // The control gets the focus as the dialog leaves the document, right after this.
+        if (!opened) {
+          requestAnimationFrame(() => {
+            bringIntoView(document.activeElement);
+          });
+        }
+      }}
+      disablePointerDismissal
+    >
       <DialogContent
         showCloseButton={false}
         initialFocus={fields?.first ?? password}
@@ -143,13 +159,30 @@ function VerifyForm<B extends object, T>({ dialog, passwordField }: VerifyFormPr
   /** What a refusal says of "Lösenord", in the change's verification or beside its fields. Other refusals point at the verification too, and say nothing of the password. */
   const ofPassword = (problem: Problem) => (problem.code === "verification-failed" ? (fieldText(problem, "/verification") ?? fieldText(problem, "/password")) : undefined);
 
+  const problem = failure?.kind === "refused" ? failure.problem : undefined;
+  const refused = problem !== undefined && fields?.takes(problem) === true ? problem : undefined;
+  const wrong = problem === undefined ? undefined : ofPassword(problem);
+  useEffect(() => {
+    if (refused !== undefined) {
+      focusWrong(fields?.first.current);
+    } else if (wrong !== undefined) {
+      focusWrong(passwordField.current);
+    }
+  }, [failure]);
+
   const submit = async (again: boolean) => {
-    const wrongField = fields !== undefined && !fields.check() ? fields.first : undefined;
-    setMissing(password === "");
-    const first = wrongField ?? (password === "" ? passwordField : undefined);
+    // What is wrong shows before its field gets the focus.
+    const first = flushSync(() => {
+      const wrongField = fields !== undefined && !fields.check() ? fields.first : undefined;
+      setMissing(password === "");
+      const field = wrongField ?? (password === "" ? passwordField : undefined);
+      if (field !== undefined) {
+        clear();
+      }
+      return field;
+    });
     if (first !== undefined) {
-      clear();
-      first.current?.focus();
+      focusWrong(first.current);
       return;
     }
     const outcome = await run({ change, password }, again);
@@ -158,25 +191,15 @@ function VerifyForm<B extends object, T>({ dialog, passwordField }: VerifyFormPr
         onClose();
       }
       onDone(outcome.answer);
-    } else if (outcome.failure?.kind === "refused") {
-      const { problem } = outcome.failure;
-      if (onRefused?.(problem) === true) {
-        onClose();
-      } else if (fields?.takes(problem) === true) {
-        fields.first.current?.focus();
-      } else if (ofPassword(problem) !== undefined) {
-        passwordField.current?.focus();
-      }
+    } else if (outcome.failure?.kind === "refused" && onRefused?.(outcome.failure.problem) === true) {
+      onClose();
     }
   };
 
-  const problem = failure?.kind === "refused" ? failure.problem : undefined;
-  const refused = problem !== undefined && fields?.takes(problem) === true ? problem : undefined;
-  const wrong = problem === undefined ? undefined : ofPassword(problem);
   return (
     <form
       noValidate
-      className="flex min-w-0 flex-col gap-4 wrap-anywhere"
+      className="flex min-w-0 flex-col gap-4 wrap-anywhere **:scroll-my-2"
       onSubmit={(event) => {
         event.preventDefault();
         // React brings the event of a form in a portal to the form that the dialog stands in, too.

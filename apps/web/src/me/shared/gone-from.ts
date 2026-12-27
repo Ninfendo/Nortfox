@@ -12,7 +12,7 @@
  * while nothing has it, nor when what `place` stands in does: a press on the
  * page's text gives it to the page's main part.
  */
-export function goneFrom(place: Element | null): boolean {
+export function goneFrom(place: Element | null | undefined): boolean {
   const at = document.activeElement;
-  return at !== null && place !== null && !place.contains(at) && !at.contains(place);
+  return at !== null && place?.contains(at) === false && !at.contains(place);
 }

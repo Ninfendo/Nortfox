@@ -16,7 +16,7 @@
 import type { Me, Operations, Profile, Session } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
 import { QueryClient } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, SESSION, SESSION_IN_COMPANY, WHOLE_NAME_ONLY, deferred, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
@@ -804,6 +804,96 @@ describe("the page after a change (plan 2.5)", () => {
     expect([server.getMe.mock.calls.length, server.getSession.mock.calls.length]).toEqual([2, sessions + 1]);
   });
 
+  /** Gives Namn a new first name whose change is made and whose answer is lost, up to the dialog's failure or, offline, to its button's reason. */
+  async function loseAnswer(server: ReturnType<typeof personServer>, meanwhile: () => void = () => undefined) {
+    server.updateMe.mockImplementationOnce((body) => {
+      server.becomes(changed(server.me(), body));
+      meanwhile();
+      return Promise.reject(dropped());
+    });
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+  }
+  const greeting = () => page.getByText(/^Välkommen /u).element().textContent;
+  /** These reads of the server fail from now on, until the function that it gives is called. */
+  function failReads(server: ReturnType<typeof personServer>, ...reads: readonly ("getMe" | "getSession")[]) {
+    const failing = { now: true };
+    for (const read of reads) {
+      const mock = server[read] as Mock<() => Promise<unknown>>;
+      const answers = mock.getMockImplementation();
+      mock.mockImplementation(() => (failing.now ? Promise.reject(refusal(500, "internal-error", "Made-up detail.")) : (answers?.() ?? Promise.resolve(undefined))));
+    }
+    return () => {
+      failing.now = false;
+    };
+  }
+
+  it("a change whose answer was lost with the network shows in the row and the greeting once the browser is online again, also when the person gave up on it offline", async () => {
+    const server = personServer();
+    await shown(server.client());
+    await loseAnswer(server, () => {
+      goOffline();
+    });
+    await expect.element(button("Verifiera")).toHaveAccessibleDescription("Kräver anslutning");
+    server.getSession.mockImplementation(() => (navigator.onLine ? Promise.resolve({ ...SESSION, user: server.me().user }) : Promise.reject(dropped())));
+    await userEvent.click(cancel());
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await userEvent.click(cancel());
+    await expect.poll(() => valueOf("Namn")).toBe("Elin Sten Kilvant");
+    expect(greeting()).toBe("Välkommen Elin");
+    goOnline();
+    await expect.poll(() => valueOf("Namn")).toBe("Elina Sten Kilvant");
+    await expect.poll(greeting).toBe("Välkommen Elina");
+  });
+
+  it("the picker's page shows what such a change gave too, when the person went there before the browser was online again", async () => {
+    const server = personServer(SESSION);
+    await shown(server.client(BESIDE_THE_PROFILE));
+    await loseAnswer(server, () => {
+      goOffline();
+    });
+    server.getSession.mockImplementation(() => (navigator.onLine ? Promise.resolve({ ...SESSION, user: server.me().user }) : Promise.reject(dropped())));
+    await userEvent.click(cancel());
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await userEvent.click(page.getByRole("link", { name: "Tillbaka till Välj företag", exact: true }));
+    await expect.element(page.getByText(`${SESSION.user.name}, ${SESSION.user.email}`, { exact: true })).toBeVisible();
+    // Nothing on that page reads getMe.
+    goOnline();
+    await expect.element(page.getByText(`Elina Sten Kilvant, ${SESSION.user.email}`, { exact: true })).toBeVisible();
+  });
+
+  it("such a change shows in the greeting as in the row once Försök igen of the section gets an answer, when the server failed as the person gave up on it", async () => {
+    const server = personServer();
+    await shown(server.client());
+    await loseAnswer(server);
+    await expect.element(button(t("outside.retry"))).toBeVisible();
+    const reads = server.getSession.mock.calls.length;
+    const answerAgain = failReads(server, "getMe", "getSession");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    await userEvent.click(cancel());
+    await expect.element(page.getByRole("alert").filter({ hasText: t("me.page.old") })).toBeVisible();
+    await expect.poll(() => server.getSession.mock.calls.length).toBe(reads + 1);
+    expect([valueOf("Namn"), greeting()]).toEqual(["Elin Sten Kilvant", "Välkommen Elin"]);
+    answerAgain();
+    await userEvent.click(button(t("outside.retry")));
+    await expect.poll(() => valueOf("Namn")).toBe("Elina Sten Kilvant");
+    await expect.poll(greeting).toBe("Välkommen Elina");
+  });
+
+  it("such a change shows in the greeting when the session alone could not be read, since getMe has the person too", async () => {
+    const server = personServer();
+    await shown(server.client());
+    await loseAnswer(server);
+    await expect.element(button(t("outside.retry"))).toBeVisible();
+    failReads(server, "getSession");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(greeting).toBe("Välkommen Elina");
+  });
+
   it("the old value typed again after such a change was saved is a change of its own, and asks for the password", async () => {
     const server = personServer(SESSION, { mobile: MOBILE });
     server.updateMe.mockImplementationOnce((body) => {
@@ -859,6 +949,35 @@ describe("the page after a change (plan 2.5)", () => {
     expect(server.updateMe).toHaveBeenCalledTimes(2);
   });
 
+  it("an answer that comes after another row's, and is from before that change, leaves the other row's new value", async () => {
+    const server = personServer(SESSION, { mobile: MOBILE });
+    const late = deferred<Profile>();
+    server.updateMe.mockImplementationOnce((body) => {
+      server.becomes(changed(server.me(), body));
+      return late.promise;
+    });
+    await shown(server.client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    // The server has saved the name, and its answer waits on the network.
+    const saved = profileOf(server.me());
+    await userEvent.keyboard("{Escape}");
+    await expect.element(save()).toHaveFocus();
+    await userEvent.click(cancel());
+    await open("Ändra mobilnummer");
+    await userEvent.fill(field("Mobilnummer"), OTHER_MOBILE);
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.element(notice("Mobilnumret är sparat.")).toBeVisible();
+    late.resolve(saved);
+    await expect.element(notice("Namnet är sparat.")).toBeVisible();
+    await expect.poll(() => [valueOf("Namn"), valueOf("Mobilnummer")]).toEqual(["Elina Sten Kilvant", OTHER_MOBILE]);
+    expect(server.updateMe).toHaveBeenCalledTimes(2);
+  });
+
   it("a value that another tab changed while the row stands open leaves what the person types, and shows when the row closes", async () => {
     const server = personServer(SESSION, { mobile: MOBILE });
     await shown(server.client());
@@ -871,6 +990,66 @@ describe("the page after a change (plan 2.5)", () => {
     expect(value("Mobilnummer")).toBe("070-174 06 09");
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+  });
+
+  it("the dialog sends the fields as they show behind it: a last name that another tab saved meanwhile goes with the first name that the person typed", async () => {
+    const server = personServer();
+    await shown(server.client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), " Åsa ");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    server.becomes(changed(server.me(), { firstName: "Elin", lastName: "Annan" }));
+    window.dispatchEvent(new Event("focus"));
+    // The modal dialog hides the row from the accessibility tree, so its fields are read as they stand.
+    const fields = () => [...(row("Namn")?.querySelectorAll("input") ?? [])].map((one) => one.value);
+    await expect.poll(fields).toEqual([" Åsa ", "Annan"]);
+    await verify();
+    await expect.poll(() => valueOf("Namn")).toBe("Åsa Annan");
+    expect(server.updateMe.mock.calls.map(([body]) => body)).toEqual([{ firstName: "Åsa", lastName: "Annan", verification: { password: PASSWORD } }]);
+    expect(server.me().user.name).toBe("Åsa Annan");
+  });
+
+  it("a first name that is saved while a second dialog asks for a last name stays saved", async () => {
+    const server = personServer();
+    const change = deferred<Profile>();
+    server.updateMe.mockImplementationOnce(() => change.promise);
+    await shown(server.client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    await userEvent.keyboard("{Enter}");
+    await verify();
+    await expect.poll(() => server.updateMe.mock.calls.length).toBe(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(save()).toHaveFocus();
+    await userEvent.click(cancel());
+    await open("Ändra namn");
+    await userEvent.fill(field("Efternamn"), "Ek");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    server.becomes(changed(server.me(), { firstName: "Elina", lastName: "Sten Kilvant" }));
+    change.resolve(profileOf(server.me()));
+    await expect.poll(() => document.querySelector("header [role=status]:not(:empty)")?.textContent).toBe("Namnet är sparat.");
+    await verify();
+    await expect.poll(() => valueOf("Namn")).toBe("Elina Ek");
+    expect(server.updateMe.mock.calls.map(([{ firstName, lastName }]) => [firstName, lastName])).toEqual([
+      ["Elina", "Sten Kilvant"],
+      ["Elina", "Ek"],
+    ]);
+  });
+
+  it("Ta bort mobilnummer takes the number away whatever another tab has made of it while the dialog stands open", async () => {
+    const server = personServer(SESSION, { mobile: MOBILE });
+    await shown(server.client());
+    await open("Ändra mobilnummer");
+    await userEvent.click(button("Ta bort mobilnummer"));
+    await expect.element(password()).toHaveFocus();
+    server.becomes(changed(server.me(), { mobile: OTHER_MOBILE }));
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => row("Mobilnummer")?.querySelector("input")?.value).toBe(OTHER_MOBILE);
+    await verify();
+    await expect.poll(() => valueOf("Mobilnummer")).toBe("Inte tillagt");
+    expect(server.updateMe.mock.calls.map(([body]) => body.mobile)).toEqual([null]);
   });
 });
 

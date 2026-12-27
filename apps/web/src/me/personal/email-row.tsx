@@ -27,18 +27,21 @@
 // which says where the code went, describes the field: so a screen reader
 // reads it then. The step is no dialog, so the person may go on to another
 // row while a code is checked, and a wrong one then leaves the focus there
-// (shared/gone-from.ts).
+// (shared/gone-from.ts). Else what is wrong with the code comes into the
+// window, with the field, which has the focus already (shared/in-view.ts).
 
 import type { Me, Profile, Session } from "@nortfox/client";
 import { formatInstant, message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { CircleAlert } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useClient } from "../../api/client.ts";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { CodeField, EmailField } from "../../shared/fields.tsx";
 import { browserZone } from "../activity/when.ts";
 import { goneFrom } from "../shared/gone-from.ts";
+import { focusWrong } from "../shared/in-view.ts";
 import { useMeCache } from "../shared/me-cache.ts";
 import { useNotices } from "../shared/notices.tsx";
 import { useMeTexts } from "../texts.ts";
@@ -160,12 +163,22 @@ function CodeStep({ change, sentNow, onDone, onClose }: CodeStepProps) {
   // A file that fails must not reload the page under what the person types, or while the code runs.
   useHoldsReload(code !== "");
   const wrong = failure?.kind === "refused" ? fieldText(failure.problem, "/code") : undefined;
+  useEffect(() => {
+    if (wrong !== undefined && !goneFrom(input.current?.form)) {
+      focusWrong(input.current);
+    }
+  }, [failure]);
 
   const submit = async (again: boolean) => {
-    setShort(code.length < 6);
-    if (code.length < 6) {
-      clear();
-      input.current?.focus();
+    const tooShort = code.length < 6;
+    flushSync(() => {
+      setShort(tooShort);
+      if (tooShort) {
+        clear();
+      }
+    });
+    if (tooShort) {
+      focusWrong(input.current);
       return;
     }
     const outcome = await run({ code }, again);
@@ -175,10 +188,6 @@ function CodeStep({ change, sentNow, onDone, onClose }: CodeStepProps) {
       }
       onDone(outcome.answer);
     } else if (outcome.failure?.kind === "refused" && fieldText(outcome.failure.problem, "/code") !== undefined) {
-      const field = input.current;
-      if (field !== null && !goneFrom(field.form)) {
-        field.focus();
-      }
       readAgain();
     }
   };
