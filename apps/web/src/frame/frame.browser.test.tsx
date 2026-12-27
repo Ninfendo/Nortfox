@@ -243,7 +243,7 @@ describe("the frame", () => {
       await expect.element(current).toHaveFocus();
       const { outlineStyle, outlineWidth, outlineOffset, boxShadow } = getComputedStyle(current.element());
       expect([outlineStyle, outlineWidth, outlineOffset]).toEqual(["solid", "2px", "2px"]);
-      // One ring: the sidebar's own is a shadow, which a contrast theme takes away, but not from what keeps its colours.
+      // One ring: the style's own is a shadow, which a contrast theme takes away, but not from what keeps its colours.
       expect(boxShadow).not.toMatch(/[1-9]\d*px/u);
     } finally {
       await setForcedColours("none");

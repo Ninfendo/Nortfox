@@ -31,7 +31,7 @@
 // the content area is seen, and focus goes to the sheet's toggle, "Öppna
 // menyn" (app-shell.md: choosing an item closes it). While the browser is
 // offline, Språk's items and the logout say "Kräver anslutning" and send
-// nothing. The button takes the ring of the sidebar's other controls.
+// nothing.
 
 import type { Me } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
@@ -124,7 +124,7 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
               render={
                 <button
                   type="button"
-                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                 />
               }
             />

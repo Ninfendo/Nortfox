@@ -33,6 +33,7 @@ import { initialsOf } from "@nortfox/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_LINKS, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { FOCUS_RING, focusRingOf } from "../../test/focus-ring.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
@@ -208,7 +209,21 @@ describe("the user menu", () => {
     expect(page.getByRole("menu").getByText(t("companies.system-administrator")).elements()).toEqual([]);
   });
 
-  it("shows the focus of its button with an outline in the system's own colour in a contrast theme, which drops the ring that a shadow draws (rules.md, section 9)", async () => {
+  it("shows the app's one focus ring on its button and on the menu's entries: the outline in --ring, and no ring of the sidebar's own (rules.md, section 9; #207)", async () => {
+    await page.viewport(1280, 800);
+    await renderApp(frameClient(), "/");
+    await expect.element(userMenuButton()).toBeVisible();
+    (userMenuButton().element() as HTMLElement).focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    const entry = page.getByRole("navigation", { name: t("frame.menu") }).getByRole("link", { name: "Mitt utseende" });
+    await expect.element(entry).toHaveFocus();
+    await expect.poll(() => focusRingOf(entry.element())).toEqual(FOCUS_RING);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(userMenuButton()).toHaveFocus();
+    await expect.poll(() => focusRingOf(userMenuButton().element())).toEqual(FOCUS_RING);
+  });
+
+  it("shows the focus of its button with an outline in the system's own colour in a contrast theme (rules.md, section 9)", async () => {
     await page.viewport(1280, 800);
     await setForcedColours("active");
     try {

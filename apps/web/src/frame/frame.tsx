@@ -374,7 +374,7 @@ function EntryIcon({ id }: { readonly id: string }) {
  * is selected.
  */
 const CURRENT =
-  "data-active:bg-nav-active-bg data-active:text-nav-active-fg forced-colors:data-active:bg-[Highlight] forced-colors:data-active:text-[HighlightText] forced-colors:data-active:ring-0 forced-colors:data-active:forced-color-adjust-none";
+  "data-active:bg-nav-active-bg data-active:text-nav-active-fg forced-colors:data-active:bg-[Highlight] forced-colors:data-active:text-[HighlightText] forced-colors:data-active:forced-color-adjust-none";
 
 /** An entry of the menu: its link, and its label as a tooltip while the sidebar is collapsed to its icons. */
 function Entry({ entry, current }: { readonly entry: MenuEntry; readonly current: boolean }) {
