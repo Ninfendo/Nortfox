@@ -29,9 +29,11 @@ import {
   invalidCode,
   invalidRefreshToken,
   invalidRequest,
+  invalidScope,
   revokedAnswer,
   tokensAnswer,
   tooLarge,
+  unknownTenant,
   unsupportedGrantType,
   usedCode,
 } from "../modules/compatible-api/login/answers.ts";
@@ -199,6 +201,11 @@ describe("docs/api.md's token step and revoke endpoint of the compatible API", (
     const line = lineStarting(compatible, "The good answer is 200");
     expect(names([line]).slice(0, 1 + members.length + 1).filter((name) => name !== "bearer")).toEqual([good.headers.get("content-type"), ...members]);
     expect(line).toContain(`\`expires_in\` (${String(LIFETIMES.accessTokenSeconds)})`);
+    // A client's own credentials get the same without the last one.
+    const own = tokensAnswer({ accessToken: "a", expiresIn: LIFETIMES.accessTokenSeconds, scopes: ["bookkeeping"] });
+    expect(Object.keys((await own.json()) as Readonly<Record<string, unknown>>)).toEqual(members.slice(0, -1));
+    expect(members.at(-1)).toBe("refresh_token");
+    expect(line).toContain("Client credentials get no `refresh_token`");
     const revoked = revokedAnswer();
     expect(lineStarting(compatible, "- The answer is always 200")).toContain(`200 \`${await revoked.text()}\`, as \`${String(revoked.headers.get("content-type"))}\``);
   });
@@ -226,6 +233,8 @@ describe("docs/api.md's token step and revoke endpoint of the compatible API", (
       invalidCode(),
       invalidRequest("refreshTokenMissing"),
       invalidRefreshToken(),
+      unknownTenant(),
+      invalidScope(),
     ];
     const given = await Promise.all(
       answers.map(async (answer) => {
@@ -233,8 +242,10 @@ describe("docs/api.md's token step and revoke endpoint of the compatible API", (
         return [answer.status, error, text, answer.headers.get("content-type")].join(" | ");
       }),
     );
-    const written = others.map(([, , error = "", text = "", type = ""]) => [400, names([error]).join(), names([text]).join(), TYPES[type]].join(" | "));
+    // Each is a 400, but one whose first cell gives another status before its error.
+    const written = others.map(([, , error = "", text = "", type = ""]) => [Number(/^([0-9]{3}) /.exec(error)?.[1] ?? 400), names([error]).join(), names([text]).join(), TYPES[type]].join(" | "));
     expect(written).toEqual(given);
+    expect(written.filter((row) => !row.startsWith("400"))).toEqual([given.at(-2)]);
     // The list above leaves no text of FORM_REFUSALS out.
     expect(Object.values(FORM_REFUSALS).filter((text) => !given.some((answer) => answer.includes(` | ${text} | `)))).toEqual([]);
   });
