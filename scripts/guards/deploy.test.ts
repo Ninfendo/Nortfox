@@ -441,6 +441,9 @@ describe("the compose file", () => {
     ["a string in a mapping in brackets", '    labels: { note: "a note\n- here" }\n'],
     ["a string after a quote that is plain text", "    dns_search: [ a 'b, 'c ]\n- here' ]\n"],
     ["a list in brackets in a mapping", '    healthcheck: { test: ["CMD", "a\n- b"] }\n'],
+    ["a string right after a colon in brackets", "    labels: {:'a}\n- b' }\n"],
+    ["a string after a question mark in brackets", "    dns_search: [a? 'b]\n- c' ]\n"],
+    ["a string right after the colons of a key in brackets", "    labels: {\"a\"::'b}\n- c' }\n"],
   ])("fails a fifth service after a value that goes on over the next line: %s", (_case, open) => {
     const text = changed(compose, CADDY_END, `${CADDY_END}${open}${SINK_PORT}`);
     const line = text.split("\n").findIndex((found) => found.startsWith("- ")) + 1;
@@ -495,7 +498,8 @@ describe("the compose file", () => {
     ["a key in a value", "note: a: b"],
     ["two keys to one text in brackets", "note: { a: b: c }"],
     ["a mapping in a list in brackets", "note: [{ a: b }]"],
-    ["a question mark in brackets", "note: [a?b]"],
+    ["a key after a question mark in brackets", "note: [? a]"],
+    ["a key with nothing after it in brackets", "note: { a: }"],
     ["a dash alone in brackets", "note: [-]"],
     ["a tag in brackets", "note: [!!str a]"],
     ["text after a string in brackets", 'note: ["a" b]'],
@@ -556,10 +560,13 @@ describe("the compose file", () => {
     ["a security option", "[no-new-privileges:true]"],
     ["a host with its address", "[a=127.0.0.1, 'b=::1']"],
     ["a list of plain texts with a quote and a hash in them", "[it's a, b#c, -d]"],
+    ["a list of plain texts with a question mark in them", "[a?b=c, ?d, e?]"],
+    ["a list of plain texts that start with a colon", "[::1, a :b]"],
     ["a mapping of texts", "{ a: b, c: 'd }', e: \"f\" }"],
     ["a mapping with two words", "{ note: two words }"],
     ["a mapping with a hash in a string", "{ note: 'a # b' }"],
     ["a mapping with a key in quotes and one with a slash", '{ "a b": c, example.org/d: e }'],
+    ["a mapping as JSON writes it", '{"a":"b","c":"d"}'],
   ])("passes a value in a form that the guard can follow: %s", (_case, value) => {
     const text = changed(compose, CADDY_END, `${CADDY_END}    labels:\n      - ${value}\n      - note: ${value}\n        more: ${value}\n`);
     expect(composeProblems(text)).toEqual([]);

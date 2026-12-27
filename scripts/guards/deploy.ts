@@ -273,11 +273,16 @@ const QUOTED = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'`;
  */
 const PLAIN = String.raw`(?![-?:](?: |$))[^\s"'[\]{}!&*|>%@#,\x60](?:[^\s:]| |:(?=\S))*`;
 
-/** Plain text in brackets. A comma and a bracket end it there, and for Compose a question mark does too. */
-const PLAIN_IN_BRACKETS = String.raw`(?!-[\s,[\]{}])[^\s"'[\]{}!&*|>%@#,\x60?:](?:[^\s,[\]{}?:]|:(?=[^\s,[\]{}?])| +(?=[^\s,[\]{}?:#]))*`;
+/**
+ * Plain text in brackets, where a comma and a bracket end it too. It starts
+ * with a colon only before a letter or a digit, as ::1 does, and holds no
+ * question mark before a space: in {:'a} and in [a? 'b] the quote opens a
+ * string for Compose.
+ */
+const PLAIN_IN_BRACKETS = String.raw`(?::+(?=\w)|(?![-?][\s,[\]{}])[^\s"'[\]{}!&*|>%@#,\x60:])(?:[^\s,[\]{}:?]|\?(?! )|:(?=[^\s,[\]{}])| +(?=[^\s,[\]{}#]))*`;
 
 /** What stands between two commas in a list or a mapping in brackets: plain text or a string in quotes, with a key of either form before it or none. */
-const IN_BRACKETS = `(?:${PLAIN_IN_BRACKETS}|${QUOTED})(?: *: +(?:${PLAIN_IN_BRACKETS}|${QUOTED}))? *`;
+const IN_BRACKETS = `(?:${PLAIN_IN_BRACKETS} *: +|(?:${QUOTED}) *: *)?(?:${PLAIN_IN_BRACKETS}|${QUOTED}) *`;
 
 /** What the brackets hold, with a comma after the last or none. */
 const ITEMS = ` *(?:${IN_BRACKETS}(?:, *${IN_BRACKETS})*(?:, *)?)?`;
