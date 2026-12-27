@@ -304,6 +304,57 @@ describe("the tables of the compatible API's clients", () => {
       await expectRefusal(owner.query("DELETE FROM access.service_accounts WHERE id = $1", [account.id]), "append_only", { table: "access.service_accounts", operation: "DELETE" });
     });
 
+    it("hold their company's number, which the database stamps, never NULL and never changed", async () => {
+      const client = await addCompatibleClient(app, alfa.id, alfa.asOwner, {}, T0);
+      const inBeta = await addServiceAccount(owner, beta.id, client.row.id);
+      const inAlfa = await addServiceAccount(owner, alfa.id, client.row.id);
+      const numberOf = async (id: string): Promise<unknown> =>
+        (await owner.query<{ database_number: number }>("SELECT database_number FROM access.service_accounts WHERE id = $1", [id])).rows[0]?.database_number;
+      expect(await numberOf(inBeta.id)).toBe(beta.row.database_number);
+      expect(await numberOf(inAlfa.id)).toBe(alfa.row.database_number);
+      expect(alfa.row.database_number).not.toBe(beta.row.database_number);
+
+      // A given number is refused, the right one too.
+      const other = await addCompatibleClient(app, alfa.id, alfa.asOwner, {}, T0);
+      await expectRefusal(
+        inTransaction(owner, { company: beta.id }, () =>
+          owner.query("INSERT INTO access.service_accounts (account_company_id, compatible_client_id, database_number) VALUES ($1, $2, $3)", [
+            beta.id,
+            other.row.id,
+            beta.row.database_number,
+          ]),
+        ),
+        "immutable_field",
+        { field: "database_number", operation: "create" },
+      );
+      await expectRefusal(
+        owner.query("UPDATE access.service_accounts SET database_number = $2 WHERE id = $1", [inBeta.id, alfa.row.database_number]),
+        "immutable_field",
+        { field: "database_number", operation: "update" },
+      );
+      expect(await numberOf(inBeta.id)).toBe(beta.row.database_number);
+    });
+
+    it("are made only in their own company's transaction, for the owner too", async () => {
+      const client = await addCompatibleClient(app, alfa.id, alfa.asOwner, {}, T0);
+      const make = (settings: { readonly company?: string }): Promise<unknown> =>
+        inTransaction(owner, settings, () => owner.query("INSERT INTO access.service_accounts (account_company_id, compatible_client_id) VALUES ($1, $2)", [beta.id, client.row.id]));
+      for (const settings of [{}, { company: "" }, { company: alfa.id }]) {
+        await expectError(make(settings), INSUFFICIENT_PRIVILEGE, /company's transaction/);
+      }
+      const superuser = await db.admin();
+      expect((await superuser.query("SELECT FROM access.service_accounts WHERE compatible_client_id = $1", [client.row.id])).rowCount).toBe(0);
+      await make({ company: beta.id });
+      expect((await superuser.query("SELECT FROM access.service_accounts WHERE compatible_client_id = $1", [client.row.id])).rowCount).toBe(1);
+    });
+
+    it("are never two of one client under one company number, by a key of the database", async () => {
+      const found = await owner.query<{ definition: string }>(
+        "SELECT pg_catalog.pg_get_constraintdef(oid) AS definition FROM pg_catalog.pg_constraint WHERE conrelid = 'access.service_accounts'::pg_catalog.regclass AND contype = 'u'",
+      );
+      expect(found.rows.map((row) => row.definition)).toContain("UNIQUE (compatible_client_id, database_number)");
+    });
+
     it("shows the app only the transaction's company's service accounts, and lets it make or change none", async () => {
       const client = await addCompatibleClient(app, alfa.id, alfa.asOwner, {}, T0);
       const account = await addServiceAccount(owner, beta.id, client.row.id);

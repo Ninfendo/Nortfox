@@ -6,7 +6,10 @@
 // integration, which the period lock's row of integrations, "Externt via
 // integration", locks. So a date locked for integrations refuses a booking
 // through the token and through each client, and lets one through the
-// session of the same person. No request runs as the internal system user.
+// session of the same person. A service account of a compatible client is an
+// integration too, and the same row locks it; but the behandlingshistorik
+// names the account through its client, and no person (issue #14, A request
+// through the compatible API). No request runs as the internal system user.
 // The booking is a test-only write that needs Bokför, served on /3 too. The
 // people and the company are made up.
 
@@ -15,7 +18,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { ALL_PERMISSIONS, TEST_REGISTRY, appPool, callTool, mcpClient, testHandlers, type AppPool, type ProblemBody } from "../../../test/api.ts";
-import { logInProgram, makeProgram } from "../../../test/compatible-login.ts";
+import { logInProgram, logInServiceAccount, makeProgram } from "../../../test/compatible-login.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addBooksYear, setLock } from "../../../test/ledger.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
@@ -152,6 +155,33 @@ describe("the kind of actor of each request", () => {
       { actor_id: bookkeeper.person.id, actor_kind: "integration", via_kind: "compatible-client", via_id: programRow?.id, channel: "compatible" },
       { actor_id: bookkeeper.person.id, actor_kind: "integration", via_kind: "mcp-client", via_id: client?.id, channel: "mcp" },
       { actor_id: bookkeeper.person.id, actor_kind: "user", via_kind: null, via_id: null, channel: "rest" },
+    ]);
+  });
+
+  it("a service account books as itself, an integration through its client, with no person beside it, until the integrations' row locks the date", async () => {
+    // Another company, whose books no other test locks.
+    const beta = await apiCompany(server, { app, owner }, "Testbolaget Beta AB");
+    await addBooksYear(app, beta.id, "2090-01-01", "2090-12-31", beta.asOwner);
+    const program = await makeProgram(server, beta.session, { scopes: ["bookkeeping"] });
+    const account = await logInServiceAccount(server, superuser, program, beta, ["bookkeeping"]);
+    const book = async (): Promise<{ status: number; text: string }> => {
+      const answer = await asToken(server, account.tokens.access_token, "POST", "/3/testmembervouchers");
+      return { status: answer.status, text: await answer.text() };
+    };
+    expect(await book()).toEqual({ status: 201, text: '{"TestVoucher":{"CreatedByKind":"integration"}}' });
+    await setLock(app, beta.id, "integration", "2090-03-31", { who: beta.asOwner });
+    expect(await book()).toEqual({ status: 400, text: '{"ErrorInformation":{"error":1,"message":"Perioden \\u00e4r l\\u00e5st.","code":1}}' });
+    const [client] = (await superuser.query<{ id: string }>("SELECT id FROM access.compatible_clients WHERE client_id = $1", [program.clientId])).rows;
+    // Every row of the one booking: the voucher and its two rows, and nothing of the refused one.
+    const rows = await superuser.query(
+      `SELECT table_name, count(*)::integer AS rows, actor_id, actor_kind, via_kind, via_id, channel FROM audit.history
+       WHERE company_id = $1 AND table_name IN ('ledger.vouchers', 'ledger.voucher_rows') GROUP BY table_name, actor_id, actor_kind, via_kind, via_id, channel ORDER BY table_name`,
+      [beta.id],
+    );
+    const by = { actor_id: account.id, actor_kind: "integration", via_kind: "service-account", via_id: client?.id, channel: "compatible" };
+    expect(rows.rows).toEqual([
+      { table_name: "ledger.voucher_rows", rows: 2, ...by },
+      { table_name: "ledger.vouchers", rows: 1, ...by },
     ]);
   });
 

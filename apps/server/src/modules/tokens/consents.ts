@@ -24,7 +24,7 @@
 //   nothing of another's consents.
 
 import { listConsents, revokeConsent, type Consent } from "@nortfox/contract";
-import type { CompanyContext } from "../../api/context.ts";
+import { contextOfPerson, type CompanyContext } from "../../api/context.ts";
 import { handleData, handleList, ok, refused } from "../../api/operation.ts";
 import { message } from "@nortfox/i18n";
 
@@ -68,7 +68,8 @@ function consentOf(row: ConsentRow): Consent {
 
 /** The person whose consents the actor reaches: their own, or null for every one of the company with consents:all. */
 function ownerOf(context: CompanyContext): string | null {
-  return context.company.permissions.includes("consents:all") ? null : context.personId;
+  const { company, personId } = contextOfPerson(context);
+  return company.permissions.includes("consents:all") ? null : personId;
 }
 
 export const listConsentsHandler = handleList(listConsents, async ({ context, tx, page }) => {

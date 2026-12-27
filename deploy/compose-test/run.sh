@@ -47,8 +47,10 @@
 #   callback, as Apple sends it (slice 2d, part 3b);
 # - compatible-login.ts login: a program written for the established system,
 #   which the person of mcp-login.ts registers, logs in through Caddy, from
-#   the authorization step over the code and its tokens to a read on /3, a
-#   refresh and the revoke (slice 2e, part 4b);
+#   the authorization step over the code and its tokens to the reads on /3, a
+#   refresh and the revoke, and then for its service account, which the person
+#   activates, by its code and by the program's own credentials (slice 2e,
+#   parts 4b and 5);
 # - the browser suite, apps/web/e2e, with Playwright's Chromium against the
 #   same stack: it signs in on the login page as the person that
 #   mcp-login.ts set up, with a TOTP code, and logs out; it makes companies,

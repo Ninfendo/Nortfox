@@ -5,7 +5,7 @@
 // resolver gives a principal only for an active identity, so a person
 // without their row is a fault of the server.
 
-import type { Me, User } from "@nortfox/contract";
+import type { Profile, User } from "@nortfox/contract";
 import type { Queryable } from "../../db/database.ts";
 
 interface IdentityRow {
@@ -19,11 +19,11 @@ interface IdentityRow {
   readonly language: User["language"];
   readonly personal_identity_number: string | null;
   readonly mobile: string | null;
-  readonly two_step: Me["twoStep"];
+  readonly two_step: Profile["twoStep"];
 }
 
 /** The person's own part of getMe: the identity, all of it that the person may read. */
-export type MyIdentity = Pick<Me, "user" | "personalIdentityNumber" | "mobile" | "twoStep">;
+export type MyIdentity = Pick<Profile, "user" | "personalIdentityNumber" | "mobile" | "twoStep">;
 
 /** A person's whole name, which NortFox makes of the two: the first name, a space and the last name, as the database holds it equal to (identities_name_of_both). */
 export function wholeName(firstName: string, lastName: string): string {

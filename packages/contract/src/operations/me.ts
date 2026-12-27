@@ -125,7 +125,7 @@ export const User = z
       }),
     language: z.enum(LANGUAGES).meta({ description: "Språk: sv (Svenska) or en (English). It applies in every company." }),
   })
-  .meta({ id: "User", description: "A person: their NortFox ID, the one login identity they use for every company." });
+  .meta({ id: "User", description: "A person: their NortFox ID, the one login identity they use for every company. Me says what it holds for a service account." });
 
 export type User = z.infer<typeof User>;
 
@@ -185,27 +185,35 @@ export const Me = z
         .meta({ description: "The person's personnummer, in twelve digits with a hyphen. Absent until one is added, and always through a token." }),
     ).optional(),
     mobile: personal(z.string().meta({ description: "The person's mobile number. Absent when none is set, and always through a token." })).optional(),
-    twoStep: TwoStep,
+    // Absent for a service account alone, which signs in nowhere.
+    twoStep: TwoStep.optional(),
     // A new personal e-mail address that waits for its code, while one does: absent when none waits, and always through a token.
     emailChange: EmailChange.optional(),
     oidcLinks: z.array(OidcLink).optional().meta({
       description: "The accounts of OIDC providers linked to the person's NortFox ID, by provider: an empty list when none is. Absent through a token.",
     }),
-    // The company the request works in, and the person's membership there: absent when it works in none.
+    // The company the request works in, and the person's membership there: absent when it works in none. A service account has the company, and no membership.
     company: Company.optional(),
     membership: Membership.optional(),
     permissions: z.array(z.string()).meta({
       description:
         "The permissions the request holds in that company, in alphabetical order: a member's own, the admin level's, a program administrator's while the member administers a program, and the rights of the member's program grants. " +
         "A session holds those it took when it chose the company, less a right whose grant has ended since. A token holds its person's there now, on every request. " +
+        "A service account's token holds those that the operations under its scopes need. " +
         "Empty when the request works in no company.",
     }),
   })
-  .meta({ id: "Me", description: "The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there." });
+  .meta({
+    id: "Me",
+    description:
+      "The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there. " +
+      "For a service account of a compatible client, which only the compatible API lets in, it gives the account: as the user, its id, its own number, its client's name, an empty e-mail address and the language sv; " +
+      "its company and its permissions; and no twoStep and no membership.",
+  });
 
 export type Me = z.infer<typeof Me>;
 
-/** The signed-in person, and their current company when the credential names one. */
+/** The signed-in person, and their current company when the credential names one; or the service account of a compatible client's token, on the compatible API alone. */
 export const getMe = defineOperation({
   id: "getMe",
   method: "get",
@@ -217,7 +225,8 @@ export const getMe = defineOperation({
     "In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. " +
     "When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. " +
     "Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. " +
-    "Nor does it give a token the e-mail change or the linked accounts.",
+    "Nor does it give a token the e-mail change or the linked accounts. " +
+    "A service account's token works on the compatible API alone, and gets the account as its user, with its company and its permissions.",
   output: Me,
   permission: "signed-in",
   scope: "profile",

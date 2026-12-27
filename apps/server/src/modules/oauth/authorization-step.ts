@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The person's step of an authorization request (issue 12, OAuth for MCP
-// clients 3, plan 2.12; slice 2e, part 4a, for the clients of the
+// clients 3, plan 2.12; slice 2e, parts 4a and 5, for the clients of the
 // compatible API): the three operations of the registry that the web app's
 // page /oauth/authorize calls, in the browser that the authorization
 // endpoint of the client's kind sent there (authorize.ts for an MCP client,
@@ -18,7 +18,8 @@
 // answer tells nothing of which. So does a compatible request whose client
 // was deleted after it was opened, or changed so that a new request like it
 // would be refused: another redirect URI, a scope it asks for registered no
-// longer, or PKCE required and no challenge sent.
+// longer, PKCE required and no challenge sent, or service accounts allowed
+// no longer when it is for one.
 //
 // - getAuthorizationRequest, in a read as the person in no company: the
 //   kind, the client's name, the host of its redirect URI, the scopes asked,
@@ -45,13 +46,21 @@
 //      in any order, or scopes-as-asked, and the consent keeps the order
 //      the client asked in. A refusal rolls the use back, so the request
 //      still works;
-//   4. for a compatible client, a scope that gives the person nothing in the
-//      company (unlicensed, below) ends the request: the redirect back holds
+//   4. for a compatible client, what the person holds in the company now. A
+//      request for the client's service account needs clients:admin, a
+//      system administrator's. One for the person's own login needs a right
+//      in each scope that has operations (unlicensed, below); the rights of
+//      a service account come from its scopes, so that is not asked of one.
+//      Without it the request ends: the redirect back holds
 //      error=access_denied and the established description, and there is no
-//      consent, no code and no entry;
-//   5. the consent. The database stamps its person and time, revokes the
-//      person's live consent for the same client in the same company, and
-//      writes the consent's entries in the behandlingshistorik;
+//      service account, no consent, no code and no entry;
+//   5. the consent. For a service account it is the account's, which the
+//      database makes with the client's first activation in the company, and
+//      finds at every later one, so it keeps its user number. The database
+//      stamps the consent's person and time, revokes the live consent that it
+//      takes the place of, the person's or the account's for the same client
+//      in the same company, and writes the consent's entries in the
+//      behandlingshistorik;
 //   6. the code, for that consent, for 10 minutes: nfa_, or nfe_ and 36
 //      hexadecimal digits for a compatible client;
 //   7. the sign-in's entry in the company (H1), with the application
@@ -103,13 +112,20 @@ const KINDS = {
   compatible: {
     read: "SELECT request_id, compatible_client_id AS client_row_id, client_id, client_name, redirect_uri, scopes, state, account_type FROM access.compatible_request_by_token($1, $2, $3)",
     use: "SELECT request_id, compatible_client_id AS client_row_id, client_id, client_name, redirect_uri, scopes, state, account_type FROM access.use_compatible_request($1, $2, $3)",
-    // A person's consent. The database issues no code of it for a request of a service account.
+    // A person's consent. The database issues no code of it for a request of a service account, which has a statement of its own (giveConsent, below).
     giveConsent: "INSERT INTO access.compatible_consents (consent_company_id, kind, membership_id, compatible_client_id, scopes) VALUES ($1, 'user', $2, $3, $4) RETURNING id",
     newCode: newCompatibleCode,
     issueCode: "SELECT access.issue_compatible_code($1, $2, $3, $4, $5) AS id",
     application: "compatible-client",
   },
 } as const;
+
+/** The account type of a compatible request that is for the client's service account in the company. */
+const SERVICE = "service";
+
+/** The consent of a client's service account, which the approval's person gives as a system administrator. */
+const GIVE_SERVICE_ACCOUNT_CONSENT =
+  "INSERT INTO access.compatible_consents (consent_company_id, kind, membership_id, compatible_client_id, scopes, service_account_id) VALUES ($1, 'serviceAccount', $2, $3, $4, $5) RETURNING id";
 
 /** A live request, as the database's functions of its kind give it. */
 interface RequestRow {
@@ -136,6 +152,9 @@ const REQUEST_INVALID: RuleRefusal = {
 
 /** What the redirect holds when a scope gives the person nothing in the company: the established text (check point 13). */
 const NOT_LICENSED = { error: "access_denied", error_description: "Not licensed for requested scope" } as const;
+
+/** What the redirect holds when somebody other than a system administrator of the company would activate a service account: the established text. */
+const NO_SYSTEM_ADMINISTRATOR = { error: "access_denied", error_description: "Missing system administrator" } as const;
 
 /**
  * The live request `requestId`, bound to the login cookie `login`, at `at`:
@@ -185,6 +204,48 @@ function unlicensed(scopes: readonly ConsentScope[], operations: readonly Operat
   });
 }
 
+/** What the redirect holds when the permissions `held` do not let the person give a compatible client what it asks, or undefined when they do. */
+function deniedToPerson(
+  request: FoundRequest,
+  operations: readonly OperationRights[],
+  held: ReadonlyMap<string, unknown>,
+): typeof NOT_LICENSED | typeof NO_SYSTEM_ADMINISTRATOR | undefined {
+  if (request.account_type === SERVICE) {
+    return held.has("clients:admin") ? undefined : NO_SYSTEM_ADMINISTRATOR;
+  }
+  return unlicensed(request.scopes, operations, held) ? NOT_LICENSED : undefined;
+}
+
+/** The service account of a compatible client in the transaction's company: the one that is there, or a new one. */
+async function serviceAccountOf(tx: Queryable, request: FoundRequest): Promise<string> {
+  const activated = await tx.query<{ id: string | null }>("SELECT access.activate_service_account($1) AS id", [request.client_row_id]);
+  const [{ id }] = activated.rows as [{ readonly id: string | null }];
+  // The request was used in this transaction, which holds its client, live and allowing service accounts: anything else is a fault of the server.
+  if (id === null) {
+    throw new Error(`The database made no service account for the authorization request ${request.request_id}.`);
+  }
+  return id;
+}
+
+/** Gives the consent of a used request with `scopes`, by the membership, and gives its id: the service account's when the request is for one, and the person's otherwise. */
+async function giveConsent(
+  tx: Queryable,
+  request: FoundRequest,
+  membership: { readonly companyId: string; readonly membershipId: string },
+  scopes: readonly ConsentScope[],
+): Promise<string> {
+  const values = [membership.companyId, membership.membershipId, request.client_row_id, scopes];
+  const forAccount = request.account_type === SERVICE;
+  const statement = forAccount ? GIVE_SERVICE_ACCOUNT_CONSENT : KINDS[request.kind].giveConsent;
+  if (forAccount) {
+    values.push(await serviceAccountOf(tx, request));
+  }
+  const given = await tx.query<{ id: string }>(statement, values);
+  // An insert with RETURNING gives its one row.
+  const [consent] = given.rows as [{ readonly id: string }];
+  return consent.id;
+}
+
 export const getAuthorizationRequestHandler = handlePerson(getAuthorizationRequest, async ({ tx, request, now }, { params }) => {
   const found = await requestOf(tx, "read", params.requestId, request.login, now());
   if (found === undefined) {
@@ -201,7 +262,7 @@ export const getAuthorizationRequestHandler = handlePerson(getAuthorizationReque
     clientName: found.client_name,
     redirectHost: new URL(found.redirect_uri).hostname,
     scopes: [...found.scopes],
-    serviceAccount: found.account_type === "service",
+    serviceAccount: found.account_type === SERVICE,
     companies,
   });
 });
@@ -227,16 +288,15 @@ export const approveAuthorizationRequestHandler = handlePerson(approveAuthorizat
   }
   if (found.kind === "compatible") {
     const held = effectivePermissions(memberAccess(member.adminLevel, await readPrograms(tx, membership.membershipId)), at);
-    if (unlicensed(approved.scopes, services.operationRights, held)) {
-      return ok(redirectTo(found, NOT_LICENSED, services.publicOrigin));
+    const denied = deniedToPerson(found, services.operationRights, held);
+    if (denied !== undefined) {
+      return ok(redirectTo(found, denied, services.publicOrigin));
     }
   }
-  const { giveConsent, newCode, issueCode, application } = KINDS[found.kind];
-  const given = await tx.query<{ id: string }>(giveConsent, [membership.companyId, membership.membershipId, found.client_row_id, approved.scopes]);
-  // An insert with RETURNING gives its one row.
-  const [consent] = given.rows as [{ readonly id: string }];
+  const { newCode, issueCode, application } = KINDS[found.kind];
+  const consent = await giveConsent(tx, found, membership, approved.scopes);
   const code = newCode();
-  const issued = await tx.query<{ id: string | null }>(issueCode, [tokenHash(code), found.request_id, consent.id, at, new Date(at.getTime() + LIFETIMES.codeMinutes * 60_000)]);
+  const issued = await tx.query<{ id: string | null }>(issueCode, [tokenHash(code), found.request_id, consent, at, new Date(at.getTime() + LIFETIMES.codeMinutes * 60_000)]);
   // The request was used in this transaction, for the consent just given, so its code is issued: anything else is a fault of the server.
   if ((issued.rows as [{ readonly id: string | null }])[0].id === null) {
     throw new Error(`The code of the authorization request ${found.request_id} was not issued.`);

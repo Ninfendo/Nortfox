@@ -58,7 +58,7 @@
 // session has ended.
 
 import { deleteMe } from "@nortfox/contract";
-import { actorOf, type RequestContext } from "../../api/context.ts";
+import { actorOf, type PersonContext } from "../../api/context.ts";
 import { credentialEnded, handlePerson, ok, type Answer, type CheckCall, type InputOf } from "../../api/operation.ts";
 import { commit, rollBack, type Ending, type PersonQueryable, type PersonSettings } from "../../db/database.ts";
 import { ADMINISTRATORS_TURN, lastAdministrator, leaveForDeletion, otherAdministratorNow } from "../memberships/members.ts";
@@ -66,7 +66,7 @@ import { liveForDeletion, type LiveMembership } from "../memberships/resolve.ts"
 import { checkVerification, holdIdentity, holdPassword, holdVerified, orderStillCounts, passwordOf, passwordUnchanged, useVerification, type Verified } from "./verification.ts";
 
 /** The deletion's transactions: the person as the actor, in no company at first. */
-function personOf(context: RequestContext): PersonSettings {
+function personOf(context: PersonContext): PersonSettings {
   return { ...actorOf(context), channel: context.channel };
 }
 

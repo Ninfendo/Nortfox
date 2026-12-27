@@ -3,9 +3,11 @@
 // The via in the behandlingshistorik (issue 12, Actors 2; plan 2.11): a
 // write through an API token, from an MCP client or from a client of the
 // compatible API records the person, the kind integration, and the token or
-// the client it came through. The server sets nortfox.via_kind (api-token,
-// mcp-client or compatible-client) and nortfox.via_id (the token's id, or
-// the client's row's) with the actor. An integration always names
+// the client it came through. A service account's write records the account
+// in the person's place, and its client. The server sets nortfox.via_kind
+// (api-token, mcp-client, compatible-client or service-account) and
+// nortfox.via_id (the token's id, or the client's row's) with the actor. An
+// integration always names
 // one, and a user and the internal system user never do: the database
 // refuses a write otherwise (actor_missing, naming the setting). A
 // transaction keeps one via, as it keeps one actor: its first write keeps
@@ -143,7 +145,7 @@ describe("the via in the behandlingshistorik", () => {
 
   it("refuses a via kind it does not know, in any letter case or with a space", async () => {
     const before = await history();
-    for (const viaKind of ["API-token", "Api-Token", "api_token", "token", "mcp", "client", " api-token", "api-token ", "Compatible-Client", "compatible", "service-account", "session"]) {
+    for (const viaKind of ["API-token", "Api-Token", "api_token", "token", "mcp", "client", " api-token", "api-token ", "Compatible-Client", "compatible", "Service-Account", "service_account", "serviceAccount", "service-account ", "session"]) {
       await expectRefusal(rename({ actor: randomUUID(), kind: "integration", viaKind, viaId: randomUUID() }), "actor_missing", { setting: "nortfox.via_kind" });
     }
     expect(await history()).toEqual(before);
@@ -177,6 +179,11 @@ describe("the via in the behandlingshistorik", () => {
     const compatible = someIntegration(randomUUID(), "compatible-client");
     await expectSwitchRefused(compatible, ["compatible-client", randomUUID()]);
     await expectSwitchRefused(compatible, ["mcp-client", compatible.viaId ?? ""]);
+    // A person's write through a client never becomes its service account's, nor the other way round.
+    await expectSwitchRefused(compatible, ["service-account", compatible.viaId ?? ""]);
+    const account = someIntegration(randomUUID(), "service-account");
+    await expectSwitchRefused(account, ["service-account", randomUUID()]);
+    await expectSwitchRefused(account, ["compatible-client", account.viaId ?? ""]);
     // The same via again is the same actor.
     const kept = await added(() =>
       inTransaction(app, { company: books.company, ...token }, async () => {
@@ -269,12 +276,13 @@ describe("the via in the behandlingshistorik", () => {
       await expectError(insertPastTrigger("system", "mcp-client", randomUUID()), CHECK_VIOLATION, /history_via_by_kind/);
       await expectError(insertPastTrigger("integration", "api-token", null), CHECK_VIOLATION, /history_via_whole/);
       await expectError(insertPastTrigger("integration", null, randomUUID()), CHECK_VIOLATION, /history_via_whole/);
-      await expectError(insertPastTrigger("integration", "service-account", randomUUID()), CHECK_VIOLATION, /history_via_known/);
+      await expectError(insertPastTrigger("integration", "session", randomUUID()), CHECK_VIOLATION, /history_via_known/);
       // The probe itself: whole rows pass.
       for (const [kind, viaKind, viaId] of [
         ["integration", "api-token", randomUUID()],
         ["integration", "mcp-client", randomUUID()],
         ["integration", "compatible-client", randomUUID()],
+        ["integration", "service-account", randomUUID()],
         ["user", null, null],
         ["system", null, null],
       ] as const) {

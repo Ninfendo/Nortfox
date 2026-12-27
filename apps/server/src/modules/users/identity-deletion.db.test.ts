@@ -50,8 +50,8 @@ import {
   type IsolationLevel,
   type TestDatabase,
 } from "../../../test/database.ts";
-import { addCompatibleClient, addCompatibleConsent, addServiceAccount } from "../../../test/clients.ts";
-import { logInCompatible, redeemCompatibleRefresh, somePair } from "../../../test/compatible-login.ts";
+import { addCompatibleClient } from "../../../test/clients.ts";
+import { activateServiceAccount, approveCompatible, issueServiceAccountToken, logInCompatible, redeemCompatibleRefresh, somePair } from "../../../test/compatible-login.ts";
 import { REQUEST_HASH } from "../../../test/every-table.ts";
 import {
   DELETE_IDENTITY,
@@ -338,14 +338,11 @@ describe("deleting an identity", () => {
         const login = await logInCompatible(app, program.id, approver, { at: T0 });
         expect(await redeemCompatibleRefresh(app, program.id, login.pair.refresh, somePair(), later(T0, 1))).toBe(true);
       }
-      // Alva also activated Alfa's service account of the client, whose token is the company's. Only the owner makes one until the activation does.
-      const account = await addServiceAccount(owner, alfa.id, program.id);
-      const service = await addCompatibleConsent(app, alfa.id, inAlfa, { actor: alva, kind: "user" }, { clientRowId: program.id, kind: "serviceAccount", serviceAccountId: account.id });
-      await owner.query(
-        `INSERT INTO access.compatible_access_tokens (token_hash, consent_id, compatible_client_id, scopes, created_at, expires_at)
-         VALUES ($1, $2, $3, '{bookkeeping}', $4, $5)`,
-        [tokenHash(), service.id, program.id, T0, later(T0, 60)],
-      );
+      // Alva also activated Alfa's service account of the client, whose token is the company's.
+      const activator = { company: alfa.id, membership: inAlfa, who: { actor: alva, kind: "user" } } as const;
+      const serviceAccount = (await activateServiceAccount(app, program.id, activator)) ?? "";
+      const service = await approveCompatible(app, program.id, { ...activator, serviceAccount }, { at: T0 });
+      expect(await issueServiceAccountToken(app, program.id, service.consent, ["bookkeeping"], tokenHash(), T0)).toBe(true);
       // The login and profile rows of both.
       for (const [person, company] of [
         [alva, alfa],

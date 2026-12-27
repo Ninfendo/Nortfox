@@ -16,8 +16,8 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, appPoolRewriting, gate, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { bankIdSignIn, freeNumber, turnOnBankId } from "../../../test/bankid.ts";
-import { PROGRAM_REDIRECT_URI, addCompatibleClient, makeClient, type MadeClient, type WantedClient } from "../../../test/clients.ts";
-import { openCompatibleRequest, openStep } from "../../../test/compatible-login.ts";
+import { PROGRAM_REDIRECT_URI, makeClient, type MadeClient, type WantedClient } from "../../../test/clients.ts";
+import { openStep } from "../../../test/compatible-login.ts";
 import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership, changeMembership } from "../../../test/memberships.ts";
@@ -558,20 +558,34 @@ describe("the person's step of a compatible client's request", () => {
     }
   });
 
-  // D53: until part 5 the authorization step opens no request of a service account, so the test opens one itself.
-  it("tells that a request is for the program's service account, and gives such a request no person's consent and no code", async () => {
+  // Who may, and what becomes of the account, is tested with its tokens (compatible-api/login/service-account.db.test.ts).
+  it("tells that a request is for the program's service account, and gives such a request the account's consent, and not the person's, with its code", async () => {
     const { person, company, session } = await signedIn();
-    const { row: client } = await addCompatibleClient(app, maker.id, maker.asOwner, { scopes: ["profile"] });
-    const id = newToken("compatibleRequest");
-    const login = newToken("login");
-    const at = server.clock.now();
-    await openCompatibleRequest(app, client.id, { hash: tokenHash(id), binding: tokenHash(login), scopes: ["profile"], accountType: "service", at });
-    expect(await jsonOf(await getRequest(server, session, id, login))).toMatchObject({ kind: "compatible", serviceAccount: true, scopes: ["profile"] });
-    const before = await everyRow();
-    const unserved = signInApp(pool.database, { clock: server.clock });
-    expect(await jsonOf(await approveRequest(unserved, session, id, { companyId: company, scopes: ["profile"] }, { login }), 500)).toMatchObject({ code: "internal-error" });
-    expect(await everyRow()).toBe(before);
-    expect(await entriesOf(company, person)).toEqual([]);
+    const request = await opened({ account_type: "service", scope: "profile" });
+    expect(await jsonOf(await getRequest(server, session, request.request, request.binding))).toMatchObject({ kind: "compatible", serviceAccount: true, scopes: ["profile"] });
+    const redirectTo = await approved(session, company, request, ["profile"]);
+    const { code } = readBack(redirectTo);
+    expect(code).toMatch(CODE);
+    expect(redirectTo).toBe(sentBack({ code: code ?? "", state: "made-up-state" }));
+    expect(await consentsOf(request.client.clientId)).toEqual([{ consent_company_id: company, kind: "serviceAccount", identity_id: person.id, scopes: ["profile"], revoked: false }]);
+    expect(await codesOf(request.client.clientId)).toEqual([{ token_hash: tokenHash(code ?? ""), company, redirect_uri: PROGRAM_REDIRECT_URI, redirect_uri_sent: false, minutes: 10 }]);
+  });
+
+  it("fails an activation whose account the database does not make, and commits nothing of it", async () => {
+    const failing = appPoolRewriting(db, 2, (text) => (text.includes("access.activate_service_account(") ? "SELECT NULL::uuid AS id" : text));
+    try {
+      const broken = signInApp(failing.database, { clock: server.clock });
+      const { company, session } = await signedIn();
+      const request = await opened({ account_type: "service" });
+      const before = await everyRow();
+      const answer = await approveRequest(broken, session, request.request, { companyId: company, scopes: ASKED }, { login: request.binding });
+      expect(await jsonOf(answer, 500)).toMatchObject({ code: "internal-error" });
+      expect(broken.reports).toEqual([expect.objectContaining({ message: expect.stringContaining("made no service account") as unknown })]);
+      expect(await everyRow()).toBe(before);
+      expect(readBack(await approved(session, company, request))["code"]).toMatch(CODE);
+    } finally {
+      await failing.pool.end();
+    }
   });
 
   it("leaves an MCP client's approval in the same session as it was: its own code, and the issuer in the redirect", async () => {

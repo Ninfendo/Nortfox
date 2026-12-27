@@ -40,7 +40,7 @@ export interface SigningKey {
 
 /** What an access token says of its grant: whom it acts for, in which company, through which client, with which scopes, and when it was issued. */
 export interface AccessTokenFacts {
-  /** The person's user number (userId). */
+  /** The user number of the person, or of the service account (userId). */
   readonly userNumber: number;
   /** The company's databaseNumber (tenantId). */
   readonly databaseNumber: number;

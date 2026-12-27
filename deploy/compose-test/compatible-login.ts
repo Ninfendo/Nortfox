@@ -30,11 +30,19 @@
 //    the web app's page calls. The browser goes back with a code and the
 //    program's state.
 // 3. The token step gives the program its tokens for the code. The access
-//    token names the company's number, and reads the company on /3.
+//    token names the company's number, and reads the company and the person
+//    on /3.
 // 4. A refresh gives new tokens, and the first access token goes on.
 // 5. A wrong secret is refused, with no challenge.
 // 6. After the revoke, the refresh token is refused, and its access token
 //    still reads.
+// 7. The program asks for its service account, and the person, a system
+//    administrator of the company, activates it in the same browser. The code
+//    gives tokens whose access token reads the account on /3/me, as a user of
+//    its own.
+// 8. With its own credentials and the company's number in TenantId, the
+//    program gets an access token of the same account, and no refresh token.
+//    The number of no company is refused.
 //
 // Every answer of the login's endpoints has its established status, content
 // type and body, no-store and the five browser headers. The script then
@@ -127,16 +135,20 @@ async function thePaths(): Promise<void> {
 /** The established content types of a program's answers, byte for byte. */
 const JSON_TYPE = "application/json";
 const PAGE_TYPE = "text/html; charset=UTF-8";
+const PLAIN_TYPE = "text/plain;charset=UTF-8";
 
 /** Where the program says the browser comes back. Nothing listens there: the script takes the redirect itself. */
 const REDIRECT_URI = "http://127.0.0.1:33419/callback";
 /** The scopes that the program asks for, in this order. */
-const SCOPES = ["bookkeeping", "companyinformation"] as const;
+const SCOPES = ["bookkeeping", "companyinformation", "profile"] as const;
 /** The program's state, with characters that a query gives a meaning, and letters outside ASCII. */
 const STATE = "made up & state=1 + 100 % # åäö";
 
-/** How many requests of the login count in the limit of this machine's address: the password, the TOTP code and the authorization step. The address gets one more each second. */
-const COUNTED = 3;
+/** How many requests of the login count in the limit of this machine's address: the password, the TOTP code, and the authorization step for the person and for the service account. The address gets one more each second. */
+const COUNTED = 4;
+
+/** The largest tenant id that a company can have. The install holds only the few companies of this test. */
+const NO_COMPANY = 2147483647;
 
 const key = (): { readonly idempotencyKey: string } => ({ idempotencyKey: randomUUID() });
 
@@ -162,7 +174,7 @@ async function theProgram(client: Operations): Promise<{ readonly company: Compa
   check(company !== undefined, "the person has no company: mcp-login.ts makes one.");
   await client.selectCompany({ companyId: company.id }, key());
   const program = await client.createClient(
-    { name: "Testprogrammet i compose-testet", redirectUri: REDIRECT_URI, scopes: [...SCOPES], pkceRequired: false, serviceAccountsAllowed: false },
+    { name: "Testprogrammet i compose-testet", redirectUri: REDIRECT_URI, scopes: [...SCOPES], pkceRequired: false, serviceAccountsAllowed: true },
     key(),
   );
   check(/^nfg_[A-Za-z0-9]{8}$/.test(program.clientId) && /^nfx_[A-Za-z0-9]{28}$/.test(program.clientSecret), "the program got no client id or no secret in its form.");
@@ -170,9 +182,12 @@ async function theProgram(client: Operations): Promise<{ readonly company: Compa
   return { company, program };
 }
 
-/** 2. The authorization step, and the person's approval for the company. Gives the code. */
-async function theCode(browser: Browser, client: Operations, company: Company, program: NewClient): Promise<string> {
+/** 2, 7. The authorization step, and the person's approval for the company: of a login of their own, or of the program's service account. Gives the code. */
+async function theCode(browser: Browser, client: Operations, company: Company, program: NewClient, serviceAccount: boolean): Promise<string> {
   const query = new URLSearchParams({ client_id: program.clientId, redirect_uri: REDIRECT_URI, scope: SCOPES.join(" "), state: STATE, access_type: "offline", response_type: "code" });
+  if (serviceAccount) {
+    query.set("account_type", "service");
+  }
   const opened = await browser.fetch(`${ORIGIN}/oauth-v1/auth?${query.toString()}`, { method: "GET" });
   expectBrowserHeaders(opened, "/oauth-v1/auth");
   const page = new URL(opened.headers.get("location") ?? "", ORIGIN);
@@ -184,23 +199,31 @@ async function theCode(browser: Browser, client: Operations, company: Company, p
   check(/^nfw_[A-Za-z0-9_-]{43}$/.test(requestId) && browser.cookies.has("__Host-nortfox-login"), "the authorization step gave no request with a login cookie.");
   const asked = await client.getAuthorizationRequest({ requestId });
   check(asked.kind === "compatible" && asked.clientName === program.name && asked.scopes.join(" ") === SCOPES.join(" "), "the request does not name the program and its scopes as asked.");
+  check(asked.serviceAccount === serviceAccount, "the request does not say whom the login is for.");
   const approved = await client.approveAuthorizationRequest({ requestId, companyId: company.id, scopes: asked.scopes }, key());
   const back = new URL(approved.redirectTo);
   const code = back.searchParams.get("code") ?? "";
   check(`${back.origin}${back.pathname}` === REDIRECT_URI, `the approval sends the browser to ${back.origin}${back.pathname}.`);
   check([...back.searchParams.keys()].join(" ") === "code state" && back.searchParams.get("state") === STATE, "the approval's redirect does not hold the code and the program's state alone.");
   check(/^nfe_[0-9a-f]{36}$/.test(code), "the approval gave no code in its form.");
-  passed("the authorization step and the person's approval send the browser back with a code and the program's state.");
+  passed(`the authorization step and the approval of ${serviceAccount ? "a service account" : "a person's login"} send the browser back with a code and the program's state.`);
   return code;
 }
 
-/** Posts a form to an endpoint of the login, as the program does with HTTP Basic, and gives the answer's body after its status, its headers and, when `wanted` names one, its text. */
-async function postForm(path: string, program: Pick<NewClient, "clientId" | "clientSecret">, form: Readonly<Record<string, string>>, wanted: { readonly status: number; readonly type: string; readonly text?: string }): Promise<string> {
+/** Posts a form to an endpoint of the login, as the program does with HTTP Basic, and gives the answer's body after its status, its headers and, when `wanted` names one, its text. `headers` adds one, such as TenantId. */
+async function postForm(
+  path: string,
+  program: Pick<NewClient, "clientId" | "clientSecret">,
+  form: Readonly<Record<string, string>>,
+  wanted: { readonly status: number; readonly type: string; readonly text?: string },
+  headers: Readonly<Record<string, string>> = {},
+): Promise<string> {
   const answer = await fetch(`${ORIGIN}${path}`, {
     method: "POST",
     headers: {
       authorization: `Basic ${Buffer.from(`${program.clientId}:${program.clientSecret}`, "utf8").toString("base64")}`,
       "content-type": "application/x-www-form-urlencoded",
+      ...headers,
     },
     body: new URLSearchParams(form).toString(),
   });
@@ -221,21 +244,47 @@ interface Tokens {
   readonly refresh: string;
 }
 
-/** 3, 4. The token step's good answer to a grant: its five members in the established order, and the tokens. */
+/** The four members that every good answer of the token step begins with, in the established order. */
+const TOKEN_ANSWER = String.raw`"access_token":"(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)","expires_in":3600,"token_type":"bearer","scope":"${SCOPES.join(" ")}"`;
+
+/** 3, 4, 7. The token step's good answer to a code or a refresh token: its five members in the established order, and the tokens. */
 async function tokensFor(program: NewClient, form: Readonly<Record<string, string>>): Promise<Tokens> {
   const text = await postForm("/oauth-v1/token", program, form, { status: 200, type: JSON_TYPE });
-  const [, access, refresh] =
-    /^\{"access_token":"(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)","expires_in":3600,"token_type":"bearer","scope":"bookkeeping companyinformation","refresh_token":"(nfh_[0-9a-f]{36})"\}$/.exec(text) ?? [];
+  const [, access, refresh] = new RegExp(`^\\{${TOKEN_ANSWER},"refresh_token":"(nfh_[0-9a-f]{36})"\\}$`).exec(text) ?? [];
   check(access !== undefined && refresh !== undefined, `the token step's answer to ${String(form["grant_type"])} has not the established form.`);
   return { access, refresh };
 }
 
+/** 8. The token step's good answer to the program's own credentials for the company of `tenantId`: its four members, with no refresh token, and the access token. */
+async function accountToken(program: NewClient, tenantId: number): Promise<string> {
+  const text = await postForm("/oauth-v1/token", program, { grant_type: "client_credentials" }, { status: 200, type: JSON_TYPE }, { TenantId: String(tenantId) });
+  const [, access] = new RegExp(`^\\{${TOKEN_ANSWER}\\}$`).exec(text) ?? [];
+  check(access !== undefined, "the token step's answer to client_credentials has not the established form.");
+  return access;
+}
+
+/** The claims of an access token that name its user and its company. */
+function claimsOf(access: string): { readonly userId?: unknown; readonly tenantId?: unknown } {
+  return JSON.parse(Buffer.from(access.split(".")[1] ?? "", "base64url").toString("utf8")) as { readonly userId?: unknown; readonly tenantId?: unknown };
+}
+
+/** The JSON that an access token reads at `path` on /3. */
+async function textOf(path: string, access: string, which: string): Promise<string> {
+  const answer = await get(path, { authorization: `Bearer ${access}` });
+  check(answer.status === 200 && answer.type === JSON_TYPE, `${path} with ${which} answered ${String(answer.status)} ${answer.type}.`);
+  expectHeadersOf(path, answer);
+  return answer.text;
+}
+
+/** The user as an access token reads it on /3: its five keys in the established order. */
+async function expectUser(access: string, user: { readonly Id: string; readonly Name: string; readonly Email: string; readonly SysAdmin: boolean; readonly Locale: string | null }, which: string): Promise<void> {
+  const { Me: me } = JSON.parse(await textOf("/3/me", access, which)) as { readonly Me?: unknown };
+  check(JSON.stringify(me) === JSON.stringify(user), `/3/me with ${which} answered another user, or other keys.`);
+}
+
 /** The company as an access token reads it on /3. */
 async function expectReads(access: string, company: Company, which: string): Promise<void> {
-  const answer = await get("/3/companyinformation", { authorization: `Bearer ${access}` });
-  check(answer.status === 200 && answer.type === JSON_TYPE, `/3/companyinformation with ${which} answered ${String(answer.status)} ${answer.type}.`);
-  expectHeadersOf("/3/companyinformation", answer);
-  const { CompanyInformation: read } = JSON.parse(answer.text) as { readonly CompanyInformation?: { readonly CompanyName?: unknown; readonly DatabaseNumber?: unknown } };
+  const { CompanyInformation: read } = JSON.parse(await textOf("/3/companyinformation", access, which)) as { readonly CompanyInformation?: { readonly CompanyName?: unknown; readonly DatabaseNumber?: unknown } };
   check(read?.CompanyName === company.name && read.DatabaseNumber === company.databaseNumber, `/3/companyinformation with ${which} answered another company.`);
 }
 
@@ -244,13 +293,15 @@ async function theLogin(): Promise<void> {
   const browser = new Browser(ORIGIN);
   const client = createClient({ baseUrl: ORIGIN, fetch: browser.fetch });
   const { company, program } = await theProgram(client);
-  const code = await theCode(browser, client, company, program);
+  const code = await theCode(browser, client, company, program, false);
 
   const first = await tokensFor(program, { grant_type: "authorization_code", code, redirect_uri: REDIRECT_URI });
-  const claims = JSON.parse(Buffer.from(first.access.split(".")[1] ?? "", "base64url").toString("utf8")) as { readonly tenantId?: unknown };
-  check(claims.tenantId === company.databaseNumber, "the access token does not name the company's number.");
+  check(claimsOf(first.access).tenantId === company.databaseNumber, "the access token does not name the company's number.");
   await expectReads(first.access, company, "the first access token");
-  passed("the token step gives the program its tokens for the code, and the access token reads the company on /3.");
+  const { user } = await client.getMe();
+  const person = { Id: String(user.number), Name: user.name, Email: user.email, SysAdmin: true, Locale: user.language === "sv" ? "sv_SE" : "en_GB" };
+  await expectUser(first.access, person, "the first access token");
+  passed("the token step gives the program its tokens for the code, and the access token reads the company and the person on /3.");
 
   const second = await tokensFor(program, { grant_type: "refresh_token", refresh_token: first.refresh });
   await expectReads(second.access, company, "the second access token");
@@ -274,9 +325,29 @@ async function theLogin(): Promise<void> {
   await expectReads(second.access, company, "the access token of a revoked refresh token");
   passed("a revoked refresh token is refused, and the access token that came with it still reads.");
 
+  const activated = await tokensFor(program, { grant_type: "authorization_code", code: await theCode(browser, client, company, program, true), redirect_uri: REDIRECT_URI });
+  const { userId } = claimsOf(activated.access);
+  check(typeof userId === "number" && userId !== user.number, "the service account's access token does not name a user number of its own.");
+  const account = { Id: String(userId), Name: program.name, Email: "", SysAdmin: false, Locale: null };
+  await expectUser(activated.access, account, "the service account's first access token");
+  passed("a system administrator activates the program's service account, whose access token reads the account on /3/me.");
+
+  const own = await accountToken(program, company.databaseNumber);
+  check(claimsOf(own).userId === userId && claimsOf(own).tenantId === company.databaseNumber, "the access token of the program's own credentials names another user or another company.");
+  await expectReads(own, company, "the access token of the program's own credentials");
+  await expectUser(own, account, "the access token of the program's own credentials");
+  await postForm(
+    "/oauth-v1/token",
+    program,
+    { grant_type: "client_credentials" },
+    { status: 403, type: PLAIN_TYPE, text: '{"error":"invalid_request","error_description":"Tenant does not exist."}' },
+    { TenantId: String(NO_COMPANY) },
+  );
+  passed("the program's own credentials give an access token of the same account for the company's number, with no refresh token, and nothing for the number of no company.");
+
   await client.logout(key());
   await delay(COUNTED * 1000);
-  passed("a program written for the established system logs in through Caddy, from the authorization step to the revoke.");
+  passed("a program written for the established system logs in through Caddy, for a person from the authorization step to the revoke, and for its service account.");
 }
 
 const RUNS: Readonly<Record<string, () => Promise<void>>> = { paths: thePaths, login: theLogin };

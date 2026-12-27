@@ -4,8 +4,8 @@
 // (db/README.md, the clients of the compatible API). A test registers a
 // client as the app does, in the transaction's company, and gives it its
 // first secret through access.renew_compatible_client_secret; it makes a
-// service account as the owner, which only the activation of slice 2e's
-// part 5 will make; and it gives a consent as the app, in the transaction's
+// service account as the owner, in the account's company, as the function of
+// an activation does; and it gives a consent as the app, in the transaction's
 // company, for a membership there. An API test registers one with
 // createClient, by a browser session. The names, the redirect URIs and the
 // secrets are made up.
@@ -128,11 +128,17 @@ export async function clientRowIdOf(superuser: Client, clientId: string): Promis
   return row.id;
 }
 
-/** Makes the service account of `clientRowId` in `company` as the owner, as only the activation will, and gives its id and number. */
+/**
+ * Makes the service account of `clientRowId` in `company` as the owner, in
+ * the company's transaction, and gives its id and number. It works on every
+ * schema since the table came, so an upgrade's test may use it too.
+ */
 export async function addServiceAccount(owner: Client, company: string, clientRowId: string): Promise<{ readonly id: string; readonly number: number }> {
-  const found = await owner.query<{ id: string; number: number }>(
-    "INSERT INTO access.service_accounts (account_company_id, compatible_client_id) VALUES ($1, $2) RETURNING id, number",
-    [company, clientRowId],
+  const found = await inTransaction(owner, { company }, () =>
+    owner.query<{ id: string; number: number }>(
+      "INSERT INTO access.service_accounts (account_company_id, compatible_client_id) VALUES ($1, $2) RETURNING id, number",
+      [company, clientRowId],
+    ),
   );
   const [row] = found.rows;
   if (row === undefined) {

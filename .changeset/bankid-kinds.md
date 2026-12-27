@@ -3,7 +3,7 @@
 "@nortfox/client": minor
 ---
 
-The BankID operations take the two kinds of order: the BankID app on another device, by the QR code, or the app on this device. This changes the API. No install can set a BankID provider up yet, so every BankID operation still refuses with 422 `bankid-not-configured`. `docs/api.md` gives the rules, under BankID.
+The BankID operations take the two kinds of order: the BankID app on another device, by the QR code, or the app on this device. This changes the API. On an install with no BankID set up, every BankID operation refuses with 422 `bankid-not-configured`, as before. `docs/api.md` gives the rules, under BankID.
 
 - `startBankIdLogin` and `startBankIdVerification` need `kind`, `other-device` or `this-device`. A start without it gets 400 at `/kind`. An order for this device may take `returnPath`, the page that the BankID app returns to.
 - The answer gives `kind`, and by the kind `qrData` or `autoStartToken`, never both. An order for another device never gives the auto-start token.

@@ -73,7 +73,7 @@
 
 import { createHash } from "node:crypto";
 import type { ChangeVerification, VerifiedChange } from "@nortfox/contract";
-import { sessionOf, type RequestContext } from "../../api/context.ts";
+import { sessionOf, type PersonContext } from "../../api/context.ts";
 import { canonicalJson, fingerprintBody } from "../../api/idempotency.ts";
 import { credentialEnded, ok, refused, tooManyAttempts, type Answer, type CheckCall, type PersonCall, type RuleRefusal } from "../../api/operation.ts";
 import { tokenHash } from "../../auth/tokens.ts";
@@ -289,7 +289,7 @@ export async function passwordUnchanged(tx: Queryable, password: PasswordChecked
  * the person's. It gives the refusal, or undefined to go on: 401 as a call
  * whose session has ended, or verification-failed at the password's field.
  */
-export async function stillVerified(tx: Queryable, context: RequestContext, password: PasswordChecked | undefined): Promise<Answer<never> | undefined> {
+export async function stillVerified(tx: Queryable, context: PersonContext, password: PasswordChecked | undefined): Promise<Answer<never> | undefined> {
   const { sessionId } = sessionOf("A change of the person's login data", context.credential);
   const found = await tx.query<{ lives: boolean }>("SELECT access.session_lives($1) AS lives", [sessionId]);
   // A SELECT of one function call gives one row.
@@ -300,7 +300,7 @@ export async function stillVerified(tx: Queryable, context: RequestContext, pass
 }
 
 /** Holds the person's identity, active, until the transaction ends, with the lock that a change of the password and a reset take too (FOR NO KEY UPDATE); 401 when it is active no more. */
-export async function holdIdentity(tx: Queryable, context: RequestContext): Promise<Answer<never> | undefined> {
+export async function holdIdentity(tx: Queryable, context: PersonContext): Promise<Answer<never> | undefined> {
   const held = await tx.query("SELECT 1 FROM access.identities WHERE id = $1 AND status = 'active' FOR NO KEY UPDATE", [context.personId]);
   return held.rows.length === 0 ? credentialEnded() : undefined;
 }
@@ -310,7 +310,7 @@ export async function holdIdentity(tx: Queryable, context: RequestContext): Prom
  * may still change the person's login data (stillVerified). It gives the
  * refusal, or undefined to go on.
  */
-export async function holdVerified(tx: Queryable, context: RequestContext, password: PasswordChecked | undefined): Promise<Answer<never> | undefined> {
+export async function holdVerified(tx: Queryable, context: PersonContext, password: PasswordChecked | undefined): Promise<Answer<never> | undefined> {
   return (await holdIdentity(tx, context)) ?? stillVerified(tx, context, password);
 }
 
@@ -321,7 +321,7 @@ export async function holdVerified(tx: Queryable, context: RequestContext, passw
  * the call's own too, once a transaction of its own has read both
  * (holdVerified).
  */
-export async function holdPassword(tx: Queryable, context: RequestContext, password: PasswordChecked): Promise<Answer<never> | undefined> {
+export async function holdPassword(tx: Queryable, context: PersonContext, password: PasswordChecked): Promise<Answer<never> | undefined> {
   return (await holdIdentity(tx, context)) ?? passwordUnchanged(tx, password);
 }
 

@@ -3,8 +3,11 @@
 // Shows a part of a screen in the texts of a made-up person whose language
 // is the one given, as the app shows them: through the session and its
 // TextsProvider (src/app/texts.tsx), once that language's catalogue has come.
+// The English one, which the app loads when it needs it, loads with this file
+// here: on a busy computer it takes longer than a test waits for a text.
 
 import type { Language } from "@nortfox/i18n";
+import "@nortfox/i18n/en";
 import type { ReactNode } from "react";
 import { render } from "vitest-browser-react";
 import { ClientContext } from "../src/api/client.ts";

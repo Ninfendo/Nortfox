@@ -27,8 +27,7 @@
 // consent page, /oauth/authorize, the invitation page,
 // /invitations/<token>, the reset page, /password-reset/<token>, the reset
 // request, /login/forgot, and the recovery screen, /login/recovery. Each is
-// a code-split file of its own. Slice 2f adds its own routes before the
-// catch-alls too. The last four are about one
+// a code-split file of its own. The last four are about one
 // person, whoever is signed in, and hold what a change of the session must
 // not drop: a form half filled in, the second step of a recovery, or an
 // acceptance that runs or has failed. So they stay as they are when the
