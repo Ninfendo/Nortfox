@@ -29,7 +29,7 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 - Dates: `2026-11-01`. Whether a date field also accepts shorthands such as `20261101`, `261101` and `1101` follows the screen spec. The voucher screens accept ISO dates only.
 - Amounts in the Swedish form: `1234,5`, `1234.5`, `1 234,50` all become `1 234,50`. In the English form: `1234.5` and `1,234.50` both become `1,234.50`, and `1234,5` gets an inline error.
 - Invalid input stays in the field as typed and gets an inline error.
-- While an amount input has focus, it holds the digits with no group sign, `-1234,50` in the Swedish form and `-1234.50` in the English one. Without focus it shows the amount as every amount on a screen, with the gap from the layout or the comma; a click or Tab opens it. The digits keep their place but for the gaps, so a click opens the text where the person clicked. Where the currency's code follows the amount, it stays beside the text while the person types. Enter reads the text too, and keeps focus.
+- While an amount input has focus, it holds the digits with no group sign, `-1234,50` in the Swedish form and `-1234.50` in the English one. Without focus it shows the amount as every amount on a screen, with the gap from the layout or the comma; a click or Tab opens it. The digits keep their place but for the gaps or the commas, and a click puts the caret beside the digit that the person clicked, on the side that was clicked. Where the currency's code follows the amount, it stays beside the text while the person types. Enter reads the text too, and keeps focus.
 - An amount on a screen is `Amount`, and an input for one is `AmountField`, both in `packages/ui`. No other component formats or reads an amount.
 - Amount inputs read the person's Talformat only. Text that the two forms would read as two different amounts is refused with its own error, for example `1,234` in a currency with three decimals.
 
@@ -197,7 +197,7 @@ Variants: primary (`--primary`), secondary (`--secondary`), outline (`--border` 
   - Dialog: footer, right-aligned, `Avbryt` left of the primary.
 - **Labels** start with a verb and say what happens: `Bokför`, `Attestera`, `Lås perioden`. Never `Ja`. Where NortFox follows an established accounting workflow, that workflow's own labels and messages are kept as they are, including `OK` in the delete confirmation.
 - **Destructive colour** only on the button that confirms a destructive action, inside the dialog. On the page the same action is an outline button.
-- **Unavailable:** prefer an enabled button that explains on click. If disabled (`aria-disabled`), the reason shows as a tooltip on hover and on focus and is the button's accessible description. By default it stays focusable; whether it is a Tab stop follows the screen spec.
+- **Unavailable:** prefer an enabled button that explains on click. If disabled (`aria-disabled`), the reason shows as a tooltip on hover and on focus and is the button's accessible description. The tooltip stands over the button, or under it where a text stands right above. By default it stays focusable; whether it is a Tab stop follows the screen spec.
 - **Icon-only** buttons have `aria-label` and a tooltip. Shortcuts show in the tooltip. Whether a view also shows them on screen follows its screen spec; the voucher screens show none.
 
 ### A link to another site
@@ -223,7 +223,7 @@ Dialogs never stack, but for the warning before the idle sign-out, which comes o
 
 ## 9. Keyboard and focus
 
-- **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against the background. Global `:focus-visible` rule. Never removed.
+- **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against each surface that a control sits on: the page, a card, a popover, the muted and the tinted surfaces and the sidebar ([theming.md](theming.md#aa-adjustments)). One colour in the whole app. Global `:focus-visible` rule. Never removed.
 - Every page starts with a `Hoppa till innehållet` skip link.
 - Tab order equals visual order, unless the screen spec gives a measured Tab path.
 - One-key shortcuts (one character with no modifier: `?`, `/`, `N`) only fire when focus is not in a field, and only while the person's switch `Kortkommandon med en tangent` is on (WCAG 2.1.4). It is on by default and sits in the Kortkommandon dialog ([app-shell.md](app-shell.md#kortkommandon)). `Ctrl K`, `Ctrl Enter` and `Esc` do not obey it.

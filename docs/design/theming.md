@@ -31,18 +31,20 @@ Screens use only these names. No hex, no rgb, no raw oklch in a screen.
 
 ## AA adjustments
 
-Applied in place to every theme, imported ones included. The value keeps its hue and chroma and moves in lightness until the requirement is met.
+Applied in place to every theme, imported ones included. The value keeps its hue and chroma and moves in lightness until the requirement is met. A colour that stands on several surfaces moves one way until it holds on each of them.
 
 | Pair | Minimum |
 |---|---|
 | `muted-foreground` on `muted` | 4.5:1 |
-| `input` on `background` | 3:1 |
-| `ring` on `background` | 3:1 |
+| `input`, a field's border, on `background`, `card` and `popover` | 3:1 |
+| `ring` on each surface that a control sits on: `background`, `card`, `popover`, `muted`, `sidebar`, `destructive-tint`, `ok-tint` and `warning-tint` | 3:1 |
 | `--link` on `background`, and on `popover`, which a popup and the side panel paint | 4.5:1 |
 | `destructive-ink` on `destructive-tint` (and ok, warning) | 4.5:1 |
 | `chart-1` … `chart-5` on `card` | 3:1 |
 | `primary` against `primary-foreground` (theme colours) | 4.5:1 |
 | `sidebar-primary` against `sidebar-primary-foreground` (the bold menu accent) | 4.5:1 |
+
+The app has one focus ring colour: `sidebar-ring` gets the value of `ring`, whatever a theme gives it. A glass menu counts as what it paints over the page. In light mode with the menu `inverted-translucent` that is a mid grey, so the ring is near black there, on the whole page, since it must show on both.
 
 The popup of a menu and of a list is opaque in every style and look, so what is behind it never moves its contrast.
 
@@ -90,7 +92,11 @@ When a style's or a font's file does not load, the page keeps the style that it 
 
 ## Styles
 
-**Source of truth:** shadcn-ui/ui, `apps/v4/registry/styles/style-<name>.css`, pinned at commit `c0d63c339d`. Each style is one CSS file over one component set; components carry `cn-*` hook classes (`cn-button`, `cn-select-trigger`, ...). The build vendors these files unchanged. Screens never restyle a component per style.
+**Source of truth:** shadcn-ui/ui, `apps/v4/registry/styles/style-<name>.css`, pinned at commit `c0d63c339d`. Each style is one CSS file over one component set; components carry `cn-*` hook classes (`cn-button`, `cn-select-trigger`, ...). The build vendors these files unchanged. Screens never restyle a component per style. NortFox adds a few rules of its own after a style's file, in `packages/ui/src/theme/styles/<name>.css`, where the style misses what NortFox asks of every one:
+
+- **Every style:** the height of a closed Select is its least height, so it grows with a text that breaks onto more lines.
+- **Luma and Rhea:** a field has a border in `--input`. Upstream they draw it with a fill alone, which is under the 3:1 of [README.md](README.md) rule 5.
+- **Mira:** an option in an open Select leaves room for its check.
 
 **Radius rules** (from shadcn's pickers): every base colour's default radius is 0.625rem, the same as `medium`. Lyra and Sera lock radius to `none`. Rhea disables `large`.
 
@@ -126,7 +132,7 @@ Two entries to the same controls:
 
 The side panel stays open when the person switches company; focus goes to the company switcher, as after every switch. It closes when the person leaves the frame. Tab goes on from its last control to the page, and Shift+Tab from its first. Focus starts on `Stäng` and goes back to the user menu's button. While the panel is open, the user menu's `Utseende` moves focus to its `Stäng`. Esc closes a menu or a dialog over the panel first.
 
-With a larger font in the browser, up to twice the normal size, the controls still never scroll sideways: `Stäng` goes under the panel's title, a chosen name goes under its heading, and the choices stand in fewer columns, where they do not fit.
+With a larger font in the browser, up to twice the normal size, the controls still never scroll sideways: `Stäng` goes under the panel's title, a chosen name goes under its heading, and the choices stand in fewer columns, where they do not fit. A heading and a choice's name break inside a word that is wider than its column. An amount never breaks, so Talformat's examples may go on into the page's margin.
 
 Control order: Läge (Ljust, Mörkt, System), Stil (tiles with a small shape preview), Basfärg, Temafärg, Diagramfärger, Hörn, Tabeller (Täthet, Radfärg), Meny (Färg, Accent), Typsnitt (Brödtext, Rubriker), Talformat.
 
@@ -134,7 +140,7 @@ Every control is a radio group with `aria-checked` and one Tab stop, which is th
 
 Under 768 px the side panel opens as a full-screen sheet: the header with `Stäng` stays on top, the controls run in one column, style tiles two across, and `Återställ` sits at the bottom. When the window of an open panel goes under 768 px, the panel becomes that sheet if focus is in it. If focus is elsewhere the panel closes, so it never covers what the person is using.
 
-**Saving.** Every change applies at once and is saved 400 ms after the last change. A save holds what the person changed, over the newest values that the window has read. When the 400 ms end while the window still reads the values again, as after its return to the front, the save waits until that read has ended. So it takes back nothing else that another window saved before this one came to the front. If the read fails, the save goes over the values that the window has. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
+**Saving.** Every change applies at once and is saved 400 ms after the last change. A save holds what the person changed, over the newest values that the window has read. Another window may have saved meanwhile, so the save goes only once the window's values are fresh: no read of the session or of the values runs, as after the window's return to the front, and none has marked them old. When they are not fresh, the save reads them itself, also when the person has gone to Hantera ditt NortFox ID or to another company. So it takes back nothing else that another window saved before this one came to the front. If that read fails, or the browser is offline, the save goes over the values that the window has. The wait has no upper limit but the read's own 30 seconds. A tab that closes, reloads or leaves sends the choice that waits at once instead, over the values that it has. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
 
 ### Words in the switcher
 
