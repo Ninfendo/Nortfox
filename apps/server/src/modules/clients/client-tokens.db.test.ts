@@ -4,18 +4,22 @@
 // gave (slice 2e, Clients 2 and 3; plan 2.12, 2.14; P11's half, L7). A
 // deletion stops every one of them on the next request, in every company
 // that activated the client, and the client no longer proves itself. A
-// change leaves each consent with the scopes it was given: the program gets
-// new scopes with a new activation, and what it holds goes on. A new secret
-// ends the old one at once, and no token. The companies, the people and the
-// programs are made up.
+// change leaves each consent with the scopes it was given, a person's and a
+// service account's: the program gets new scopes with a new activation, and
+// what it holds goes on. A new secret ends the old one at once, and no
+// token. The companies, the people and the programs are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
 import { sendSecretWrite, type MadeClient } from "../../../test/clients.ts";
 import {
+  PROGRAM_PLAIN,
   PROGRAM_REFUSALS,
+  accountTokensOf,
   approveProgram,
+  approveServiceAccount,
+  askForAccount,
   compatibleQuery,
   exchangeProgramCode,
   expectNamesNobody,
@@ -42,6 +46,8 @@ describe("a client's tokens and the client", () => {
   let db: TestDatabase;
   let app: Client;
   let owner: Client;
+  /** Finds a service account, past row level security. */
+  let superuser: Client;
   let pool: AppPool;
   let server: SignInApp;
   /** Alfa registers the clients; Alfa and Beta activate them. */
@@ -52,6 +58,7 @@ describe("a client's tokens and the client", () => {
     db = await freshDatabase();
     app = await db.connect("app");
     owner = await db.connect("owner");
+    superuser = await db.admin();
     pool = appPool(db, 4);
     // The database's clock ends an invitation, so the server's starts there.
     server = signInApp(pool.database, { clock: testClock(new Date()) });
@@ -126,6 +133,25 @@ describe("a client's tokens and the client", () => {
     expect(next.scope).toBe("profile");
     expect(await scopesListed(beta.session, program)).toEqual([["profile"]]);
     expect((await readAsProgram(server, next.access_token)).status).toBe(400);
+  });
+
+  it("a change leaves a service account's consent with the scopes it was given: its client credentials and a code that waits give those, and no scope that the client got since (L7)", async () => {
+    const program = await makeProgram(server, alfa.session, { name: "Lagersystemet" });
+    const { code: waiting } = await approveServiceAccount(server, superuser, program, alfa, ["companyinformation", "profile"]);
+    await change(program, { scopes: ["profile", "bookkeeping"] });
+    const tenantId = alfa.row.database_number;
+    const tokens = await accountTokensOf(server, program, tenantId);
+    expect(tokens.scope).toBe("companyinformation profile");
+    await expectReads(server, tokens.access_token);
+    // The scope that the client got since is not the account's.
+    await expectProgramRefused(await askForAccount(server, program, tenantId, { scope: "bookkeeping" }), {
+      type: PROGRAM_PLAIN,
+      body: '{"error":"invalid_scope","error_description":"An unsupported scope was requested"}',
+    });
+    expect(await scopesListed(alfa.session, program)).toEqual([["companyinformation", "profile"]]);
+    const exchanged = await programTokensOf(await exchangeProgramCode(server, program, waiting));
+    expect(exchanged.scope).toBe("companyinformation profile");
+    await expectReads(server, exchanged.access_token);
   });
 
   it("a new secret ends the old one at once at both endpoints, and the tokens go on under the new one", async () => {
