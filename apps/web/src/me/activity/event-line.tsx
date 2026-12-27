@@ -94,6 +94,8 @@ const THINGS = {
   "password-reset": nothing,
   "email-changed": nothing,
   "mobile-changed": nothing,
+  // Its words name the new language (event-words.ts), so its line has no end.
+  "language-changed": nothing,
   "personal-identity-number-added": nothing,
   "totp-changed": nothing,
   "two-step-changed": twoStepChoice,
