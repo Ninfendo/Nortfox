@@ -20,14 +20,24 @@ import { addBooks, balanced, bookVoucher, someUser, writeRow, writeVoucher, type
 /** How many connections book at the same time, back to back. Three kept a change waiting for as long as they ran. */
 const BOOKERS = 3;
 
-/** How long the bookers book, at most, in milliseconds. */
-const BOOK_FOR = 8_000;
+/** How many times each booker has booked when the change starts, so the bookings overlap by then. */
+const BOOKINGS_FIRST = 3;
 
-/** How long the bookers go on booking before the change starts, once each could have booked once, in milliseconds. */
-const OVERLAP_FIRST = 300;
-
-/** How long the test waits at most for the first bookings, and for a booking after the change, in milliseconds. */
-const WAIT_AT_MOST = 3_000;
+/**
+ * How many bookings the bookers make at most while the change waits, all
+ * together. Then they stop by themselves, so a change that never gets its
+ * turn commits at last, and the test fails. The test counts bookings and
+ * reads no clock, so a slow machine changes nothing (issue #224). A change
+ * waits only for the bookings that were open: two or three passed it in each
+ * run measured.
+ *
+ * The count alone does not prove the turn. A change that takes none may still
+ * get in by chance, at a moment when no booking holds its row. The account's
+ * always does: a booking locks its accounts after the counter of its series,
+ * so of these bookings, all in one series, only one at a time holds them. The
+ * test of the order, right after, fails for each change that takes no turn.
+ */
+const BOOKINGS_MEANWHILE = 120;
 
 type Change = (books: Books) => readonly [sql: string, params: readonly unknown[]];
 
@@ -50,6 +60,8 @@ describe("the company's turn", () => {
   let app: Client;
   let changer: Client;
   let bookers: Client[];
+  /** The superuser, who alone may ask which backend waits for which. */
+  let watcher: Client;
   const who = someUser();
   const setter = someUser();
 
@@ -58,6 +70,7 @@ describe("the company's turn", () => {
     app = await db.connect("app");
     changer = await db.connect("app");
     bookers = await Promise.all(Array.from({ length: BOOKERS }, () => db.connect("app")));
+    watcher = await db.admin();
   });
 
   afterAll(async () => {
@@ -66,38 +79,71 @@ describe("the company's turn", () => {
 
   it.each(CHANGES)("commits %s while bookings overlap, and the bookings go on after it", async (_name, change) => {
     const books = await addBooks(app, who);
-    const deadline = Date.now() + BOOK_FOR;
     let stop = false;
-    /** When each booking committed, by the clock of this process. */
-    const committed: number[] = [];
-    const booking = bookers.map(async (client) => {
-      while (!stop && Date.now() < deadline) {
-        await bookVoucher(client, books.company, { year: books.year.id, series: "A", date: "2090-06-15", rows: balanced(500n) }, who);
-        committed.push(Date.now());
+    /** How many bookings each booker has committed. */
+    const committed = bookers.map(() => 0);
+    const all = (): number => committed.reduce((sum, count) => sum + count, 0);
+    /** How many bookings had committed when the change started, while it runs. */
+    let changing: number | undefined;
+    let running = BOOKERS;
+    const booking = bookers.map(async (client, booker) => {
+      try {
+        while (!stop && (changing === undefined || all() - changing < BOOKINGS_MEANWHILE)) {
+          await bookVoucher(client, books.company, { year: books.year.id, series: "A", date: "2090-06-15", rows: balanced(500n) }, who);
+          committed[booker] = (committed[booker] ?? 0) + 1;
+        }
+      } finally {
+        running -= 1;
       }
     });
-    /** Waits, for at most WAIT_AT_MOST, until `done` holds. */
+    /** Waits until `done` holds, or a booker has stopped, which none does before the test stops them. */
     const until = async (done: () => boolean): Promise<void> => {
-      for (let waited = 0; waited < WAIT_AT_MOST && !done(); waited += 10) {
+      while (!done() && running === BOOKERS) {
         await delay(10);
       }
     };
     try {
-      await until(() => committed.length >= BOOKERS);
-      await delay(OVERLAP_FIRST);
+      await until(() => committed.every((count) => count >= BOOKINGS_FIRST));
       const [sql, params] = change(books);
-      const startedAt = Date.now();
+      const before = all();
+      changing = before;
       await inTransaction(changer, { company: books.company, ...setter }, () => changer.query(sql, [...params]));
-      const changedAt = Date.now();
+      changing = undefined;
+      const changedAfter = all();
       // The change committed while the bookings still ran, and soon, not when they would have stopped by themselves.
-      expect(changedAt).toBeLessThan(deadline);
-      expect(changedAt - startedAt).toBeLessThan(BOOK_FOR / 2);
-      await until(() => committed.some((at) => at > changedAt));
-      expect(committed.filter((at) => at > changedAt).length).toBeGreaterThan(0);
+      expect(running).toBe(BOOKERS);
+      expect(changedAfter - before).toBeLessThan(BOOKINGS_MEANWHILE / 2);
+      await until(() => all() > changedAfter);
+      expect(all()).toBeGreaterThan(changedAfter);
     } finally {
       stop = true;
       await Promise.all(booking);
     }
+  });
+
+  it.each(CHANGES)("lets a booking that comes after %s wait behind it, while an earlier booking is open", async (_name, change) => {
+    const books = await addBooks(app, who);
+    const [earlier, later] = bookers as [Client, Client];
+    const [changerPid, laterPid] = [await backendPid(changer), await backendPid(later)];
+    // The earlier booking holds each row that the change waits for. The later one is in another series, so it waits for no counter.
+    await begin(earlier, { company: books.company, ...who });
+    await writeVoucher(earlier, books.company, { year: books.year.id, series: "A", date: "2090-06-15", rows: balanced(500n) });
+    const [sql, params] = change(books);
+    const changed = inTransaction(changer, { company: books.company, ...setter }, () => changer.query(sql, [...params]));
+    let booked: Promise<Voucher> | undefined;
+    let waitsFor: readonly number[] | undefined;
+    try {
+      await untilWaitingForLock(app, changerPid);
+      booked = bookVoucher(later, books.company, { year: books.year.id, series: "K", date: "2090-06-15", referenceType: "INVOICE", rows: balanced(500n) }, who);
+      // It waits, or it has passed the change and waits for nobody.
+      await Promise.race([booked, untilWaitingForLock(app, laterPid)]);
+      const found = await watcher.query<{ pids: number[] }>("SELECT pg_catalog.pg_blocking_pids($1) AS pids", [laterPid]);
+      waitsFor = found.rows[0]?.pids;
+    } finally {
+      await earlier.query("COMMIT");
+      await Promise.all([changed, booked]);
+    }
+    expect(waitsFor).toEqual([changerPid]);
   });
 
   it("takes the company's turn alone before each statement that changes a row that a change of a voucher locks, or a new series", async () => {
