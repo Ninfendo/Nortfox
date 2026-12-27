@@ -326,7 +326,7 @@ describe("the guard of the logo files", () => {
   });
 
   it("refuses a file of BankID's own by its SHA-256, whatever its name", () => {
-    // A made-up file stands for one of BankID's, whose values the list holds once they are given.
+    // A made-up file stands for one of BankID's: the guard's own list is empty, by the owner's choice.
     const file = bytes(drawing("<!-- made up -->"));
     const listed = new Set([sha256(file)]);
     expect(logoFileProblem("docs/mark.bin", file, listed)).toBe("it is a file of BankID's approved logo files");

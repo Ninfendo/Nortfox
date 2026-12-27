@@ -17,7 +17,8 @@
 //   PICTURE_WORDS, such as bankid-logo, BankIdIcon or BANKID_MARK, or a file
 //   that has the brand's name alone, such as bankid.tsx;
 // - that holds BankID's own blue, but for the brand's rules and this guard;
-// - whose SHA-256 is that of one of BankID's approved logo files.
+// - whose SHA-256 is on the list of BankID's approved logo files, which is
+//   empty (BANKID_LOGO_FILES).
 //
 // It reads each file that another one holds in base64 by the same rules: in a
 // data: URL, or as a run of 40 characters or more, also one that is broken
@@ -33,9 +34,10 @@ import { createHash } from "node:crypto";
 /**
  * The SHA-256 of each file in BankID's approved logo zip
  * (https://cdn.bankid.com/images/bankid_masterbrand_v2.zip), and of the zip
- * itself, in lower-case hex. It is empty: no agent fetches a file from
- * BankID, so the owner gives the values, and until then the other forms hold
- * alone. No file of the zip is ever kept.
+ * itself, in lower-case hex. It is empty, by the owner's choice of 2026-12-27:
+ * the other forms hold alone, so a picture of BankID's that has been renamed
+ * passes when nothing in its path or beside it names the brand. No agent
+ * fetches a file from BankID, and no file of the zip is ever kept.
  */
 export const BANKID_LOGO_FILES: ReadonlySet<string> = new Set<string>();
 
