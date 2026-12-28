@@ -48,9 +48,15 @@ export interface IdleDialogProps {
 /** How long the dialog stays after a press at the least, in milliseconds: the second half of a double-click comes within that time. */
 export const STAYS_MS = SECOND_CLICK_MS;
 
-/** The control of the open menu, list or popover that `element` is in, such as a menu's button; null outside one. */
+/**
+ * The control of the open menu, list or popover that `element` is in, such as
+ * a menu's button; null outside one. A select's list lies in a box, which has
+ * focus itself once the pointer has left the list, and the select names the
+ * list, not the box.
+ */
 function controlOf(element: Element | null): HTMLElement | null {
-  const popup = element?.closest("[role=menu], [role=listbox], [data-slot=popover-content]");
+  const box = element?.closest("[data-slot=select-content]");
+  const popup = box ? box.querySelector("[role=listbox]") : element?.closest("[role=menu], [data-slot=popover-content]");
   return popup ? document.querySelector<HTMLElement>(`[aria-controls="${popup.id}"]`) : null;
 }
 
@@ -172,7 +178,8 @@ export function IdleDialog({ left, onKeep }: IdleDialogProps) {
         onClick={(event) => {
           // A key's click has no count.
           if (event.detail > 0 && control !== null && isOpen(control)) {
-            control.click();
+            // Not control.click(), which Base UI takes for a key's: the control would get focus with the ring that a key brings.
+            control.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, detail: 1, pointerType: "mouse" }));
           }
         }}
         onKeyDown={(event) => {

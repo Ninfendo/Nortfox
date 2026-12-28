@@ -89,11 +89,11 @@ catalog:
   zod: 4.6.7
 
 catalogs:
-  # typescript-eslint drives the compiler through the API of TypeScript 6, and
-  # takes no later one: the API of TypeScript 7.1 is another. It gets
-  # TypeScript 6 under the name "typescript"; every tsc run uses TypeScript 7,
-  # which "@typescript/native" is at the root. The membership guard parses the
-  # catalogues of packages/i18n with the same API as typescript-eslint
-  # (scripts/guards/membership.ts).
+  # typescript-eslint drives the compiler through the API of TypeScript 6. Its
+  # support for TypeScript 7.1 is experimental and off by default, and needs
+  # TypeScript 6 beside it. So it gets TypeScript 6 under the name
+  # "typescript"; every tsc run uses TypeScript 7, which "@typescript/native"
+  # is at the root. The membership guard parses the catalogues of packages/i18n
+  # with the same API as typescript-eslint (scripts/guards/membership.ts).
   ts-api:
     typescript: npm:@typescript/typescript6@6.0.2

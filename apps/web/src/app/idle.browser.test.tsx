@@ -41,6 +41,7 @@ import { holdIdleClock, type IdleClock } from "../../test/idle-clock.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
+import { tapWithAStillFinger } from "../../test/still-press.ts";
 import { swedishTexts } from "../../test/swedish-texts.ts";
 import { openPanel, option, panel } from "../../test/switcher.ts";
 import { isNews } from "../../test/tab-news.ts";
@@ -528,7 +529,8 @@ describe("the dialog 2 minutes before the end", () => {
     await expect.element(userMenuButton()).toHaveFocus();
   });
 
-  it.each([
+  /** What stands open with focus in it as the dialog comes: opens it with a click, and gives its button and itself. */
+  const POPUPS = [
     [
       "the user menu",
       async () => {
@@ -555,7 +557,9 @@ describe("the dialog 2 minutes before the end", () => {
         return [button, page.getByRole("dialog", { name: t("companies.switch") })] as const;
       },
     ],
-  ])("leaves %s open behind it after Enter and Esc, with focus where it was, and closes it with a click, which gives focus to its button", async (_what, open) => {
+  ] as const;
+
+  it.each(POPUPS)("leaves %s open behind it after Enter and Esc, with focus where it was, and closes it with a click, which gives focus to its button", async (_what, open) => {
     await page.viewport(1280, 800);
     const [button, popup] = await open();
     await expect.poll(() => popup.element().contains(document.activeElement)).toBe(true);
@@ -595,6 +599,47 @@ describe("the dialog 2 minutes before the end", () => {
     await expectKept();
     await expect.element(stays ? chosen : select).toHaveFocus();
     expect(page.getByRole("option").elements().length > 0).toBe(stays);
+  });
+
+  it.each([
+    ["Avsnitt", 360, "a tap", me.t("me.page.section"), me.t("me.sections.activity"), () => tapWithAStillFinger(continueButton().element())],
+    ["Språk", 1280, "a click", t("user-menu.language"), t("language.en"), () => continueButton().click()],
+  ] as const)("closes the list of %s (%i px) after %s also when the pointer has left it, which takes focus from its option to the box around the list: focus goes to the select", async (_which, width, _way, name, pointedAt, keep) => {
+    await page.viewport(width, 740);
+    await renderApp(browserWith(QUARTER).client, "/me");
+    const select = page.getByRole("combobox", { name });
+    await select.click();
+    const pointed = page.getByRole("option", { name: pointedAt });
+    await pointed.hover();
+    await expect.element(pointed).toHaveFocus();
+    const list = page.getByRole("listbox").element();
+    await userEvent.hover(document.documentElement, { position: { x: 5, y: 5 }, force: true });
+    await expect.poll(() => list.contains(document.activeElement)).toBe(false);
+    expect(document.activeElement?.contains(list)).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+    to(12);
+    await expect.element(continueButton()).toHaveFocus();
+    await keep();
+    await expectKept();
+    await expect.element(select).toHaveFocus();
+    await expect.element(select).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => page.getByRole("option").elements()).toEqual([]);
+  });
+
+  it.each(
+    POPUPS.flatMap(([what, open]) => [
+      [what, "a click", open, () => continueButton().click()] as const,
+      [what, "a tap", open, () => tapWithAStillFinger(continueButton().element())] as const,
+    ]),
+  )("gives focus to the button of %s after %s without the ring that a key brings, since no key was pressed", async (_what, _way, open, keep) => {
+    await page.viewport(1280, 800);
+    const [button] = await open();
+    to(12);
+    await expect.element(continueButton()).toHaveFocus();
+    await keep();
+    await expectKept();
+    await expect.element(button).toHaveFocus();
+    expect(button.element().matches(":focus-visible")).toBe(false);
   });
 
   it.each([
