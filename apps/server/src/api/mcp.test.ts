@@ -2744,6 +2744,21 @@ describe("tools/list", () => {
     }
     await client.close();
   });
+
+  it.each(MCP_ERAS)("answers a request that breaks the protocol's own schema as the client's fault, -32602, and not the server's, -32603 (%s)", async (era) => {
+    const revision = era === "2025" ? { "mcp-protocol-version": "2025-06-18" } : { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" };
+    const meta = { [PROTOCOL_VERSION_META_KEY]: "2026-07-28", [CLIENT_INFO_META_KEY]: { name: "nortfox-tests", version: "0.0.0" }, [CLIENT_CAPABILITIES_META_KEY]: {} };
+    const response = await app.hono.request("/mcp", {
+      method: "POST",
+      headers: { ...bearer("reader"), "content-type": "application/json", accept: "application/json, text/event-stream", ...revision },
+      // A cursor is a text.
+      body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/list", params: { cursor: 5, ...(era === "2025" ? {} : { _meta: meta }) } }),
+    });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    const answer = JSON.parse(era === "2025" ? (/^data: (.*)$/m.exec(text)?.[1] ?? "") : text) as unknown;
+    expect(answer).toMatchObject({ jsonrpc: "2.0", id: 5, error: { code: -32602 } });
+  });
 });
 
 describe("tools/call", () => {

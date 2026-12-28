@@ -717,7 +717,7 @@ A good grant answers `access_token` (`nfo_`), `token_type: "Bearer"`, `expires_i
 - its `outputSchema` is the REST answer's shape, and an empty object for an operation that answers with no body;
 - `annotations.readOnlyHint` is true for an operation that does not write.
 
-A tool call answers the same JSON as the REST call, as structured content and as the same JSON in one text block. A refusal answers the same problem details as `/v1`, in a result marked `isError`. A tool name that the registry does not hold is a protocol error. Each tool call is one request, with one transaction and the same rules as REST.
+A tool call answers the same JSON as the REST call, as structured content and as the same JSON in one text block. A refusal answers the same problem details as `/v1`, in a result marked `isError`. A tool name that the registry does not hold is a protocol error, `-32602`, and so is a request whose parameters break MCP's own schema, such as a `cursor` that is not a text. Each tool call is one request, with one transaction and the same rules as REST.
 
 The tool of an operation that serves the browser's session, such as a sign-in, is listed like any other, and refuses every call with 403 `browser-only` before it reads an argument. An MCP client signs in through OAuth instead. Any other tool checks the token before it reads an argument, as `/v1` does: the tool of an operation that needs a browser session, such as `createApiToken` or `listRecentCompanies`, refuses it with 403 `session-required`, so an MCP client never makes an API token; a token that lacks the tool's scope gets 403 `scope-missing`; and one whose person lacks the permission 403 `permission-missing`. Each comes in a result marked `isError`.
 
