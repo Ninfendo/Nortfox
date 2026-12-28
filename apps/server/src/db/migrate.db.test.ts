@@ -6,8 +6,9 @@ import { join } from "node:path";
 import type { Client } from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { urlOf } from "../../test/cluster.ts";
-import { emptyDatabase, failureOf, type TestDatabase } from "../../test/database.ts";
+import { emptyDatabase, failureOf, inTransaction, type TestDatabase } from "../../test/database.ts";
 import { addIdentity, anonymously, later, tokenHash } from "../../test/identities.ts";
+import { ACCOUNT_COLUMNS, addCompany, addFiscalYear, someUser, type Account } from "../../test/ledger.ts";
 import { MIGRATIONS_FOLDER, checksum, migrate, migrateFromEnvironment, readMigrations, type Migration } from "./migrate.ts";
 import { tableGuardProblems } from "./table-guard.ts";
 
@@ -175,6 +176,65 @@ $path$;
     expect(before.rows).toEqual([{ ended: false }, { ended: true }]);
     expect(await migrate(owner, migrations)).toEqual(migrations.slice(upTo0006.length).map((migration) => migration.name));
     expect((await owner.query("SELECT id FROM access.sessions")).rows).toEqual([]);
+  });
+
+  /** A database of 0026 with one company and its year 2090, and what adds an account to it as 0026 has them. */
+  async function upTo0026(): Promise<{ owner: Client; app: Client; company: string; migrations: Migration[]; add: (number: number, description: string) => Promise<void> }> {
+    const { db, owner } = await empty();
+    const migrations = readMigrations();
+    const before = migrations.slice(0, migrations.findIndex((migration) => migration.name.startsWith("0027_")));
+    expect(before.at(-1)?.name).toMatch(/^0026_/);
+    await migrate(owner, before);
+    const app = await db.connect("app");
+    const company = await addCompany(app);
+    const year = await addFiscalYear(app, company, { from: "2090-01-01", to: "2090-12-31" });
+    const add = async (number: number, description: string): Promise<void> => {
+      await inTransaction(app, { company, ...someUser() }, () =>
+        app.query("INSERT INTO ledger.accounts (company_id, fiscal_year_id, number, description, active) VALUES ($1, $2, $3, $4, $5)", [company, year.id, number, description, number !== 6110]),
+      );
+    };
+    return { owner, app, company, migrations, add };
+  }
+
+  it("applies 0027 to a database of 0026 that holds accounts: each keeps its fields, its modified time and its history, and gets the new fields' defaults", async () => {
+    const { owner, app, company, migrations, add } = await upTo0026();
+    await add(1930, "Företagskonto");
+    await add(6110, "Ärenden");
+    const read = async (): Promise<unknown[][]> =>
+      inTransaction(app, { company }, async () => [
+        (await app.query("SELECT id, company_id, fiscal_year_id, number, description, active, modified_at::text FROM ledger.accounts ORDER BY number")).rows,
+        (await app.query("SELECT * FROM audit.history ORDER BY id")).rows,
+      ]);
+    const before = await read();
+    expect(before[0]).toHaveLength(2);
+    expect(await migrate(owner, migrations)).toContain("0027_accounts.sql");
+    expect(await read()).toEqual(before);
+    const accounts = await inTransaction(app, { company }, async () =>
+      (await app.query<Account>(`SELECT ${ACCOUNT_COLUMNS} FROM ledger.accounts ORDER BY ledger.name_order(description) COLLATE "C"`)).rows,
+    );
+    expect(accounts.map((account) => account.number)).toEqual([1930, 6110]);
+    for (const account of accounts) {
+      expect(account).toMatchObject({
+        active: account.number === 1930,
+        vat_code: null,
+        sru: null,
+        default_side: null,
+        transaction_information_settings: "allowed",
+        transaction_information: "",
+        cost_center_settings: "allowed",
+        project_settings: "allowed",
+      });
+    }
+  });
+
+  it("stops at 0027 when an account breaks one of its checks, names the check, and leaves the database as it was", async () => {
+    const { owner, app, company, migrations, add } = await upTo0026();
+    await add(1930, "\u00a0");
+    await expect(migrate(owner, migrations)).rejects.toThrow(/^0027_accounts\.sql: .*"accounts_description_not_blank"/);
+    expect((await applied(owner)).at(-1)?.name).toMatch(/^0026_/);
+    expect(await exists(owner, "access.vat_codes")).toBe(false);
+    const left = await inTransaction(app, { company }, () => app.query("SELECT number, description FROM ledger.accounts"));
+    expect(left.rows).toEqual([{ number: 1930, description: "\u00a0" }]);
   });
 
   it("lets two runners at once apply each migration once", async () => {

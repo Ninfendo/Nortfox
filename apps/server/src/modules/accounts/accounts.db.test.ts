@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Accounts (rules 10, 12 and 24 of the slice): each belongs to a fiscal year,
-// with a number that never changes, a name and an active flag. Every accepted
-// change moves its modified time, and a refused one moves nothing. An unused
-// account can be removed, and the behandlingshistorik keeps its last state.
-// One that holds rows cannot, with the number of vouchers that hold them.
+// Accounts (rules 10, 12 and 24 of slice 2a, and slice 3a's fields): each
+// belongs to a fiscal year, with a number that never changes, a name, an
+// active flag, a VAT code, an SRU code, a default side and its rules for a
+// voucher row. Every accepted change moves its modified time, and a refused
+// one moves nothing. An unused account can be removed, and the
+// behandlingshistorik keeps its last state. One that holds rows cannot, with
+// the number of vouchers that hold them. Accounts sort by their VAT code in C
+// order and by their name in Swedish order.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { UNIQUE_VIOLATION, expectError, expectRefusal, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
+import { CHECK_VIOLATION, UNIQUE_VIOLATION, expectError, expectRefusal, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import {
   ACCOUNT_COLUMNS,
   addAccount,
@@ -77,6 +80,13 @@ describe("accounts", () => {
       number: 1930,
       description: "Företagskonto",
       active: true,
+      vat_code: null,
+      sru: null,
+      default_side: null,
+      transaction_information_settings: "allowed",
+      transaction_information: "",
+      cost_center_settings: "allowed",
+      project_settings: "allowed",
       modified_at: account?.modified_at,
       started,
       ended,
@@ -88,7 +98,193 @@ describe("accounts", () => {
     const columns = await app.query<{ name: string }>(
       "SELECT attname::text AS name FROM pg_catalog.pg_attribute WHERE attrelid = 'ledger.accounts'::pg_catalog.regclass AND attnum > 0 AND NOT attisdropped ORDER BY attnum",
     );
-    expect(columns.rows.map((row) => row.name)).toEqual(["id", "company_id", "fiscal_year_id", "number", "description", "active", "modified_at"]);
+    expect(columns.rows.map((row) => row.name)).toEqual([
+      "id",
+      "company_id",
+      "fiscal_year_id",
+      "number",
+      "description",
+      "active",
+      "modified_at",
+      "vat_code",
+      "sru",
+      "default_side",
+      "transaction_information_settings",
+      "transaction_information",
+      "cost_center_settings",
+      "project_settings",
+    ]);
+  });
+
+  it("keeps the VAT code, the SRU code, the default side and the rules for a voucher row, moves the modified time with each, and shows them in the behandlingshistorik", async () => {
+    const { company, year } = await companyWithYear();
+    let account = await addAccount(app, company, year, { number: 3001, description: "Försäljning", vatCode: "MP1", sru: 7410 });
+    expect(account).toMatchObject({ vat_code: "MP1", sru: 7410 });
+    const changes = [
+      { vat_code: "ÖTEU" },
+      { sru: 2_147_483_647 },
+      { default_side: "credit" },
+      { default_side: "debit" },
+      { transaction_information_settings: "mandatory" },
+      { transaction_information_settings: "not-allowed" },
+      { transaction_information_settings: "allowed", transaction_information: "å".repeat(100) },
+      { cost_center_settings: "mandatory", project_settings: "not-allowed" },
+      { cost_center_settings: "not-allowed", project_settings: "mandatory" },
+      { vat_code: null, sru: null, default_side: null, transaction_information: "" },
+    ] as const satisfies readonly Partial<Account>[];
+    for (const change of changes) {
+      const set = Object.keys(change).map((column, index) => `${column} = $${String(index + 2)}`);
+      const [changed] = await asApp(company, `UPDATE ledger.accounts SET ${set.join(", ")} WHERE id = $1 RETURNING ${ACCOUNT_COLUMNS}`, [
+        account.id,
+        ...(Object.values(change) as unknown[]),
+      ]);
+      expect(changed, JSON.stringify(change)).toEqual({ ...account, ...change, modified_at: changed?.modified_at });
+      expect(await isAfter(app, changed?.modified_at ?? "", account.modified_at), JSON.stringify(change)).toBe(true);
+      account = changed ?? account;
+    }
+    const history = await inTransaction(app, { company }, async () =>
+      app.query<{ old_values: Partial<Account> | null; new_values: Partial<Account> }>(
+        "SELECT old_values, new_values FROM audit.history WHERE table_name = 'ledger.accounts' AND row_id = $1 ORDER BY id",
+        [account.id],
+      ),
+    );
+    expect(history.rows).toHaveLength(1 + changes.length);
+    expect(history.rows[0]?.new_values).toMatchObject({ vat_code: "MP1", sru: 7410, default_side: null, transaction_information_settings: "allowed", transaction_information: "" });
+    for (const [index, change] of changes.entries()) {
+      expect(history.rows[index + 1]?.new_values, JSON.stringify(change)).toMatchObject(change);
+      expect(history.rows[index + 1]?.old_values, JSON.stringify(change)).toEqual(history.rows[index]?.new_values);
+    }
+  });
+
+  it("takes the numbers 1 and 9999, a name of 200 characters, and one with a no-break space or a line break between its words", async () => {
+    const { company, year } = await companyWithYear();
+    for (const [number, description] of [
+      [1, "K"],
+      [9999, "Å".repeat(200)],
+      [1930, "Företags\u00a0konto"],
+      [1931, "Företags\r\nkonto"],
+      [1932, "\u00a0Kassa"],
+    ] as const) {
+      expect(await addAccount(app, company, year, { number, description })).toMatchObject({ number, description });
+    }
+  });
+
+  it.each([
+    ["the number 0", { number: 0 }, "accounts_number_range"],
+    ["a number below 0", { number: -1 }, "accounts_number_range"],
+    ["a number of five digits", { number: 10_000 }, "accounts_number_range"],
+    ["an empty name", { description: "" }, "accounts_description_length"],
+    ["a name of 201 characters", { description: "å".repeat(201) }, "accounts_description_length"],
+    ["a name of one space", { description: " " }, "accounts_description_not_blank"],
+    ["a name of one no-break space", { description: "\u00a0" }, "accounts_description_not_blank"],
+    ["a name of one line feed", { description: "\n" }, "accounts_description_not_blank"],
+    ["a name of a no-break space and a line break", { description: "\u00a0\r\n" }, "accounts_description_not_blank"],
+    ["a VAT code that is not on the list", { vat_code: "MP4" }, "accounts_vat_code"],
+    ["a VAT code in small letters", { vat_code: "mp1" }, "accounts_vat_code"],
+    ["the SRU code 0", { sru: 0 }, "accounts_sru_range"],
+    ["an SRU code below 0", { sru: -1 }, "accounts_sru_range"],
+    ["a third default side", { default_side: "both" }, "accounts_default_side_known"],
+    ["a fourth rule for the row's text", { transaction_information_settings: "forbidden" }, "accounts_transaction_information_settings_known"],
+    ["a proposed row text of 101 characters", { transaction_information: "å".repeat(101) }, "accounts_transaction_information_length"],
+    ["a fourth rule for the cost centre", { cost_center_settings: "" }, "accounts_cost_center_settings_known"],
+    ["a fourth rule for the project", { project_settings: "ALLOWED" }, "accounts_project_settings_known"],
+  ] as const)("refuses %s, for a new account and for one that is there", async (_what, value, constraint) => {
+    const { company, year } = await companyWithYear();
+    const account = await addAccount(app, company, year, { number: 1930 });
+    const row: Record<string, unknown> = { company_id: company, fiscal_year_id: year, number: 1910, description: "Kassa", ...value };
+    const places = Object.keys(row).map((_column, index) => `$${String(index + 1)}`);
+    const state = constraint === "accounts_vat_code" ? FOREIGN_KEY_VIOLATION : CHECK_VIOLATION;
+    await expectError(
+      asApp(company, `INSERT INTO ledger.accounts (${Object.keys(row).join(", ")}) VALUES (${places.join(", ")})`, Object.values(row)),
+      state,
+      new RegExp(`"${constraint}"`),
+    );
+    // A number never changes, so the trigger refuses it first.
+    if (!("number" in value)) {
+      const [[column, wrong] = ["", ""]] = Object.entries(value);
+      await expectError(asApp(company, `UPDATE ledger.accounts SET ${column} = $2 WHERE id = $1`, [account.id, wrong]), state, new RegExp(`"${constraint}"`));
+    }
+    expect(await asApp(company, `SELECT ${ACCOUNT_COLUMNS} FROM ledger.accounts`)).toEqual([account]);
+  });
+
+  it("refuses an account with no rule for a voucher row, or with no proposed row text but the empty one", async () => {
+    const { company, year } = await companyWithYear();
+    const account = await addAccount(app, company, year, { number: 1930 });
+    for (const column of ["transaction_information_settings", "transaction_information", "cost_center_settings", "project_settings"]) {
+      await expectError(asApp(company, `UPDATE ledger.accounts SET ${column} = NULL WHERE id = $1`, [account.id]), NOT_NULL_VIOLATION, new RegExp(`"${column}"`));
+    }
+  });
+
+  describe("the orders of a list", () => {
+    /** The numbers of a new year's accounts, one for each value, as the app reads them in `order`; 1000 is the first value's. */
+    async function numbersBy(order: string, accounts: readonly Omit<Parameters<typeof addAccount>[3], "number">[]): Promise<number[]> {
+      const { company, year } = await companyWithYear();
+      for (const [index, account] of accounts.entries()) {
+        await addAccount(app, company, year, { number: 1000 + index, ...account });
+      }
+      const listed = await asApp(company, `SELECT ${ACCOUNT_COLUMNS} FROM ledger.accounts ORDER BY ${order}`);
+      return listed.map((account) => account.number);
+    }
+
+    it("puts the VAT codes in C order, whatever the database's own order is: ÖTEU comes last, after VTEU", async () => {
+      const codes = ["ÖTEU", "VTEU", "OTTU", "MP1", "3VEU", "A", "UTFU1"];
+      const order = await numbersBy("vat_code, number", codes.map((vatCode) => ({ vatCode })));
+      expect(order.map((number) => codes[number - 1000])).toEqual(["3VEU", "A", "MP1", "OTTU", "UTFU1", "VTEU", "ÖTEU"]);
+    });
+
+    it("puts the names in Swedish order: å, ä and ö after z, capital and small letters as one, é as e and ü as y", async () => {
+      const names = ["Öresavrundning", "ärenden", "Årsavgifter", "zoner", "Zebror", "ytor", "Übersetzung", "yxor", "Éclairer", "elavgifter", "Edsvara", "avgifter", "Avdrag", "1 mars"];
+      const order = await numbersBy('ledger.name_order(description) COLLATE "C", number', names.map((description) => ({ description })));
+      expect(order.map((number) => names[number - 1000])).toEqual([
+        "1 mars",
+        "Avdrag",
+        "avgifter",
+        "Éclairer",
+        "Edsvara",
+        "elavgifter",
+        "Übersetzung",
+        "ytor",
+        "yxor",
+        "Zebror",
+        "zoner",
+        "Årsavgifter",
+        "ärenden",
+        "Öresavrundning",
+      ]);
+    });
+
+    it("sorts a letter that is written as two characters as the same letter written as one", async () => {
+      const names = ["O\u0308b", "Öa", "Öc", "A\u030aa", "Äa", "Z", "O"];
+      const order = await numbersBy('ledger.name_order(description) COLLATE "C", number', names.map((description) => ({ description })));
+      expect(order.map((number) => names[number - 1000])).toEqual(["O", "Z", "A\u030aa", "Äa", "Öa", "O\u0308b", "Öc"]);
+    });
+
+    it.each([
+      ["å in both forms, small and capital", ["å", "Å", "a\u030a", "A\u030a"], "{"],
+      ["ä and its Danish and Norwegian kin", ["ä", "Ä", "a\u0308", "æ", "Æ"], "|"],
+      ["ö and its Danish and Norwegian kin", ["ö", "Ö", "O\u0308", "ø", "Ø"], "}"],
+      ["ü as y", ["ü", "Ü", "u\u0308", "y", "Y"], "y"],
+      ["a letter with another mark as the letter", ["é", "É", "è", "ê", "e\u0301", "e"], "e"],
+      ["two letters for ß", ["ß", "SS"], "ss"],
+      ["what is no letter as it is", ["1 (a)\u00a0"], "1 (a)\u00a0"],
+    ])("gives %s", async (_what, names, sorted) => {
+      const { company } = await companyWithYear();
+      const found = await inTransaction(app, { company }, async () =>
+        app.query<{ sorted: string }>("SELECT ledger.name_order(name) AS sorted FROM pg_catalog.unnest($1::text[]) AS name", [names]),
+      );
+      expect(found.rows.map((row) => row.sorted)).toEqual(names.map(() => sorted));
+    });
+
+    it("has an index for each order and for the VAT codes and the SRU codes, with the active flag in its key", async () => {
+      const indexes = await app.query<{ definition: string }>(
+        "SELECT pg_catalog.pg_get_indexdef(indexrelid) AS definition FROM pg_catalog.pg_index WHERE indrelid = 'ledger.accounts'::pg_catalog.regclass AND NOT indisunique ORDER BY 1",
+      );
+      expect(indexes.rows.map((row) => row.definition)).toEqual([
+        'CREATE INDEX accounts_by_name ON ledger.accounts USING btree (company_id, fiscal_year_id, ledger.name_order(description) COLLATE "C", number, active)',
+        "CREATE INDEX accounts_by_sru ON ledger.accounts USING btree (company_id, fiscal_year_id, sru, number, active)",
+        "CREATE INDEX accounts_by_vat_code ON ledger.accounts USING btree (company_id, fiscal_year_id, vat_code, number, active)",
+      ]);
+    });
   });
 
   it("refuses the same number twice in one year, and lets another year and another company have it", async () => {

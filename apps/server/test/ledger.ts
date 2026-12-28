@@ -296,24 +296,43 @@ export interface Account {
   readonly number: number;
   readonly description: string;
   readonly active: boolean;
+  readonly vat_code: string | null;
+  readonly sru: number | null;
+  readonly default_side: AccountSide | null;
+  readonly transaction_information_settings: AccountRule;
+  readonly transaction_information: string;
+  readonly cost_center_settings: AccountRule;
+  readonly project_settings: AccountRule;
   readonly modified_at: string;
 }
 
-export const ACCOUNT_COLUMNS = "id, company_id, fiscal_year_id, number, description, active, modified_at::text AS modified_at";
+/** The side that a new voucher row on an account starts on. */
+export type AccountSide = "debit" | "credit";
+
+/** What an account says of a voucher row's text, cost centre and project. */
+export type AccountRule = "allowed" | "mandatory" | "not-allowed";
+
+/** An account's columns but its modified time, in the table's order. */
+const PLAIN_ACCOUNT_COLUMNS =
+  "id, company_id, fiscal_year_id, number, description, active, vat_code, sru, default_side, transaction_information_settings, transaction_information, cost_center_settings, project_settings";
+
+export const ACCOUNT_COLUMNS = `${PLAIN_ACCOUNT_COLUMNS}, modified_at::text AS modified_at`;
 
 export interface NewAccount {
   readonly number: number;
   readonly description?: string;
   readonly active?: boolean;
+  readonly vatCode?: string;
+  readonly sru?: number;
 }
 
 /** Adds an account to a fiscal year as `client`, and gives its row. */
 export async function addAccount(client: Client, company: string, year: string, account: NewAccount, who: Actor = someUser()): Promise<Account> {
   return inTransaction(client, { company, ...who }, async () => {
     const found = await client.query<Account>(
-      `INSERT INTO ledger.accounts (company_id, fiscal_year_id, number, description, active)
-       VALUES ($1, $2, $3, $4, $5) RETURNING ${ACCOUNT_COLUMNS}`,
-      [company, year, account.number, account.description ?? "Kassa", account.active ?? true],
+      `INSERT INTO ledger.accounts (company_id, fiscal_year_id, number, description, active, vat_code, sru)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${ACCOUNT_COLUMNS}`,
+      [company, year, account.number, account.description ?? "Kassa", account.active ?? true, account.vatCode ?? null, account.sru ?? null],
     );
     const [row] = found.rows;
     if (row === undefined) {

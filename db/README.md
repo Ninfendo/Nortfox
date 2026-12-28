@@ -254,6 +254,21 @@ A change of what a lock depends on and a change of a voucher never overlap. The 
 
 `ledger.accounts` holds each fiscal year's accounts: the `number`, the name `description`, and `active` (true unless told otherwise). A number is unique in its year (a unique key), and an account's number, year and id never change (`immutable_field`). `modified_at` moves with every accepted change. Only the trigger writes it: one given on insert is refused (`immutable_field`), and one written by an update too (`internal_only`). A refused change moves nothing. The app may insert, change and remove accounts. An unused account can be removed, and the behandlingshistorik keeps its last state. An account that holds rows cannot be removed (`account_has_rows`, with the number of vouchers that hold a row on it, struck rows included); `ledger.account_voucher_count` counts them. A deleted voucher holds no rows: its rows are in the record of deleted vouchers, with the account's name. A new row reads its account's `active` flag from the account's row locked `FOR SHARE` until the transaction ends. So a change of the account waits for an open new row on it, and a new row waits for an open change of the account and then reads it.
 
+Migration 0027 gave an account the rest of its fields:
+
+| Column | What it holds |
+| --- | --- |
+| `vat_code` | Momskod: one of `access.vat_codes` (the schema access, below), or none (`accounts_vat_code`, `23503`) |
+| `sru` | the SRU code, 1 or more, or none (`accounts_sru_range`) |
+| `default_side` | Föreslå debet/kredit: `debit`, `credit`, or none (`accounts_default_side_known`) |
+| `transaction_information_settings` | Transaktionsinfo: `allowed` (the default), `mandatory` or `not-allowed` (`accounts_transaction_information_settings_known`) |
+| `transaction_information` | Föreslå transaktionsinfo: at most 100 characters, by default empty (`accounts_transaction_information_length`) |
+| `cost_center_settings`, `project_settings` | the same three values, for the cost centre and for the project of a voucher row (`accounts_cost_center_settings_known`, `accounts_project_settings_known`) |
+
+It also checks the first two: the number is 1 to 9999 (`accounts_number_range`), and the name is 1 to 200 characters (`accounts_description_length`) and not only white space, line breaks and the no-break space included (`accounts_description_not_blank`). What counts as white space is Unicode's list, under `pg_unicode_fast`, not the database's locale. These checks are PostgreSQL's own (`23514`). Nothing in the database reads the rules for a voucher row yet: they are there for the operations to come.
+
+`ledger.name_order(name)` gives the key that sorts a name in Swedish order, compared in C order. Capital and small letters are one; å, ä and ö come after z, with æ and ø as ä and ö; ü sorts as y, and another letter with a mark as the letter without it. It stands on no ICU collation, whose order a new ICU version may change under an index. Write it as the index `accounts_by_name` has it, `ORDER BY ledger.name_order(description) COLLATE "C", number`, or the index is of no use. `accounts_by_vat_code` and `accounts_by_sru` serve the orders of the VAT codes and the SRU codes, and the unique key serves the number's. The VAT codes sort in C order too, so `ÖTEU` comes after `VTEU`. The active flag is the last part of each of the three keys, so a list of the active accounts passes the inactive ones in the index.
+
 ## Voucher series
 
 `ledger.voucher_series` holds each fiscal year's series: the `code`, the name `description`, `manual` and `is_closing`. `manual` has no default, so whoever makes a series states it. `is_closing` is false unless told otherwise.
@@ -377,6 +392,7 @@ The install-wide tables:
 | `access.catalogue_groups` | public | the catalogue's groups, in order, each of the kind `program` (a Bokföring group of a program's own rights), `reports` (Rapporter) or `register` (Register/Övrigt), with its screen words |
 | `access.catalogue_permissions` | public | the catalogue's permissions, in order, each in its group, with its screen words, whether it is its group's view right (`is_view`) and whether it is only switched on by hand (`manual_only`) |
 | `access.catalogue_program_permissions` | public | each program's set: the rights it may grant, and whether "Full behörighet" holds each one (`in_full`) |
+| `access.vat_codes` | public | the VAT codes (Momskod), in order (`position`), each with its box in the VAT return (`box`, or none), since 0027. An account names one or none (Accounts, above) |
 | `access.password_credentials` | secret | each identity's password, as an Argon2id hash in the PHC string format |
 | `access.totp_secrets` | secret | each identity's TOTP secrets, sealed, each `pending`, `active` or `replaced`, and the last TOTP step taken |
 | `access.known_devices` | secret | the hash of each device cookie, with its identity and the time a TOTP step last passed on it |
