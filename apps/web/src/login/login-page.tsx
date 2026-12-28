@@ -10,7 +10,9 @@
 // provider (#132). So does a sign-in with the BankID app on this device that
 // no tab waits for any more (bankid/nonce-return.tsx), which may come back to
 // a page that is up already: another code gives another form, which shows its
-// text and takes the focus to it. After the sign-in, the page reads the
+// text and takes the focus to it. When another tab goes on with that sign-in,
+// the page says so in the place of the buttons and the form, until the person
+// asks for them (bankid/other-tab.tsx). After the sign-in, the page reads the
 // session, and the app shows the company picker's page. Under the form,
 // "Glömt ditt lösenord?" opens the reset request and "Använd
 // återställningskod" the recovery screen (login.md, section 3). "Logga in med
@@ -42,6 +44,8 @@ import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { BankIdLogin, bankIdFile } from "../bankid/bankid-login.tsx";
 import { isPhoneOrTablet } from "../bankid/device.ts";
+import { useReturnedSignIn } from "../bankid/nonce-return.tsx";
+import { OtherTab } from "../bankid/other-tab.tsx";
 import { PrivacyNotice } from "../shared/privacy-notice.tsx";
 import { ignoreSecondClick } from "../shared/second-click.ts";
 import { LoginForm } from "./login-form.tsx";
@@ -62,8 +66,8 @@ export function oidcRefusalText(code: string | null): Message | undefined {
   }
 }
 
-/** What the card holds: the sign-in buttons and the form, the BankID view in their place, or the first two again once it has closed. */
-type Card = "form" | "bankid" | "form-again";
+/** What the card holds: the sign-in buttons and the form, the BankID view in their place, the first two again once it has closed, or in place of the line that the sign-in goes on in another tab. */
+type Card = "form" | "bankid" | "form-again" | "form-here";
 
 export interface LoginPageProps {
   /** A notice above the form, such as "Ditt lösenord är ändrat." after a reset (router.tsx). */
@@ -80,6 +84,8 @@ export function LoginPage({ notice }: LoginPageProps) {
   const refusedWith = params.get("error");
   const [methods, setMethods] = useState<LoginMethods | undefined>(undefined);
   const [card, setCard] = useState<Card>("form");
+  // A sign-in that the BankID app came back with. The view under which this tab's own goes on stays.
+  const { goesOn, leave } = useReturnedSignIn();
   const bankIdButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -119,7 +125,15 @@ export function LoginPage({ notice }: LoginPageProps) {
           onOffline={recheck}
           onSignedIn={signedIn}
           onLeave={() => {
+            leave();
             setCard("form-again");
+          }}
+        />
+      ) : goesOn ? (
+        <OtherTab
+          onHere={() => {
+            leave();
+            setCard("form-here");
           }}
         />
       ) : (
@@ -148,7 +162,7 @@ export function LoginPage({ notice }: LoginPageProps) {
           <LoginForm
             key={card === "form" ? refusedWith : card}
             refusal={card === "form" ? oidcRefusalText(refusedWith) : undefined}
-            takesFocus={card === "form"}
+            takesFocus={card !== "form-again"}
             online={online}
             onSignedIn={signedIn}
             onOffline={recheck}

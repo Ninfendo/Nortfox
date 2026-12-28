@@ -6,8 +6,9 @@
 // press gives a control's place to others has the page take no click for that
 // long: the BankID view as it opens and at its own buttons
 // (bankid/bankid-login.tsx), and the login page as that view closes
-// (login/login-page.tsx). The dialog of the idle warning stays as long itself
-// (app/idle-dialog.tsx).
+// (login/login-page.tsx) and as its form takes the place of the line that a
+// sign-in goes on in another tab (bankid/other-tab.tsx). The dialog of the
+// idle warning stays as long itself (app/idle-dialog.tsx).
 //
 // It ends by the time alone, and not when the part of the page goes: a
 // sign-in that succeeds between the two halves brings the company picker,

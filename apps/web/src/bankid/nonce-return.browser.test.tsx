@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { allHeard, anotherBankIdTab, holdAnswerWait } from "../../test/bankid-tabs.ts";
-import { bankId, loginClient, openBankId, pressCancel, pressRetry } from "../../test/bankid-view.ts";
+import { bankId, loginClient, openBankId, pressCancel, pressRetry, pressVerify, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, nonceOfOrder, type BankIdServer } from "../../test/bankid.ts";
 import { onAPhone } from "../../test/device.ts";
 import { SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
@@ -64,6 +64,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** What a tab says when the sign-in goes on in another one, and its way to the login form. */
+const ELSEWHERE = "Inloggningen fortsätter i fliken där du började. Gå dit om den här sidan inte går vidare av sig själv.";
+const elsewhere = () => page.getByText(ELSEWHERE);
+const hereInstead = () => page.getByRole("button", { name: "Logga in här i stället", exact: true });
+
 const submit = () => page.getByRole("button", { name: t("login.submit"), exact: true });
 const identifier = () => page.getByLabelText(t("login.identifier"));
 const alert = () => page.getByRole("alert");
@@ -94,14 +99,14 @@ function browserOf() {
 }
 
 describe("a new tab that the BankID app opens", () => {
-  it("hands the nonce to the tab that holds the order, whose collects have it from then on, and shows the login page; once the order is complete both tabs go on", async () => {
+  it("hands the nonce to the tab that holds the order, whose collects have it from then on, and says that the sign-in goes on there; once the order is complete both tabs go on", async () => {
     onAPhone();
     const browser = browserOf();
     const first = await openBankId(server, { methods: browser.methods });
     await clock.pass(SECOND);
     server.newCalls();
     const second = await renderAppInHistory(loginClient(server, browser.methods), `/login${RETURNED}`);
-    await expect.element(submit()).toBeVisible();
+    await expect.element(elsewhere()).toHaveFocus();
     expect(location.hash).toBe("");
     expect(second.address()).toBe("/login");
     expect(alert().elements()).toEqual([]);
@@ -123,10 +128,120 @@ describe("a new tab that the BankID app opens", () => {
     expect(submit().elements()).toEqual([]);
     expect(wait.running()).toEqual([1_000]);
     other.say(TAKEN);
-    await expect.element(submit()).toBeVisible();
+    await expect.element(elsewhere()).toBeVisible();
     expect(wait.running()).toEqual([]);
     expect(app.location()).toBe("/login");
     expect(alert().elements()).toEqual([]);
+  });
+
+  /** The first tab with an order for this device, and the new one that the app has opened, whose nonce the first has. */
+  async function handedOver() {
+    onAPhone();
+    let session: Session | undefined;
+    const methods = { getSession: () => (session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(session)) };
+    const first = await openBankId(server, { methods });
+    const second = await renderAppInHistory(loginClient(server, methods), `/login${RETURNED}`);
+    await expect.element(elsewhere()).toBeVisible();
+    server.newCalls();
+    return {
+      first: () => first.shown.container.textContent,
+      second: () => second.shown.container.textContent,
+      places: () => [first.location(), second.location()],
+      signIn: () => {
+        session = SESSION;
+      },
+    };
+  }
+
+  /** All that the new tab shows while the sign-in goes on in the first one: neither the form nor "Logga in med BankID", whose press would cancel the order. */
+  const SAYS_WHERE = `Hoppa till innehålletNortFoxLogga in med BankID${ELSEWHERE}Logga in här i stället`;
+
+  it("shows no form and no button for BankID, whose order would cancel the one that waits, for as long as the first tab still asks", async () => {
+    const tabs = await handedOver();
+    await clock.pass(20 * SECOND);
+    expect(server.newCalls()).toEqual(Array.from({ length: 20 }, () => WITH_NONCE));
+    expect(tabs.second()).toBe(SAYS_WHERE);
+    expect(bankId.opens().elements()).toEqual([]);
+    await expect.element(page.getByRole("heading", { name: "Logga in med BankID" }).nth(1)).toBeVisible();
+  });
+
+  it("says so too when a person's first sign-in needs the password, which the first tab asks for; that one then signs both in", async () => {
+    const tabs = await handedOver();
+    server.collect = () => Promise.resolve({ status: "password-step" });
+    await clock.pass(SECOND);
+    await expect.element(bankId.passwordStep()).toBeVisible();
+    expect(tabs.first()).toContain("Verifiera med lösenord");
+    await clock.pass(20 * SECOND);
+    expect(tabs.second()).toBe(SAYS_WHERE);
+    server.confirm = () => {
+      tabs.signIn();
+      return Promise.resolve();
+    };
+    await bankId.password().fill("elins lösenord i testet");
+    await pressVerify();
+    await expect.poll(() => companies().elements()).toHaveLength(2);
+    expect(tabs.places()).toEqual(["/companies", "/companies"]);
+  });
+
+  it.each([
+    ["bankid-unknown-person", "Inget NortFox ID har det här personnumret. Logga in på annat sätt och lägg till personnumret under Hantera NortFox ID."],
+    ["sign-in-failed", FAILED],
+  ])("says so too when the first tab gets the refusal %s, and shows it, and the way to the form is there", async (code, text) => {
+    const tabs = await handedOver();
+    server.collect = () => Promise.reject(refusal(422, code, `Made-up detail of ${code}.`));
+    await clock.pass(SECOND);
+    await expect.element(alert()).toBeVisible();
+    expect(tabs.first()).toContain(text);
+    await clock.pass(20 * SECOND);
+    expect(tabs.second()).toBe(SAYS_WHERE);
+    expect(server.newCalls()).toEqual([WITH_NONCE]);
+    await hereInstead().click();
+    await expect.element(submit()).toBeVisible();
+    await expect.element(bankId.opens()).toBeVisible();
+  });
+
+  it("gives the login form at the press on Logga in här i stället, with the focus in it, and the second half of a double-click presses nothing there", async () => {
+    const other = anotherBankIdTab();
+    const app = await renderAppInHistory(loginClient(server), `/login?error=oidc-account-not-linked${RETURNED}`);
+    await expect.poll(() => other.heard).toEqual([GIVEN]);
+    other.say(TAKEN);
+    await expect.element(elsewhere()).toHaveFocus();
+    await hereInstead().dblClick();
+    await expect.element(submit()).toBeVisible();
+    await expect.element(bankId.opens()).toBeVisible();
+    await expect.element(identifier()).toHaveFocus();
+    expect(elsewhere().elements()).toEqual([]);
+    expect(alert().elements()).toEqual([]);
+    expect(app.address()).toBe("/login");
+    expect(server.calls).toEqual([]);
+    // BankID works here from then on, and "Avbryt" gives the form again.
+    await secondClickPassed();
+    await bankId.opens().click();
+    await expect.element(bankId.heading()).toHaveFocus();
+    await pressCancel();
+    await expect.element(submit()).toBeVisible();
+    expect(elsewhere().elements()).toEqual([]);
+  });
+
+  it("does not say so any more once the person has been signed in, as when they then log out in another tab", async () => {
+    let session: Session | undefined;
+    const other = anotherBankIdTab();
+    const app = await renderAppInHistory(loginClient(server, { getSession: () => (session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(session)) }), `/login${RETURNED}`);
+    await expect.poll(() => other.heard).toEqual([GIVEN]);
+    other.say(TAKEN);
+    await expect.element(elsewhere()).toBeVisible();
+    const tab = new BroadcastChannel(TAB_CHANNEL);
+    onTestFinished(() => {
+      tab.close();
+    });
+    session = SESSION;
+    tab.postMessage({ news: "signed-in" });
+    await expect.element(companies()).toBeVisible();
+    session = undefined;
+    tab.postMessage({ news: "signed-out" });
+    await expect.element(submit()).toBeVisible();
+    expect(app.location()).toBe("/login");
+    expect(elsewhere().elements()).toEqual([]);
   });
 
   it("shows no refusal of an earlier sign-in, which the address of the first tab still had, once that tab has the nonce", async () => {
@@ -134,10 +249,9 @@ describe("a new tab that the BankID app opens", () => {
     const app = await renderAppInHistory(loginClient(server), `/login?error=oidc-account-not-linked&x=%C3%A5${RETURNED}`);
     await expect.poll(() => other.heard).toEqual([GIVEN]);
     other.say(TAKEN);
-    await expect.element(submit()).toBeVisible();
+    await expect.element(elsewhere()).toHaveFocus();
     expect(app.address()).toBe("/login?x=%C3%A5");
     expect(alert().elements()).toEqual([]);
-    await expect.element(identifier()).toHaveFocus();
   });
 
   it.each(["/login", "/login?error=oidc-account-not-linked"])("shows that the sign-in failed when no tab has the order within a second, from the first moment that the page shows (%s)", async (path) => {
@@ -224,6 +338,10 @@ describe("the tab that started the order, when the BankID app comes back to it",
     expect([bankId.heading().element(), bankId.app().element(), bankId.status()]).toEqual(before);
     await expect.element(bankId.app()).toHaveFocus();
     expect(alert().elements()).toEqual([]);
+    // The sign-in went on here, and in no other tab.
+    await pressCancel();
+    await expect.element(submit()).toBeVisible();
+    expect(elsewhere().elements()).toEqual([]);
   });
 
   it("signs the person in with the collect that has it", async () => {
@@ -270,18 +388,55 @@ describe("a page that is up already, and holds no order that waits for the nonce
     expect(app.address()).toBe("/login?error=sign-in-failed");
   });
 
-  it("stays as it is when another tab takes the nonce", async () => {
+  it("says that the sign-in goes on in the other tab when that takes the nonce, at its own address, and the form that it then gives says nothing of an old refusal", async () => {
     const other = anotherBankIdTab();
     const app = await renderAppInHistory(loginClient(server), "/login?error=oidc-account-not-linked");
     await expect.element(alert()).toHaveFocus();
-    const form = identifier().element();
+    await comeBack();
+    await expect.poll(() => other.heard).toEqual([GIVEN]);
+    await expect.element(submit()).toBeVisible();
+    other.say(TAKEN);
+    await expect.element(elsewhere()).toHaveFocus();
+    expect(submit().elements()).toEqual([]);
+    expect(bankId.opens().elements()).toEqual([]);
+    expect(app.address()).toBe("/login?error=oidc-account-not-linked");
+    await hereInstead().click();
+    await expect.element(identifier()).toHaveFocus();
+    expect(alert().elements()).toEqual([]);
+  });
+
+  it("shows the failure in place of that line when the next nonce comes to no tab", async () => {
+    const other = anotherBankIdTab();
+    const app = await renderAppInHistory(loginClient(server), `/login${RETURNED}`);
+    await expect.poll(() => other.heard).toEqual([GIVEN]);
+    other.say(TAKEN);
+    await expect.element(elsewhere()).toBeVisible();
+    await comeBack();
+    await expect.poll(wait.running).toEqual([1_000]);
+    wait.pass();
+    await expect.element(alert()).toHaveFocus();
+    expect(alert().element().textContent).toBe(FAILED);
+    expect(elsewhere().elements()).toEqual([]);
+    expect(app.address()).toBe("/login?error=sign-in-failed");
+  });
+
+  it("keeps the view of an order of its own that has ended when another tab takes the nonce, and gives the form at Avbryt", async () => {
+    onAPhone();
+    const other = anotherBankIdTab();
+    await openBankId(server, { render: renderAppInHistory });
+    server.collect = () => Promise.resolve({ status: "failed", hintCode: "userCancel" });
+    await clock.pass(SECOND);
+    await expect.element(alert()).toHaveFocus();
     await comeBack();
     await expect.poll(() => other.heard).toEqual([GIVEN]);
     other.say(TAKEN);
     await expect.poll(wait.running).toEqual([]);
     await settle();
-    expect(identifier().element()).toBe(form);
-    expect(app.address()).toBe("/login?error=oidc-account-not-linked");
+    expect(alert().element().textContent).toBe(t("bankid-view.rfa6"));
+    await expect.element(alert()).toHaveFocus();
+    await pressCancel();
+    await expect.element(bankId.opens()).toHaveFocus();
+    expect(elsewhere().elements()).toEqual([]);
   });
 
   it("shows no failure under the view of an order that has ended, which says itself how it did", async () => {
@@ -381,6 +536,7 @@ describe("an address with a nonce that no order of the page's could have made", 
     wait.pass();
     await expect.poll(() => app.address()).toBe(after);
     expect(alert().elements()).toEqual([]);
+    expect(elsewhere().elements()).toEqual([]);
     server.newCalls();
     await clock.pass(SECOND);
     expect(server.newCalls()).toEqual(["collect 1"]);

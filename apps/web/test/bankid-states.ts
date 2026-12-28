@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Each state of the login page's BankID view, by the QR code, also in full
-// screen, and with the app on this device, as a test brings the page there
+// screen, and with the app on this device, and the login page of a new tab
+// that the app comes back to, as a test brings the page there
 // (docs/design/screens/login.md, section 4), for the tests that look at every
 // one: that it fits (bankid/layout.browser.test.tsx), what axe finds
 // (bankid/axe.browser.test.tsx) and that it loads nothing from another site
@@ -14,8 +15,9 @@ import { expect, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { SKELETON_AFTER_MS } from "../src/app/loading.tsx";
 import { bankIdFile } from "../src/bankid/bankid-login.tsx";
+import { anotherBankIdTab, holdAnswerWait } from "./bankid-tabs.ts";
 import { bankId, loginClient, openBankId, openFullScreen, secondClickPassed } from "./bankid-view.ts";
-import { autoStartToken, type BankIdServer } from "./bankid.ts";
+import { autoStartToken, nonceOfOrder, type BankIdServer } from "./bankid.ts";
 import { onAPhone, runOn } from "./device.ts";
 import { BOTH_LINKS, deferred, refusal } from "./fake-client.ts";
 import type { HeldClock } from "./held-clock.ts";
@@ -276,6 +278,18 @@ export const VIEW_STATES: readonly ViewState[] = [
       server.collect = () => Promise.resolve({ status: "failed", hintCode: "startFailed" });
       await clock.pass(SECOND);
       await expect.element(page.getByText(t("bankid-view.rfa17a"))).toBeVisible();
+    },
+  },
+  {
+    name: "a new tab, while the sign-in goes on in the first one",
+    code: false,
+    show: async (server) => {
+      holdAnswerWait();
+      const first = anotherBankIdTab();
+      await renderApp(loginClient(server, METHODS), `/login#nonce=${nonceOfOrder(1)}`);
+      await expect.poll(() => first.heard).toHaveLength(1);
+      first.say({ taken: nonceOfOrder(1) });
+      await expect.element(page.getByText(t("login.in-other-tab"))).toBeVisible();
     },
   },
   { name: "the password step", code: false, show: atPassword },

@@ -12,12 +12,15 @@
 //
 // - A page that opens with a nonce holds no order itself. It shows as a page
 //   that loads until a tab has said that it took the nonce, or for a second
-//   when none does. After an answer the login page shows as it is, with no
-//   refusal of an earlier sign-in, which the address of the first tab may
-//   still have had. That tab signs the person in, and this one then goes on
-//   by itself, as every tab of the browser does (app/tabs.ts).
-// - A page that is up already stays as it is meanwhile, since the order's own
-//   view may stand on it.
+//   when none does. After an answer the login page says that the sign-in goes
+//   on in that tab (other-tab.tsx), with no refusal of an earlier one, which
+//   the address of the first tab may still have had. That tab signs the person
+//   in, or shows what it needs of them or how the sign-in ended. Once it has
+//   signed them in, this one goes on by itself, as every tab of the browser
+//   does (app/tabs.ts).
+// - A page that is up already stays as it is until the answer, since the
+//   order's own view may stand on it. That view stays after it too, whichever
+//   tab took the nonce; the login form gives way to the same line.
 // - When no tab has taken a sign-in's nonce, the login page says that the
 //   sign-in failed, with the text and at the address of any refused sign-in
 //   that comes back to it (login/login-page.tsx). A person who is signed in
@@ -28,7 +31,7 @@
 // to the profile. At any other address it is of no order of NortFox's, and
 // goes to none.
 
-import { startTransition, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { matchPath, useLocation, type Location } from "react-router";
 import { isAppPath, useGo } from "../app/go.tsx";
 import { PageLoading } from "../app/loading.tsx";
@@ -54,8 +57,21 @@ function withoutRefusal(search: string): string {
   return rest === "" ? "" : `?${rest}`;
 }
 
-/** Takes the nonce out of each address of the page that has one, and gives it to its order. `opens` says that the page shows nothing yet, and `onGiven` that it may. */
-function NonceReader({ opens, onGiven }: { readonly opens: boolean; readonly onGiven: () => void }) {
+/** A sign-in whose nonce came to this page. */
+export interface ReturnedSignIn {
+  /** Whether a tab goes on with it: another one, or this one, whose own view then shows (login/login-page.tsx). */
+  readonly goesOn: boolean;
+  /** The person turns to the login form here, so the page says no more of it. */
+  readonly leave: () => void;
+}
+
+const ReturnedContext = createContext<ReturnedSignIn>({ goesOn: false, leave: () => undefined });
+
+/** The sign-in that the BankID app has come back to this page with, for the login page. */
+export const useReturnedSignIn = (): ReturnedSignIn => useContext(ReturnedContext);
+
+/** Takes the nonce out of each address of the page that has one, and gives it to its order. `opens` says that the page shows nothing yet, and `onGiven` that it may, and whether a tab goes on with a sign-in. */
+function NonceReader({ opens, onGiven }: { readonly opens: boolean; readonly onGiven: (goesOn: boolean) => void }) {
   const address = useLocation();
   const go = useGo();
   const { taken } = useSession();
@@ -87,12 +103,13 @@ function NonceReader({ opens, onGiven }: { readonly opens: boolean; readonly onG
       if (!isHere.current) {
         return;
       }
+      const isSignIn = purpose === "login";
       // As one change, as the router's own moves are, so the login page never shows without its text.
       startTransition(() => {
-        if (!isTaken && purpose === "login" && taken.current.status !== "signed-in") {
+        if (isSignIn && !isTaken && taken.current.status !== "signed-in") {
           go(SIGN_IN_FAILED, { replace: true });
         }
-        onGiven();
+        onGiven(isSignIn && isTaken);
       });
     });
   }, [address, opens, go, taken, onGiven]);
@@ -102,15 +119,31 @@ function NonceReader({ opens, onGiven }: { readonly opens: boolean; readonly onG
 /** The routes, once the nonce in the address that the page opened at, if it had one, is with its order. */
 export function NonceReturn({ children }: { readonly children: ReactNode }) {
   const { hash } = useLocation();
+  const { state } = useSession();
   const [opens, setOpens] = useState(() => nonceIn(hash) !== undefined);
-  const given = useCallback(() => {
+  const [goesOn, setGoesOn] = useState(false);
+  const given = useCallback((nowGoesOn: boolean) => {
     setOpens(false);
+    setGoesOn(nowGoesOn);
   }, []);
+  // The person is signed in, so nothing goes on: a login page that shows later in this tab says nothing of it. React renders again at once with the new state.
+  if (goesOn && state.status === "signed-in") {
+    setGoesOn(false);
+  }
+  const returned = useMemo(
+    () => ({
+      goesOn,
+      leave: () => {
+        setGoesOn(false);
+      },
+    }),
+    [goesOn],
+  );
   return (
-    <>
+    <ReturnedContext value={returned}>
       {/* Before the routes, so its effect runs before theirs: a page that sends the person on as the nonce comes has the last word. */}
       <NonceReader opens={opens} onGiven={given} />
       {opens ? <PageLoading /> : children}
-    </>
+    </ReturnedContext>
   );
 }

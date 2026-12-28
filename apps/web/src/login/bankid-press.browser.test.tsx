@@ -6,7 +6,9 @@
 // were on the button, so the rest of the same press must not act on them: the
 // second half of a double-click, and Enter held down. So it is with the
 // view's own "Försök igen", "Förläng tiden" and "Verifiera", with the QR code
-// and its full screen, the help to scan, and the switch between the devices. The tests press
+// and its full screen, the help to scan, and the switch between the devices,
+// and with "Logga in här i stället" of a new tab whose sign-in goes on in
+// the first one (bankid/other-tab.tsx). The tests press
 // with Playwright's pointer and with the browser's own keys
 // (test/still-press.ts), also with a large text in the browser, which puts
 // other controls where the button was. The server and the providers are made
@@ -19,15 +21,17 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { takeOpened } from "../../test/bankid-app.ts";
+import { holdPress, takeOpened } from "../../test/bankid-app.ts";
+import { anotherBankIdTab } from "../../test/bankid-tabs.ts";
 import { WITH_BANKID, bankId, loginClient, openBankId, openFullScreen, pressCancel, secondClickPassed } from "../../test/bankid-view.ts";
-import { bankIdServer, type BankIdServer } from "../../test/bankid.ts";
+import { bankIdServer, nonceOfOrder, type BankIdServer } from "../../test/bankid.ts";
 import { onAPhone, runOn } from "../../test/device.ts";
 import { BOTH_LINKS, SESSION, SIGNED_OUT, companiesPage, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
 import { holdOrderClock } from "../../test/order-clock.ts";
 import { drawn, noticeLink } from "../../test/privacy-notice.ts";
+import { renderApp } from "../../test/render-app.tsx";
 import { holdKey, pressWithAStill } from "../../test/still-press.ts";
 import { ClientContext } from "../api/client.ts";
 import { leaving } from "../api/navigate.ts";
@@ -323,6 +327,33 @@ describe("a double-click on the QR code", () => {
   });
 });
 
+describe("a double-click on Logga in här i stället", () => {
+  it("gives the login form with the focus in it, and presses nothing there, whatever comes where the button stood", async () => {
+    const left = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const first = anotherBankIdTab();
+    const reached: boolean[] = [];
+    for (const count of [0, 1, 2, 3, 4]) {
+      const methods: LoginMethods = { ...WITH_BANKID, oidcProviders: PROVIDERS.slice(0, count) };
+      const { shown } = await renderApp(loginClient(server, { getLoginMethods: () => Promise.resolve(methods) }), `/login#nonce=${nonceOfOrder(count)}`);
+      await expect.poll(() => first.heard).toHaveLength(count + 1);
+      first.say({ taken: nonceOfOrder(count) });
+      const button = page.getByRole("button", { name: t("login.here-instead") });
+      await expect.element(button).toBeVisible();
+      await drawn();
+      const [, second] = await doubleClick(button, 0.5);
+      reached.push((second as Element).closest("button, input") !== null);
+      const providers = `with ${String(count)} providers`;
+      await expect.element(page.getByLabelText(t("login.identifier"))).toHaveFocus();
+      expect(left.mock.calls, providers).toEqual([]);
+      expect(server.calls, providers).toEqual([]);
+      expect(document.querySelectorAll("[aria-invalid=true]"), providers).toHaveLength(0);
+      await shown.unmount();
+    }
+    // At some of them a button or a field did come under the pointer.
+    expect(reached).toContain(true);
+  });
+});
+
 describe("a double-click on Hjälp att skanna QR-koden", () => {
   it("opens the help, and does not close it again", async () => {
     await openBankId(server);
@@ -339,6 +370,7 @@ describe("a double-click on the switch between the devices", () => {
     ["to another device", "iPhone", bankId.useOtherDevice, "start other-device", 0],
   ] as const)("%s switches once, with the focus on the heading, and opens the app at the most once", async (_way, device, button, start, opens) => {
     runOn(device, device === "iPhone" ? 5 : 0);
+    holdPress(true);
     await openBankId(server);
     await drawn();
     await expect.element(button()).toBeVisible();
@@ -355,6 +387,7 @@ describe("a double-click on the switch between the devices", () => {
 describe("a double-click on Logga in med BankID on a phone", () => {
   it("opens the BankID app once, and leaves the focus on the heading", async () => {
     onAPhone();
+    holdPress(true);
     await openLogin();
     await expect.element(bankId.opens()).toBeVisible();
     takeOpened();
