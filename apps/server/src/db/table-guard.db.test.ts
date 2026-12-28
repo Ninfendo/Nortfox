@@ -106,6 +106,7 @@ describe("the table guard", () => {
       "access.sessions",
       "access.setup_tokens",
       "access.totp_secrets",
+      "access.vat_code_defaults",
       "access.vat_codes",
       "audit.history",
       "ledger.accounts",
@@ -659,6 +660,7 @@ describe("the table guard", () => {
         "access.sessions",
         "access.setup_tokens",
         "access.totp_secrets",
+        "access.vat_code_defaults",
         "access.vat_codes",
       ]);
       for (const [table, entry] of INSTALL_TABLES) {
@@ -700,7 +702,15 @@ describe("the table guard", () => {
       expect(INSTALL_TABLES.get("access.compatible_clients")).toMatchObject({ class: "company", column: "client_company_id", commands: ["SELECT", "INSERT", "UPDATE"] });
       expect(INSTALL_TABLES.get("access.compatible_consents")).toMatchObject({ class: "company", column: "consent_company_id", commands: ["SELECT", "INSERT", "UPDATE"] });
       expect(INSTALL_TABLES.get("access.service_accounts")).toMatchObject({ class: "company", column: "account_company_id", commands: ["SELECT"] });
-      for (const table of ["access.catalogue_programs", "access.catalogue_groups", "access.catalogue_permissions", "access.catalogue_program_permissions", "access.oauth_clients", "access.vat_codes"]) {
+      for (const table of [
+        "access.catalogue_programs",
+        "access.catalogue_groups",
+        "access.catalogue_permissions",
+        "access.catalogue_program_permissions",
+        "access.oauth_clients",
+        "access.vat_code_defaults",
+        "access.vat_codes",
+      ]) {
         expect(INSTALL_TABLES.get(table), table).toMatchObject({ class: "public" });
       }
       for (const table of [

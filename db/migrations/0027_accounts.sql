@@ -67,7 +67,8 @@ END;
 -- and only a migration writes it. The box is the field of the VAT return
 -- that the code's amounts go to; A goes to none. The position is the place
 -- in the list. The codes sort in C order, so that ÖTEU comes after VTEU
--- whatever the database's own order is.
+-- whatever the database's own order is. reference-data/ holds the same list
+-- and the same map, one file of each per year, and a test holds them equal.
 CREATE TABLE access.vat_codes (
   code text COLLATE "C" PRIMARY KEY,
   box smallint CONSTRAINT vat_codes_box_range CHECK (box BETWEEN 5 AND 62),
@@ -115,9 +116,38 @@ INSERT INTO access.vat_codes (code, box, position) VALUES
   ('UI6', 62, 38),
   ('A', NULL, 39);
 
+-- The VAT code that an account of a chart with BAS numbering has unless the
+-- chart gives it one: the established system's own defaults, by the account's
+-- number. A number that is not here gets none.
+CREATE TABLE access.vat_code_defaults (
+  number integer PRIMARY KEY CONSTRAINT vat_code_defaults_number_range CHECK (number BETWEEN 1 AND 9999),
+  vat_code text COLLATE "C" NOT NULL CONSTRAINT vat_code_defaults_vat_code REFERENCES access.vat_codes (code)
+);
+
+INSERT INTO access.vat_code_defaults (number, vat_code) VALUES
+  (1650, 'R1'), (2426, 'MP1'), (2610, 'U1'), (2611, 'U1'), (2612, 'U1'), (2613, 'U1'), (2614, 'UOS1'), (2615, 'UI25'),
+  (2616, 'U1'), (2620, 'U2'), (2621, 'U2'), (2622, 'U2'), (2623, 'U2'), (2624, 'UTFU2'), (2625, 'UI12'), (2626, 'U2'),
+  (2630, 'U3'), (2631, 'U3'), (2632, 'U3'), (2633, 'U3'), (2634, 'UTFU3'), (2635, 'UI6'), (2636, 'U3'), (2640, 'I'),
+  (2641, 'I'), (2642, 'I'), (2645, 'I'), (2646, 'I'), (2647, 'I'), (2649, 'I'), (2650, 'R2'), (3001, 'MP1'),
+  (3002, 'MP2'), (3003, 'MP3'), (3004, 'MF'), (3105, 'E'), (3106, 'MP1'), (3108, 'VTEU'), (3211, 'BVMB'), (3231, 'OTTU'),
+  (3305, 'ÖTEU'), (3308, 'FTEU'), (3401, 'MP1'), (3402, 'MP2'), (3403, 'MP3'), (3404, 'MF'), (3510, 'MP1'), (3511, 'MP1'),
+  (3518, 'MP1'), (3520, 'MP1'), (3521, 'VTEU'), (3522, 'E'), (3530, 'MP1'), (3540, 'MP1'), (3541, 'FTEU'), (3542, 'E'),
+  (3550, 'MP1'), (3560, 'MP1'), (3561, 'MP1'), (3562, 'MP1'), (3563, 'MP1'), (3570, 'MP1'), (3590, 'MP1'), (3600, 'MP1'),
+  (3610, 'MP1'), (3611, 'MP1'), (3612, 'OTTU'), (3613, 'MP1'), (3619, 'MP1'), (3620, 'MP1'), (3630, 'MP1'), (3680, 'MP1'),
+  (3690, 'MP1'), (3732, 'MP1'), (3740, 'A'), (3910, 'HFS'), (3911, 'HFS'), (3912, 'HFS'), (3913, 'HFS'), (3914, 'HFS'),
+  (3920, 'MF'), (3921, 'MF'), (3922, 'MF'), (3925, 'MF'), (3940, 'MF'), (3950, 'MF'), (3980, 'MF'), (3981, 'MF'),
+  (3985, 'MF'), (3987, 'MF'), (3988, 'MF'), (3989, 'MF'), (3990, 'MF'), (3991, 'MF'), (3992, 'MF'), (3993, 'MF'),
+  (3994, 'MF'), (3995, 'MF'), (3996, 'MF'), (4060, 'IV'), (4065, 'IV'), (4066, 'IV'), (4067, 'IV'), (4070, 'IVEU'),
+  (4075, 'IVEU'), (4076, 'IVEU'), (4077, 'IVEU'), (4080, 'BI'), (4085, 'BI'), (4086, 'BI'), (4087, 'BI'), (4410, 'IV'),
+  (4415, 'IV'), (4416, 'IV'), (4417, 'IV'), (4420, 'IT'), (4425, 'IT'), (4426, 'IT'), (4427, 'IT'), (4510, 'IVEU'),
+  (4515, 'IVEU'), (4516, 'IVEU'), (4517, 'IVEU'), (4531, 'ITGLOB'), (4532, 'ITGLOB'), (4533, 'ITGLOB'), (4535, 'ITEU'), (4536, 'ITEU'),
+  (4537, 'ITEU'), (4540, 'BI'), (4545, 'BI'), (4546, 'BI'), (4547, 'BI');
+
 SELECT meta.protect_install_table('access.vat_codes');
+SELECT meta.protect_install_table('access.vat_code_defaults');
 CREATE POLICY public_select ON access.vat_codes FOR SELECT TO nortfox_app USING (true);
-GRANT SELECT ON access.vat_codes TO nortfox_app;
+CREATE POLICY public_select ON access.vat_code_defaults FOR SELECT TO nortfox_app USING (true);
+GRANT SELECT ON access.vat_codes, access.vat_code_defaults TO nortfox_app;
 
 -- The order of the names ----------------------------------------------------------------------
 --
