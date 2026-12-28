@@ -114,6 +114,8 @@ test("the browser's Back takes the dialog with its box clear, and the section th
   await page.goForward();
   await showsSecurity(page);
   await showsNoCode(page);
+  // The card says it from then on, until another code shows.
+  await expect(statusOf(page, t("me.security.recovery-unsaved"))).toBeVisible();
   expect(await page.content()).not.toContain(code);
 });
 

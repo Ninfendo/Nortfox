@@ -16,7 +16,9 @@
 // holds the answer in a box, and the view's close empties the box. What the
 // person has typed is a text, which no box empties. So closeAll closes twice:
 // React keeps two copies of a form that stays on the page, such as "Byt
-// lösenord", and writes one of them at a time.
+// lösenord", and writes one of them at a time. It also keeps the last text
+// field that had the focus, though it has gone from the page, so such a field
+// is emptied as it goes (shared/fields.tsx).
 
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";

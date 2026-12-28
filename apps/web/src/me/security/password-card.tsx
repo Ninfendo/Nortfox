@@ -24,19 +24,23 @@
 //
 // The two passwords live in this card's state. They go once the password is
 // changed, with the card, and when the browser leaves the page, which it may
-// keep as it stands (shared/secret-views.ts). While a field holds one, a
-// file of the app that fails does not reload the page (app/chunk-reload.tsx).
+// keep as it stands (shared/secret-views.ts). The browser's own undo would
+// bring them back in a field that is emptied, so each time two new fields
+// take the place of the two. While a field holds one, a file of the app that
+// fails does not reload the page (app/chunk-reload.tsx).
 // A password manager keeps the new password by the person's e-mail address,
 // which stands before the two, hidden and read-only, as in the dialog of the
 // personnummer (personal/pin-dialog.tsx).
 //
 // The change ends every other session of the person, and this one stays. The
 // page then reads getMe again. The focus goes to the button, or stays where
-// the person has gone while the change ran.
+// the person has gone while the change ran. The second half of a double press
+// then finds two empty fields, and does nothing: else it would put two errors
+// in the place of the success.
 
 import { message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useClient } from "../../api/client.ts";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
@@ -46,10 +50,10 @@ import { focusWrong } from "../shared/in-view.ts";
 import { useMeCache } from "../shared/me-cache.ts";
 import { useSecretView } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
-import { ChangeFailure } from "../verification/change-failure.tsx";
+import { ChangeFailure, saysNotDone } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange } from "../verification/use-change.ts";
-import { CARD_BUTTON, Card, CardStatus, useTold, type Told } from "./card.tsx";
+import { CARD_BUTTON, Card, CardStatus, WAITS, useTold, type Told } from "./card.tsx";
 
 /** One thing for each password, by the name that changePassword gives it. */
 type OfEach<T> = Readonly<Record<"oldPassword" | "newPassword", T>>;
@@ -57,7 +61,6 @@ type OfEach<T> = Readonly<Record<"oldPassword" | "newPassword", T>>;
 const NONE: OfEach<string> = { oldPassword: "", newPassword: "" };
 const ALL_THERE: OfEach<boolean> = { oldPassword: false, newPassword: false };
 
-const WAITS: Told = { words: message("me.refusal.idempotency-key-in-use"), look: "waits" };
 const UNSURE: Told = { words: message("me.security.password-unsure"), look: "unsure" };
 
 export interface PasswordCardProps {
@@ -69,13 +72,17 @@ export function PasswordCard({ email }: PasswordCardProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
-  const { told, tell, forget } = useTold();
+  const { told, tell, forget, justTold } = useTold();
   const { readAgain } = useMeCache();
   const form = useRef<HTMLFormElement>(null);
   const oldField = useRef<HTMLInputElement>(null);
   const newField = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [passwords, setPasswords] = useState(NONE);
+  // How many times the fields have been emptied, and made anew.
+  const [emptied, setEmptied] = useState(0);
+  // What had the focus as the browser left the page: its place among the form's controls, counted from the last, since "Försök igen" goes from their start.
+  const hadFocus = useRef(-1);
   // Which fields were empty as the person sent the form last.
   const [missing, setMissing] = useState(ALL_THERE);
   const { run, busy, waits, failure, unsure, online, clear, reset } = useChange((typed: OfEach<string>, options) => client.changePassword(typed, options), undefined, () => {
@@ -84,14 +91,25 @@ export function PasswordCard({ email }: PasswordCardProps) {
   const empty = useCallback(() => {
     // Another object, so React writes the card anew each time (closeAll).
     setPasswords({ ...NONE });
+    setEmptied((times) => times + 1);
+  }, []);
+  /** The form's controls, from the last to the first. */
+  const controls = () => [...(form.current?.elements ?? [])].reverse() as HTMLElement[];
+  const leaves = useCallback(() => {
+    hadFocus.current = controls().findIndex((one) => one === document.activeElement);
+    empty();
     setMissing(ALL_THERE);
     reset();
-  }, [reset]);
-  useSecretView(empty);
+  }, [empty, reset]);
+  useSecretView(leaves);
+  useLayoutEffect(() => {
+    // The page may show again, and the new field then has the focus that the old one had.
+    controls()[hadFocus.current]?.focus({ preventScroll: true });
+    hadFocus.current = -1;
+  }, [emptied]);
   useHoldsReload(passwords.oldPassword !== "" || passwords.newPassword !== "");
 
-  // The look of a failure with "Försök igen" says it too.
-  const saysUnsure = unsure && !busy && failure?.kind !== "server-failed" && failure?.kind !== "timeout";
+  const saysUnsure = unsure && !busy && !saysNotDone(failure);
 
   const problem = failure?.kind === "refused" ? failure.problem : undefined;
   const ofOld = problem && fieldText(problem, "/oldPassword");
@@ -111,6 +129,9 @@ export function PasswordCard({ email }: PasswordCardProps) {
 
   const submit = async (again: boolean) => {
     const lacks = { oldPassword: passwords.oldPassword === "", newPassword: passwords.newPassword === "" };
+    if (lacks.oldPassword && lacks.newPassword && justTold()) {
+      return;
+    }
     const first = lacks.oldPassword ? oldField : lacks.newPassword ? newField : undefined;
     // What is missing shows before its field gets the focus.
     flushSync(() => {
@@ -126,7 +147,7 @@ export function PasswordCard({ email }: PasswordCardProps) {
     }
     const { done } = await run(passwords, again);
     if (done) {
-      setPasswords(NONE);
+      empty();
       tell(message("me.notice.password"), "done");
       void readAgain();
       if (!goneFrom(form.current)) {
@@ -149,6 +170,7 @@ export function PasswordCard({ email }: PasswordCardProps) {
         <ChangeFailure failure={wrong === undefined ? failure : undefined} notDone={t("me.security.password-unsure")} busy={busy} onRetry={() => void submit(true)} />
         <input type="text" autoComplete="username" readOnly hidden value={email} />
         <PasswordField
+          key={`old-${String(emptied)}`}
           label={t("me.security.old-password")}
           autoComplete="current-password"
           inputRef={oldField}
@@ -160,6 +182,7 @@ export function PasswordCard({ email }: PasswordCardProps) {
           error={missing.oldPassword ? t("me.security.old-password-missing") : ofOld && texts.text(ofOld)}
         />
         <PasswordField
+          key={`new-${String(emptied)}`}
           label={t("reset.new-password")}
           autoComplete="new-password"
           inputRef={newField}

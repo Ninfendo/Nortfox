@@ -12,14 +12,24 @@
 // to a server, so the password, the one-time code and the recovery code say
 // spellcheck="false". Nor does the page's HTML hold one: React writes what a
 // field holds in its value attribute too, and a secret's field keeps that
-// one empty (`secret`). An e-mail address's field is a text field with an
-// address's keyboard (EmailField), never type="email". A field has a name
-// only when its form gives it one, as the login form does: a browser may
-// save what a field with a name it knows holds, such as a personnummer.
+// one empty (`secret`). Such a field is emptied as it goes from the page:
+// React keeps the last text field that had the focus until the focus moves,
+// which it never does on a page that the browser keeps for Back. An e-mail
+// address's field is a text field with an address's keyboard (EmailField),
+// never type="email". A field has a name only when its form gives it one, as
+// the login form does: a browser may save what a field with a name it knows
+// holds, such as a personnummer.
+//
+// While "Visa lösenord" is on, the password's field is a text field. Chromium
+// writes what a text field holds to its session file on disk, for a tab that
+// is opened again, and the password would stay there after the sign-out. It
+// leaves out a field that says autocomplete="off". So the password's field
+// says that while it shows its text, and else what a password manager knows
+// it by.
 
 import { Button, Field, FieldDescription, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { Eye, EyeOff } from "lucide-react";
-import { useId, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { useTexts } from "../app/texts.tsx";
 import { wordsOf, type Said } from "./said.ts";
 
@@ -56,16 +66,39 @@ export interface TextFieldProps {
 }
 
 /**
- * Keeps what a secret's field holds out of its value attribute, and so out
- * of the page's HTML. React sets `defaultValue`, which is that attribute, as
- * it draws the field, and again after each letter. The field is given one of
- * its own that keeps nothing. Its value is untouched.
+ * What a secret's field does that another does not, from the place that it
+ * stands in.
+ *
+ * It keeps what it holds out of its value attribute, and so out of the page's
+ * HTML. React sets `defaultValue`, which is that attribute, as it draws the
+ * field, and again after each letter. The field is given one of its own that
+ * keeps nothing. Its value is untouched.
+ *
+ * Once it has gone from the page it holds nothing, and stands in nothing, so
+ * what keeps it keeps neither the secret nor what stood around it, such as
+ * the key of an authenticator app over its code. It asks whether it has gone:
+ * React's StrictMode, in development, runs this for a field that stays too.
  */
-function keepsNoAttribute(place: HTMLElement | null): void {
-  for (const input of place?.querySelectorAll("input") ?? []) {
-    input.removeAttribute("value");
-    Object.defineProperty(input, "defaultValue", { configurable: true, get: () => "", set: () => undefined });
-  }
+function useSecretField(secret: true | undefined): RefObject<HTMLDivElement | null> {
+  const place = useRef<HTMLDivElement>(null);
+  const fieldOf = () => (secret ? place.current?.querySelector("input") : undefined);
+  useLayoutEffect(() => {
+    const field = fieldOf();
+    if (field) {
+      field.removeAttribute("value");
+      Object.defineProperty(field, "defaultValue", { configurable: true, get: () => "", set: () => undefined });
+    }
+  }, [secret]);
+  useEffect(() => {
+    const field = fieldOf();
+    return () => {
+      if (field?.isConnected === false) {
+        field.value = "";
+        field.remove();
+      }
+    };
+  }, [secret]);
+  return place;
 }
 
 export function TextField({
@@ -91,11 +124,12 @@ export function TextField({
 }: TextFieldProps) {
   const texts = useTexts();
   const id = useId();
+  const place = useSecretField(secret);
   const below = error ?? hint;
   return (
     <Field data-invalid={error !== undefined}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <div ref={secret && keepsNoAttribute} className="relative">
+      <div ref={place} className="relative">
         <Input
           ref={inputRef}
           id={id}
@@ -137,7 +171,7 @@ export function EmailField(props: EmailFieldProps) {
 }
 
 export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "secret" | "spellCheck" | "autoCapitalize"> & {
-  /** current-password where the person gives the password, new-password where they choose one. */
+  /** current-password where the person gives the password, new-password where they choose one. The field says "off" while it shows its text. */
   readonly autoComplete: "current-password" | "new-password";
 };
 
@@ -149,6 +183,7 @@ export function PasswordField(props: PasswordFieldProps) {
     <TextField
       {...props}
       type={shown ? "text" : "password"}
+      autoComplete={shown ? "off" : props.autoComplete}
       secret
       spellCheck={false}
       className="h-10 pe-10"

@@ -13,7 +13,7 @@
 // page, whether or not the box is ticked: the browser may keep the page as
 // it stands. The browser's Back takes the dialog with its section too. When
 // it goes before the box is ticked, the card is told, since the person may
-// have no code that works. What the dialog holds gets the box, not the code
+// have no code that works: also when it goes with the session. What the dialog holds gets the box, not the code
 // as a text: React keeps what it got last for longer.
 //
 // The dialog leaves the screen, and comes back with its code, while the

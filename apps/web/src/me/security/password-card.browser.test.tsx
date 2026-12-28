@@ -54,6 +54,9 @@ const toAbout = async () => {
 };
 const atTop = () => [...card(CARD).element().querySelectorAll("form > [tabindex='-1']")];
 const typed = () => [oldField(), newField()].map((one) => (one.element() as HTMLInputElement).value);
+/** The "Visa lösenord" of each field. */
+const toggles = () => card(CARD).getByRole("button", { name: "Visa lösenord", exact: true });
+const leavePage = () => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
 /** What the page and its fields hold. */
 const onPage = () => [document.documentElement.outerHTML, ...[...document.querySelectorAll("input")].map(({ value }) => value)].join("\n");
 const focus = (control: { readonly element: () => Element }) => {
@@ -230,7 +233,11 @@ describe("a new password", () => {
   it.each([
     ["types in Nuvarande lösenord again", () => userEvent.fill(oldField(), "a")],
     ["types in Nytt lösenord again", () => userEvent.fill(newField(), "a")],
-    ["presses Byt lösenord again", () => userEvent.keyboard("{Enter}")],
+    ["presses Byt lösenord again, later than the second half of a double press comes", () => {
+      const now = performance.now();
+      vi.spyOn(performance, "now").mockReturnValue(now + 701);
+      return userEvent.keyboard("{Enter}");
+    }],
   ])("is over once the person %s", async (_, goesOn) => {
     await showSecurity(securityServer().client());
     await type();
@@ -239,6 +246,43 @@ describe("a new password", () => {
     await expect.element(send()).toHaveFocus();
     await goesOn();
     await expect.element(status(DONE)).not.toBeInTheDocument();
+  });
+
+  it.each<readonly [string, () => Promise<void>, () => Promise<void>]>([
+    ["a double press on Byt lösenord", () => userEvent.click(send()), () => userEvent.click(send())],
+    ["Enter twice in Nytt lösenord", () => userEvent.keyboard("{Enter}"), () => userEvent.keyboard("{Enter}")],
+  ])("stays, and no field says that it is empty, after %s whose second half comes once the password is changed", async (_, first, second) => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await first();
+    await expect.element(send()).toHaveAttribute("aria-busy", "true");
+    // The time stands still, so a slow computer does not make the second half a press of its own.
+    vi.spyOn(performance, "now").mockReturnValue(performance.now());
+    out.answer().resolve(undefined);
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(send()).toHaveFocus();
+    await second();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(status(DONE)).toBeVisible();
+    expect([oldField(), newField()].map((one) => one.element().getAttribute("aria-invalid"))).toEqual(["false", "false"]);
+    await expect.element(send()).toHaveFocus();
+    expect(out.keys).toHaveLength(1);
+  });
+
+  it("a press right after it that finds something typed is one of its own", async () => {
+    const { client, changePassword } = securityServer();
+    vi.spyOn(performance, "now").mockReturnValue(performance.now());
+    await showSecurity(client());
+    await type();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status(DONE)).toBeVisible();
+    await userEvent.fill(oldField(), NEW_PASSWORD);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(newField()).toHaveAccessibleDescription(NEW_MISSING);
+    await expect.element(newField()).toHaveFocus();
+    expect(changePassword).toHaveBeenCalledTimes(1);
   });
 
   it("neither password can be edited while it runs, and Byt lösenord is busy", async () => {
@@ -574,6 +618,82 @@ describe("what the card holds", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(status(DONE)).toBeVisible();
     await expect.poll(() => [PASSWORD, NEW_PASSWORD].map(heldByReact)).toEqual([[], []]);
+  });
+
+  const ENDS = [
+    ["the password is changed", async () => {
+      await userEvent.keyboard("{Enter}");
+      await expect.element(status(DONE)).toBeVisible();
+      await expect.element(send()).toHaveFocus();
+    }],
+    ["the browser has left the page, which it may show again", leavePage],
+  ] as const satisfies readonly (readonly [string, () => Promise<void> | boolean])[];
+
+  it.each(ENDS)("does not come back with the browser's undo and redo once %s", async (_, goes) => {
+    const [undo, redo, redoToo] = ["{Control>}z{/Control}", "{Control>}y{/Control}", "{Control>}{Shift>}z{/Shift}{/Control}"];
+    await showSecurity(securityServer().client());
+    for (const [at, password] of [[oldField(), PASSWORD], [newField(), NEW_PASSWORD]] as const) {
+      await userEvent.click(at);
+      await userEvent.keyboard(password);
+    }
+    // The keys do what they say while the passwords are there.
+    await userEvent.keyboard(undo);
+    expect(typed()).not.toEqual([PASSWORD, NEW_PASSWORD]);
+    await userEvent.keyboard(redo);
+    expect(typed()).toEqual([PASSWORD, NEW_PASSWORD]);
+    await goes();
+    // Also with the focus where it is, before a field is pressed.
+    for (const at of [undefined, newField(), oldField()]) {
+      if (at !== undefined) {
+        await userEvent.click(at);
+      }
+      for (const keys of [undo, redo, undo, undo, undo, redoToo, redoToo, redo]) {
+        await userEvent.keyboard(keys);
+        expect(typed(), keys).toEqual(["", ""]);
+      }
+    }
+  });
+
+  it.each(ENDS)("leaves each field hiding what is typed next, though Visa lösenord was on, once %s", async (_, goes) => {
+    await showSecurity(securityServer().client());
+    await type();
+    for (const toggle of toggles().all()) {
+      await userEvent.click(toggle);
+    }
+    await userEvent.click(newField());
+    await goes();
+    expect([oldField(), newField()].map((one) => one.element().getAttribute("type"))).toEqual(["password", "password"]);
+    expect(toggles().elements().map((one) => one.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
+  });
+
+  it.each([
+    ["Nuvarande lösenord", oldField],
+    ["Nytt lösenord", newField],
+    ["the Visa lösenord of the first", () => toggles().nth(0)],
+    ["the Visa lösenord of the second", () => toggles().nth(1)],
+  ])("leaves the focus on %s as the browser leaves the page, and the page where it is, for a person who comes back to it", async (_, at) => {
+    await page.viewport(360, 400);
+    const { client, changePassword } = securityServer();
+    changePassword.mockRejectedValueOnce(refusal(500, "internal-error", DETAIL));
+    await showSecurity(client());
+    await type();
+    // With "Försök igen" on the card too, which goes.
+    await userEvent.click(send());
+    await expect.element(retry()).toBeVisible();
+    focus(at());
+    window.scrollTo(0, 0);
+    expect(inWindow(at().element())).toBe(false);
+    leavePage();
+    expect(document.activeElement).toBe(at().element());
+    expect(window.scrollY).toBe(0);
+    expect(typed()).toEqual(["", ""]);
+    // That was for then: a change that is saved after it gives the focus to its button, as ever.
+    await type();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(send()).toHaveFocus();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(send()).toHaveFocus();
   });
 
   it("goes with the section, and does not come back with it", async () => {

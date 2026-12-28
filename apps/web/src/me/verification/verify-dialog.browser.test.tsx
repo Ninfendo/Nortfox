@@ -392,6 +392,28 @@ describe("a closed dialog holds no password", () => {
     await expectNowhere(PASSWORD);
   });
 
+  it.each<readonly [string, (last: () => ReturnType<typeof deferred<string>>) => Promise<unknown> | boolean]>([
+    ["Esc", () => userEvent.keyboard("{Escape}")],
+    ["Enter, and a change that is then saved", (last) => userEvent.keyboard("{Enter}").then(() => { last().resolve(SAVED); })],
+    ["Enter, and a refusal that its opener shows", (last) => userEvent.keyboard("{Enter}").then(() => { last().reject(refusal(400, "invalid-request", DETAIL)); })],
+    ["a page that the browser leaves", () => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }))],
+  ])("nor does the field that had the focus, which React keeps until the focus moves: after %s", async (_, close) => {
+    const { send, last } = write();
+    await openDialog({ send, onRefused: () => true });
+    await expect.element(password()).toHaveFocus();
+    await userEvent.keyboard(PASSWORD);
+    const field = password().element() as HTMLInputElement;
+    expect(field.value).toBe(PASSWORD);
+    const closing = close(last);
+    if (closing === true) {
+      // In the event itself: the browser keeps the page as it then stands.
+      expect(field.value).toBe("");
+    }
+    await closing;
+    await expect.poll(() => field.isConnected).toBe(false);
+    await expect.poll(() => field.value).toBe("");
+  });
+
   it("when the browser leaves the page, and may keep it for Back", async () => {
     await openDialog(write());
     await userEvent.fill(password(), PASSWORD);
@@ -503,6 +525,61 @@ describe("a change that is refused or gets no answer", () => {
     expect(calls).toHaveLength(1);
     goOnline();
     await expect.element(verify()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it.each<readonly [string, Partial<Props>, string]>([
+    ["an opener's words for a change that may be made", { notDone: t("me.security.recovery-unsure"), mayBeMade: true }, t("me.security.recovery-unsure")],
+    ["nothing, where the opener's words say what is not made", { notDone: t("me.security.app-not-made") }, ""],
+    ["nothing, where the opener has no words of its own", {}, ""],
+  ])("a call that the network drops as the browser goes offline has no look: a status says %s, until an answer tells", async (_, props, words) => {
+    const { calls, send, last } = write();
+    await openDialog({ send, ...props });
+    const said = page.getByRole("dialog").getByRole("status");
+    await userEvent.fill(password(), PASSWORD);
+    await userEvent.click(verify());
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    last().reject(dropped());
+    await expect.element(verify()).toHaveAccessibleDescription("Kräver anslutning");
+    await expect.poll(() => said.element().textContent).toBe(words);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    goOnline();
+    await expect.element(verify()).not.toHaveAttribute("aria-disabled");
+    expect(said.element().textContent).toBe(words);
+    // An empty password sends nothing, and tells nothing.
+    await userEvent.fill(password(), "");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveAccessibleDescription(t("me.verify.password-missing"));
+    expect(said.element().textContent).toBe(words);
+    // While it runs again nobody knows yet, and the look of a failure says it itself.
+    await userEvent.fill(password(), "another-made-up-password");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(verify()).toHaveAttribute("aria-busy", "true");
+    expect(said.element().textContent).toBe("");
+    last().reject(failed());
+    await expect.element(retry()).toBeVisible();
+    expect(said.element().textContent).toBe("");
+    // The refusal tells that the first try made nothing: the server looks for the key's answer first.
+    await userEvent.click(retry());
+    last().reject(wrong());
+    await expect.element(password()).toHaveAccessibleDescription(t("me.verify.password-wrong"));
+    expect(said.element().textContent).toBe("");
+    expect(new Set(calls.map(({ key }) => key)).size).toBe(1);
+  });
+
+  it("what a status says of it stands inside a low window with the button that has the focus", async () => {
+    await page.viewport(320, 300);
+    onTestFinished(() => page.viewport(1280, 800));
+    const { send, last } = write();
+    await openDialog({ send, notDone: t("me.security.recovery-unsure"), mayBeMade: true });
+    await userEvent.fill(password(), PASSWORD);
+    await userEvent.click(verify());
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    last().reject(dropped());
+    await expect.element(page.getByRole("dialog").getByRole("status")).toHaveTextContent(t("me.security.recovery-unsure"));
+    await expect.element(verify()).toHaveFocus();
+    const box = page.getByRole("dialog").element().getBoundingClientRect();
+    const shows = verify().element().getBoundingClientRect();
+    expect({ top: shows.top >= box.top, bottom: shows.bottom <= box.bottom }).toEqual({ top: true, bottom: true });
   });
 
   it("while the server works on an earlier try, a status says so, and the change goes again", async () => {

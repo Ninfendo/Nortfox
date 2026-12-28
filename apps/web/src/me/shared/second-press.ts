@@ -33,7 +33,7 @@
 import { useEffect } from "react";
 
 /** The most time from the one press to the other, in milliseconds. The double-click of Windows is 500 at first, and the person may set it to 900. */
-const APART_MS = 700;
+export const APART_MS = 700;
 /** The most room between the two, in pixels: a finger does not fall on the same spot twice. */
 const NEAR_PX = 32;
 

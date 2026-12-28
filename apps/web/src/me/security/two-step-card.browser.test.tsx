@@ -213,6 +213,19 @@ describe("a changed choice", () => {
     expect(new Set(updateTwoStep.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey)).size).toBe(1);
   });
 
+  it("whose answer goes with the connection may be saved, and the dialog says so with no look of a failure", async () => {
+    const { client, updateTwoStep } = securityServer();
+    updateTwoStep.mockImplementationOnce(() => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      return Promise.reject(dropped());
+    });
+    await showSecurity(client());
+    await asks(EVERY_LOGIN);
+    await verify();
+    await expect.element(dialog().getByRole("status")).toHaveTextContent("Det är inte säkert att valet är sparat.");
+    expect(dialog().getByRole("alert").elements()).toEqual([]);
+  });
+
   it("offers no BankID in a session from a BankID login, and says why (V2's half)", async () => {
     await showSecurity(securityServer({ ...SESSION, method: "bankid" }).client());
     await asks(EVERY_LOGIN);

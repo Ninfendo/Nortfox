@@ -15,10 +15,10 @@ import { encode } from "uqr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { takeClipboard } from "../../../test/clipboard.ts";
-import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, refusal } from "../../../test/fake-client.ts";
+import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { held } from "../../../test/held.ts";
-import { heldByReact, watched, watchedLater } from "../../../test/in-memory.ts";
+import { heldByReact, watched, watchedElement, watchedLater } from "../../../test/in-memory.ts";
 import { RING, inWindow, placeLow } from "../../../test/in-window.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
@@ -529,7 +529,104 @@ describe("the code of the new app", () => {
   });
 });
 
+describe("a code that may have confirmed the app", () => {
+  it("whose answer goes with the connection has no look but the offline bar's: the card says that either app may count, also once the browser is online again, until an answer tells", async () => {
+    const { client, confirmTotp } = securityServer();
+    const next = deferred<undefined>();
+    confirmTotp.mockImplementationOnce(() => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      return Promise.reject(dropped());
+    }).mockReturnValueOnce(next.promise);
+    await showSecurity(client());
+    await asks();
+    await shows();
+    placeLow(confirm().element());
+    await confirms();
+    await expect.element(confirm()).toHaveAccessibleDescription("Kräver anslutning");
+    await expect.element(status(UNSURE)).toBeVisible();
+    await expect.element(status(UNSURE)).toHaveAttribute("aria-live", "polite");
+    expect(atTop()).toEqual([]);
+    expect(notice(UNSURE).elements()).toHaveLength(1);
+    // The field with the focus, its buttons and the text all stand in the window.
+    await expect.element(code()).toHaveFocus();
+    await expect.poll(() => inWindow(status(UNSURE).element())).toBe(true);
+    expect(inWindow(code().element(), RING)).toBe(true);
+    goOnline();
+    await expect.element(confirm()).not.toHaveAttribute("aria-disabled");
+    await expect.element(status(UNSURE)).toBeVisible();
+    // While it runs again nobody knows yet.
+    await userEvent.click(confirm());
+    await expect.element(confirm()).toHaveAttribute("aria-busy", "true");
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    // The server looks for the key's answer first, so a refusal tells that the first try made nothing.
+    next.reject(wrongCode());
+    await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    expect(new Set(keysOf(confirmTotp)).size).toBe(1);
+  });
+
+  it("is said still when the next one has too few digits, though the look of the failure has gone", async () => {
+    const { client, confirmTotp } = securityServer();
+    confirmTotp.mockRejectedValueOnce(refusal(500, "internal-error", DETAIL));
+    await showSecurity(client());
+    await asks();
+    await shows();
+    await confirms();
+    await expect.poll(() => atTop().join("")).toContain(UNSURE);
+    // The look says it, and the card does not say it once more.
+    expect(status(UNSURE).elements()).toEqual([]);
+    await confirms("12345");
+    await expect.element(code()).toHaveAccessibleDescription("Ange koden med sex siffror.");
+    expect(atTop()).toEqual([]);
+    await expect.element(status(UNSURE)).toBeVisible();
+    await confirms();
+    await expect.element(status(DONE)).toBeVisible();
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    expect(confirmTotp).toHaveBeenCalledTimes(2);
+  });
+
+  it("Enter twice in Kod, the second time once the app is confirmed, leaves the success on the card and opens no dialog; a later press opens it", async () => {
+    const out = held<undefined>();
+    await showSecurity(securityServer().client({ confirmTotp: (_, options) => out.call(options) }));
+    await asks();
+    await shows();
+    await confirms();
+    await expect.element(confirm()).toHaveAttribute("aria-busy", "true");
+    // The time stands still, so a slow computer does not make the second one a press of its own.
+    const now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(now);
+    out.answer().resolve(undefined);
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(change()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await aWhile();
+    expect(dialog().elements()).toEqual([]);
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(change()).toHaveFocus();
+    clock.mockReturnValue(now + 701);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    expect(card(CARD).element().textContent).not.toContain(DONE);
+  });
+});
+
 describe("Avbryt on the secret", () => {
+  it("pressed twice with Enter, after a code that got no answer, leaves what the card says of it, and opens no dialog", async () => {
+    await showSecurity(securityServer().client({ confirmTotp: () => Promise.reject(dropped()) }));
+    await asks();
+    await shows();
+    await confirms();
+    await expect.element(retry()).toBeVisible();
+    focus(cancel());
+    vi.spyOn(performance, "now").mockReturnValue(performance.now());
+    await userEvent.keyboard("{Enter}");
+    await expect.element(change()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await aWhile();
+    expect(dialog().elements()).toEqual([]);
+    await expect.element(status(UNSURE)).toBeVisible();
+  });
+
   it("sends nothing, takes the secret from the page, and gives the focus to Byt autentiseringsapp, which starts again with another key and another secret", async () => {
     const { client, enrolTotp, confirmTotp } = securityServer();
     await showSecurity(client());
@@ -853,6 +950,35 @@ describe("what the page keeps of the secret (O1, O3 and O5's halves)", () => {
     leavePage();
     expect(await made.alive()).toBe(0);
     expect([URI, KEYS[0], GROUPED_KEY, CODE].map(heldByReact)).toEqual([[], [], [], []]);
+  });
+
+  it.each<readonly [string, () => Promise<void> | boolean]>([
+    ["the browser leaves the page", leavePage],
+    ["the code has confirmed it, with Enter", async () => {
+      await userEvent.keyboard("{Enter}");
+      await expect.element(status(DONE)).toBeVisible();
+    }],
+    ["a move to another section", goesBack],
+  ])("leaves the tab's memory with the elements that showed it, though the focus was in Kod, which React keeps until the focus moves: %s", async (_, closes) => {
+    await renderAppInHistory(securityServer().client(), "/me/about");
+    await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
+    // Neither the card nor its view is given to expect.element, which keeps it until the test ends (test/in-memory.ts).
+    await expect.poll(() => change().elements()).toHaveLength(1);
+    await asks();
+    await expect.poll(() => document.activeElement?.textContent).toBe(ADD);
+    await userEvent.fill(code(), CODE);
+    const inView = (what: string) => {
+      const found = [...document.querySelectorAll(what)].find(({ textContent }) => what !== "p" || textContent === GROUPED_KEY);
+      if (found === undefined) {
+        throw new Error(`The view has no ${what}.`);
+      }
+      return found;
+    };
+    const kept = ["p", "svg[role=img]"].map((what) => watchedElement(() => inView(what)));
+    const alive = () => Promise.all(kept.map((one) => one()));
+    expect(await alive()).toEqual([true, true]);
+    await closes();
+    await expect.poll(alive).toEqual([false, false]);
   });
 
   it.each<readonly [string, () => Promise<void>]>([

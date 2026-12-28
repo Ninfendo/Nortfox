@@ -25,7 +25,10 @@
 //   (use-change.ts).
 // - A dialog that closes while its change runs sends no more, but the change
 //   may be made: the opener is then told of it still, and also of one that
-//   the person gave up on after a try that got no answer.
+//   the person gave up on after a try that got no answer. An opener whose
+//   words for such a try say that the change may be made has them in the
+//   dialog also when the try has no look of its own, as when the connection
+//   went with the answer.
 // - A file of the app that fails while the dialog is open reloads the page
 //   only once it has closed (app/chunk-reload.tsx).
 // - When the session cannot be read after another tab's news, the dialog
@@ -34,7 +37,7 @@
 // - The typed password lives in the form's state. The form goes as the
 //   dialog closes, also when the browser leaves the page
 //   (shared/secret-views.ts), and an empty one stands in its place while the
-//   dialog fades.
+//   dialog fades. The field that goes is emptied (shared/fields.tsx).
 //
 // BankID verifies a change too in a session from a BankID login, when the
 // change says so (`bankId`). The choice is not built yet: the dialog asks
@@ -46,11 +49,11 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import { flushSync } from "react-dom";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { PasswordField } from "../../shared/fields.tsx";
-import { bringsFocusIntoView, focusWrong } from "../shared/in-view.ts";
+import { bringIntoView, bringsFocusIntoView, focusWrong } from "../shared/in-view.ts";
 import { useDialogOver } from "../shared/over-page.ts";
 import { useSecretView } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
-import { ChangeFailure } from "./change-failure.tsx";
+import { ChangeFailure, saysNotDone } from "./change-failure.tsx";
 import { fieldText } from "./refusal-texts.ts";
 import { useChange, useClosed, type ChangeOptions } from "./use-change.ts";
 
@@ -96,6 +99,8 @@ export interface VerifyDialogProps<B extends object, T, H = undefined> {
   readonly primary?: { readonly label: string; readonly destructive?: boolean } | undefined;
   /** What did not happen when the server failed; "Ändringen är inte sparad." by default. */
   readonly notDone?: string | undefined;
+  /** Whether `notDone` says that the change may be made all the same. The dialog then says it for as long as that is so, not in the look of a failure alone. */
+  readonly mayBeMade?: true | undefined;
   readonly fields?: OwnFields | undefined;
 }
 
@@ -132,13 +137,20 @@ interface VerifyFormProps<B extends object, T, H> {
 
 /** What the dialog holds while it is open, with the password in its state. */
 function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFormProps<B, T, H>) {
-  const { session, change, send, had, bankId, onDone, onRefused, onUnsure, onClose, title, text, primary, notDone, fields } = dialog;
+  const { session, change, send, had, bankId, onDone, onRefused, onUnsure, onClose, title, text, primary, notDone, mayBeMade, fields } = dialog;
   const texts = useMeTexts();
   const { t } = texts;
   const [password, setPassword] = useState("");
   const [missing, setMissing] = useState(false);
-  const { run, busy, waits, failure, online, clear } = useChange((input: { readonly change: B; readonly password: string }, options) => send(input.change, { password: input.password }, options), had && (({ change: goes }) => had(goes)), onUnsure);
+  const { run, busy, waits, failure, unsure, online, clear } = useChange((input: { readonly change: B; readonly password: string }, options) => send(input.change, { password: input.password }, options), had && (({ change: goes }) => had(goes)), onUnsure);
   const closed = useClosed();
+  const saysUnsure = mayBeMade === true && unsure && !busy && !saysNotDone(failure);
+  useEffect(() => {
+    if (saysUnsure) {
+      // The text pushes the buttons down.
+      bringIntoView(document.activeElement);
+    }
+  }, [saysUnsure]);
 
   /** What a refusal says of "Lösenord", in the change's verification or beside its fields. Other refusals point at the verification too, and say nothing of the password. */
   const ofPassword = (problem: Problem) => (problem.code === "verification-failed" ? (fieldText(problem, "/verification") ?? fieldText(problem, "/password")) : undefined);
@@ -216,7 +228,7 @@ function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFor
         error={missing ? t("me.verify.password-missing") : wrong === undefined ? undefined : texts.text(wrong)}
       />
       <p role="status" className="text-sm empty:sr-only">
-        {waits && t("me.refusal.idempotency-key-in-use")}
+        {waits ? t("me.refusal.idempotency-key-in-use") : saysUnsure && notDone}
       </p>
       {/* Under one another on a narrow window, in the order that Tab takes them. */}
       <DialogFooter className="flex-col">

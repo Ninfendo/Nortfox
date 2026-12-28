@@ -125,6 +125,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
             return change.twoStep;
           }}
           notDone={t("me.security.two-step-unsure")}
+          mayBeMade
           onDone={saved}
           onClose={() => {
             setAsks(false);

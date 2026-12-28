@@ -11,14 +11,17 @@
 // its top (shared/notices.tsx) may be out of sight. Under it, since the
 // button stays where it was pressed then, and the tip that says why it is
 // unavailable stands over it. A person who has gone to another section gets
-// the page's notice there.
+// the page's notice there. Many people press a button, or Enter, twice. When
+// the first half of such a press has brought the text, the second falls on
+// the card's button right after it, and must not take the text away.
 
-import type { AnyTextKey, Message } from "@nortfox/i18n";
+import { message, type AnyTextKey, type Message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { CircleAlert, CircleCheck, Clock } from "lucide-react";
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { bringIntoView } from "../shared/in-view.ts";
 import { useNotices } from "../shared/notices.tsx";
+import { APART_MS } from "../shared/second-press.ts";
 import { useMeTexts } from "../texts.ts";
 import { useClosed } from "../verification/use-change.ts";
 
@@ -48,20 +51,30 @@ export interface Told {
   readonly look: "done" | "unsure" | "waits";
 }
 
+/** While the server works on an earlier try of a card's change. */
+export const WAITS: Told = { words: message("me.refusal.idempotency-key-in-use"), look: "waits" };
+
 /** Says what a change did, or may have done. */
 export type Tell = (words: Told["words"], look: Told["look"]) => void;
 
-/** What the card that calls this says of its change: `told`, for its CardStatus, and `tell` and `forget`. Once the card has left the page, `tell` says it as the page's notice. */
-export function useTold(): { readonly told: Told | undefined; readonly tell: Tell; readonly forget: () => void } {
+/**
+ * What the card that calls this says of its change: `told`, for its
+ * CardStatus, and `tell` and `forget`. Once the card has left the page,
+ * `tell` says it as the page's notice. `justTold` says whether the text came
+ * so short a time ago that a press now is the second half of a double one.
+ */
+export function useTold(): { readonly told: Told | undefined; readonly tell: Tell; readonly forget: () => void; readonly justTold: () => boolean } {
   const { say } = useNotices();
   const closed = useClosed();
   const [told, setTold] = useState<Told | undefined>(undefined);
+  const toldAt = useRef(-Infinity);
   const tell = useCallback<Tell>(
     (words, look) => {
       if (closed()) {
         say(words);
       } else {
         setTold({ words, look });
+        toldAt.current = performance.now();
       }
     },
     [closed, say],
@@ -69,7 +82,8 @@ export function useTold(): { readonly told: Told | undefined; readonly tell: Tel
   const forget = useCallback(() => {
     setTold(undefined);
   }, []);
-  return { told, tell, forget };
+  const justTold = useCallback(() => performance.now() - toldAt.current <= APART_MS, []);
+  return { told, tell, forget, justTold };
 }
 
 const ICON = "mt-0.5 size-4 shrink-0";

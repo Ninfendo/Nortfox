@@ -23,11 +23,14 @@
 // An answer that got lost cannot be shown again: "Försök igen" sends the same
 // key, and the server says answer-shown-once. The card then says so, and
 // "Byt autentiseringsapp" starts again with a new key and a new verification.
-// A confirmation that got no answer may be made all the same. Its "Försök
-// igen" settles it, and a person who leaves the view instead is told to keep
-// both apps: which of them counts shows at the next sign-in. The card says
-// that, and that the new app counts, under "Byt autentiseringsapp", until the
-// next press on it.
+// A confirmation that got no answer may be made all the same. The view says
+// so until an answer tells: in the failure's look, whose "Försök igen"
+// settles it, and under its buttons while there is none, as when the
+// connection went with the answer. A person who leaves the view instead is
+// told to keep both apps: which of them counts shows at the next sign-in. The
+// card says that, and that the new app counts, under "Byt autentiseringsapp",
+// until the next press on it. The second half of an Enter that is pressed
+// twice, in "Kod" or on "Avbryt", falls on that button, and is no such press.
 //
 // The server knows one waiting secret, so the card has one call on its way at
 // a time: after a view that closed while its call ran, "Byt
@@ -49,14 +52,16 @@ import { focusWrong } from "../shared/in-view.ts";
 import { useMeCache } from "../shared/me-cache.ts";
 import { useSecretView, type SecretBox } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
-import { ChangeFailure } from "../verification/change-failure.tsx";
+import { ChangeFailure, saysNotDone } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange, useClosed, type ChangeOptions } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
-import { AnswerLost, CARD_BUTTON, Card, CardStatus, CopyButton, useTold, type Tell } from "./card.tsx";
+import { AnswerLost, CARD_BUTTON, Card, CardStatus, CopyButton, WAITS, useTold, type Tell, type Told } from "./card.tsx";
 
 /** What the box holds once the view of the secret has closed. */
 const NONE: TotpEnrolment = { otpauthUri: "" };
+
+const UNSURE: Told = { words: message("me.security.app-unsure"), look: "unsure" };
 
 export interface AuthenticatorCardProps {
   readonly session: Session;
@@ -75,7 +80,7 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
   // Whether the server has made a secret whose answer never came.
   const [lost, setLost] = useState(false);
   const [runs, setRuns] = useState(false);
-  const { told, tell, forget } = useTold();
+  const { told, tell, forget, justTold } = useTold();
   /** Says that a call of the card's runs, until it ends. */
   const tracked = async <T,>(sends: () => Promise<T>): Promise<T> => {
     setRuns(true);
@@ -101,7 +106,11 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
             className={CARD_BUTTON}
             busy={runs && !asks}
             disabledReason={online ? undefined : t("outside.needs-connection")}
-            onClick={() => {
+            onClick={({ detail }) => {
+              // A key's press has no count. The second half of one with a mouse or a finger is stopped already (shared/second-press.ts).
+              if (detail === 0 && justTold()) {
+                return;
+              }
               setLost(false);
               forget();
               setAsks(true);
@@ -166,9 +175,10 @@ function NewApp({ made, heading, send, onClose, toButton, tell }: NewAppProps) {
   const field = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState("");
   const [short, setShort] = useState(false);
-  const { run, busy, waits, failure, online, clear } = useChange(send, undefined, () => {
-    tell(message("me.security.app-unsure"), "unsure");
+  const { run, busy, waits, failure, unsure, online, clear } = useChange(send, undefined, () => {
+    tell(UNSURE.words, UNSURE.look);
   });
+  const saysUnsure = unsure && !busy && !saysNotDone(failure);
   const closed = useClosed();
   const drop = useCallback(() => {
     made.secret = NONE;
@@ -241,10 +251,6 @@ function NewApp({ made, heading, send, onClose, toButton, tell }: NewAppProps) {
       >
         <ChangeFailure failure={wrong === undefined ? failure : undefined} notDone={t("me.security.app-unsure")} busy={busy} onRetry={() => void submit(true)} />
         <CodeField label={t("login.code")} inputRef={field} value={code} readOnly={busy} onChange={setCode} error={short ? t("recovery.email-code-missing") : wrong && texts.text(wrong)} />
-        {/* It says aria-live too, so the text is read behind another card's dialog (shared/notices.tsx). */}
-        <p role="status" aria-live="polite" className="text-sm empty:sr-only">
-          {waits && t("me.refusal.idempotency-key-in-use")}
-        </p>
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             type="button"
@@ -262,6 +268,7 @@ function NewApp({ made, heading, send, onClose, toButton, tell }: NewAppProps) {
             {t("me.security.app-confirm")}
           </Button>
         </div>
+        <CardStatus told={waits ? WAITS : saysUnsure ? UNSURE : undefined} />
       </form>
     </div>
   );

@@ -7,7 +7,7 @@
 // keeps six digits whatever is typed or pasted. The values are made up.
 
 import { message, sv, translator } from "@nortfox/i18n";
-import { useState, type ReactNode } from "react";
+import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { takeClipboard } from "../../test/clipboard.ts";
@@ -104,6 +104,24 @@ describe("the password field", () => {
     await expect.element(input(PASSWORD)).toHaveAttribute("autocomplete", autoComplete);
     await expect.element(input(PASSWORD)).toHaveAttribute("spellcheck", "false");
     await expect.element(input(PASSWORD)).not.toHaveAttribute("inputmode");
+  });
+
+  it.each(["current-password", "new-password"] as const)("says autocomplete=off while it shows its password, so the browser writes no copy of it to disk, and %s again once it hides it", async (autoComplete) => {
+    await renderInLanguage("sv", <PasswordField label={PASSWORD} autoComplete={autoComplete} value={TYPED} onChange={() => undefined} />);
+    const toggle = page.getByRole("button", { name: t("login.show-password"), exact: true });
+    const now = () => ["type", "autocomplete"].map((name) => input(PASSWORD).element().getAttribute(name));
+    // Each look that the field has, since the browser may write what it holds at any moment.
+    const had = [now()];
+    const watcher = new MutationObserver(() => {
+      had.push(now());
+    });
+    watcher.observe(input(PASSWORD).element(), { attributeFilter: ["type", "autocomplete"] });
+    await toggle.click();
+    await expect.element(input(PASSWORD)).toHaveAttribute("type", "text");
+    await toggle.click();
+    await expect.element(input(PASSWORD)).toHaveAttribute("type", "password");
+    watcher.disconnect();
+    expect(had).toEqual([["password", autoComplete], ["text", "off"], ["password", autoComplete]]);
   });
 });
 
@@ -206,6 +224,30 @@ describe("a secret's field", () => {
     await renderInLanguage("sv", <CodeField label={CODE} value={SECRET} onChange={() => undefined} />);
     await expect.element(input(CODE)).toHaveValue(SECRET);
     expect(document.documentElement.outerHTML).not.toContain(SECRET);
+  });
+
+  it("holds nothing more once it has gone from the page, nor leads to what stood around it, such as a key: something may keep the field, as React keeps the last one that had the focus", async () => {
+    const shown = await renderInLanguage(
+      "sv",
+      <>
+        <PasswordField label={PASSWORD} autoComplete="current-password" value={SECRET} onChange={() => undefined} />
+        <CodeField label={CODE} value={SECRET} onChange={() => undefined} />
+        <TextField label={TEXT} value={SECRET} onChange={() => undefined} />
+      </>,
+    );
+    const fields = [PASSWORD, CODE, TEXT].map((label) => input(label).element() as HTMLInputElement);
+    const have = () => fields.map(({ value, parentElement }) => [value, parentElement !== null]);
+    expect(have()).toEqual([[SECRET, true], [SECRET, true], [SECRET, true]]);
+    await shown.unmount();
+    // The last one holds no secret, and is left as it was.
+    expect(have()).toEqual([["", false], ["", false], [SECRET, true]]);
+  });
+
+  it("keeps what it holds while it stays on the page, also in development, where React's StrictMode does once as the field comes what it does as the field goes", async () => {
+    await renderInLanguage("sv", <StrictMode><CodeField label={CODE} value={SECRET} onChange={() => undefined} /></StrictMode>);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.element(input(CODE)).toHaveValue(SECRET);
+    await expect.element(input(CODE)).toBeVisible();
   });
 });
 

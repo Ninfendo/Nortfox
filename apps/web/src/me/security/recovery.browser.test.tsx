@@ -31,6 +31,7 @@ import { renderInLanguage } from "../../../test/texts.tsx";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
 import type { SecretBox } from "../shared/secret-views.ts";
+import { forgetCodes } from "./recovery-card.tsx";
 import { RecoveryDialog } from "./recovery-dialog.tsx";
 
 const { t } = ME_TEXTS.sv;
@@ -120,6 +121,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  forgetCodes();
   vi.restoreAllMocks();
   window.dispatchEvent(new Event("online"));
   document.documentElement.lang = "sv";
@@ -342,6 +344,13 @@ describe("the code's dialog", () => {
     await expect.element(box()).toHaveAttribute("aria-invalid", "true");
     await expect.element(box()).toHaveFocus();
     await expect.element(codeDialog().getByText(CODE, { exact: true })).toBeVisible();
+    // Nor does a second press on either close it.
+    for (const again of [back, goOn]) {
+      await userEvent.click(again());
+      await expect.element(box()).toHaveFocus();
+      await expect.element(box()).toHaveAccessibleDescription(NOT_SAVED);
+      await expect.element(codeDialog().getByText(CODE, { exact: true })).toBeVisible();
+    }
     await userEvent.keyboard(" ");
     await expect.element(box()).toBeChecked();
     expect(codeDialog().getByText(NOT_SAVED, { exact: true }).elements()).toEqual([]);
@@ -570,6 +579,27 @@ describe("a code whose answer is lost (O6's half)", () => {
     expect(server.createRecoveryCode.mock.calls[2]?.[0]).toEqual({ verification: { password: PASSWORD } });
   });
 
+  it("with the connection has no look but the offline bar's: the dialog says that the old code may have stopped, also once the browser is online again, and the next try tells that it has", async () => {
+    const server = securityServer();
+    server.createRecoveryCode.mockImplementationOnce(() => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      return Promise.reject(dropped());
+    }).mockRejectedValueOnce(refusal(409, "answer-shown-once", DETAIL));
+    await showSecurity(server.client());
+    await asks();
+    await expect.element(button("Verifiera")).toHaveAccessibleDescription("Kräver anslutning");
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(UNSURE);
+    expect(dialog().getByRole("alert").elements()).toEqual([]);
+    goOnline();
+    await expect.element(button("Verifiera")).not.toHaveAttribute("aria-disabled");
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(UNSURE);
+    await userEvent.click(button("Verifiera"));
+    await expect.element(card(CARD).getByRole("alert")).toHaveTextContent(LOST);
+    await aWhile();
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    expect(new Set(keysOf(server)).size).toBe(1);
+  });
+
   it("what the card says of it is over at the next press, also for a person who closes that dialog: the focus is then on Skapa en ny återställningskod", async () => {
     await showSecurity(losing().client());
     await asks();
@@ -606,6 +636,28 @@ describe("a person who gives up on the code while it is made", () => {
     await expect.element(dialog().getByRole("alert")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(unsure()).toBeVisible();
+  });
+
+  it("with Enter on Avbryt, pressed twice, keeps what the card says of it: the second one opens no dialog, and a later one does", async () => {
+    const server = securityServer();
+    server.createRecoveryCode.mockRejectedValueOnce(dropped());
+    await showSecurity(server.client());
+    await asks();
+    await expect.element(dialog().getByRole("alert")).toBeVisible();
+    focus(cancel());
+    const now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(now);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(make()).toHaveFocus();
+    await expect.element(unsure()).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await aWhile();
+    expect(dialog().elements()).toEqual([]);
+    await expect.element(unsure()).toBeVisible();
+    clock.mockReturnValue(now + 701);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(password()).toHaveFocus();
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
   });
 
   it("an answer that comes once the dialog has closed is not shown: the card says that the old code may have stopped working, takes no focus from where the person has gone, and Skapa en ny återställningskod is busy until then, so two codes are never on their way at once", async () => {
@@ -927,6 +979,81 @@ describe("what the page keeps of the code (O1, O3 and O5's halves)", () => {
     await expect.element(make()).toBeVisible();
     expect(page.getByRole("dialog").elements()).toEqual([]);
     expectGone();
+  });
+
+  /** The session ends while the code shows with its box clear, and the page that the tab then has is taken away, as at a new sign-in. */
+  const sessionEnds = async (server: ReturnType<typeof securityServer>, { shown }: Awaited<ReturnType<typeof showSecurity>>) => {
+    server.getSession.mockImplementation(() => Promise.reject(SIGNED_OUT()));
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(button(t("login.submit"))).toBeVisible();
+    expect(document.body.textContent).not.toContain(UNSAVED);
+    await shown.unmount();
+  };
+
+  it("a person whose session ends with the box clear is told in the card that the old code is dead, once they have signed in again in the tab; the next code that they save ends that", async () => {
+    const server = securityServer();
+    const app = await showSecurity(server.client());
+    await asks();
+    await shows();
+    await sessionEnds(server, app);
+    await showSecurity(securityServer().client());
+    await expect.element(unsaved()).toBeVisible();
+    expect(card(CARD).getByRole("button").elements().map((one) => one.textContent)).toEqual([MAKE]);
+    // It is so until there is a code that they have saved: a dialog that they close without one changes nothing.
+    await userEvent.click(make());
+    await expect.element(password()).toHaveFocus();
+    expect(document.body.textContent).not.toContain(UNSAVED);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(unsaved()).toBeVisible();
+    await asks();
+    await shows();
+    expect(document.body.textContent).not.toContain(UNSAVED);
+    await closes();
+    await expect.element(make()).toHaveFocus();
+    expect(allStatuses()).toBe("");
+    await toAbout();
+    await toSecurity();
+    expect(allStatuses()).toBe("");
+  });
+
+  it("another person who then signs in in the tab is told nothing, nor is the same one once there is a personnummer", async () => {
+    const server = securityServer();
+    const app = await showSecurity(server.client());
+    await asks();
+    await shows();
+    await sessionEnds(server, app);
+    const { shown } = await showSecurity(securityServer(ANOTHER_IN_COMPANY).client());
+    await expect.element(make()).toBeVisible();
+    expect(allStatuses()).toBe("");
+    await shown.unmount();
+    await showSecurity(securityServer(SESSION, { personalIdentityNumber: PIN }).client());
+    await expect.element(locked()).toBeVisible();
+    expect(document.body.textContent).not.toContain(UNSAVED);
+  });
+
+  it("a person who comes back to Säkerhet after Back is told in the card too, but not beside what it says of a later code whose answer is lost", async () => {
+    const server = securityServer();
+    await fromAnotherSection(server.client());
+    await asks();
+    await shows();
+    await goesBack();
+    await expect.element(notice(UNSAVED)).toBeVisible();
+    await toSecurity();
+    await expect.element(unsaved()).toBeVisible();
+    expect(notice(UNSAVED).elements()).toHaveLength(1);
+    server.createRecoveryCode.mockRejectedValueOnce(dropped()).mockRejectedValueOnce(refusal(409, "answer-shown-once", DETAIL));
+    await asks();
+    await userEvent.click(retry());
+    await expect.element(card(CARD).getByRole("alert")).toHaveTextContent(LOST);
+    expect(document.body.textContent).not.toContain(UNSAVED);
+    // One that may have been made is what the card says then.
+    server.createRecoveryCode.mockRejectedValueOnce(dropped());
+    await asks();
+    await expect.element(retry()).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(unsure()).toBeVisible();
+    expect(document.body.textContent).not.toContain(UNSAVED);
   });
 
   it("a code that goes with its section once the person has a personnummer says nothing: no code counts any more", async () => {

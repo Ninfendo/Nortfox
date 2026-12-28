@@ -15,10 +15,17 @@
 // dialog while the code is made, or after a try that got no answer, may have
 // no code that works: the card says that, or the notice of the section that
 // they have gone to. An answer that comes that late is dropped before it gets
-// into any state. And a code that goes from the screen before the person has
-// said that it is saved, with the browser's Back or as the browser leaves the
-// page, may be lost to them: they are told that the old one is dead. Not once
-// there is a personnummer, since no code counts then.
+// into any state.
+//
+// A code that goes from the screen before the person has said that it is
+// saved may be lost to them, and the old one is dead. It goes so with the
+// browser's Back, as the browser leaves the page, and when the session ends.
+// The next section says it after Back, and the card says it from then on, in
+// this load of the page: also when the browser brings the page back as it
+// was, and to the same person once they have signed in again. It says so
+// until another code shows. After a reload, or in another tab, nothing says
+// it. Nor does anything once there is a personnummer, since no code counts
+// then.
 //
 // One call for a code is on its way at a time. The server may end two in
 // another order than they were sent, and the code on the screen would then
@@ -38,26 +45,28 @@ import { useRowFocus } from "../shared/row-focus.ts";
 import type { SecretBox } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
-import { AnswerLost, CARD_BUTTON, Card, CardStatus, useTold } from "./card.tsx";
+import { AnswerLost, CARD_BUTTON, Card, CardStatus, useTold, type Told } from "./card.tsx";
 import { CLOSED, RecoveryDialog } from "./recovery-dialog.tsx";
 
 /** The people whose call for a code runs, by user id. The call outlives the card, and so does this. */
 const making = new Set<string>();
+/** The people whose last code went before they had said that it was saved, by user id, and nothing of the code. It outlives the card and the session. */
+const unsaved = new Set<string>();
 const listeners = new Set<() => void>();
 
-function onMaking(changed: () => void): () => void {
+function onNoted(changed: () => void): () => void {
   listeners.add(changed);
   return () => {
     listeners.delete(changed);
   };
 }
 
-/** Notes whether a call of the person's runs, and tells every card. */
-function note(person: string, runs: boolean): void {
-  if (runs) {
-    making.add(person);
+/** Notes whether the person is one of `people`, and tells every card. */
+function note(people: Set<string>, person: string, is: boolean): void {
+  if (is) {
+    people.add(person);
   } else {
-    making.delete(person);
+    people.delete(person);
   }
   for (const changed of listeners) {
     changed();
@@ -66,13 +75,20 @@ function note(person: string, runs: boolean): void {
 
 /** Notes that a call of the person's runs, until it ends. */
 async function whileMaking<T>(person: string, sends: () => Promise<T>): Promise<T> {
-  note(person, true);
+  note(making, person, true);
   try {
     return await sends();
   } finally {
-    note(person, false);
+    note(making, person, false);
   }
 }
+
+/** The tests of a file share one load of the page: the person of the next one has lost no code. The app never calls it. */
+export function forgetCodes(): void {
+  unsaved.clear();
+}
+
+const UNSAVED: Told = { words: message("me.security.recovery-unsaved"), look: "unsure" };
 
 export interface RecoveryCardProps {
   readonly session: Session;
@@ -85,8 +101,10 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
   const client = useClient();
   const { online } = useOnline();
   const { readAgain } = useMeCache();
-  const { told, tell, forget } = useTold();
-  const runs = useSyncExternalStore(onMaking, () => making.has(session.user.id));
+  const { told, tell, forget, justTold } = useTold();
+  const person = session.user.id;
+  const runs = useSyncExternalStore(onNoted, () => making.has(person));
+  const lacksCode = useSyncExternalStore(onNoted, () => unsaved.has(person));
   const { row, first, onFocus, onBlur } = useRowFocus("button, [tabindex]");
   const heading = useRef<HTMLHeadingElement>(null);
   const [asks, setAsks] = useState(false);
@@ -128,7 +146,11 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
               className={CARD_BUTTON}
               busy={runs && !asks}
               disabledReason={online ? undefined : t("outside.needs-connection")}
-              onClick={() => {
+              onClick={({ detail }) => {
+                // The second half of an Enter that is pressed twice, on the dialog's "Avbryt" (authenticator-card.tsx).
+                if (detail === 0 && justTold()) {
+                  return;
+                }
                 knows.current = false;
                 setLost(false);
                 forget();
@@ -137,7 +159,7 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
             >
               {t("me.security.recovery-new")}
             </Button>
-            <CardStatus told={told} />
+            <CardStatus told={told ?? (lacksCode && !asks && !lost ? UNSAVED : undefined)} />
           </>
         )}
       </div>
@@ -145,12 +167,14 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
         session={session}
         open={asks}
         change={{}}
-        send={(_, verification, options) => whileMaking(session.user.id, () => client.createRecoveryCode({ verification }, options))}
+        send={(_, verification, options) => whileMaking(person, () => client.createRecoveryCode({ verification }, options))}
         notDone={t("me.security.recovery-unsure")}
+        mayBeMade
         onDone={(answer, _, late) => {
           if (late) {
             gaveUp();
           } else {
+            note(unsaved, person, false);
             setMade({ secret: answer });
           }
         }}
@@ -183,7 +207,8 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
         onClose={close}
         onUnsaved={() => {
           if (!locked) {
-            tell(message("me.security.recovery-unsaved"), "unsure");
+            note(unsaved, person, true);
+            tell(UNSAVED.words, UNSAVED.look);
           }
         }}
         finalFocus={first}
