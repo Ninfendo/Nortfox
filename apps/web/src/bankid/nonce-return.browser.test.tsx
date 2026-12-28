@@ -81,6 +81,19 @@ async function comeBack(app: { readonly address: () => string }, returned = RETU
   await expect.poll(app.address).not.toContain("#");
 }
 
+/** Watches the page for a message that shows, if only for one render, until the function that it gives back is called, which gives all that were seen. */
+function watchAlerts(): () => string[] {
+  const seen: string[] = [];
+  const observer = new MutationObserver(() => {
+    seen.push(...[...document.querySelectorAll("[role=alert]")].map(({ textContent }) => textContent));
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => {
+    observer.disconnect();
+    return seen;
+  };
+}
+
 /** Both tabs, or `count` of them, show the company picker, whose file each loads first. */
 async function atCompanies(count = 2): Promise<void> {
   await expect.poll(() => companies().elements(), { timeout: 10_000 }).toHaveLength(count);
@@ -176,7 +189,7 @@ describe("a new tab that the BankID app opens", () => {
     };
   }
 
-  /** All that the new tab shows while the sign-in goes on in the first one: neither the form nor "Logga in med BankID", whose press would cancel the order. */
+  /** All that the new tab shows while the sign-in goes on in the first one: neither the form nor "Logga in med BankID", whose press would cancel the order while that waits. */
   const SAYS_WHERE = `Hoppa till innehålletNortFoxLogga in med BankID${ELSEWHERE}Logga in här i stället`;
 
   it("shows no form and no button for BankID, whose order would cancel the one that waits, for as long as the first tab still asks", async () => {
@@ -476,7 +489,7 @@ describe("a page that is up already, and holds no order that waits for the nonce
 
   it("says that the sign-in goes on in the other tab when that takes the nonce, at its own address, and the form that it then gives says nothing of an old refusal", async () => {
     const other = anotherBankIdTab();
-    const app = await renderAppInHistory(loginClient(server), "/login?error=oidc-account-not-linked");
+    const app = await renderAppInHistory(loginClient(server), "/login?error=oidc-account-not-linked&x=%C3%A5");
     await expect.element(alert()).toHaveFocus();
     await comeBack(app);
     await expect.poll(() => other.heard).toEqual([GIVEN]);
@@ -485,10 +498,64 @@ describe("a page that is up already, and holds no order that waits for the nonce
     await expect.element(elsewhere()).toHaveFocus();
     expect(submit().elements()).toEqual([]);
     expect(bankId.opens().elements()).toEqual([]);
-    expect(app.address()).toBe("/login?error=oidc-account-not-linked");
+    expect(app.address()).toBe("/login?error=oidc-account-not-linked&x=%C3%A5");
+    const pushes = vi.spyOn(history, "pushState");
+    const seen = watchAlerts();
+    await hereInstead().click();
+    await expect.element(identifier()).toHaveFocus();
+    await settle();
+    await expect.element(identifier()).toHaveFocus();
+    expect(seen()).toEqual([]);
+    expect(alert().elements()).toEqual([]);
+    // The address does not have it any more either, so a reload does not show it again.
+    expect(app.address()).toBe("/login?x=%C3%A5");
+    expect(pushes).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["opened with the first nonce", undefined],
+    ["was up already", "/login"],
+    ["was up already, and showed the same failure", "/login?error=sign-in-failed"],
+  ])("shows the failure after Logga in här i stället too, when a later nonce comes to no tab, in a page that %s", async (_which, path) => {
+    const other = anotherBankIdTab();
+    const app = await renderAppInHistory(loginClient(server), path ?? `/login${RETURNED}`);
+    if (path !== undefined) {
+      await expect.element(submit()).toBeVisible();
+      await comeBack(app);
+    }
+    await expect.poll(() => other.heard).toEqual([GIVEN]);
+    other.say(TAKEN);
+    await expect.element(elsewhere()).toHaveFocus();
     await hereInstead().click();
     await expect.element(identifier()).toHaveFocus();
     expect(alert().elements()).toEqual([]);
+    await comeBack(app);
+    await expect.poll(wait.running).toEqual([1_000]);
+    expect(alert().elements()).toEqual([]);
+    wait.pass();
+    await expect.element(alert()).toHaveFocus();
+    expect(alert().element().textContent).toBe(FAILED);
+    expect(app.address()).toBe("/login?error=sign-in-failed");
+  });
+
+  it("puts the focus in the form at Logga in här i stället also after Avbryt, when another tab took the nonce that came then, and shows a later failure", async () => {
+    onAPhone();
+    const other = anotherBankIdTab();
+    const app = await openBankId(server, { render: renderAppInHistory });
+    await pressCancel();
+    await expect.element(bankId.opens()).toHaveFocus();
+    await comeBack(app);
+    await expect.poll(() => other.heard).toEqual([GIVEN]);
+    other.say(TAKEN);
+    await expect.element(elsewhere()).toHaveFocus();
+    await secondClickPassed();
+    await hereInstead().click();
+    await expect.element(identifier()).toHaveFocus();
+    await comeBack(app);
+    await expect.poll(wait.running).toEqual([1_000]);
+    wait.pass();
+    await expect.element(alert()).toHaveFocus();
+    expect(alert().element().textContent).toBe(FAILED);
   });
 
   it("shows the failure in place of that line when the next nonce comes to no tab", async () => {
@@ -607,12 +674,50 @@ describe("a page that is up already, and holds no order that waits for the nonce
   });
 });
 
+describe("the login page at an address that spells it with an escape or in capitals, as the routes read it", () => {
+  it.each(["/%6Cogin", "/log%69n?x=1", "/LOGIN"])("takes the nonce to the order that it has started, in the same tab: %s", async (path) => {
+    onAPhone();
+    const browser = browserOf();
+    const app = await openBankId(server, { path, methods: browser.methods, render: renderAppInHistory });
+    expect(server.newCalls()).toEqual([`start this-device returnPath=${path}`]);
+    browser.complete();
+    await comeBack(app);
+    await atCompanies(1);
+    expect(app.address()).toBe("/companies");
+  });
+
+  it("hands the nonce over in a new tab, and says where the sign-in goes on", async () => {
+    onAPhone();
+    const browser = browserOf();
+    await openBankId(server, { path: "/%6Cogin", methods: browser.methods });
+    server.newCalls();
+    const second = await renderAppInHistory(loginClient(server, browser.methods), `/%6Cogin${RETURNED}`);
+    await expect.element(elsewhere()).toHaveFocus();
+    await expect.poll(second.address).toBe("/%6Cogin");
+    expect(server.newCalls()).toEqual([WITH_NONCE]);
+    browser.complete();
+    await clock.pass(SECOND);
+    await atCompanies();
+  });
+
+  it("says that the sign-in failed when no tab has the order", async () => {
+    const app = await renderAppInHistory(loginClient(server), `/%6Cogin${RETURNED}`);
+    await expect.poll(wait.running).toEqual([1_000]);
+    wait.pass();
+    await expect.element(alert()).toHaveFocus();
+    expect(alert().element().textContent).toBe(FAILED);
+    expect(app.address()).toBe("/login?error=sign-in-failed");
+  });
+});
+
 describe("an address with a nonce that no order of the page's could have made", () => {
   it.each([
     ["a page that starts no order", "/login/forgot", "/login/forgot"],
     ["no page of the app", "/no-such-page?x=1", "/login"],
     ["a path that the app cannot go to", "/a//b", "/login"],
     ["the profile, whose orders are no sign-ins", "/me", "/login"],
+    ["the login page's with an escaped slash, which is no page", "/login%2F", "/login"],
+    ["the login page's with an escape that does not decode", "/login%FF", "/login"],
   ])("loses the nonce, which comes to no sign-in: %s", async (_what, path, after) => {
     onAPhone();
     await openBankId(server);
@@ -626,6 +731,19 @@ describe("an address with a nonce that no order of the page's could have made", 
     server.newCalls();
     await clock.pass(SECOND);
     expect(server.newCalls()).toEqual(["collect 1"]);
+  });
+
+  it("is written to no console when its path does not decode, since that may hold a token", async () => {
+    const written: unknown[] = [];
+    for (const way of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, way).mockImplementation((...parts: unknown[]) => {
+        written.push(...parts);
+      });
+    }
+    const app = await renderAppInHistory(loginClient(server), `/no-such-page/made-up-token%FF${RETURNED}`);
+    await expect.element(submit()).toBeVisible();
+    await expect.poll(app.address).toBe("/login");
+    expect(written.filter((part) => String(part).includes("made-up-token"))).toEqual([]);
   });
 
   it("is the login page's with a slash after it too", async () => {

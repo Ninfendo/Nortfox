@@ -10,10 +10,12 @@
 // show, and it stands behind this one. So the line says where to go, and
 // stays until the browser is signed in. For as long as it shows, this page
 // reminds that tab each second, whose own waits the browser may hold back
-// (nonce-tabs.ts). "Logga in med BankID" does not show here: another order
-// would cancel the one that goes on there, whose signature BankID has already.
-// "Logga in här i stället" gives the login form, for when the other tab is
-// gone or the person wants another way.
+// (nonce-tabs.ts). "Logga in med BankID" does not show here: until the server
+// has taken the nonce, another order would cancel the one that goes on there,
+// whose signature BankID has already. A tab that is at the password step keeps
+// its step beside another order, for the rest of its 10 minutes. "Logga in här
+// i stället" gives the login form, for when the other tab is gone or the person
+// wants another way.
 //
 // It is in the web app's first file, as the login page is, and so are its
 // words.

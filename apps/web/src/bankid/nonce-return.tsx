@@ -23,34 +23,40 @@
 //   tab took the nonce; the login form gives way to the same line.
 // - When no tab has taken a sign-in's nonce, the login page says that the
 //   sign-in failed, with the text and at the address of any refused sign-in
-//   that comes back to it (login/login-page.tsx). A person who is signed in
-//   sees nothing of it.
+//   that comes back to it (login/login-page.tsx). The form that the view's
+//   "Avbryt" has given says nothing of it, and keeps what the person types. A
+//   person who is signed in sees nothing of it either.
 //
 // The page's path tells what the nonce is for, since an order comes back to
 // the page that started it: a sign-in to the login page, and a verification
-// to the profile. At any other address it is of no order of NortFox's, and
-// goes to none.
+// to the profile. The path is read as the app's routes read it, so /%6Cogin
+// is the login page here too. At any other address the nonce is of no order
+// of NortFox's, and goes to none.
 
 import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { matchPath, useLocation, type Location } from "react-router";
+import { matchRoutes, useLocation, type Location } from "react-router";
 import { isAppPath, useGo } from "../app/go.tsx";
 import { PageLoading } from "../app/loading.tsx";
+import { readablePath } from "../app/readable-path.ts";
 import { useSession } from "../app/session.tsx";
 import { giveNonce, nonceIn, type NoncePurpose } from "./nonce-tabs.ts";
 
 /** Where the login page says that a sign-in failed. */
 const SIGN_IN_FAILED = "/login?error=sign-in-failed";
 
+/** The pages that an order comes back to, by what it is for. */
+const RETURNS: { id: NoncePurpose; path: string }[] = [
+  { id: "login", path: "/login" },
+  { id: "verification", path: "/me/*" },
+];
+
 /** What the nonce in the address of this path is for, or nothing when no order comes back there. */
 function purposeOf(pathname: string): NoncePurpose | undefined {
-  if (matchPath("/login", pathname) !== null) {
-    return "login";
-  }
-  return matchPath("/me/*", pathname) === null ? undefined : "verification";
+  return matchRoutes(RETURNS, readablePath(pathname))?.[0]?.route.id;
 }
 
 /** The query without the code of a refused sign-in. */
-function withoutRefusal(search: string): string {
+export function withoutRefusal(search: string): string {
   const query = new URLSearchParams(search);
   query.delete("error");
   const rest = query.toString();
