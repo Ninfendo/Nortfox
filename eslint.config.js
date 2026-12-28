@@ -2586,8 +2586,14 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  *   only packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
  * - operatorHref: an <a>'s JSX href that is not written as it stands, in any
  *   case, which only apps/web/src/shared/operator-link.tsx gives, once it has
- *   read the address as https (issue #245). An href of anything else than an
- *   <a>, such as an SVG image, which loads with no click, stays in always.
+ *   read the address as https (issue #245), and code-file.tsx below. An href
+ *   of anything else than an <a>, such as an SVG image, which loads with no
+ *   click, stays in always.
+ * - codeFile: a file made in the page's own memory, by any spelling of
+ *   URL.createObjectURL, and the browser's download, by an attribute, a
+ *   property or a name in any case, which only
+ *   apps/web/src/me/security/code-file.tsx uses, for the recovery code's file
+ *   (issue #148).
  *
  * The tests that a run runs are left to the four guards (RUN_TESTS). A
  * path to another part of the repository is refused everywhere, by
@@ -2705,6 +2711,13 @@ const WAY_TO_SERVER = {
   ],
   logoSrc: ['JSXAttribute[name.name=/^src$/i][value.type="JSXExpressionContainer"]'],
   operatorHref: [`JSXOpeningElement[name.name="a"] > ${HREF_OF_A_VALUE}`],
+  codeFile: [
+    ...nameAnywhere('"createObjectURL"'),
+    "JSXAttribute[name.name=/^download$/i]",
+    "Identifier[name=/^download$/i]",
+    "Literal[value=/^download$/i]",
+    "TemplateElement[value.cooked=/^download$/i]",
+  ],
 };
 
 /** What each group says when it refuses. */
@@ -2726,7 +2739,9 @@ const WAY_MESSAGES = {
   link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
   logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
   operatorHref:
-    "Only apps/web/src/shared/operator-link.tsx gives a link an href that is not written as it stands: an address that the operator has set, read as https, which opens in a new tab (issue #245).",
+    "Only apps/web/src/shared/operator-link.tsx and apps/web/src/me/security/code-file.tsx give a link an href that is not written as it stands: an address that the operator has set, read as https, which opens in a new tab (issue #245), and the recovery code's file, made in the page (issue #148).",
+  codeFile:
+    "Only apps/web/src/me/security/code-file.tsx makes a file in the page and hands it to the browser's download: the recovery code's file, which goes nowhere over the network (issue #148).",
 };
 
 /** The browser guard's options: every group but those that the file's named module may do. */
@@ -2936,6 +2951,7 @@ export default defineConfig(
   { files: ["packages/ui/src/theme/apply.ts"], rules: { "nortfox/no-way-to-server": wayToServer("link") } },
   { files: ["packages/ui/src/brands/logo.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("logoSrc") } },
   { files: ["apps/web/src/shared/operator-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref") } },
+  { files: ["apps/web/src/me/security/code-file.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "codeFile") } },
   {
     files: ["scripts/**"],
     rules: guards(

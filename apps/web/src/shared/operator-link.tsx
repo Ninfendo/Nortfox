@@ -10,9 +10,11 @@
 // and the link's name says it to a screen reader.
 //
 // This is the only module that gives a link an address that is not written
-// as it stands (eslint.config.js). The server gives https alone
-// (apps/server/src/modules/status/operator-links.ts), and this module reads
-// the address once more, as the browser does: anything else gives no link.
+// as it stands (eslint.config.js), but for the recovery code's file, which
+// the page makes itself (../me/security/code-file.tsx). The server gives
+// https alone (apps/server/src/modules/status/operator-links.ts), and this
+// module reads the address once more, as the browser does: anything else
+// gives no link.
 
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";

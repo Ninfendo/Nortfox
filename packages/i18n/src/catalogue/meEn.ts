@@ -112,6 +112,22 @@ export const meEn = {
   "me.security.app-lost": "The key cannot be shown again. The old app still works. Choose Change authenticator app to get a new key.",
   "me.security.app-not-made": "The old app still works.",
   "me.security.app-unsure": "It is not certain which app is in use. Keep NortFox in both apps until you have signed in once more.",
+  "me.security.recovery": "Recovery",
+  "me.security.recovery-intro": "With a recovery code you can change your personal email or mobile number without being signed in. A new code replaces the old one.",
+  "me.security.recovery-new": "Create a new recovery code",
+  "me.security.recovery-once": "The code is shown only now. Nobody can show it again, not even we.",
+  "me.security.recovery-important": "Important to save!",
+  "me.security.recovery-tip":
+    "Tip: Save it in a safe place where you can easily find it in the future, for example in a password manager or online storage, or print it and keep it with your other important papers.",
+  "me.security.recovery-copy": "Copy the code",
+  "me.security.recovery-file": "Download code file",
+  "me.security.recovery-file-name": "nortfox-recovery-code.txt",
+  "me.security.recovery-file-says": "Recovery code for a NortFox ID:",
+  "me.security.recovery-saved": "I confirm that I save this code in a safe place where I can find it later if I need it to recover my account in the future.",
+  "me.security.recovery-not-saved": "Confirm that you have saved the code.",
+  "me.security.recovery-locked": "Your NortFox ID has a personal identity number, so it has no recovery code.",
+  "me.security.recovery-lost": "The code cannot be shown again. It has already replaced the old one, so you need a new one. Choose Create a new recovery code.",
+  "me.security.recovery-unsure": "The old recovery code may have stopped working. Create a new one, so that you have one that works.",
 
   // Account activity.
   "me.activity.title": "Latest activity on your account",

@@ -23,6 +23,15 @@ export function bringIntoView(control: Element | null | undefined): void {
   }
 }
 
+/** The `onOpenChangeComplete` of a dialog: once it has gone, what then has the focus stands inside the window. It gets the focus as the dialog leaves the document, right after this. */
+export function bringsFocusIntoView(opened: boolean): void {
+  if (!opened) {
+    requestAnimationFrame(() => {
+      bringIntoView(document.activeElement);
+    });
+  }
+}
+
 /** Gives the focus to a field that says what is wrong with it, and brings both into the window. The text is on the page already. */
 export function focusWrong(field: HTMLElement | null | undefined): void {
   field?.focus();

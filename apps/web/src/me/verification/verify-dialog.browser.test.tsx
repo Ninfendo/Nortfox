@@ -548,6 +548,34 @@ describe("a dialog that closes while its change runs", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it.each<readonly [string, "before" | "after"]>([
+    ["closes after a try that got no answer", "before"],
+    ["closes while the change runs, which then gets no answer", "after"],
+  ])("that %s tells the opener, once, that the change may be made", async (_, order) => {
+    const { send, last } = write();
+    const onUnsure = vi.fn();
+    const onDone = vi.fn();
+    await openDialog({ send, onUnsure, onDone });
+    await userEvent.fill(password(), PASSWORD);
+    await userEvent.keyboard("{Enter}");
+    if (order === "before") {
+      last().reject(dropped());
+      await expect.element(retry()).toBeVisible();
+      expect(onUnsure).not.toHaveBeenCalled();
+      await userEvent.click(cancel());
+    } else {
+      await userEvent.click(cancel());
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      expect(onUnsure).not.toHaveBeenCalled();
+      last().reject(dropped());
+    }
+    await expect.poll(() => onUnsure.mock.calls).toHaveLength(1);
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await painted();
+    expect(onUnsure).toHaveBeenCalledTimes(1);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it("says nothing of one that failed", async () => {
     const { send, last } = write();
     const onRefused = vi.fn(() => true);

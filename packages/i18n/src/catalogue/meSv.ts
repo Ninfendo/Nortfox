@@ -159,6 +159,30 @@ export const meSv = {
   "me.security.app-lost": "Nyckeln kan inte visas igen. Den gamla appen gäller fortfarande. Välj Byt autentiseringsapp för att få en ny nyckel.",
   "me.security.app-not-made": "Den gamla appen gäller fortfarande.",
   "me.security.app-unsure": "Det är inte säkert vilken app som gäller. Behåll NortFox i båda apparna tills du har loggat in nästa gång.",
+  // "Återställning", its button, "Viktig att spara!", the tip, "Ladda ner
+  // kodfil" and the words of the box are established. Provisional: the
+  // card's text, the line that the code shows only now, the whole name of
+  // its "Kopiera", the file's name and its first line, what the box says
+  // when it is not ticked, and why a NortFox ID with a personnummer has no
+  // code. The last two say what a lost answer left: the code was made for
+  // certain, or it may have been. "Återställningskod", "Tillbaka" and
+  // "Fortsätt" are the recovery screen's.
+  "me.security.recovery": "Återställning",
+  "me.security.recovery-intro": "Med en återställningskod kan du byta personlig e-post eller mobilnummer utan att vara inloggad. En ny kod ersätter den gamla.",
+  "me.security.recovery-new": "Skapa en ny återställningskod",
+  "me.security.recovery-once": "Koden visas bara nu. Ingen kan visa den igen, inte heller vi.",
+  "me.security.recovery-important": "Viktig att spara!",
+  "me.security.recovery-tip":
+    "Tips: Spara den på ett säkert ställe där du lätt kan hitta den i framtiden som till exempel i en lösenordshanterare, onlinelagring eller skriv ut och lägg där du har andra viktiga papper.",
+  "me.security.recovery-copy": "Kopiera koden",
+  "me.security.recovery-file": "Ladda ner kodfil",
+  "me.security.recovery-file-name": "nortfox-aterstallningskod.txt",
+  "me.security.recovery-file-says": "Återställningskod för ett NortFox ID:",
+  "me.security.recovery-saved": "Jag bekräftar att jag sparar denna kod på en säker plats där jag kan hitta den senare om jag behöver den för att återställa mitt konto i framtiden.",
+  "me.security.recovery-not-saved": "Bekräfta att du har sparat koden.",
+  "me.security.recovery-locked": "Ditt NortFox ID har ett personnummer, och då gäller ingen återställningskod.",
+  "me.security.recovery-lost": "Koden kan inte visas igen. Den har redan ersatt den gamla, så du behöver en ny. Välj Skapa en ny återställningskod.",
+  "me.security.recovery-unsure": "Den gamla återställningskoden kan ha slutat gälla. Skapa en ny, så att du har en som gäller.",
 
   // Kontoaktivitet: the heading over the list, the line under it, and the
   // form of an event's line with the one thing that it is about are

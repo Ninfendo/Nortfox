@@ -52,19 +52,10 @@ import { ChangeFailure } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange, useClosed, type ChangeOptions } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
-import { AnswerLost, CARD_BUTTON, Card } from "./card.tsx";
+import { AnswerLost, CARD_BUTTON, Card, CopyButton } from "./card.tsx";
 
 /** What the box holds once the view of the secret has closed. */
 const NONE: TotpEnrolment = { otpauthUri: "" };
-
-/** Puts a text on the clipboard. A browser that does not let the page leaves it on the page, to be copied by hand. */
-async function copy(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    // The text stands beside the button.
-  }
-}
 
 export interface AuthenticatorCardProps {
   readonly session: Session;
@@ -230,9 +221,7 @@ function NewApp({ made, heading, send, onClose, toButton }: NewAppProps) {
             <p className="font-medium">{t("invitation.key")}</p>
             <p className="font-num tabular-nums tracking-wider">{grouped}</p>
           </div>
-          <Button type="button" variant="outline" className={CARD_BUTTON} aria-label={t("me.security.app-copy")} onClick={() => void copy(key)}>
-            {t("invitation.copy")}
-          </Button>
+          <CopyButton name={t("me.security.app-copy")} text={key} />
         </>
       )}
       <p>{t("me.security.app-shown-once")}</p>
