@@ -311,6 +311,10 @@ describe("a name that somebody else wrote", () => {
     ...Array.from("\"\u201C\u201D\u201E\u201F\u00AB\u00BB\u2033\u2034\u2036\u2037\u2057\u02BA\u02DD\u02EE\u02F5\u02F6\u05F4\u1CD3\u275D\u275E\u2760\u2E42\u3003\u301D\u301E\u301F\uFF02\u{1F676}\u{1F677}\u{1F678}"),
     // A quote and an accent in one character.
     ...Array.from("\u1FCD\u1FCE\u1FCF\u1FDD\u1FDE\u1FDF"),
+    // Two raised dots, also with an accent, and signs of two or three raised strokes.
+    ...Array.from("\u00A8\u0385\u1FC1\u1FED\u1FEE\u0832\uA4C6\uA9E6\u{10108}\u{10109}"),
+    // Two of a small raised stroke that is no quotation mark, and one beside a single quote.
+    ...Array.from("\u02BF\u02D2\u02D3\u02D9\u02E1\u02F9\u02FA\u0559\u055C\u06E5\u0824\u2E2F\uA67F\uA717\uA718\uA724\uA725\uFE10\uFE11\u{10107}\u{10EAD}\u{11A41}\u{1D04F}\u{1D0B9}\u{1D0D9}\u{1D0EA}\u{1D112}\u{1D19E}\u{1D19F}\u{1D1A0}\u{1D1A5}\u{1E94B}", (stroke) => [stroke + stroke, `\u2019${stroke}`]).flat(),
     "''",
     "\u2019\u2019",
     "\u2018\u201B",
@@ -382,6 +386,15 @@ describe("a name that somebody else wrote", () => {
     ["U+059E on a letter", "\u059E", "’"],
     ["U+059E on a full stop", ".\u059E", ".’"],
     ["U+1CDA on a letter", "\u1CDA", "’"],
+    // A mark of another script stands beside a Latin letter, a digit or a sign, not over it, and reads as a stroke or two there.
+    ...(["0595", "059C", "05A8", "064E", "0670", "07AB", "07F2", "0E48", "0EC8", "135F", "A950"] as const).flatMap((code) => {
+      const mark = String.fromCodePoint(Number.parseInt(code, 16));
+      return [[`U+${code} on a Latin letter`, mark, "’"], [`U+${code} on a Latin letter, and a quote`, `${mark}\u2019`, "’"]] as const;
+    }),
+    ["U+059C and U+059D on a Latin letter", "\u059C\u059D", "’"],
+    ["U+05A8 on a digit", "7\u05A8", "7’"],
+    ["U+05A8 on a full stop, after U+200B", ".\u200B\u05A8", ".\u200B’"],
+    ["U+A9E6 and a quote", "\uA9E6\u2019", "’"],
     // A high mark and a single quote beside each other are as large as the page's own quote.
     ["U+0313 on U+200B, and a quote", "\u200B\u0313\u2019", "\u200B’"],
     ["U+0313 on a full stop, and a quote", ".\u0313\u2019", ".’"],
@@ -440,14 +453,33 @@ describe("a name that somebody else wrote", () => {
   });
 
   it("no name of the marks above shows two single quotes side by side, a double one, or another text when the rule takes it once more (#249)", () => {
-    const characters = Array.from("’'\u201D\u309B\uFF9E\u3099\u059E\u1CDA\u030E\u0313\u0315\u0301\u200B\u2009\u2800 .-aかーďd\u030Cŉ\u1426\u144Aᐁ");
+    const characters = Array.from("’'\u201D\u309B\uFF9E\u3099\u059E\u1CDA\u030E\u0313\u0315\u0301\u200B\u2009\u2800 .-aかーďd\u030Cŉ\u1426\u144Aᐁ\u{1D112}\u05A8\u05E9\uA9E6");
     /** Every name of one to three of them after a letter. */
     const names = characters.flatMap((one) => [one, ...characters.flatMap((two) => [one + two, ...characters.map((three) => one + two + three)])]).map((end) => `Webb${end}`);
     const between = "[\\u200B\\u2009]*";
-    const double = new RegExp(`\u201D|(?:[\\u0315'’ŉ]|ď|d\\u030C)${between}[\\u0315'’ŉ]`, "u");
+    const double = new RegExp(`\u201D|(?:[\\u0315'’ŉ\\u{1D112}]|ď|d\\u030C)${between}[\\u0315'’ŉ\\u{1D112}]`, "u");
     expect(names).toHaveLength(characters.length + characters.length ** 2 + characters.length ** 3);
     expect(names.filter((name) => double.test(asQuoted(name)))).toEqual([]);
     expect(names.filter((name) => asQuoted(asQuoted(name)) !== asQuoted(name))).toEqual([]);
+  });
+
+  it.each([
+    ["99 carons on a letter", `a${"\u030C".repeat(99)}`],
+    ["49 of ď, each with a mark more", "ď\u0323".repeat(49)],
+    ["99 high marks on a sign", `.${"\u0313".repeat(99)}`],
+    ["99 Hebrew accents on a letter", `a${"\u05A8".repeat(99)}`],
+    ["99 of a character that shows nothing", `a${"\u200B".repeat(99)}`],
+    ["49 quotes, each before one of them", "’\u200B".repeat(49)],
+  ])("a long name never makes the page stand still: %s (#249)", (_what, name) => {
+    // The page asks for the name of each of 100 events. The best of five tries of 20, so another program's work counts less.
+    const tries = Array.from({ length: 5 }, () => {
+      const start = performance.now();
+      for (let at = 0; at < 20; at += 1) {
+        asQuoted(name);
+      }
+      return performance.now() - start;
+    });
+    expect(Math.min(...tries)).toBeLessThan(150);
   });
 
   it("a sign-in's client keeps the page's quotes around a name that holds some (K3)", async () => {
@@ -478,6 +510,18 @@ describe("a name that somebody else wrote", () => {
     ["an accent on a sign, with no quote beside it", "Bokslut (.\u0301) klart"],
     ["Cree, whose words end in small strokes", "\u14C0\u1426\u1403\u152D\u1401\u1427\u1403\u1423 \u1401\u1426 \u14AA\u1422\u144A"],
     ["Slovak, with a caron that is drawn as an apostrophe", "Loď, deväť a soľ"],
+    ["a transcription of Arabic, with one raised half ring in each word", "ʿAbd al-Raḥmān, ʿUmar"],
+    ["Hawaiian", "Hawaiʻi Moʻolelo"],
+    ["Hebrew with its points", "\u05E9\u05C1\u05B8\u05DC\u05D5\u05B9\u05DD"],
+    ["Arabic with its vowel signs, also on a stretched line", "\u0633\u064E\u0644\u0640\u064E\u0627\u0645"],
+    ["Thai with its tone marks", "\u0E1A\u0E49\u0E32\u0E19\u0E19\u0E35\u0E48"],
+    ["Thaana with its vowel signs", "\u078B\u07A8\u0788\u07AC\u0780\u07A8"],
+    ["a Latin word with a Hindi ending", "PDF\u094B\u0902 \u0915\u093E"],
+    ["a Latin word with a Bengali ending", "Facebook\u09C7\u09B0"],
+    ["Shan, whose sign of a repeated word is two strokes", "\u1019\u1083\u1038\uA9E6"],
+    ["Adlam with its nasal mark", "\u{1E900}\u{1E94B}\u{1E923}"],
+    ["Armenian with its question mark", "\u056B\u0576\u0579\u057A\u0565\u055E\u057D"],
+    ["a clef", "\u{1D11E}\u{1D11E} Noter"],
   ] as const)("a client's name with no double quote in it stays as the client wrote it: %s", async (_what, clientName) => {
     await show([event("consent-given", { ...CLIENT, clientName })]);
     await expect.poll(lines).toEqual([`Program fick åtkomst - ”${clientName}”`]);

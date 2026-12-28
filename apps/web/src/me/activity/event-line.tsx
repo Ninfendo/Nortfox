@@ -34,12 +34,15 @@ const nothing: ThingOf = () => undefined;
  * The marks that a reader takes for a double quote: Unicode's quotation
  * marks and their ornaments, and the marks that its list of look-alikes (UTS
  * 39) gives for one, with the six that hold a quote and an accent in one
- * character. That list's letters of other scripts, such as the Hebrew yod,
- * are left alone: a name in their script needs them.
+ * character. Then what a drawing of each sign in the page's font showed, and
+ * in Windows' where that font has none: two raised dots, also with an
+ * accent, and two or three raised strokes. That list's letters of other
+ * scripts, such as the Hebrew yod, are left alone: a name in their script
+ * needs them.
  */
-const DOUBLE = "\"\\u00AB\\u00BB\\u02BA\\u02DD\\u02EE\\u02F5\\u02F6\\u05F4\\u1CD3\\u1FCD-\\u1FCF\\u1FDD-\\u1FDF\\u201C-\\u201F\\u2033\\u2034\\u2036\\u2037\\u2057\\u275D\\u275E\\u2760\\u2E42\\u3003\\u301D-\\u301F\\uFF02\\u{1F676}-\\u{1F678}";
-/** The same for a single one, of which two side by side read as a double one. The first is a combining mark, the comma at the end of the letter before it. */
-const SINGLE = "\\u0315'`\\u00B4\\u02B9\\u02BB-\\u02BE\\u02C8\\u02CA\\u02CB\\u02F4\\u0374\\u0384\\u055A\\u055B\\u055D\\u05F3\\u07F4\\u07F5\\u1FBD\\u1FBF\\u1FEF\\u1FFD\\u1FFE\\u2018-\\u201B\\u2032\\u2035\\u2039\\u203A\\u275B\\u275C\\u275F\\u2CFF\\uA78B\\uA78C\\uFF07\\uFF40";
+const DOUBLE = "\"\\u00A8\\u00AB\\u00BB\\u02BA\\u02DD\\u02EE\\u02F5\\u02F6\\u0385\\u05F4\\u0832\\u1CD3\\u1FC1\\u1FCD-\\u1FCF\\u1FDD-\\u1FDF\\u1FED\\u1FEE\\u201C-\\u201F\\u2033\\u2034\\u2036\\u2037\\u2057\\u275D\\u275E\\u2760\\u2E42\\u3003\\u301D-\\u301F\\uA4C6\\uFF02\\u{10108}\\u{10109}\\u{1F676}-\\u{1F678}";
+/** The same for a single one, of which two side by side read as a double one: any small raised stroke that is no letter's accent, such as a breath mark of sheet music. The first is a combining mark, the comma at the end of the letter before it. */
+const SINGLE = "\\u0315'`\\u00B4\\u02B9\\u02BB-\\u02BF\\u02C8\\u02CA\\u02CB\\u02D2\\u02D3\\u02D9\\u02E1\\u02F4\\u02F9\\u02FA\\u0374\\u0384\\u0559-\\u055D\\u05F3\\u06E5\\u07F4\\u07F5\\u0824\\u1FBD\\u1FBF\\u1FEF\\u1FFD\\u1FFE\\u2018-\\u201B\\u2032\\u2035\\u2039\\u203A\\u275B\\u275C\\u275F\\u2CFF\\u2E2F\\uA67F\\uA717\\uA718\\uA724\\uA725\\uA78B\\uA78C\\uFE10\\uFE11\\uFF07\\uFF40\\u{10107}\\u{10EAD}\\u{11A41}\\u{1D04F}\\u{1D0B9}-\\u{1D0D9}\\u{1D0EA}\\u{1D112}\\u{1D19E}-\\u{1D1A0}\\u{1D1A5}\\u{1E94B}";
 /** A character that shows nothing. */
 const UNSEEN = "\\p{Default_Ignorable_Code_Point}";
 /** What leaves two marks side by side: a character that shows nothing, or a space narrower than a word's in the page's font. */
@@ -52,25 +55,37 @@ const ON_A_SPACE = `(?!${UNSEEN})\\p{M}(?<=\\p{Zs}${UNSEEN}*\\p{M})`;
  * mark itself: the browser draws it beside the letter before it, not over
  * it. A mark of a script of its own may stand so in a word, as in Bengali.
  */
-const ON_NOTHING = `[\\u0300-\\u034E\\u0350-\\u036F\\u0483-\\u0487\\u1DC0-\\u1DFF\\u20D0-\\u20F0\\uFE20-\\uFE2F\\u1AB0-\\u1AFF](?<=(?:^|\\u2800|(?!\\p{M})${UNSEEN})[\\p{M}${UNSEEN}]*.)`;
+const ON_NOTHING = `(?=\\p{M})[\\u0300-\\u034E\\u0350-\\u036F\\u0483-\\u0487\\u1DC0-\\u1DFF\\u20D0-\\u20F0\\uFE20-\\uFE2F\\u1AB0-\\u1AFF](?<=(?:^|\\u2800|(?!\\p{M})${UNSEEN})[\\p{M}${UNSEEN}]*.)`;
 /** A combining mark of two small strokes on a sign, as on a full stop, where it reads as a small double quote. On a letter it is an accent, and another mark on a sign, as in an emoji, is no quote. */
-const ON_A_SIGN = `(?<=[\\p{P}\\p{S}][\\p{M}${UNSEEN}]*)[\\u030B\\u030E\\u030F]`;
+const ON_A_SIGN = `[\\u030B\\u030E\\u030F](?<=[\\p{P}\\p{S}][\\p{M}${UNSEEN}]*.)`;
 /** The voiced sound mark of Japanese, two small strokes, as a combining mark and as a sign of its own. */
 const VOICED = "\\u3099\\u309B\\uFF9E";
 /** The letters of Canada's syllabics, such as Cree's, that end a word and are one or two small raised strokes. */
 const SYLLABIC_ENDS = "\\u141F\\u1420\\u1425\\u1426\\u144A";
-/** Small strokes that stand beside a letter and are no part of its word: the voiced sound mark after anything but a letter of kana, the end of a word in syllabics after anything but them, and the double accents of Hebrew's and of Vedic's chant. */
-const BESIDE_A_LETTER = `(?<![\\p{sc=Hira}\\p{sc=Kana}])[${VOICED}]|(?<!\\p{sc=Cans})[${SYLLABIC_ENDS}]|[\\u059E\\u1CDA]`;
+/** Shan's sign that a word is said twice, two raised strokes. */
+const SAID_TWICE = "\\uA9E6";
+/** Small strokes that stand beside a letter and are no part of its word: the voiced sound mark after anything but a letter of kana, the end of a word in syllabics after anything but them, Shan's sign after anything but its script, and the double accents of Hebrew's and of Vedic's chant. */
+const BESIDE_A_LETTER = `(?<![\\p{sc=Hira}\\p{sc=Kana}])[${VOICED}]|(?<!\\p{sc=Cans})[${SYLLABIC_ENDS}]|(?<!\\p{sc=Mymr})${SAID_TWICE}|[\\u059E\\u1CDA]`;
+/**
+ * A combining mark of a script whose marks are small strokes and dots, on a
+ * Latin letter, a digit or a sign: the browser draws it beside that, not over
+ * it. The scripts are Hebrew, Arabic, Syriac, Thaana, Samaritan, N'Ko, Thai,
+ * Lao, Rejang, Ethiopic and Pahawh Hmong. India's are not among them: a
+ * Latin word there may have an ending in Hindi or Bengali, which begins with
+ * a mark. The accents of no one script are left out, which Unicode gives to
+ * some of these scripts too.
+ */
+const OF_ANOTHER_SCRIPT = `(?=\\p{M})(?![\\p{scx=Latin}\\u0300-\\u036F])[\\p{scx=Hebr}\\p{scx=Arab}\\p{scx=Syrc}\\p{scx=Thaa}\\p{scx=Samr}\\p{scx=Nkoo}\\p{scx=Thai}\\p{scx=Laoo}\\p{scx=Rjng}\\p{scx=Ethi}\\p{scx=Hmng}](?<=[\\p{sc=Latin}0-9\\p{P}\\p{S}][\\p{M}${UNSEEN}]*.)`;
 /** Those that show as a single quote by themselves. */
-const ALONE = `${ON_A_SPACE}|${ON_NOTHING}|${ON_A_SIGN}|${BESIDE_A_LETTER}`;
+const ALONE = `${ON_A_SPACE}|${ON_NOTHING}|${ON_A_SIGN}|${BESIDE_A_LETTER}|${OF_ANOTHER_SCRIPT}`;
 /** A high combining mark of one stroke, as an apostrophe on the sign that it stands on. */
 const HIGH = "[\\u0300\\u0301\\u030D\\u0312-\\u0314\\u0340\\u0341\\u0343\\u0351\\u0357\\u0485\\u0486]";
 /** The first such mark on a sign, as on a full stop, before a quote or what shows as one, with only marks between them: the two are as large as a double one. With nothing such after it, it is one stroke. */
-const HIGH_ON_A_SIGN = `(?<=[\\p{P}\\p{S}](?:(?!${HIGH})[\\p{M}${UNSEEN}])*)${HIGH}(?=[${BETWEEN}\\p{M}]*(?:[${SINGLE}${DOUBLE}]|${ALONE}))`;
-/** What reads as a double quote: marks side by side, of which the later ones may be any that ALONE has, or one double one. */
-const DOUBLE_QUOTE = new RegExp(`(?:[${SINGLE}${DOUBLE}]|${ALONE}|${HIGH_ON_A_SIGN})(?:[${BETWEEN}]*[${SINGLE}${DOUBLE}\\p{M}${VOICED}${SYLLABIC_ENDS}])+|[${DOUBLE}]|${ALONE}`, "gu");
-/** A single quote right after ď, ť, ľ or Ľ, whose caron is drawn as an apostrophe at the letter's upper right: the two would stand as a double quote does. */
-const AFTER_A_CARON = new RegExp(`(?<=(?:[\\u010F\\u013D\\u013E\\u0165]|[dtlL][\\p{M}${UNSEEN}]*\\u030C)[\\p{M}${UNSEEN}]*)[${BETWEEN}]*[${SINGLE}]`, "gu");
+const HIGH_ON_A_SIGN = `(?=${HIGH})(?<=[\\p{P}\\p{S}](?:(?!${HIGH})[\\p{M}${UNSEEN}])*)${HIGH}(?=[${BETWEEN}\\p{M}]*(?:[${SINGLE}${DOUBLE}]|${ALONE}))`;
+/** What reads as a double quote: marks side by side, of which the later ones may be any that ALONE has, or one double one. Each part looks at its own character before it looks at what stands before that, so a long run of marks takes no long time. */
+const DOUBLE_QUOTE = new RegExp(`(?:[${SINGLE}${DOUBLE}]|${ALONE}|${HIGH_ON_A_SIGN})(?:[${BETWEEN}]*[${SINGLE}${DOUBLE}\\p{M}${VOICED}${SYLLABIC_ENDS}${SAID_TWICE}])+|[${DOUBLE}]|${ALONE}`, "gu");
+/** A single quote right after ď, ť, ľ or Ľ, whose caron is drawn as an apostrophe at the letter's upper right: the two would stand as a double quote does. The run before the caron ends at the first one, so a name of many carons takes no longer than another. */
+const AFTER_A_CARON = new RegExp(`(?=[${SINGLE}${BETWEEN}])(?<=(?:[\\u010F\\u013D\\u013E\\u0165]|[dtlL](?:(?!\\u030C)[\\p{M}${UNSEEN}])*\\u030C)[\\p{M}${UNSEEN}]*)[${BETWEEN}]*[${SINGLE}]`, "gu");
 
 /**
  * A client's name as it shows between the page's quotes, which are the
