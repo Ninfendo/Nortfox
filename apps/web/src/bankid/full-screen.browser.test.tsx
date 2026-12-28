@@ -22,7 +22,7 @@ import { settle, type HeldClock } from "../../test/held-clock.ts";
 import { goOffline } from "../../test/online.ts";
 import { holdOrderClock } from "../../test/order-clock.ts";
 import { drawn, noticeLink } from "../../test/privacy-notice.ts";
-import { holdKey } from "../../test/still-press.ts";
+import { clickAt, holdKey, placeIn } from "../../test/still-press.ts";
 import { qrPath } from "../shared/qr-code.tsx";
 
 const { t } = withBankIdTexts(translator("sv", sv));
@@ -63,6 +63,21 @@ async function inTheLastSeconds(): Promise<void> {
 /** The focus goes to `element`, as after a Tab. */
 function focus(element: Element): void {
   (element as HTMLElement).focus();
+}
+
+/** Nothing has the focus but the page itself, as when what had it has gone. */
+function leaveFocus(): void {
+  (document.activeElement as HTMLElement | null)?.blur();
+}
+
+/** A mouse clicks the white of the full screen, on its left edge, beside `element`. */
+async function clickTheWhiteBeside(element: Element): Promise<void> {
+  const layer = bankId.fullScreen().element();
+  const { top, height } = element.getBoundingClientRect();
+  const [down, across] = [(top + height / 2) / window.innerHeight, 6 / window.innerWidth];
+  expect(document.elementFromPoint(6, top + height / 2)?.closest("button")).toBeNull();
+  await clickAt(placeIn(layer, down, across));
+  await settle();
 }
 
 /** Presses the control that has the focus with a key. */
@@ -163,26 +178,28 @@ describe("the QR code in full screen", () => {
     expect(server.newCalls()).toEqual(["start other-device"]);
   });
 
-  it("closes by Esc, wherever the focus is, and does nothing else: a second Esc closes nothing", async () => {
-    await openBankId(server);
-    for (const from of [
+  it.each<readonly [string, () => void | Promise<void>]>([
+    [
+      "on the code",
       () => {
         focus(bankId.fullCode().element());
       },
+    ],
+    [
+      "on Stäng",
       () => {
         focus(bankId.close().element());
       },
-      // A click on the white leaves the focus on the page itself.
-      () => {
-        (document.activeElement as HTMLElement | null)?.blur();
-      },
-    ]) {
-      await openFullScreen();
-      from();
-      await pressKey("{Escape}");
-      expect(bankId.fullScreen().elements()).toEqual([]);
-      await expect.element(bankId.code()).toHaveFocus();
-    }
+    ],
+    ["on the layer itself, as after a click on its white", () => clickTheWhiteBeside(bankId.close().element())],
+    ["on nothing", leaveFocus],
+  ])("closes by Esc when the focus is %s, and does nothing else: a second Esc closes nothing", async (_where, goes) => {
+    await openBankId(server);
+    await openFullScreen();
+    await goes();
+    await pressKey("{Escape}");
+    expect(bankId.fullScreen().elements()).toEqual([]);
+    await expect.element(bankId.code()).toHaveFocus();
     await pressKey("{Escape}");
     await expect.element(bankId.code()).toHaveFocus();
     await expect.element(bankId.heading()).toBeVisible();
@@ -275,13 +292,16 @@ describe("the keys", () => {
     await inTheLastSeconds();
     expect(await stops("{Tab}", 4)).toEqual([extend, close, code, extend]);
     expect(await stops("{Shift>}{Tab}{/Shift}", 3)).toEqual([code, close, extend]);
-    // From the page itself, where a click on the white leaves the focus.
-    for (const [key, first] of [
-      ["{Tab}", code],
-      ["{Shift>}{Tab}{/Shift}", close],
-    ] as const) {
-      (document.activeElement as HTMLElement | null)?.blur();
-      expect(await stops(key, 1)).toEqual([first]);
+    // From the layer itself, which has the focus after a click on its white, and from the page.
+    for (const leaves of [() => clickTheWhiteBeside(bankId.close().element()), leaveFocus]) {
+      for (const [key, first] of [
+        ["{Tab}", code],
+        ["{Shift>}{Tab}{/Shift}", close],
+      ] as const) {
+        await leaves();
+        expect(bankId.fullScreen().element().querySelector(":focus")).toBeNull();
+        expect(await stops(key, 1)).toEqual([first]);
+      }
     }
   });
 
@@ -372,12 +392,11 @@ describe("the keys", () => {
             },
           ]
         : []),
-      () => {
-        (document.activeElement as HTMLElement | null)?.blur();
-      },
+      leaveFocus,
+      ...(where === "full screen" ? [() => clickTheWhiteBeside(bankId.close().element())] : []),
     ];
     for (const leaves of off) {
-      leaves();
+      await leaves();
       await pressKey(" ");
       expect(bankId.time()).toBe("0:29");
     }
@@ -446,6 +465,35 @@ describe("scrolling", () => {
     await expect.poll(() => bankId.close().element().getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
     window.scrollTo(0, 40);
     expect(window.scrollY).toBe(40);
+  });
+});
+
+describe("a press on the white", () => {
+  it.each([
+    ["a small window", 320, 256],
+    ["a phone on its side", 667, 331],
+    ["a wider phone on its side", 844, 300],
+  ])("moves nothing in %s, where the layer is scrolled down to Stäng: the layer has the focus itself", async (_where, width, height) => {
+    await openBankId(server);
+    await page.viewport(width, height);
+    await openFullScreen();
+    const layer = bankId.fullScreen().element();
+    layer.scrollTo(0, layer.scrollHeight);
+    const { scrollTop } = layer;
+    const at = () => bankId.close().element().getBoundingClientRect().top;
+    const before = at();
+    expect(scrollTop).toBeGreaterThan(20);
+    await clickTheWhiteBeside(bankId.close().element());
+    expect(document.activeElement).toBe(layer);
+    expect(layer.scrollTop).toBe(scrollTop);
+    expect(at()).toBe(before);
+    // No ring stands round the whole window, not even where the browser would show one, as after a key.
+    await userEvent.keyboard("{Tab}");
+    focus(layer);
+    expect(layer.matches(":focus-visible")).toBe(true);
+    expect(getComputedStyle(layer).outlineStyle).toBe("none");
+    await bankId.close().click();
+    await expect.element(bankId.code()).toHaveFocus();
   });
 });
 

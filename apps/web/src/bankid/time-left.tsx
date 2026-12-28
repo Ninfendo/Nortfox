@@ -15,7 +15,7 @@ import { message, type BankIdTextKey, type Message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import type { Ref } from "react";
 import { clockOf } from "../shared/clock-of.ts";
-import { ignoreHeldEnter } from "./held-enter.ts";
+import { ignoreHeldEnter } from "../shared/held-enter.ts";
 import { useBankIdTexts } from "./texts.ts";
 
 /** From how many seconds left "Förläng tiden" shows. */

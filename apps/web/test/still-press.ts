@@ -27,12 +27,12 @@ export interface Place {
   readonly y: number;
 }
 
-/** A place in an element: halfway across it, and `down` it, from 0 at its top to 1 at its bottom. */
-export function placeIn(element: Element, down = 0.5): Place {
+/** A place in an element: `down` it, from 0 at its top to 1 at its bottom, and `across` it, from 0 at its left to 1 at its right. */
+export function placeIn(element: Element, down = 0.5, across = 0.5): Place {
   const own = element.getBoundingClientRect();
   const frame = window.frameElement?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
   const scale = frame.width / window.innerWidth;
-  return { x: frame.x + (own.x + own.width / 2) * scale, y: frame.y + (own.y + own.height * down) * scale };
+  return { x: frame.x + (own.x + own.width * across) * scale, y: frame.y + (own.y + own.height * down) * scale };
 }
 
 /**

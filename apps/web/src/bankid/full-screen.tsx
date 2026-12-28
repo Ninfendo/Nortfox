@@ -14,10 +14,11 @@
 // Tab, round the layer's buttons, and leaves none to the browser: Safari on a
 // Mac takes Tab past the buttons, and goes to every control by Option with
 // Tab. A focus that comes to the page behind the layer in another way, as from
-// the browser's own bar, goes back to the nearest end of the layer. Esc works
-// wherever the focus is, also on the page itself after a click on the white.
-// The layer keeps nothing from scrolling, and in a low window it scrolls
-// itself.
+// the browser's own bar, goes back to the nearest end of the layer. A press on
+// the white, or on the layer's scroll bar, gives the focus to the layer
+// itself: the page behind it would take it else, and the way back would scroll
+// a low window up to the code. Esc works wherever the focus is. The layer keeps
+// nothing from scrolling, and in a low window it scrolls itself.
 //
 // It is white in dark mode too, as the QR code's tile (login.md, section 2),
 // so all that stands on it has fixed colours: a token of the dark mode would
@@ -29,8 +30,8 @@
 
 import { Button } from "@nortfox/ui";
 import { useCallback, useLayoutEffect, useRef, type CSSProperties } from "react";
+import { ignoreHeldEnter } from "../shared/held-enter.ts";
 import { QrCode } from "../shared/qr-code.tsx";
-import { ignoreHeldEnter } from "./held-enter.ts";
 import { useBankIdTexts } from "./texts.ts";
 import { TimeLeft } from "./time-left.tsx";
 
@@ -71,7 +72,7 @@ export function FullScreen({ qrData, secondsLeft, online, onExtend, onClose, onP
         } else if (event.key === "Tab" && !event.ctrlKey && !event.metaKey) {
           event.preventDefault();
           const stops = buttons();
-          // -1 when none of them has it: Tab then goes to the first, and Shift with Tab to the last.
+          // -1 when none of them has it, as when the layer itself does: Tab then goes to the first, and Shift with Tab to the last.
           const at = stops.findIndex((stop) => stop === document.activeElement);
           stops.at(event.shiftKey ? Math.max(at, 0) - 1 : (at + 1) % stops.length)?.focus();
         }
@@ -93,7 +94,7 @@ export function FullScreen({ qrData, secondsLeft, online, onExtend, onClose, onP
     [onClose],
   );
   return (
-    <div ref={keys} role="dialog" aria-label={t("bankid-view.full-screen")} style={ON_WHITE} className="fixed inset-0 z-50 overflow-y-auto bg-white text-[#1F1F1F]">
+    <div ref={keys} role="dialog" tabIndex={-1} aria-label={t("bankid-view.full-screen")} style={ON_WHITE} className="fixed inset-0 z-50 overflow-y-auto bg-white text-[#1F1F1F] outline-none">
       <div style={{ minHeight: "100%" }} className="flex flex-col items-center justify-center gap-3 p-4">
         <button ref={code} type="button" aria-label={t("bankid-view.full-screen-code")} onKeyDown={ignoreHeldEnter} onClick={onPressClose}>
           <QrCode text={qrData} size={SIDE} />

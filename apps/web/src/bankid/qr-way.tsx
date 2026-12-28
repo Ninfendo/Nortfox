@@ -19,9 +19,9 @@
 
 import { useCallback, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { ignoreHeldEnter } from "../shared/held-enter.ts";
 import { QrCode } from "../shared/qr-code.tsx";
 import { FullScreen } from "./full-screen.tsx";
-import { ignoreHeldEnter } from "./held-enter.ts";
 import { useBankIdTexts } from "./texts.ts";
 import { TimeLeft } from "./time-left.tsx";
 

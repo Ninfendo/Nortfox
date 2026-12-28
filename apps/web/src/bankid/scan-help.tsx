@@ -9,7 +9,7 @@
 
 import { Button } from "@nortfox/ui";
 import { useId, useState } from "react";
-import { ignoreHeldEnter } from "./held-enter.ts";
+import { ignoreHeldEnter } from "../shared/held-enter.ts";
 import { useBankIdTexts } from "./texts.ts";
 
 export interface ScanHelpProps {
