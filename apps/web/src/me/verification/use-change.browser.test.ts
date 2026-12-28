@@ -33,11 +33,20 @@ const wrong = () => refusal(422, "verification-failed", "Made-up detail of verif
 const getSession = vi.fn(() => Promise.resolve(SESSION));
 const CLIENT = fakeClient({ getSession });
 
-/** The hook on the write `send`, on a page whose data cache is `cache`; `had` gives what the page has as a change is sent, and `onUnsure` hears of one that the person gave up on and that may be made. */
-const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient(), had?: () => H, onUnsure?: () => void) =>
-  renderHook(() => useChange<I, T, H>(send, had, onUnsure && (() => { onUnsure(); })), {
+/** The hook on the write `send`, on a page whose data cache is `cache`; `had` gives what the page has as a change is sent, and `onUnsure` hears of one that the person gave up on and that may be made, with whether it is the function that the view gave last. */
+const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient(), had?: () => H, onUnsure?: (last: boolean) => void) => {
+  const given: (() => void)[] = [];
+  const tells = () => {
+    const tell = () => {
+      onUnsure?.(given.at(-1) === tell);
+    };
+    given.push(tell);
+    return tell;
+  };
+  return renderHook(() => useChange<I, T, H>(send, had, onUnsure && tells()), {
     wrapper: ({ children }) => createElement(ClientContext, { value: CLIENT }, createElement(SessionProvider, null, createElement(QueryClientProvider, { client: cache }, children))),
   });
+};
 
 /** The hook on a write that answers from `answers`, one for each call: a value, or an error to throw. It gives each call's input and key. */
 async function changeOf<I extends object = Named>(...answers: readonly unknown[]) {
@@ -548,7 +557,7 @@ describe("a change that may be made though no answer came (issue #148)", () => {
   it("the caller hears of it too, once, as the view closes, or as the change ends without an answer after that", async () => {
     for (const order of ["the change ends first", "the view closes first"]) {
       const write = held<typeof SAVED>();
-      const onUnsure = vi.fn();
+      const onUnsure = vi.fn<(last: boolean) => void>();
       const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), new QueryClient(), undefined, onUnsure);
       let outcome: Promise<unknown> | undefined;
       await hook.act(() => {
@@ -563,7 +572,7 @@ describe("a change that may be made though no answer came (issue #148)", () => {
         expect(onUnsure).not.toHaveBeenCalled();
         await step();
       }
-      expect(onUnsure).toHaveBeenCalledTimes(1);
+      expect(onUnsure.mock.calls).toEqual([[true]]);
     }
   });
 
@@ -616,7 +625,7 @@ describe("whether a view has closed", () => {
     let hides: () => void = () => undefined;
     const View = () => {
       closed = useClosed();
-      return "made-up view";
+      return createElement("hr");
     };
     const Place = () => {
       const [shows, setShows] = useState(true);
@@ -627,7 +636,7 @@ describe("whether a view has closed", () => {
     };
     const { container } = await render(createElement(Place));
     expect(closed()).toBe(false);
-    /** What the view says of itself as soon as its text has gone, before anything else runs on the page. */
+    /** What the view says of itself as soon as its line has gone, before anything else runs on the page. */
     const said = new Promise<boolean>((resolve) => {
       new MutationObserver((_, watcher) => {
         watcher.disconnect();
@@ -637,6 +646,6 @@ describe("whether a view has closed", () => {
     // As an answer does it, such as one that ends the session: in no press.
     setTimeout(hides);
     expect(await said).toBe(true);
-    expect(container.textContent).toBe("");
+    expect(container.querySelector("hr")).toBeNull();
   });
 });

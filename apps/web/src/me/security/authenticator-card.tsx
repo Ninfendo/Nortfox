@@ -11,13 +11,14 @@
 // secret in place of the one that waits.
 //
 // The secret shows once, and lives in this card's state alone, never in a
-// cache, an address or storage. It goes when its view closes: with "Avbryt",
-// once the code has confirmed it, with the card, and when the browser leaves
-// the page, which it may keep as it stands (shared/secret-views.ts). An
-// answer that comes once the person has closed the dialog, or has left the
-// section, is dropped before it gets into any state. While the view shows, a
-// file of the app that fails does not reload the page (app/chunk-reload.tsx):
-// a reload would not bring the secret back.
+// cache, an address or storage. It goes when its view closes, which empties
+// the box that it is in (shared/secret-views.ts): with "Avbryt", once the
+// code has confirmed it, with the card, and when the browser leaves the
+// page, which it may keep as it stands. An answer that comes once the person
+// has closed the dialog, or has left the section, is dropped before it gets
+// into any state. While the view shows, a file of the app that fails does not
+// reload the page (app/chunk-reload.tsx): a reload would not bring the secret
+// back.
 //
 // An answer that got lost cannot be shown again: "Försök igen" sends the same
 // key, and the server says answer-shown-once. The card then says so, and
@@ -45,13 +46,16 @@ import { goneFrom } from "../shared/gone-from.ts";
 import { focusWrong } from "../shared/in-view.ts";
 import { useMeCache } from "../shared/me-cache.ts";
 import { useNotices } from "../shared/notices.tsx";
-import { useSecretView } from "../shared/secret-views.ts";
+import { useSecretView, type SecretBox } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange, useClosed, type ChangeOptions } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
 import { AnswerLost, CARD_BUTTON, Card } from "./card.tsx";
+
+/** What the box holds once the view of the secret has closed. */
+const NONE: TotpEnrolment = { otpauthUri: "" };
 
 /** Puts a text on the clipboard. A browser that does not let the page leaves it on the page, to be copied by hand. */
 async function copy(text: string): Promise<void> {
@@ -75,7 +79,7 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
   const lostText = useRef<HTMLDivElement>(null);
   const [asks, setAsks] = useState(false);
   // The new app's secret, while its view shows.
-  const [made, setMade] = useState<TotpEnrolment | undefined>(undefined);
+  const [made, setMade] = useState<SecretBox<TotpEnrolment> | undefined>(undefined);
   // Whether the server has made a secret whose answer never came.
   const [lost, setLost] = useState(false);
   const [runs, setRuns] = useState(false);
@@ -88,7 +92,7 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
       setRuns(false);
     }
   };
-  const drop = useCallback(() => {
+  const close = useCallback(() => {
     setMade(undefined);
   }, []);
   return (
@@ -113,7 +117,7 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
           </Button>
         </>
       ) : (
-        <NewApp made={made} heading={heading} send={(body, options) => tracked(() => client.confirmTotp(body, options))} onDrop={drop} toButton={() => button.current?.focus()} />
+        <NewApp made={made} heading={heading} send={(body, options) => tracked(() => client.confirmTotp(body, options))} onClose={close} toButton={() => button.current?.focus()} />
       )}
       {/* It stands beside what the answer replaces, so it can give the focus to the secret's heading. */}
       <VerifyDialog
@@ -124,7 +128,7 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
         notDone={t("me.security.app-not-made")}
         onDone={(answer, _, late) => {
           if (!late) {
-            setMade(answer);
+            setMade({ secret: answer });
           }
         }}
         onRefused={({ code }) => {
@@ -144,19 +148,19 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
 }
 
 interface NewAppProps {
-  readonly made: TotpEnrolment;
+  readonly made: SecretBox<TotpEnrolment>;
   /** The view's heading, which has the focus as the view opens. */
   readonly heading: RefObject<HTMLHeadingElement | null>;
   /** Sends the code. */
   readonly send: (body: { readonly code: string }, options: ChangeOptions) => Promise<void>;
-  /** Drops the secret, which closes the view. */
-  readonly onDrop: () => void;
+  /** Takes the view from the page. */
+  readonly onClose: () => void;
   /** Gives the focus to the button that stands there once the view has closed. */
   readonly toButton: () => void;
 }
 
 /** The new app's secret, with the code that confirms it. */
-function NewApp({ made, heading, send, onDrop, toButton }: NewAppProps) {
+function NewApp({ made, heading, send, onClose, toButton }: NewAppProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const { say } = useNotices();
@@ -170,9 +174,14 @@ function NewApp({ made, heading, send, onDrop, toButton }: NewAppProps) {
     say(message("me.security.app-unsure"));
   });
   const closed = useClosed();
-  useSecretView(onDrop);
+  const drop = useCallback(() => {
+    made.secret = NONE;
+    onClose();
+  }, [made, onClose]);
+  useSecretView(drop);
   useHoldsReload(true);
-  const { key, grouped } = authenticatorKeyOf(made.otpauthUri);
+  const uri = made.secret.otpauthUri;
+  const { key, grouped } = authenticatorKeyOf(uri);
 
   const wrong = failure?.kind === "refused" ? fieldText(failure.problem, "/code") : undefined;
   useEffect(() => {
@@ -198,7 +207,7 @@ function NewApp({ made, heading, send, onDrop, toButton }: NewAppProps) {
     if (done) {
       if (!closed()) {
         const gone = goneFrom(view.current);
-        flushSync(onDrop);
+        flushSync(drop);
         if (!gone) {
           toButton();
         }
@@ -214,7 +223,7 @@ function NewApp({ made, heading, send, onDrop, toButton }: NewAppProps) {
         {t("me.security.app-add")}
       </h4>
       <p>{t("me.security.app-old-works")}</p>
-      <QrCode text={made.otpauthUri} label={t("invitation.qr-code")} />
+      <QrCode text={uri} label={t("invitation.qr-code")} />
       {key !== "" && (
         <>
           <div className="flex flex-col gap-1">
@@ -248,7 +257,7 @@ function NewApp({ made, heading, send, onDrop, toButton }: NewAppProps) {
             variant="outline"
             className={CARD_BUTTON}
             onClick={() => {
-              flushSync(onDrop);
+              flushSync(drop);
               toButton();
             }}
           >

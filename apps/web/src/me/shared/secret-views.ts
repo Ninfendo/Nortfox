@@ -9,9 +9,19 @@
 // must hold no secret. They close too before the page leaves for a provider.
 // React writes the page anew before closeAll returns, so what they held is
 // gone from the document by then.
+//
+// A secret that an answer brings is gone from the page's memory by then too.
+// React keeps the state from before a change until it draws the view's place
+// again, and on a page that the browser keeps nothing does. So the state
+// holds the answer in a box, and the view's close empties the box.
 
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
+
+/** What an answer brought that an open view shows: the view's close puts an empty one in its place. */
+export interface SecretBox<T> {
+  secret: T;
+}
 
 /** An open view: how it closes. */
 interface View {

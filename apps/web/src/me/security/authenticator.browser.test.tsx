@@ -468,17 +468,24 @@ describe("the code of the new app", () => {
     await expect.element(change()).toHaveFocus();
   });
 
-  it("that gets no answer says that either app may count, and Försök igen sends it again with its key (V4's half)", async () => {
-    const { client, confirmTotp } = securityServer();
-    confirmTotp.mockRejectedValueOnce(refusal(500, "internal-error", DETAIL));
-    await showSecurity(client());
+  it("that gets no answer says that either app may count, and Försök igen, which stays while it runs, sends it again with its key (V4's half)", async () => {
+    const out = held<undefined>();
+    await showSecurity(securityServer().client({ confirmTotp: (_, options) => out.call(options) }));
     await asks();
     await shows();
     await confirms();
-    await expect.poll(() => atTop().join("")).toContain(t("outside.server-failed-then", { what: UNSURE }));
+    out.answer().reject(refusal(500, "internal-error", DETAIL));
+    const said = t("outside.server-failed-then", { what: UNSURE });
+    await expect.poll(() => atTop().join("")).toContain(said);
     await userEvent.click(retry());
+    await expect.element(retry()).toHaveAttribute("aria-busy", "true");
+    await expect.element(retry()).toHaveFocus();
+    expect(atTop().join("")).toContain(said);
+    out.answer().resolve(undefined);
     await expect.element(notice(DONE)).toBeVisible();
-    expect(new Set(keysOf(confirmTotp)).size).toBe(1);
+    await expect.element(change()).toHaveFocus();
+    expect(out.keys).toHaveLength(2);
+    expect(new Set(out.keys).size).toBe(1);
   });
 });
 
@@ -556,6 +563,18 @@ describe("Avbryt on the secret", () => {
     }
     await expect.element(notice(UNSURE)).toBeVisible();
     await expect.element(change()).toHaveFocus();
+  });
+
+  it("so does another section, for a person who leaves after a code that got no answer", async () => {
+    await showSecurity(securityServer().client({ confirmTotp: () => Promise.reject(dropped()) }));
+    await asks();
+    await shows();
+    await confirms();
+    await expect.element(retry()).toBeVisible();
+    await page.getByRole("link", { name: "Om NortFox ID", exact: true }).click();
+    await expect.element(page.getByRole("heading", { level: 2, name: "Om NortFox ID", exact: true })).toHaveFocus();
+    await expect.element(notice(UNSURE)).toBeVisible();
+    expectGone();
   });
 });
 
@@ -701,10 +720,6 @@ describe("what the page keeps of the secret (O1, O3 and O5's halves)", () => {
       await expect.element(notice(DONE)).toBeVisible();
     }],
     ["a move to another section", goesBack],
-    ["the browser that leaves the page", () => {
-      leavePage();
-      return Promise.resolve();
-    }],
     ["the logout", logsOut],
   ])("is in the tab's memory while it shows, and not after %s", async (_, closes) => {
     const made = watched<TotpEnrolment>(() => ({ otpauthUri: URI }));
@@ -715,6 +730,16 @@ describe("what the page keeps of the secret (O1, O3 and O5's halves)", () => {
     await closes();
     await expect.poll(made.alive).toBe(0);
     expectGone();
+  });
+
+  it("goes from the tab's memory as the browser leaves the page, which nothing draws again while the browser keeps it", async () => {
+    const made = watched<TotpEnrolment>(() => ({ otpauthUri: URI }));
+    await showSecurity(securityServer().client({ enrolTotp: made.call }));
+    await asks();
+    await shows();
+    expect(await made.alive()).toBe(1);
+    leavePage();
+    expect(await made.alive()).toBe(0);
   });
 
   it.each<readonly [string, () => Promise<void>]>([
