@@ -53,7 +53,7 @@ function Anew({ children }: { readonly children: ReactNode }) {
 /** What each section shows under its heading. */
 const PAGES = {
   "/me": (session) => <PersonalPage session={session} />,
-  "/me/security": () => <SecurityPage />,
+  "/me/security": (session) => <SecurityPage session={session} />,
   "/me/activity": (session) => (
     <Anew>
       <ActivityPage key={keyOf(session)} />

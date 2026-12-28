@@ -6,8 +6,9 @@
 // is saved ends its key, so the same form's next change is no repeat of it.
 // 429 and 503 show their texts with no countdown. The forms here are made
 // up, as the pages' own forms use the dialog (verify-dialog.tsx) and the
-// hook (use-change.ts). The client sends the key that it is given as the
-// Idempotency-Key header (packages/client/src/client.test.ts).
+// hook (use-change.ts), but for Byt lösenord, whose key knows neither of its
+// passwords (security/password-card.tsx). The client sends the key that it
+// is given as the Idempotency-Key header (packages/client/src/client.test.ts).
 
 import type { Operations, Profile } from "@nortfox/client";
 import { useRef, useState } from "react";
@@ -15,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SESSION, fakeClient, refusal } from "../../../test/fake-client.ts";
 import { ME_TEXTS } from "../../../test/profile.ts";
+import { card, securityServer, showSecurity } from "../../../test/security-cards.ts";
 import { renderInLanguage } from "../../../test/texts.tsx";
 import { CodeField, TextField } from "../../shared/fields.tsx";
 import { useChange } from "./use-change.ts";
@@ -198,6 +200,21 @@ describe("the key of a change", () => {
     // The same change, with the same password: the first key would bring the first answer back, and change nothing.
     expect(calls[1]?.input).toEqual(calls[0]?.input);
     expect(keys()[1]).not.toBe(keys()[0]);
+  });
+
+  it("after a success, Byt lösenord's next change sends a new Idempotency-Key, or the server would say that a second new password is saved, and keep the first", async () => {
+    const { client, changePassword } = securityServer();
+    await showSecurity(client());
+    const passwords = [PASSWORD, "a-made-up-new-password", "another-made-up-password"];
+    for (const count of [1, 2]) {
+      await userEvent.fill(page.getByLabelText("Nuvarande lösenord", { exact: true }), passwords[count - 1] ?? "");
+      await userEvent.fill(page.getByLabelText("Nytt lösenord", { exact: true }), passwords[count] ?? "");
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(() => changePassword.mock.calls).toHaveLength(count);
+      await expect.element(card("Byt lösenord").getByRole("button", { name: "Byt lösenord", exact: true })).toHaveFocus();
+    }
+    const [first, second] = changePassword.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey);
+    expect(second).not.toBe(first);
   });
 });
 

@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Tvåstegsverifiering, the second card of Säkerhet (issue #148, S2 and its
+// halves of V1, V2 and X3; docs/design/screens/profile.md, section 2). The
+// radio group shows the person's choice, "Spara" is unavailable until it
+// changes, and only the password verifies the change. Once it is saved the
+// card shows what the server has, also while getMe is read again and when
+// that read fails. The people and the passwords are made up.
+
+import type { Me, Operations, Session } from "@nortfox/client";
+import { QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../../test/fake-client.ts";
+import { held } from "../../../test/held.ts";
+import { goOffline, goOnline } from "../../../test/online.ts";
+import { PASSWORD, cancel, dialog, notice, password, save, verify } from "../../../test/personal-rows.ts";
+import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
+import { card, securityServer, showSecurity } from "../../../test/security-cards.ts";
+
+const { t } = ME_TEXTS.sv;
+
+const CARD = "Tvåstegsverifiering";
+const NEW_DEVICE = "På nya enheter och var 90:e dag på en känd enhet";
+const EVERY_LOGIN = "Vid varje inloggning";
+const UNCHANGED = "Inget är ändrat.";
+const DONE = "Tvåstegsverifieringen är sparad.";
+const DETAIL = "Made-up detail of the server.";
+
+/** The person's choice before a test changes it. */
+type Choice = NonNullable<Me["twoStep"]>;
+const asEveryLogin: Partial<Me> = { twoStep: "every_login" };
+
+const group = () => page.getByRole("radiogroup", { name: "Fråga efter koden från appen", exact: true });
+const radio = (name: string) => group().getByRole("radio", { name, exact: true });
+/** The choices that the group shows as chosen, by their words. */
+const chosen = () => [...document.querySelectorAll("[role=radio][aria-checked=true]")].map((one) => one.closest("label")?.textContent);
+/** Why "Spara" is unavailable, or nothing when it is not. */
+const reason = () => {
+  const button = [...document.querySelectorAll("#content button")].find((one) => one.textContent === "Spara");
+  return button?.getAttribute("aria-disabled") === "true" ? document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent : undefined;
+};
+const focus = (control: { readonly element: () => Element }) => {
+  (control.element() as HTMLElement).focus();
+};
+const wrong = () => refusal(422, "verification-failed", DETAIL, { pointer: "/verification" });
+
+/** Chooses, and opens the dialog with "Spara". */
+async function asks(name: string) {
+  await userEvent.click(radio(name));
+  await userEvent.click(save());
+  await expect.element(password()).toHaveFocus();
+}
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
+  document.documentElement.lang = "sv";
+});
+
+describe("the card", () => {
+  it.each<readonly [Choice, string]>([
+    ["new_device_90_days", NEW_DEVICE],
+    ["every_login", EVERY_LOGIN],
+  ])("shows the person's choice from getMe, the line about the other sessions, and Spara, unavailable with its reason until the choice changes: %s", async (twoStep, name) => {
+    await showSecurity(securityServer(SESSION, { twoStep }).client());
+    await expect.element(card(CARD).getByRole("heading", { level: 3, name: CARD, exact: true })).toBeVisible();
+    expect(group().getByRole("radio").elements().map((one) => one.closest("label")?.textContent)).toEqual([NEW_DEVICE, EVERY_LOGIN]);
+    expect(chosen()).toEqual([name]);
+    await expect.element(card(CARD).getByText("Dina andra inloggningar avslutas när du sparar.", { exact: true })).toBeVisible();
+    await expect.element(save()).toHaveAccessibleDescription(UNCHANGED);
+    expect(reason()).toBe(UNCHANGED);
+    const other = name === NEW_DEVICE ? EVERY_LOGIN : NEW_DEVICE;
+    await userEvent.click(radio(other));
+    expect(chosen()).toEqual([other]);
+    expect(reason()).toBeUndefined();
+    await userEvent.click(radio(name));
+    expect(reason()).toBe(UNCHANGED);
+  });
+
+  it("the cards stand in the issue's order", async () => {
+    await showSecurity(securityServer().client());
+    expect(page.getByRole("heading", { level: 3 }).elements().map((one) => one.textContent)).toEqual(["Byt lösenord", CARD]);
+  });
+
+  it("the choice is one Tab stop, and the arrows move in it and choose", async () => {
+    await showSecurity(securityServer().client());
+    focus(card("Byt lösenord").getByRole("button", { name: "Byt lösenord", exact: true }));
+    await userEvent.tab();
+    await expect.element(radio(NEW_DEVICE)).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(radio(EVERY_LOGIN)).toHaveFocus();
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(radio(NEW_DEVICE)).toHaveFocus();
+    expect(chosen()).toEqual([NEW_DEVICE]);
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(radio(EVERY_LOGIN)).toHaveFocus();
+    // Spara keeps its place in the order also when it is unavailable.
+    await userEvent.tab();
+    await expect.element(save()).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    await expect.element(radio(EVERY_LOGIN)).toHaveFocus();
+  });
+
+  it("with no choice in getMe's answer neither shows as chosen, and Spara waits for one", async () => {
+    const { client, me, updateTwoStep } = securityServer();
+    const { twoStep, ...without } = me();
+    expect(twoStep).toBe("new_device_90_days");
+    await showSecurity(client({ getMe: () => Promise.resolve(without) }));
+    await expect.element(group()).toBeVisible();
+    expect(chosen()).toEqual([]);
+    expect(reason()).toBe(UNCHANGED);
+    await asks(NEW_DEVICE);
+    await verify();
+    await expect.element(notice(DONE)).toBeVisible();
+    expect(updateTwoStep.mock.calls.map(([body]) => body)).toEqual([{ twoStep: "new_device_90_days", verification: { password: PASSWORD } }]);
+  });
+
+  it("offline, Spara says Kräver anslutning, whether or not the choice has changed", async () => {
+    await showSecurity(securityServer().client());
+    goOffline();
+    await expect.poll(reason).toBe("Kräver anslutning");
+    await userEvent.click(radio(EVERY_LOGIN));
+    expect(reason()).toBe("Kräver anslutning");
+    goOnline();
+    await expect.poll(reason).toBeUndefined();
+  });
+});
+
+describe("a changed choice", () => {
+  it("asks for the password alone, and then the success is announced, the focus is on Spara, which waits for the next change, and the page has read getMe again", async () => {
+    const { client, updateTwoStep, getMe } = securityServer();
+    const app = await showSecurity(client());
+    await asks(EVERY_LOGIN);
+    const reads = getMe.mock.calls.length;
+    await expect.element(dialog().getByText("Ange ditt lösenord för att spara ändringen.", { exact: true })).toBeVisible();
+    expect([...document.querySelectorAll("[role=dialog] input")].map((one) => one.getAttribute("autocomplete"))).toEqual(["current-password"]);
+    expect(dialog().getByRole("button").elements().map((one) => one.getAttribute("aria-label") ?? one.textContent)).toEqual(["Visa lösenord", "Avbryt", "Verifiera"]);
+    expect(updateTwoStep).not.toHaveBeenCalled();
+    await verify();
+    await expect.element(notice(DONE)).toBeVisible();
+    expect(updateTwoStep.mock.calls.map(([body]) => body)).toEqual([{ twoStep: "every_login", verification: { password: PASSWORD } }]);
+    await expect.element(save()).toHaveFocus();
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBe(UNCHANGED);
+    await expect.poll(() => getMe.mock.calls.length).toBe(reads + 1);
+    expect(app.location()).toBe("/me/security");
+  });
+
+  it("offers no BankID in a session from a BankID login, and says why (V2's half)", async () => {
+    await showSecurity(securityServer({ ...SESSION, method: "bankid" }).client());
+    await asks(EVERY_LOGIN);
+    await expect.element(password()).toHaveAccessibleDescription("Den här ändringen kräver ditt lösenord.");
+    expect(dialog().element().textContent).not.toContain("BankID");
+  });
+
+  it("a wrong password shows on Lösenord, nothing changes, and the right one then sends the same change with its key (V1's half)", async () => {
+    const { client, updateTwoStep } = securityServer();
+    updateTwoStep.mockRejectedValueOnce(wrong());
+    await showSecurity(client());
+    await asks(EVERY_LOGIN);
+    await verify("another-made-up-password");
+    await expect.element(password()).toHaveAccessibleDescription("Lösenordet stämmer inte.");
+    expect(notice(DONE).elements()).toEqual([]);
+    await verify();
+    await expect.element(notice(DONE)).toBeVisible();
+    const [first, second] = updateTwoStep.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey);
+    expect(second).toBe(first);
+  });
+
+  it.each<readonly [string, () => Promise<void>]>([
+    ["Avbryt", () => userEvent.click(cancel())],
+    ["Esc", () => userEvent.keyboard("{Escape}")],
+  ])("%s saves nothing, leaves the choice as the person made it, and gives the focus back to Spara", async (_, closes) => {
+    const { client, updateTwoStep } = securityServer();
+    await showSecurity(client());
+    await asks(EVERY_LOGIN);
+    await closes();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(save()).toHaveFocus();
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBeUndefined();
+    expect(updateTwoStep).not.toHaveBeenCalled();
+  });
+
+  it("is saved all the same when the dialog closed while it ran: the notice says so, and the card shows what is saved, whatever the person chose since", async () => {
+    const { client, becomes, me } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ updateTwoStep: (_, options) => out.call(options) }));
+    await asks(EVERY_LOGIN);
+    await verify();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await userEvent.click(radio(NEW_DEVICE));
+    expect(reason()).toBe(UNCHANGED);
+    becomes({ ...me(), ...asEveryLogin });
+    out.answer().resolve(undefined);
+    await expect.element(notice(DONE)).toBeVisible();
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBe(UNCHANGED);
+  });
+
+  it("is told of in another section too, and shows on the next visit to Säkerhet", async () => {
+    const { client, becomes, me } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ updateTwoStep: (_, options) => out.call(options) }));
+    await asks(EVERY_LOGIN);
+    await verify();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await page.getByRole("link", { name: "Om NortFox ID", exact: true }).click();
+    await expect.element(page.getByRole("heading", { level: 2, name: "Om NortFox ID", exact: true })).toHaveFocus();
+    becomes({ ...me(), ...asEveryLogin });
+    out.answer().resolve(undefined);
+    await expect.element(notice(DONE)).toBeVisible();
+    await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
+    await expect.element(group()).toBeVisible();
+    await expect.poll(chosen).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBe(UNCHANGED);
+  });
+});
+
+describe("the page after a saved choice (plan 2.5)", () => {
+  it("shows it, with Spara unavailable, while getMe is read again and when that read fails", async () => {
+    const { client, getMe } = securityServer();
+    await showSecurity(client());
+    await asks(EVERY_LOGIN);
+    const again = deferred<Me>();
+    getMe.mockImplementationOnce(() => again.promise);
+    await verify();
+    await expect.element(notice(DONE)).toBeVisible();
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBe(UNCHANGED);
+    again.reject(refusal(500, "internal-error", DETAIL));
+    await expect.element(page.getByRole("alert").filter({ hasText: t("me.page.old") })).toBeVisible();
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBe(UNCHANGED);
+  });
+
+  it("an answer of getMe that began before the change does not bring the old choice back", async () => {
+    const { client, getMe, me } = securityServer();
+    await showSecurity(client());
+    await asks(EVERY_LOGIN);
+    const before = me();
+    const early = deferred<Me>();
+    getMe.mockImplementationOnce(() => early.promise);
+    const reads = getMe.mock.calls.length;
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => getMe.mock.calls.length).toBe(reads + 1);
+    await verify();
+    await expect.element(notice(DONE)).toBeVisible();
+    early.resolve(before);
+    await expect.poll(() => getMe.mock.calls.length).toBe(reads + 2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBe(UNCHANGED);
+  });
+
+  it("a choice that is saved while another tab's news has emptied getMe's answer shows at once, and the new company's cache then has it from the server", async () => {
+    const mounted = vi.spyOn(QueryClient.prototype, "mount");
+    let session: Session = SESSION_IN_COMPANY;
+    const { client, getMe, me } = securityServer(SESSION_IN_COMPANY);
+    await showSecurity(client({ getSession: () => Promise.resolve(session) }));
+    await asks(EVERY_LOGIN);
+    const early = deferred<Me>();
+    const late = deferred<Me>();
+    const reads = getMe.mock.calls.length;
+    getMe.mockImplementationOnce(() => early.promise).mockImplementationOnce(() => late.promise);
+    session = SESSION_IN_B;
+    anotherTabTells("company");
+    await expect.poll(() => getMe.mock.calls.length).toBe(reads + 1);
+    await verify();
+    await expect.element(notice(DONE)).toBeVisible();
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBe(UNCHANGED);
+    // The read that began before the change is cut short, and what it then tells is not believed.
+    early.resolve({ ...meIn(SESSION_IN_B, []), twoStep: "new_device_90_days" });
+    await expect.poll(() => getMe.mock.calls.length).toBeGreaterThan(reads + 1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    late.resolve({ ...meIn(SESSION_IN_B, []), twoStep: me().twoStep ?? "new_device_90_days" });
+    const caches = () => mounted.mock.contexts.filter((one) => one instanceof QueryClient).map((one) => one.getQueryData<Me>(["me"]));
+    await expect.poll(() => caches().at(-1)?.company?.name).toBe("Testbolaget My AB");
+    expect(caches().at(-1)?.twoStep).toBe("every_login");
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+  });
+
+  it("a choice that another tab saves shows in an untouched card, and leaves the choice that the person has begun", async () => {
+    const { client, becomes, me } = securityServer();
+    await showSecurity(client());
+    becomes({ ...me(), ...asEveryLogin });
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(chosen).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBe(UNCHANGED);
+    await userEvent.click(radio(NEW_DEVICE));
+    window.dispatchEvent(new Event("focus"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(chosen()).toEqual([NEW_DEVICE]);
+    expect(reason()).toBeUndefined();
+  });
+
+  it("a company chosen in another tab leaves the choice that the person has begun", async () => {
+    let session: Session = SESSION_IN_COMPANY;
+    const getSession: Operations["getSession"] = () => Promise.resolve(session);
+    await showSecurity(securityServer().client({ getSession }));
+    await userEvent.click(radio(EVERY_LOGIN));
+    session = SESSION_IN_B;
+    anotherTabTells("company");
+    await expect.element(page.getByRole("link", { name: "Tillbaka till Testbolaget My AB", exact: true })).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    expect(reason()).toBeUndefined();
+  });
+});
