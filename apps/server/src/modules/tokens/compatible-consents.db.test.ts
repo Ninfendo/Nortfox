@@ -7,8 +7,11 @@
 // one is taken again, and a code that was not used yet. It does so for the
 // person who gave it, and for a system administrator of the company, from a
 // browser and through a token. No other consent is touched, and a new
-// activation brings nothing of the old one back. The people, the company and
-// the programs are made up.
+// activation brings nothing of the old one back. A member who is no system
+// administrator lists and revokes only their own, whatever rights their
+// programs give: another member's, and a service account's, which is the
+// company's, are not found. The people, the company and the programs are
+// made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,16 +25,18 @@ import {
   expectProgramRefused,
   expectReads,
   logInProgram,
+  logInServiceAccount,
   makeProgram,
   programTokensOf,
   refreshProgram,
   type ApprovingSession,
+  type ProgramTokens,
 } from "../../../test/compatible-login.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
 import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken } from "../../../test/tokens.ts";
-import { apiCompany, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
+import { apiCompany, calls, newMember, sessionIn, type ApiCompany, type TestMember } from "../../../test/users.ts";
 
 const { code: CODE_REFUSED, refreshToken: REFRESH_REFUSED } = PROGRAM_REFUSALS;
 
@@ -39,6 +44,8 @@ describe("a compatible client's consent that is revoked", () => {
   let db: TestDatabase;
   let app: Client;
   let owner: Client;
+  /** Finds a service account, past row level security. */
+  let superuser: Client;
   let pool: AppPool;
   let server: SignInApp;
   let alfa: ApiCompany;
@@ -51,6 +58,7 @@ describe("a compatible client's consent that is revoked", () => {
     db = await freshDatabase();
     app = await db.connect("app");
     owner = await db.connect("owner");
+    superuser = await db.admin();
     pool = appPool(db, 4);
     // The database's clock ends an invitation, so the server's starts there.
     server = signInApp(pool.database, { clock: testClock(new Date()) });
@@ -146,6 +154,70 @@ describe("a compatible client's consent that is revoked", () => {
     expect(await jsonOf(refused, 422)).toMatchObject({ code: "consent-not-found" });
     await expectReads(server, owners.access_token);
     await programTokensOf(await refreshProgram(server, program, owners.refresh_token));
+  });
+
+  /** The consents of `program` that a new member did not give: that of the member of these tests, and that of the company's service account, each with the tokens of its code. */
+  async function othersConsents(): Promise<readonly { readonly kind: string; readonly id: string; readonly tokens: ProgramTokens }[]> {
+    const members = await logInProgram(server, program, member);
+    const account = await logInServiceAccount(server, superuser, program, alfa);
+    return [
+      { kind: "user", id: await consentOf(member.session, program), tokens: members },
+      { kind: "serviceAccount", id: account.consent, tokens: account.tokens },
+    ];
+  }
+
+  /** Every consent that `session` lists, by its kind and its id. */
+  async function listedBy(session: string): Promise<{ readonly kind: string; readonly id: string }[]> {
+    const { items } = await jsonOf<{ items: { kind: string; id: string }[] }>(await getAs(server, session, "/v1/consents?limit=500"));
+    return items.map(({ kind, id }) => ({ kind, id }));
+  }
+
+  /** Gives a member of the company a role, as its owner does. */
+  type GiveRole = (given: TestMember) => Promise<Response>;
+
+  /** A new member of the company with a role, in a browser of their own. */
+  async function memberWith(giveRole: GiveRole): Promise<ApprovingSession> {
+    const given = await newMember(server, { app, owner }, alfa);
+    await jsonOf(await giveRole(given));
+    return { session: await sessionIn(server, given.person, alfa.id), id: alfa.id };
+  }
+
+  const full = (assigned: string): GiveRole => (given) => calls.assignProgram(server, alfa.session, given.id, assigned);
+
+  // The member of the tests above has no program at all. Each of these has rights that a system administrator has too, or that open the books.
+  it.each<[string, GiveRole]>([
+    ["with Bokföring", full("bookkeeping")],
+    ["with Attest och läs", full("approval-read")],
+    ["with Läs", full("read")],
+    ["with Revisor", full("auditor")],
+    ["who administers a program", (given) => calls.updateUser(server, alfa.session, given.id, { programsAdministered: [{ program: "bookkeeping" }] })],
+  ])("is refused to a member %s for another member's and for a service account's, which they do not list either, and whose tokens go on (P12)", async (_role, giveRole) => {
+    const by = await memberWith(giveRole);
+    const { access_token: own } = await logInProgram(server, program, by);
+    const others = await othersConsents();
+    const ownConsent = await consentOf(by.session, program);
+    expect(await listedBy(by.session)).toEqual([{ kind: "user", id: ownConsent }]);
+    for (const { kind, id, tokens } of others) {
+      expect(await jsonOf(await revoke(by.session, id), 422), kind).toMatchObject({ code: "consent-not-found" });
+      await expectReads(server, tokens.access_token);
+      await programTokensOf(await refreshProgram(server, program, tokens.refresh_token));
+    }
+    // Their own is theirs to revoke in every role.
+    expect((await revoke(by.session, ownConsent)).status).toBe(204);
+    await expectNamesNobody(server, own);
+  });
+
+  it("by a member with the admin role, who is not the owner, stops the tokens of another member's and of a service account's on the next request, and they list both (P12)", async () => {
+    const admin = await memberWith((given) => calls.updateUser(server, alfa.session, given.id, { adminLevel: "admin" }));
+    const others = await othersConsents();
+    expect(await listedBy(admin.session)).toEqual(expect.arrayContaining(others.map(({ kind, id }) => ({ kind, id }))));
+    for (const { kind, id, tokens } of others) {
+      await expectReads(server, tokens.access_token);
+      expect((await revoke(admin.session, id)).status, kind).toBe(204);
+      await expectNamesNobody(server, tokens.access_token);
+      await expectProgramRefused(await refreshProgram(server, program, tokens.refresh_token), REFRESH_REFUSED);
+      expect(await listedBy(admin.session), kind).not.toContainEqual({ kind, id });
+    }
   });
 
   it("while the token step runs leaves no token that works: a code and a refresh token read before it give nothing after it", async () => {

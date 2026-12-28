@@ -1702,3 +1702,36 @@ describe("the first start's script for the backups", () => {
     expect(deployProblems((path) => (path === STANZA_SCRIPT ? undefined : read(path)))).toEqual([`${STANZA_SCRIPT} is missing.`]);
   });
 });
+
+// The checks above take the white space off a line with JavaScript's trim and \s, which take these signs off too. The program that reads the file may keep one.
+describe.each([
+  ["the first start's script for the backups", STANZA_SCRIPT, stanzaScript, "touch -- /var/lib/postgresql/nortfox-first-backups-pending", stanzaScriptProblems],
+  ["pgbackrest.conf", PGBACKREST_CONF, conf, "repo1-path=/var/lib/pgbackrest", pgbackrestProblems],
+  [".dockerignore", DOCKERIGNORE, dockerignore, "deploy/secrets", dockerignoreProblems],
+  ["the PostgreSQL image", POSTGRES_IMAGE, postgresImage, "COPY --chmod=0755 deploy/postgres/initdb/ /docker-entrypoint-initdb.d/", postgresImageProblems],
+  ["the server image", SERVER_IMAGE, serverImage, "COPY db/migrations db/migrations", (text: string) => serverImageProblems(text, packageJson)],
+  [
+    "Caddy's image",
+    CADDY_IMAGE_FILE,
+    file(CADDY_IMAGE_FILE),
+    "COPY --from=web /nortfox/apps/web/dist /srv",
+    (text: string) => caddyImageProblems(text, packageJson, serverImage),
+  ],
+] as const)("a white space in %s that is neither a space, a tab nor a line's end", (_file, path, text, line, problemsOf) => {
+  const FOUND = (number: number, sign: string): string =>
+    `${path}:${String(number)} holds ${sign}, a white space that is neither a space, a tab nor a line's end. ` +
+    "The program that reads the file may keep it as a part of a word, where the guard would take it off and find the line that it wants.";
+
+  it.each([
+    ["a no-break space", "\u00a0", "U+00A0"],
+    ["a byte order mark", "\ufeff", "U+FEFF"],
+    ["a wide space", "\u3000", "U+3000"],
+  ])("fails with its line: %s", (_name, white, sign) => {
+    const after = changed(text, `\n${line}\n`, `\n${line}${white}\n`);
+    expect(problemsOf(after)).toEqual([FOUND(lineOf(text, line), sign)]);
+    expect(problemsOf(after.replaceAll("\n", "\r\n"))).toEqual([FOUND(lineOf(text, line), sign)]);
+    // Also where no check looks: before the first line, and in a comment.
+    expect(problemsOf(`${white}${text}`)).toEqual([FOUND(1, sign)]);
+    expect(problemsOf(`# A${white}note.\n${text}`)).toEqual([FOUND(1, sign)]);
+  });
+});

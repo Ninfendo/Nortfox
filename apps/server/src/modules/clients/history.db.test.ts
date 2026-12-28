@@ -84,6 +84,13 @@ describe("the entries of the compatible API's clients and consents", () => {
     return found.rows;
   }
 
+  /** The time by the database's own clock, which stamps a change of a client. */
+  async function databaseNow(): Promise<Date> {
+    const found = await superuser.query<{ now: Date }>("SELECT pg_catalog.clock_timestamp() AS now");
+    // A SELECT without a FROM gives one row.
+    return (found.rows as [{ readonly now: Date }])[0].now;
+  }
+
   it("writes a registration, each change, a new secret and a deletion in the registering company, with who and when", async () => {
     const made = await addCompatibleClient(app, alfa.id, alfa.asOwner, { name: "Lönesystemet", scopes: ["salary"], pkceRequired: false, serviceAccountsAllowed: true }, T0);
     const { client_id: clientId, id } = made.row;
@@ -95,7 +102,9 @@ describe("the entries of the compatible API's clients and consents", () => {
     };
     expect(await entriesOf(clientId)).toEqual([{ ...registered, at: new Date(made.row.created_at) }]);
     // Gunnar changes its name and scopes and turns PKCE on; a change that changes nothing writes no entry.
+    const before = await databaseNow();
     await asMember(app, alfa.id, gunnar, "UPDATE access.compatible_clients SET name = 'Lön och personal', scopes = '{salary,bookkeeping}', pkce_required = true WHERE id = $1", [id]);
+    const after = await databaseNow();
     await asMember(app, alfa.id, gunnar, "UPDATE access.compatible_clients SET name = name WHERE id = $1", [id]);
     await asMember(app, alfa.id, gunnar, "SELECT access.renew_compatible_client_secret($1, $2, $3)", [clientId, secretHash(someCompatibleSecret()), T1]);
     await asMember(app, alfa.id, alfa.asOwner, "UPDATE access.compatible_clients SET deleted_at = $2 WHERE id = $1", [id, T1]);
@@ -112,6 +121,10 @@ describe("the entries of the compatible API's clients and consents", () => {
       { ...asOwner, actor_id: gunnar.actor, heading: "client-secret-renewed", details: { clientId, name: "Lön och personal" }, at: undefined },
       { ...asOwner, heading: "client-deleted", details: { clientId, name: "Lön och personal" }, at: undefined },
     ]);
+    // The change has the time when it was made: no statement gives it one, as a new secret and a deletion do.
+    const changedAt = entries[1]?.at.getTime();
+    expect(changedAt).toBeGreaterThanOrEqual(before.getTime());
+    expect(changedAt).toBeLessThanOrEqual(after.getTime());
     expect(entries[2]?.at).toEqual(T1);
     expect(entries[3]?.at).toEqual(T1);
     // A new client's first secret has no entry of its own: its registration has one.

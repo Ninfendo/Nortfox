@@ -273,6 +273,8 @@ describe("the token step of the compatible API", () => {
     await expectProgramRefused(await exchangeProgramCode(server, program, code), CODE_REFUSED);
     await expectProgramRefused(await refreshProgram(server, other, refreshToken), REFRESH_REFUSED);
     expect(await tokenCount()).toBe(before);
+    // A used refresh token is taken again for 60 seconds. After them, only one that the refusal left unused works.
+    server.clock.advance(MINUTE + SECOND);
     await jsonOf(await calls.updateUser(server, alfa.session, member.id, { active: true }));
     const tokens = await programTokensOf(await exchangeProgramCode(server, program, code));
     expect(await statusOf(tokens.access_token)).toBe(200);
