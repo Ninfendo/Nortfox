@@ -321,16 +321,24 @@ describe("AmountField", () => {
     expect(placed).toEqual(wanted);
   });
 
-  it("leaves the caret to the browser in a click on a field that has been open a while", async () => {
+  it.each([
+    ["the window's return opened a while ago, as with a key", 300],
+    ["something else than the window's return opened just before", 0],
+  ])("leaves the caret to the browser in a press on a field that %s (#252)", async (_opened, after) => {
     await render(<Form form="space-comma" start={123456789n} />);
-    await userEvent.keyboard("{Tab}{Tab}");
-    await expect.element(input()).toHaveFocus();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    field().focus();
+    if (after > 0) {
+      field().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      await expect.poll(shown).not.toBeNull();
+      field().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    }
+    await new Promise((resolve) => setTimeout(resolve, after));
+    expect(shown()).toBeNull();
     const put = vi.spyOn(HTMLInputElement.prototype, "setSelectionRange");
     onTestFinished(() => {
       put.mockRestore();
     });
-    await clickAt(boxOf(field()).right - 40);
+    field().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: boxOf(field()).right - 40 }));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(put).not.toHaveBeenCalled();
   });

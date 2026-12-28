@@ -95,7 +95,7 @@ interface Shape {
   readonly line: Line | undefined;
 }
 
-/** How soon after the focus that opened the field a press is the one that brought it, in milliseconds: the window's return gives both at once. */
+/** How soon after the window's return a press is the one that brought the window back, in milliseconds: the browser tells of both at once. */
 const SAME_PRESS_MS = 100;
 
 /** What ends a press of the mouse: one that drags something, such as a link, ends with dragend alone, and one that opens a menu may have no mouseup. */
@@ -211,7 +211,8 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
   const lineId = useId();
   const [focused, setFocused] = useState(false);
   const drawn = useRef<HTMLSpanElement>(null);
-  // When focus last opened the field over the shown amount, by the event's clock.
+  // Whether the window took the focus away with it, which the field gets back at the window's return; and when that last opened the field over the shown amount, by the event's clock.
+  const away = useRef(false);
   const openedAt = useRef(Number.NEGATIVE_INFINITY);
   const [typed, setTyped] = useState<Typed | undefined>(undefined);
   // React renders again at once, so a text that the caller's own value took the place of never shows again.
@@ -259,7 +260,7 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
             setTyped({ text: event.target.value, error: own, value });
           }}
           onMouseDown={({ button, clientX, currentTarget, timeStamp }) => {
-            // The amount keeps its place while it does not show, so a field that has just opened is measured as it was.
+            // The amount keeps its place while it does not show, so a field that the window's return has just opened is measured as it was.
             if (button === 0 && (shows || timeStamp - openedAt.current < SAME_PRESS_MS) && drawn.current !== null) {
               const caret = caretAt(clientX, drawn.current, digits);
               // The press gives the input focus and a caret of the browser's own first, and may have gone on to select by then.
@@ -271,12 +272,14 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
             }
           }}
           onFocus={({ timeStamp }) => {
-            if (shows) {
+            if (shows && away.current) {
               openedAt.current = timeStamp;
             }
             setFocused(true);
           }}
-          onBlur={() => {
+          onBlur={({ currentTarget }) => {
+            // The page still names the field as its active element when the window has gone.
+            away.current = document.activeElement === currentTarget;
             setFocused(false);
             settle();
           }}
