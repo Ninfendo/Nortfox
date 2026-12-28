@@ -94,9 +94,13 @@ export function PasswordCard({ email }: PasswordCardProps) {
     setEmptied((times) => times + 1);
   }, []);
   /** The form's controls, from the last to the first. */
-  const controls = () => [...(form.current?.elements ?? [])].reverse() as HTMLElement[];
+  const controls = () => form.current && ([...form.current.elements].reverse() as HTMLElement[]);
   const leaves = useCallback(() => {
-    hadFocus.current = controls().findIndex((one) => one === document.activeElement);
+    controls()?.forEach((one, place) => {
+      if (one === document.activeElement) {
+        hadFocus.current = place;
+      }
+    });
     empty();
     setMissing(ALL_THERE);
     reset();
@@ -104,7 +108,7 @@ export function PasswordCard({ email }: PasswordCardProps) {
   useSecretView(leaves);
   useLayoutEffect(() => {
     // The page may show again, and the new field then has the focus that the old one had.
-    controls()[hadFocus.current]?.focus({ preventScroll: true });
+    controls()?.[hadFocus.current]?.focus({ preventScroll: true });
     hadFocus.current = -1;
   }, [emptied]);
   useHoldsReload(passwords.oldPassword !== "" || passwords.newPassword !== "");
