@@ -49,7 +49,7 @@ Applied in place to every theme, imported ones included. The value keeps its hue
 | `primary` against `primary-foreground` (theme colours) | 4.5:1 |
 | `sidebar-primary` against `sidebar-primary-foreground` (the bold menu accent) | 4.5:1 |
 
-The app has one focus ring colour: `sidebar-ring` gets the value of `ring`, whatever a theme gives it. A glass menu counts as what it paints over the page. In light mode with the menu `inverted-translucent` that is a mid grey, so the ring is near black there, on the whole page, since it must show on both. A field's own fill is the style's, so the ring's lightness differs a little by style.
+The app has one focus ring colour: `sidebar-ring` gets the value of `ring`, whatever a theme gives it. Only the white of BankID's full screen has a ring of its own, since it is white in every look ([screens/login.md](screens/login.md#2-brand-buttons-and-qr-codes)). A glass menu counts as what it paints over the page. In light mode with the menu `inverted-translucent` that is a mid grey, so the ring is near black there, on the whole page, since it must show on both. A field's own fill is the style's, so the ring's lightness differs a little by style.
 
 The popup of a menu and of a list is opaque in every style and look, so what is behind it never moves its contrast.
 
