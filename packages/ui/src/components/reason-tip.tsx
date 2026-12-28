@@ -18,7 +18,7 @@
 // description, so the tooltip is hidden from a screen reader, and it takes
 // no click.
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 /** The room between the tooltip and its control, and between it and the window's edges, in pixels. */
@@ -41,7 +41,7 @@ export interface ReasonTipProps {
 }
 
 export function ReasonTip({ control, under, onHide, children }: ReasonTipProps) {
-  const [{ left, top }, setPlace] = useState({ left: 0, top: 0 });
+  const [{ translate, top }, setPlace] = useState<CSSProperties>({});
   // Places the tooltip before the browser paints it, and again after each of MOVES, and hears Esc while it stands.
   const placed = useCallback(
     (tip: HTMLDivElement) => {
@@ -54,7 +54,8 @@ export function ReasonTip({ control, under, onHide, children }: ReasonTipProps) 
         const below = over.bottom + GAP;
         const lowest = clientHeight - height;
         setPlace({
-          left: Math.max(0, Math.min(middle, clientWidth - width - EDGE) - EDGE),
+          // Sideways it moves by `translate`, which leaves it all the room between the window's edges: with its old place as its `left`, a window that got narrower would press it together as it is measured.
+          translate: Math.max(0, Math.min(middle, clientWidth - width - EDGE) - EDGE),
           top: under && over.bottom + RING <= lowest ? Math.min(below, lowest) : above < EDGE ? below : above,
         });
       };
@@ -82,8 +83,7 @@ export function ReasonTip({ control, under, onHide, children }: ReasonTipProps) 
       data-slot="reason-tip"
       aria-hidden
       className="cn-tooltip-content pointer-events-none fixed isolate z-50 w-fit max-w-xs bg-foreground text-background"
-      // It moves sideways by `translate`, which leaves it all the room between the window's edges: with the old place as its `left`, a window that got narrower would press it together as it is measured.
-      style={{ left: EDGE, right: EDGE, top, translate: left }}
+      style={{ left: EDGE, right: EDGE, top, translate }}
     >
       {children}
     </div>,

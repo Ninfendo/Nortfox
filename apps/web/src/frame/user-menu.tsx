@@ -156,9 +156,8 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
             there.focus();
             return false;
           }
-          const focused = document.activeElement;
           // The side panel, or Kortkommandon, may have taken focus before the menu is gone.
-          if (focused !== document.body && focused?.closest("[role=menu], [data-slot=sidebar]") === null) {
+          if (!document.activeElement?.matches("body, [role=menu], [role=menu] *, [data-slot=sidebar] *")) {
             return false;
           }
           return closed ? toggle.current : true;

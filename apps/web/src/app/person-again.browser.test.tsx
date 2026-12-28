@@ -214,6 +214,22 @@ describe("a change with no answer", () => {
     await expect.poll(person).toEqual(ELINA);
   });
 
+  it("is settled by getMe's answer that comes after the window's return, which could not read the session, on a page that reads getMe again at the return", async () => {
+    const { getSession, getMe } = await tab(undefined, true);
+    getSession.mockImplementation(() => Promise.reject(failed()));
+    const me = deferred<Me>();
+    getMe.mockImplementationOnce(() => me.promise);
+    api?.readPersonAgain();
+    await expect.poll(() => getMe.mock.calls.length).toBe(1);
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    await pause();
+    me.resolve({ ...meIn(SESSION_IN_COMPANY, []), user: ELINA });
+    await expect.poll(person).toEqual(ELINA);
+    // Nothing else would have read it.
+    expect(getMe).toHaveBeenCalledTimes(1);
+  });
+
   it("is not settled by the answer of a read that began before it: when the next one fails, the session is read again once the browser is online again", async () => {
     const { getSession, getMe } = await tab();
     const before = deferred<Session>();

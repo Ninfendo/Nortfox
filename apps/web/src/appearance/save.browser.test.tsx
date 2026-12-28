@@ -448,6 +448,55 @@ describe("a choice in the theme switcher", () => {
     await expect.element(status()).toHaveTextContent("Sparat.");
   });
 
+  it.each<readonly [of: string, settings: readonly (readonly [string, string])[], next: "before" | "after", saved: Partial<AppearanceValues>]>([
+    ["the setting that the save changed, when the next choice came before the window's return", [["Hörn", "Små"]], "before", { mode: "system", radius: "small" }],
+    ["the setting that the save changed, when the next choice came after it", [["Hörn", "Små"]], "after", { mode: "system", radius: "small" }],
+    ["nothing of a setting that the person chose again after the save had left", [["Läge", "Ljust"], ["Läge", "Mörkt"]], "after", { mode: "dark" }],
+  ])("a choice that waits for a save whose answer comes late keeps of what another window saved meanwhile %s (#253)", async (_of, settings, next, saved) => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowSave();
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.poll(() => server.sent().length).toBe(1);
+    const choose = async () => {
+      for (const [name, choice] of settings) {
+        await option(name, choice).click();
+      }
+      wait.end();
+    };
+    if (next === "before") {
+      await choose();
+    }
+    // The other window chose Läge System after the server had this one's save.
+    window.dispatchEvent(new Event("focus"));
+    server.session.resolve(SESSION_IN_COMPANY);
+    server.read.resolve(ownAppearance({ mode: "system" }));
+    await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    await pause();
+    if (next === "after") {
+      await choose();
+    }
+    server.saving.resolve(ownAppearance({ mode: "dark" }));
+    await expect.poll(() => server.sent().slice(1)).toEqual([{ ...DEFAULT_APPEARANCE, ...saved }]);
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    await expect.element(option("Läge", saved.mode === "dark" ? "Mörkt" : "System")).toBeChecked();
+  });
+
+  it("sends what a save changed again with the choice that waits for it, when that save fails (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowSave();
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.poll(() => server.sent().length).toBe(1);
+    await option("Hörn", "Små").click();
+    wait.end();
+    server.saving.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await expect.poll(() => server.sent().slice(1)).toEqual([{ ...DEFAULT_APPEARANCE, mode: "dark", radius: "small" }]);
+    await expect.element(status()).toHaveTextContent("Sparat.");
+  });
+
   it.each(["has brought it", "runs"])("keeps what another window saved when a save's answer comes late, once the return's read of the values %s (#253)", async (read) => {
     const wait = holdSaveWait();
     const server = serverWithSlowSave();
@@ -642,6 +691,34 @@ describe("a choice in the theme switcher", () => {
     wait.end();
     await expect.poll(() => server.running.length).toBe(leave === "opens Hantera NortFox ID" ? 2 : 1);
     await server.comeBackAfterVega(session);
+    server.answer();
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
+  });
+
+  it.each(["answers before the choice", "answers while the choice waits", "goes with the frame, which began it as it opened,"])("keeps what another window saved while a later read of the values ran, when the window's return cannot read the session, and that read %s (#253)", async (then) => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReads();
+    await pageFor(server);
+    if (then.startsWith("goes")) {
+      await LEAVES["opens Hantera NortFox ID"]();
+      server.slow(true);
+      await page.getByRole("link", { name: `Tillbaka till ${COMPANY.name}` }).click();
+      await openPanel();
+    } else {
+      server.slow(true);
+      window.dispatchEvent(new Event("focus"));
+    }
+    await expect.poll(() => server.running.length).toBe(1);
+    await server.comeBackAfterVega("fails");
+    if (then === "answers before the choice") {
+      server.answer();
+      await pause();
+    }
+    await option("Läge", "Mörkt").click();
+    if (then.startsWith("goes")) {
+      await LEAVES["opens Hantera NortFox ID"]();
+    }
+    wait.end();
     server.answer();
     await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
   });

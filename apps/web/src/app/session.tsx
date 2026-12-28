@@ -229,6 +229,9 @@ function cacheKeyOf(state: SessionState): string {
 /** The key of getMe's answer in the cache: the person, the company and the session's permissions there (plan 2.6). */
 export const ME_QUERY_KEY = ["me"] as const;
 
+/** The key of getMyAppearance's answer in the cache: the person's values, over which a save goes (appearance-changes.tsx). Its query gives this array itself. */
+export const APPEARANCE_QUERY_KEY = ["appearance"] as const;
+
 /** The cache that the page shows, and its key. */
 interface Shown {
   readonly key: string;
@@ -250,7 +253,9 @@ export const READ_AGAIN_WITH_SESSION = { readAgainWithSession: true } as const;
  * before, so it is dropped first: a first one would else go on, and its
  * answer count as fresh. With no session, whose read has failed, it only
  * marks them old: who needs them next reads them first. A read that the page
- * itself waits for goes on then, since nothing would make another.
+ * itself waits for goes on then, since nothing would make another. But one
+ * of the person's values over some that the page has is dropped then too: a
+ * save goes over them, and reads them first when they are marked.
  *
  * The server takes the permissions anew at each choice of a company, the
  * company that the page shows too (select-company.ts). After such a choice,
@@ -262,12 +267,14 @@ function readAgainWithSession(shown: Shown | undefined, session?: Session, chose
   if (session && shown?.key !== keyOf(session)) {
     return;
   }
-  const again = { predicate: ({ meta }: Query) => meta === READ_AGAIN_WITH_SESSION };
-  void shown?.cache.cancelQueries(session ? again : { ...again, type: "inactive" });
+  const again = ({ meta }: Query) => meta === READ_AGAIN_WITH_SESSION;
+  void shown?.cache.cancelQueries({
+    predicate: (query) => again(query) && !(!session && query.isActive() && (query.queryKey !== APPEARANCE_QUERY_KEY || query.state.data === undefined)),
+  });
   if (chosen) {
     void shown?.cache.resetQueries({ queryKey: ME_QUERY_KEY });
   }
-  void shown?.cache.invalidateQueries({ ...again, refetchType: session ? "active" : "none" });
+  void shown?.cache.invalidateQueries({ predicate: again, refetchType: session ? "active" : "none" });
 }
 
 /**
