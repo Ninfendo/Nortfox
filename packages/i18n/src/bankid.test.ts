@@ -58,6 +58,10 @@ const BANKIDS_OWN = {
 } as const;
 
 describe("the texts of the BankID view", () => {
+  it("hold the owner's own words for a page that has asked too often, which tries again by itself", () => {
+    expect([bankidSv["bankid-view.too-many-requests"], bankidEn["bankid-view.too-many-requests"]]).toEqual(["För många försök just nu. Sidan försöker igen av sig själv.", "Too many attempts right now. The page tries again by itself."]);
+  });
+
   it("hold BankID's recommended user messages word for word, in both languages, and no other as BankID's", () => {
     const held = Object.keys(bankidSv).filter((key) => key.startsWith("bankid-view.rfa")) as (keyof typeof BANKIDS_OWN)[];
     expect(Object.fromEntries(held.map((key) => [key, [bankidSv[key], bankidEn[key]]]))).toEqual(BANKIDS_OWN);
@@ -74,6 +78,10 @@ describe("the texts of the BankID view", () => {
     expect(bankidSv["bankid-view.password-step"]).toBe("Verifiera med lösenord");
     expect(bankidSv["bankid-view.password-intro"]).toBe("Verifiera aktiveringen av e-legitimation genom att ange ditt lösenord.");
     expect(bankidSv["bankid-view.verify"]).toBe("Verifiera");
+    expect(bankidSv["bankid-view.scan-help"]).toBe("Hjälp att skanna QR-koden");
+    expect(bankidSv["bankid-view.start-app"]).toBe("Starta BankID-appen");
+    expect(bankidSv["bankid-view.use-this-device"]).toBe("Öppna BankID på den här enheten");
+    expect(bankidSv["bankid-view.use-other-device"]).toBe("Använd BankID på en annan enhet");
   });
 
   it("name the button by its own words in the text that tells of it", () => {

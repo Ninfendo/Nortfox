@@ -11,6 +11,8 @@ import type { Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { anotherBankIdTab, holdAnswerWait } from "../../test/bankid-tabs.ts";
+import { nonceOfOrder } from "../../test/bankid.ts";
 import { COMPANY, MY_APPEARANCE, NO_LINKS, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
@@ -159,6 +161,26 @@ describe("the pages that slice 2c's links open (plan 2.17, part 6)", () => {
       expect(app.location(), session.company?.name ?? "no company").toBe(at);
       await app.shown.unmount();
     }
+  });
+});
+
+describe("an address with the nonce that the BankID app comes back with (issue #153, section 9)", () => {
+  it.each<readonly [string, string, () => ReturnType<typeof fakeClient>]>([
+    ["signed out", "/login", signedOut],
+    ["signed in with no company", "/companies", () => signedIn(SESSION)],
+    ["in a company", "/", () => signedIn(SESSION_IN_COMPANY)],
+  ])("reaches the nonce's reader before the routes send it on, %s", async (_who, after, client) => {
+    const wait = holdAnswerWait();
+    const other = anotherBankIdTab();
+    const app = await renderAppInHistory(client(), `/login#nonce=${nonceOfOrder(1)}`);
+    await expect.poll(() => other.heard).toEqual([{ purpose: "login", nonce: nonceOfOrder(1) }]);
+    expect(window.location.href).not.toContain("nonce");
+    await expect.poll(app.address).toBe("/login");
+    other.say({ taken: nonceOfOrder(1) });
+    await expect.poll(app.address, { timeout: 10_000 }).toBe(after);
+    await expect.poll(() => document.querySelector("h1, form")).not.toBeNull();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(wait.running()).toEqual([]);
   });
 });
 

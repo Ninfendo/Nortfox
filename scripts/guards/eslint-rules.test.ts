@@ -925,7 +925,8 @@ const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an e
 const GO: Refusal = [WAY_RULE, "Only apps/web/src/app/go.tsx moves the app to another of its pages"];
 const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
 const LOGO_SRC: Refusal = [WAY_RULE, "Only packages/ui/src/brands/logo.tsx gives an element a src"];
-const HREF: Refusal = [WAY_RULE, "Only apps/web/src/shared/operator-link.tsx gives a link an href"];
+const HREF: Refusal = [WAY_RULE, "Only apps/web/src/shared/operator-link.tsx and apps/web/src/bankid/app-link.tsx give a link an href"];
+const BANKID_APP: Refusal = [WAY_RULE, "Only apps/web/src/bankid/app-link.tsx opens the BankID app"];
 const TESTS: Refusal = [WAY_RULE, "The source of apps/web and packages/ui imports no test"];
 const OWN_SOURCE: Refusal = [WAY_RULE, "The source of apps/web and packages/ui loads by a path only the files of its own src folder"];
 const PATH_TO_PART: Refusal = ["nortfox/no-path-to-another-part", "Import another part of the repository by its package name, never by a path."];
@@ -2394,6 +2395,10 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["packages/ui/src/brands/logo.tsx", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;'],
     ["apps/web/src/shared/operator-link.tsx", 'export const OperatorLink = ({ address }: { address: string }) => <a href={address} target="_blank" rel="noopener noreferrer" />;'],
     [
+      "apps/web/src/bankid/app-link.tsx",
+      'export const opening = { by: (anchor: HTMLAnchorElement) => { anchor.click(); } };\nexport const openApp = (anchor: HTMLAnchorElement) => { opening.by(anchor); };\nexport const AppLink = ({ address }: { address: string }) => <a href={address} referrerPolicy="origin" />;',
+    ],
+    [
       "apps/web/src/app/go.tsx",
       'import { Navigate, useNavigate } from "react-router";\nexport function useGo() { const navigate = useNavigate(); return (path: string) => { void navigate(path); }; }\nexport const GoTo = ({ to }: { to: string }) => <Navigate to={to} replace />;',
     ],
@@ -2462,10 +2467,18 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["a <link>", 'export const x = document.createElement("link");', LINK],
     ["a src from a map", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;', LOGO_SRC],
     ["a link to an address that the server gives", 'export const OperatorLink = ({ address }: { address: string }) => <a href={address} target="_blank" rel="noopener noreferrer" />;', HREF],
+    ["the opening of the BankID app", 'import { opening } from "../bankid/app-link.tsx";\nexport const go = (anchor: HTMLAnchorElement) => { opening.by(anchor); };', BANKID_APP],
+    ["the opening of the BankID app under another name", 'import { opening as away } from "../bankid/app-link.tsx";\nexport const go = (anchor: HTMLAnchorElement) => { away.by(anchor); };', BANKID_APP],
+    ["the opening of the BankID app through a namespace", 'import * as link from "../bankid/app-link.tsx";\nexport const go = (anchor: HTMLAnchorElement) => { link.opening.by(anchor); };', BANKID_APP],
+    ["the opening of the BankID app by a destructuring", 'import * as link from "../bankid/app-link.tsx";\nconst { opening: away } = link;\nexport const go = (anchor: HTMLAnchorElement) => { away.by(anchor); };', BANKID_APP],
+    ["the opening of the BankID app by a string", 'import * as link from "../bankid/app-link.tsx";\nconst NAME = "opening";\nexport const x = link[NAME];', BANKID_APP],
+    ["the opening of the BankID app by a template", 'import * as link from "../bankid/app-link.tsx";\nexport const x = link[`opening`];', BANKID_APP],
+    ["the opening of the BankID app passed on", 'export { opening } from "../bankid/app-link.tsx";', BANKID_APP],
+    ["a link to the BankID app", 'export const AppLink = ({ token }: { token: string }) => <a href={`bankid:///?autostarttoken=${token}`} />;', HREF],
     ["a move to another page of the app", 'import { useNavigate } from "react-router";\nexport function useGo() { const navigate = useNavigate(); return (path: string) => { void navigate(path); }; }', GO],
     ["a <Navigate>", 'import { Navigate } from "react-router";\nexport const GoTo = ({ to }: { to: string }) => <Navigate to={to} replace />;', GO],
   ] as const)("refuses %s in any other file", async (_name, code, refusal) => {
-    for (const path of ["apps/web/src/probe.tsx", "apps/web/src/login/login-page.tsx", "packages/ui/src/probe.tsx"]) {
+    for (const path of ["apps/web/src/probe.tsx", "apps/web/src/login/login-page.tsx", "apps/web/src/bankid/bankid-view.tsx", "packages/ui/src/probe.tsx"]) {
       expect(await refusedBy(path, code, refusal), `${path}: ${code}`).toBe(true);
     }
   });
@@ -2484,6 +2497,19 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["apps/web/src/login/probe.ts", "../app/chunk-reload.tsx", RELOAD],
     ["apps/web/src/app/probe.ts", "./chunk-reload.tsx", RELOAD],
     ["apps/web/src/api/navigate.ts", "../app/chunk-reload.tsx", RELOAD],
+    ["apps/web/src/bankid/probe.tsx", "./app-link.tsx", BANKID_APP],
+    ["apps/web/src/login/probe.ts", "../bankid/App-Link.tsx?x", BANKID_APP],
+    ["apps/web/src/shared/operator-link.tsx", "../bankid/app-link.tsx", BANKID_APP],
+    // Vite and the browser find a file of TypeScript by a name of JavaScript's too, and a browser reads each %-escape.
+    ["apps/web/src/login/probe.ts", "../api/navigate.js", NAVIGATE],
+    ["apps/web/src/login/probe.ts", "../api/navigate.mjs?x", NAVIGATE],
+    ["apps/web/src/login/probe.ts", "../api/navig%61te.ts", NAVIGATE],
+    ["apps/web/src/login/probe.ts", "../app/chunk-reload.js", RELOAD],
+    ["apps/web/src/app/probe.ts", "./chunk-reload.jsx", RELOAD],
+    ["apps/web/src/app/probe.ts", "./chunk%2Dreload.tsx", RELOAD],
+    ["apps/web/src/bankid/probe.tsx", "./app-link.js", BANKID_APP],
+    ["apps/web/src/bankid/probe.tsx", "./App-Link.jsx?x", BANKID_APP],
+    ["apps/web/src/bankid/probe.tsx", "./app%2Dlink%2Ejs", BANKID_APP],
   ] as const)("refuses in %s a module's whole namespace from %s", async (path, from, refusal) => {
     for (const code of [
       `export async function go(address: string) {\n  const found = await import("${from}");\n  for (const value of Object.values(found)) {\n    if (typeof value === "object") {\n      (value as { to(x: string): void; reload(): void }).to(address);\n    }\n  }\n}`,
@@ -2499,6 +2525,9 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     for (const [path, code] of [
       ["apps/web/src/login/probe.ts", 'import { goToServer } from "../api/navigate.ts";\nexport const go = goToServer;'],
       ["apps/web/src/oauth/consent.tsx", 'import { leaveFor } from "../api/navigate.ts";\nexport const go = (url: string) => { leaveFor(url); };'],
+      // Another file of nearly the same name, and a name with a % that is no escape.
+      ["apps/web/src/bankid/bankid-view.tsx", 'export const load = () => [import("./app-link.css"), import("./app-link.browser.js"), import("./app-links.js"), import("./app%link.js")];'],
+      ["apps/web/src/bankid/bankid-view.tsx", 'import { AppLink } from "./app-link.tsx";\nexport const Link = ({ token }: { token: string }) => <AppLink token={token} />;'],
       ["apps/web/src/login/probe.ts", 'export const page = import("../app/outside.tsx");'],
     ] as const) {
       expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), `${path}: ${code}`).toEqual([]);
@@ -2529,7 +2558,7 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
   });
 
   it("holds each named module to every other rule", async () => {
-    for (const path of ["apps/web/src/api/client.ts", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/oauth/consent.tsx", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/shared/operator-link.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
+    for (const path of ["apps/web/src/api/client.ts", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/oauth/consent.tsx", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/shared/operator-link.tsx", "apps/web/src/bankid/app-link.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
       expect(await refused(path, "export const x = document.location;"), path).toBe(true);
       expect(await refused(path, "export const go = (url: string) => { location.href = url; };"), path).toBe(true);
       expect(await refused(path, "const here = location;\nexport const go = (url: string) => { here.href = url; };"), path).toBe(true);
@@ -2549,24 +2578,35 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     expect(await refusedBy("packages/ui/src/brands/logo.tsx", "export const Go = (address: string) => <a href={address} />;", HREF)).toBe(true);
     expect(await refusedBy("packages/ui/src/theme/apply.ts", 'export const css = "url(/x.png)";', WAY)).toBe(true);
     // logoSrc holds in each named module of .tsx but logo.tsx; navigate.ts and the other .ts modules hold no JSX at all.
-    for (const path of ["apps/web/src/app/chunk-reload.tsx", "apps/web/src/oauth/consent.tsx", "apps/web/src/shared/operator-link.tsx"]) {
+    for (const path of ["apps/web/src/app/chunk-reload.tsx", "apps/web/src/oauth/consent.tsx", "apps/web/src/shared/operator-link.tsx", "apps/web/src/bankid/app-link.tsx"]) {
       expect(await refusedBy(path, "export const Logo = (address: string) => <img src={address} alt='' />;", LOGO_SRC), path).toBe(true);
     }
-    // operatorHref holds in each named module of .tsx but operator-link.tsx, which gives an address to an <a> alone: an SVG image loads with no click.
+    // operatorHref holds in each named module of .tsx but operator-link.tsx and app-link.tsx, which give an address to an <a> alone: an SVG image loads with no click.
     for (const path of ["apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/oauth/consent.tsx"]) {
       expect(await refusedBy(path, "export const Go = (address: string) => <a href={address} />;", HREF), path).toBe(true);
+    }
+    // bankidApp holds in each but app-link.tsx, operator-link.tsx among them.
+    for (const path of ["apps/web/src/api/navigate.ts", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/oauth/consent.tsx", "apps/web/src/shared/operator-link.tsx", "packages/ui/src/brands/logo.tsx"]) {
+      expect(await refusedBy(path, 'import { opening } from "../bankid/app-link.tsx";\nexport const x = opening;', BANKID_APP), path).toBe(true);
     }
     for (const code of [
       "export const show = (address: string) => <svg><image href={address} /></svg>;",
       "export const show = (address: string) => <Go href={address} />;",
       "export const show = (address: string) => <img srcSet={address} alt='' />;",
+      "export const show = (address: string) => <link imageSrcSet={address} />;",
+      "export const show = (address: string) => <object data={address} />;",
+      "export const show = (address: string) => <video poster={address} />;",
       "export const show = (address: string) => <a {...{ href: address }} />;",
       'export const show = (address: string) => <a href="#content" ping={address} />;',
     ]) {
-      expect(await refusedBy("apps/web/src/shared/operator-link.tsx", code, WAY), code).toBe(true);
+      for (const path of ["apps/web/src/shared/operator-link.tsx", "apps/web/src/bankid/app-link.tsx"]) {
+        expect(await refusedBy(path, code, WAY), `${path}: ${code}`).toBe(true);
+      }
     }
-    expect(await refusedBy("apps/web/src/shared/operator-link.tsx", "export const go = (address: string) => { location.assign(address); };", NAVIGATE)).toBe(true);
-    expect(await refusedBy("apps/web/src/shared/operator-link.tsx", "export const go = (anchor: HTMLAnchorElement, address: string) => { anchor.href = address; };", LINK)).toBe(true);
+    for (const path of ["apps/web/src/shared/operator-link.tsx", "apps/web/src/bankid/app-link.tsx"]) {
+      expect(await refusedBy(path, "export const go = (address: string) => { location.assign(address); };", NAVIGATE), path).toBe(true);
+      expect(await refusedBy(path, "export const go = (anchor: HTMLAnchorElement, address: string) => { anchor.href = address; };", LINK), path).toBe(true);
+    }
   });
 
   it("refuses the console in the web app", async () => {

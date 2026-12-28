@@ -22,6 +22,8 @@ export interface HeldClock {
   readonly pass: (ms: number) => Promise<void>;
   /** Lets `ms` pass where only their end matters: all but the last two seconds at once, as `to` does, and those as `pass` does. Minutes of single seconds take a slow machine near a test's own time-out. */
   readonly skip: (ms: number) => Promise<void>;
+  /** The browser holds the waits back until `time`, as it does in a tab that no one sees: the clock goes on, and none has ended, also one that is over by then. Those end at the next `to` or `pass`. */
+  readonly holdBackTo: (time: number) => void;
   /** The computer sleeps until `time`, or its clock is set to it, back too: no wait goes on, so each has as long left as before. */
   readonly sleepTo: (time: number) => void;
 }
@@ -63,7 +65,8 @@ export function holdClock(start: number, seam: Waits): HeldClock {
     }
     const [wait, { at, end }] = first;
     waits.delete(wait);
-    now = at;
+    // One that the browser held back ends late: the clock never goes back for it.
+    now = Math.max(now, at);
     end();
     return true;
   };
@@ -89,6 +92,9 @@ export function holdClock(start: number, seam: Waits): HeldClock {
       const atOnce = Math.max(ms - LAST_MS, 0);
       to(now + atOnce);
       await pass(ms - atOnce);
+    },
+    holdBackTo: (time) => {
+      now = time;
     },
     sleepTo: (time) => {
       for (const wait of waits.values()) {

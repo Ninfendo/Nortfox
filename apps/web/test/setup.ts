@@ -11,10 +11,18 @@
 // which the app takes for the tab's return, and reads the session again:
 // a test that counts the reads would then pass after another test, and fail
 // alone.
+// The half second after a press in which the page takes no click ends with
+// the test (src/shared/second-click.ts): the next one runs in the same page,
+// and its first click is no half of a double-click. No test opens the BankID
+// app or goes to an address of BankID's (bankid-app.ts).
 
 import { afterEach, beforeEach, expect } from "vitest";
+import { forgetSecondClick } from "../src/shared/second-click.ts";
 import "../src/styles.css";
+import { neverOpenBankId } from "./bankid-app.ts";
 import { takeMissingCalls } from "./fake-client.ts";
+
+neverOpenBankId();
 
 beforeEach(async () => {
   window.focus();
@@ -22,5 +30,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  forgetSecondClick();
   expect(takeMissingCalls(), "the methods that the page called and the test's client lacks").toEqual([]);
 });

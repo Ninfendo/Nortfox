@@ -7,34 +7,48 @@
 // form, with the divider "eller" between, and a failed answer leaves the form
 // alone, with no error. A refused OIDC sign-in comes back here with its code
 // alone in error, and the form shows that code's text, which names no
-// provider (#132). After the sign-in, the page reads the session, and the
-// app shows the company picker's page. Under the form, "Glömt ditt
-// lösenord?" opens the reset request and "Använd återställningskod" the
-// recovery screen (login.md, section 3). "Logga in med BankID" puts the
-// BankID view in the place of all of these (bankid/bankid-login.tsx; login.md,
-// section 4), and its "Avbryt" gives them back, with the focus on that button
-// and no refusal: the page has shown the one of its address already. They
-// stand where "Avbryt" stood, so the page takes no click for half a second
-// then, which may be the second half of a double-click. The last line, in both
-// steps and under that view, is the link to the operator's privacy notice,
-// when one is set (issue #245; shared/privacy-notice.tsx). It stands here and
-// not in the form, which the invitation page and the consent page show too.
-// After a reset or a recovery, the notice that the router gives the page shows
-// above the form.
+// provider (#132). So does a sign-in with the BankID app on this device that
+// no tab waits for any more (bankid/nonce-return.tsx), which may come back to
+// a page that is up already: another code gives another form, which shows its
+// text and takes the focus to it. When another tab goes on with that sign-in,
+// the page says so in the place of the buttons and the form, until the person
+// asks for them (bankid/other-tab.tsx): the code of an earlier refusal leaves
+// the address then, so the form shows a later one only. After the sign-in,
+// the page reads the session, and the app shows the company picker's page.
+// Under the form, "Glömt ditt lösenord?" opens the reset request and "Använd
+// återställningskod" the recovery screen (login.md, section 3). "Logga in med
+// BankID" puts the BankID view in the place of all of these
+// (bankid/bankid-login.tsx; login.md, section 4), whose file loads ahead on a
+// phone or a tablet: a browser opens the BankID app only soon after that
+// press, so the press must not wait for a file. The view's "Avbryt" gives
+// them back, with the focus on that button and no refusal: the page has shown
+// the one of its address already, and a later one would take away what the
+// person types. They stand where "Avbryt" stood, so the page takes no click
+// for half a second then, which may be the second half of a double-click. The
+// last line, in both steps and under that view, is the
+// link to the operator's privacy notice, when one is set (issue #245;
+// shared/privacy-notice.tsx). It stands here and not in the form, which the
+// invitation page and the consent page show too. After a reset or a recovery,
+// the notice that the router gives the page shows above the form.
 
 import type { LoginMethods } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";
 import { CircleCheck } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { startTransition, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { loadQuietly } from "../app/chunk-reload.tsx";
+import { useGo } from "../app/go.tsx";
 import { OfflineBar } from "../app/offline-bar.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
-import { BankIdLogin } from "../bankid/bankid-login.tsx";
+import { BankIdLogin, bankIdFile } from "../bankid/bankid-login.tsx";
+import { isPhoneOrTablet } from "../bankid/device.ts";
+import { useReturnedSignIn, withoutRefusal } from "../bankid/nonce-return.tsx";
+import { OtherTab } from "../bankid/other-tab.tsx";
 import { PrivacyNotice } from "../shared/privacy-notice.tsx";
 import { ignoreSecondClick } from "../shared/second-click.ts";
 import { LoginForm } from "./login-form.tsx";
@@ -69,9 +83,13 @@ export function LoginPage({ notice }: LoginPageProps) {
   const client = useClient();
   const { signedIn } = useSession();
   const { online, recheck } = useOnline();
-  const [params] = useSearchParams();
+  const { search } = useLocation();
+  const refusedWith = new URLSearchParams(search).get("error");
+  const go = useGo();
   const [methods, setMethods] = useState<LoginMethods | undefined>(undefined);
   const [card, setCard] = useState<Card>("form");
+  // A sign-in that the BankID app came back with.
+  const { goesOn, leave } = useReturnedSignIn();
   const bankIdButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -82,8 +100,26 @@ export function LoginPage({ notice }: LoginPageProps) {
     };
   }, [client]);
 
+  // This tab's own BankID view stays, whichever tab goes on, and says itself how its order does. So what follows it is the form, also for a person who has gone back to a page before this one, and with it from the order.
+  useEffect(() => {
+    if (card === "bankid" && goesOn) {
+      leave();
+    }
+  }, [card, goesOn, leave]);
+
+  const loadsAhead = methods?.bankId === true && isPhoneOrTablet();
+  useEffect(() => {
+    if (loadsAhead) {
+      void loadQuietly(() => bankIdFile.load());
+    }
+  }, [loadsAhead]);
+
   // With the buttons and the form on the screen, not after it: the next event may be the second half already.
-  useLayoutEffect(() => (card === "form-again" ? ignoreSecondClick() : undefined), [card]);
+  useLayoutEffect(() => {
+    if (card === "form-again") {
+      ignoreSecondClick();
+    }
+  }, [card]);
 
   useEffect(() => {
     if (card === "form-again") {
@@ -101,6 +137,17 @@ export function LoginPage({ notice }: LoginPageProps) {
           onSignedIn={signedIn}
           onLeave={() => {
             setCard("form-again");
+          }}
+        />
+      ) : goesOn ? (
+        <OtherTab
+          onHere={() => {
+            // As one change, as the router's own moves are, so an old refusal does not show for a moment and take the focus.
+            startTransition(() => {
+              go(`/login${withoutRefusal(search)}`, { replace: true });
+              leave();
+              setCard("form");
+            });
           }}
         />
       ) : (
@@ -127,8 +174,9 @@ export function LoginPage({ notice }: LoginPageProps) {
             </>
           )}
           <LoginForm
-            refusal={card === "form" ? oidcRefusalText(params.get("error")) : undefined}
-            takesFocus={card === "form"}
+            key={card === "form" ? refusedWith : card}
+            refusal={card === "form" ? oidcRefusalText(refusedWith) : undefined}
+            takesFocus={card !== "form-again"}
             online={online}
             onSignedIn={signedIn}
             onOffline={recheck}

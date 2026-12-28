@@ -69,6 +69,11 @@ export const sv = {
   "login.with-apple": "Logga in med Apple",
   "login.with-provider": "Logga in med {name}",
 
+  // The login page of a tab that the BankID app has come back to while
+  // another tab goes on with the sign-in (login.md, section 4). Provisional.
+  "login.in-other-tab": "Inloggningen fortsätter i fliken där du började. Gå dit om den här sidan inte går vidare av sig själv.",
+  "login.here-instead": "Logga in här i stället",
+
   // After the sign-in: the pages' failures, the company picker's heading,
   // Startsida, and the logout (login.md, section 5; issue #13, open point 8).
   // The offline bar where the session could not be read says nothing of a

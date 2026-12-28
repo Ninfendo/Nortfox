@@ -8,6 +8,9 @@
 // code-split files, the tab's choices of a company and the person's logout
 // and change of the language, above the routes that the router keys by the
 // person and the company (choose.tsx, person-actions.tsx), and the routes.
+// Around the routes stands the reader of the nonce that the BankID app comes
+// back with, which takes it out of the address before they see it
+// (bankid/nonce-return.tsx).
 // The guard is inside the texts, so its look is in the person's language,
 // and it hears a failed file while a catalogue loads. The warning before the
 // idle sign-out stands beside it, so it holds on every page (idle.tsx). main.tsx puts the root
@@ -25,6 +28,7 @@ import { PersonActionsProvider } from "./app/person-actions.tsx";
 import { PersonLookProvider } from "./app/person-look.tsx";
 import { SessionProvider } from "./app/session.tsx";
 import { TextsProvider } from "./app/texts.tsx";
+import { NonceReturn } from "./bankid/nonce-return.tsx";
 import { ChoicesProvider } from "./companies/choose.tsx";
 
 export function Root({ client = pageClient, frame = {} }: { readonly client?: Operations; readonly frame?: FrameProps }) {
@@ -39,7 +43,9 @@ export function Root({ client = pageClient, frame = {} }: { readonly client?: Op
                 <ChunkGuard>
                   <ChoicesProvider>
                     <PersonActionsProvider>
-                      <AppRoutes frame={frame} />
+                      <NonceReturn>
+                        <AppRoutes frame={frame} />
+                      </NonceReturn>
                     </PersonActionsProvider>
                   </ChoicesProvider>
                 </ChunkGuard>

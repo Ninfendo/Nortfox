@@ -39,14 +39,19 @@ function isPlain(path: string): boolean {
 }
 
 /**
- * The path, when it is a path of the app: in its plain form (isPlain), and
- * the browser reads it as a path of this site that is not the server's.
- * Throws on any other.
+ * Whether a value is a path of the app: in its plain form (isPlain), and the
+ * browser reads it as a path of this site that is not the server's. A page
+ * that goes to an address that it did not make, such as the one that the
+ * browser opened it at, asks here first.
  */
+export function isAppPath(path: unknown): path is string {
+  const url = typeof path === "string" && isPlain(path) ? parseUrl(path, location.origin) : null;
+  return url?.origin === location.origin && !SERVER_PATH.test(url.pathname);
+}
+
+/** The path, when it is a path of the app (isAppPath). Throws on any other. */
 export function appPath(path: string): string {
-  const given: unknown = path;
-  const url = typeof given === "string" && isPlain(given) ? parseUrl(given, location.origin) : null;
-  if (url?.origin !== location.origin || SERVER_PATH.test(url.pathname)) {
+  if (!isAppPath(path)) {
     throw new Error("The app moves only to a path of its own.");
   }
   return path;
