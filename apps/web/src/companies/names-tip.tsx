@@ -17,7 +17,8 @@ import { useState, type ReactNode } from "react";
  * has brought focus back to the button. Shift+Tab brings focus back before
  * what the button opened has closed, and nothing asks for the names again
  * once it has, so what focus asked for meanwhile holds. The pointer's wish
- * does not: a click on the button that closes it leaves no names.
+ * does not: a click on the button that closes it leaves no names, unless
+ * Shift+Tab had brought focus there first.
  */
 export function NamesTooltip({ open, children }: { readonly open: boolean; readonly children: ReactNode }) {
   const { state, narrow } = useSidebar();

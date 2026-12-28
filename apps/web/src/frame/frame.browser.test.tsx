@@ -431,7 +431,11 @@ describe("the frame", () => {
     }
   });
 
-  it("shows the names of the company switcher's button once the switcher has closed, when Shift+Tab took focus to the button before that (app-shell.md)", async () => {
+  it.each([
+    ["Esc", () => userEvent.keyboard("{Escape}")],
+    ["Enter", () => userEvent.keyboard("{Enter}")],
+    ["a click on the button", () => switcher().click()],
+  ] as const)("shows the names of the company switcher's button once %s has closed the switcher, when Shift+Tab took focus to the button before that (app-shell.md)", async (_how, closes) => {
     await renderCollapsed();
     for (const open of [() => switcher().click(), () => userEvent.keyboard("{Enter}")]) {
       await open();
@@ -443,8 +447,9 @@ describe("the frame", () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       await expect.element(page.getByRole("dialog")).toBeVisible();
       expect(tooltipLines()).toEqual([]);
-      await userEvent.keyboard("{Escape}");
+      await closes();
       await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      await expect.element(switcher()).toHaveFocus();
       await expect.poll(tooltipLines).toEqual([COMPANY.name, COMPANY.organizationNumber]);
     }
   });

@@ -124,7 +124,7 @@ A dialog (440 px, 12% from the top) that lists the keys the current page serves,
 - Title `Kortkommandon`, one line `Tangenterna som Startsida har. Bokstäver fungerar när du inte skriver i ett fält.` (with the page's name), then key and action pairs, then `Stäng`.
 - Startsida in 2d serves: `?` Visa kortkommandon; `Esc` Stäng dialog, panel eller meny.
 - Each screen spec says which keys its page adds. A page with no keys of its own lists only the frame's.
-- Focus starts on `Stäng`; Esc or `Stäng` closes and returns focus to the control that opened it (the user menu button when opened from the menu).
+- Focus starts on `Stäng`; Esc or `Stäng` closes and returns focus to the control that opened it (the user menu button when opened from the menu). When `?` opened it over the open company switcher, the switcher stays open.
 
 ## The warning before the idle sign-out
 

@@ -7,7 +7,7 @@
 // answers the same JSON as the REST call, as structured content and as text;
 // a refusal and an error the server did not expect answer the same problem
 // details as /v1, in a result marked isError. An unknown tool is a protocol
-// error. A request that names no actor gets HTTP 401 before any message is
+// error, and so is a message that breaks MCP's own schema. A request that names no actor gets HTTP 401 before any message is
 // read (no-actor.test.ts), so each client here sends a token that the
 // test's resolver knows. The tests here need no database: getHealth reads
 // none, and every other case is refused or fails before one would be read.
@@ -2744,20 +2744,56 @@ describe("tools/list", () => {
     }
     await client.close();
   });
+});
 
-  it.each(MCP_ERAS)("answers a request that breaks the protocol's own schema as the client's fault, -32602, and not the server's, -32603 (%s)", async (era) => {
-    const revision = era === "2025" ? { "mcp-protocol-version": "2025-06-18" } : { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" };
+describe("a message that breaks the protocol's own schema", () => {
+  let app: ReturnType<typeof testApp>;
+  beforeAll(() => {
+    app = testApp();
+  });
+
+  /** What /mcp answers a message that no MCP client would send: the HTTP status, and the code of the JSON-RPC error. */
+  async function refusalOf(era: (typeof MCP_ERAS)[number], method: string, params: Record<string, unknown>): Promise<readonly [number, unknown]> {
+    const { _meta: own, name } = params;
     const meta = { [PROTOCOL_VERSION_META_KEY]: "2026-07-28", [CLIENT_INFO_META_KEY]: { name: "nortfox-tests", version: "0.0.0" }, [CLIENT_CAPABILITIES_META_KEY]: {} };
+    const _meta = own === undefined || typeof own === "object" ? { ...meta, ...own } : own;
     const response = await app.hono.request("/mcp", {
       method: "POST",
-      headers: { ...bearer("reader"), "content-type": "application/json", accept: "application/json, text/event-stream", ...revision },
-      // A cursor is a text.
-      body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/list", params: { cursor: 5, ...(era === "2025" ? {} : { _meta: meta }) } }),
+      headers: {
+        ...bearer("reader"),
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(era === "2025" ? { "mcp-protocol-version": "2025-06-18" } : { "mcp-protocol-version": "2026-07-28", "mcp-method": method }),
+        ...(era === "2025" || typeof name !== "string" ? {} : { "mcp-name": name }),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 5, method, params: era === "2025" ? params : { ...params, _meta } }),
     });
-    expect(response.status).toBe(200);
     const text = await response.text();
-    const answer = JSON.parse(era === "2025" ? (/^data: (.*)$/m.exec(text)?.[1] ?? "") : text) as unknown;
-    expect(answer).toMatchObject({ jsonrpc: "2.0", id: 5, error: { code: -32602 } });
+    const answer = JSON.parse(/^data: (.*)$/mu.exec(text)?.[1] ?? text) as { readonly error?: { readonly code: unknown } };
+    return [response.status, answer.error?.code];
+  }
+
+  it.each(MCP_ERAS)("answers a method's own parameters that break it as the client's fault, -32602, and not the server's, -32603 (%s)", async (era) => {
+    // A cursor is a text.
+    expect(await refusalOf(era, "tools/list", { cursor: 5 })).toEqual([200, -32602]);
+    for (const params of [{}, { name: 5 }, { name: "getHealth", arguments: "x" }]) {
+      expect(await refusalOf(era, "tools/call", params), JSON.stringify(params)).toEqual([200, -32602]);
+    }
+  });
+
+  it("answers an initialize that breaks it in the same way, which a client of the 2025 era sends", async () => {
+    expect(await refusalOf("2025", "initialize", {})).toEqual([200, -32602]);
+  });
+
+  it.each(MCP_ERAS)("refuses a message whose _meta breaks it with HTTP 400 and -32600, whatever its method (%s)", async (era) => {
+    for (const [method, params] of [
+      ["tools/list", {}],
+      ["tools/call", { name: "getHealth", arguments: {} }],
+    ] as const) {
+      for (const _meta of [5, { progressToken: {} }]) {
+        expect(await refusalOf(era, method, { ...params, _meta }), `${method} ${JSON.stringify(_meta)}`).toEqual([400, -32600]);
+      }
+    }
   });
 });
 
