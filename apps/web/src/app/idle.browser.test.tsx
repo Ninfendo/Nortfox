@@ -985,7 +985,6 @@ describe("Fortsätt calls getSession only", () => {
 
   const LANGUAGES = { sv: t, en: english.t } as const;
   const tip = () => document.querySelector("[data-slot=reason-tip]");
-  const UNDER = /^(?:6 px under|under, at the window's edge)$/u;
   /** Shows the frame's start page in a style and a language, with the session of 15 minutes. */
   async function startIn(style: (typeof APPEARANCE_SETTINGS.style)[number], language: keyof typeof LANGUAGES) {
     const app = browserWith({ ...QUARTER, user: { ...QUARTER.user, language } }, { getMyAppearance: () => Promise.resolve(ownAppearance({ style })) });
@@ -994,26 +993,41 @@ describe("Fortsätt calls getSession only", () => {
     await expect.poll(() => document.documentElement.classList.contains(`style-${style}`), { timeout: 10_000 }).toBe(true);
     await settle();
   }
+  /** How far a control's focus ring goes past its edge, in px (docs/design/rules.md, section 9). */
+  const RING = 4;
   /**
-   * Where the reason stands once the dialog has come to rest: its room under
-   * the button, the 6 px that it asks for or what the window's edge leaves,
-   * or over the button; whether the window has the room for it under the
-   * button; and what it covers.
+   * Asks where the reason comes to stand once the dialog is at rest: under
+   * the button and its focus ring, 6 px from it or as near as the window's
+   * edge leaves it, when the window has the room there, and else over it. It
+   * covers nothing of the button, its ring or the offline text, and nothing
+   * of it is outside the window. `fits` is whether the window has the room,
+   * where the test knows it.
    */
-  async function placeOfReason(texts: (typeof LANGUAGES)[keyof typeof LANGUAGES]) {
+  async function expectReasonClear(texts: (typeof LANGUAGES)[keyof typeof LANGUAGES], fits?: boolean) {
     const words = dialog(texts).getByText(texts("idle.offline"));
     await expect.element(words).toBeVisible();
     await expect.poll(() => tip()?.textContent).toBe(texts("outside.needs-connection"));
     await document.fonts.ready;
     await expect.poll(() => dialog(texts).element().getAnimations({ subtree: true })).toEqual([]);
     await settle();
-    const over = tip()?.getBoundingClientRect() ?? new DOMRect();
-    const button = continueButton(texts).element().getBoundingClientRect();
-    const meets = (one: DOMRect) => over.top < one.bottom && over.bottom > one.top && over.left < one.right && over.right > one.left;
-    const height = document.documentElement.clientHeight;
-    const room = over.top - button.bottom;
-    const place = room < 0 ? "over" : Math.abs(room - 6) < 0.5 ? "6 px under" : Math.abs(height - over.bottom) < 0.5 ? "under, at the window's edge" : `${String(room)} px under`;
-    return { place, fits: button.bottom + over.height <= height, covers: [...(meets(words.element().getBoundingClientRect()) ? ["the text"] : []), ...(meets(button) ? ["the button"] : []), ...(over.bottom > height + 0.5 ? ["the window's edge"] : [])] };
+    const measured = () => {
+      const over = tip()?.getBoundingClientRect() ?? new DOMRect();
+      const button = continueButton(texts).element().getBoundingClientRect();
+      const ringed = new DOMRect(button.x - RING, button.y - RING, button.width + 2 * RING, button.height + 2 * RING);
+      const meets = (one: DOMRect) => over.top < one.bottom && over.bottom > one.top && over.left < one.right && over.right > one.left;
+      const height = document.documentElement.clientHeight;
+      const room = over.top - button.bottom;
+      const under = Math.abs(room - 6) < 0.5 || (room > 0 && room < 6 && Math.abs(height - over.bottom) < 0.5);
+      return {
+        fits: ringed.bottom + over.height <= height,
+        stands: under ? "under" : over.bottom < button.top ? "over" : `${String(room)} px under`,
+        covers: [...(meets(words.element().getBoundingClientRect()) ? ["the text"] : []), ...(meets(ringed) ? ["the button or its ring"] : []), ...(over.bottom > height + 0.5 ? ["the window's edge"] : [])],
+      };
+    };
+    const room = fits ?? measured().fits;
+    // The reason is placed again as the browser tells of a motion's end, which on a busy computer comes a while after the motion is over.
+    const { clientWidth, clientHeight } = document.documentElement;
+    await expect.poll(measured, { timeout: 5000, message: `${String(clientWidth)} x ${String(clientHeight)} px` }).toEqual({ fits: room, stands: room ? "under" : "over", covers: [] });
   }
 
   it.each(APPEARANCE_SETTINGS.style.flatMap((style) => (["sv", "en"] as const).map((language) => [style, language] as const)))("shows the reason of Fortsätt clear of the offline text on a narrow screen: %s, %s (#257)", async (style, language) => {
@@ -1027,11 +1041,7 @@ describe("Fortsätt calls getSession only", () => {
     for (const [width, height, under] of [[320, 740, true], [360, 740, true], [320, 256, style === "lyra" || style === "mira"]] as const) {
       await page.viewport(width, height);
       await expect.poll(() => [document.documentElement.clientWidth, document.documentElement.clientHeight]).toEqual([width, height]);
-      const { place, fits, covers } = await placeOfReason(texts);
-      expect(covers, `${String(width)} x ${String(height)} px`).toEqual([]);
-      // It stands under the button where the window has the room.
-      expect(fits, `${String(width)} x ${String(height)} px`).toBe(under);
-      expect(place, `${String(width)} x ${String(height)} px`).toMatch(under ? UNDER : /^over$/u);
+      await expectReasonClear(texts, under);
     }
   });
 
@@ -1053,10 +1063,8 @@ describe("Fortsätt calls getSession only", () => {
     goOffline();
     to(12, 30);
     await expect.element(continueButton(LANGUAGES[language])).toHaveFocus();
-    // Nothing moves the page or the window: the end of the zoom alone tells of the button's place.
-    const { place, fits, covers } = await placeOfReason(LANGUAGES[language]);
-    expect(covers).toEqual([]);
-    expect(place).toMatch(fits ? UNDER : /^over$/u);
+    // Nothing moves the page or the window: only the end of a motion, the dialog's zoom or the button's own as it gets its focus, tells of the button's place.
+    await expectReasonClear(LANGUAGES[language]);
   });
 
   it("hides the reason over Fortsätt with Esc while the browser is offline, sends nothing, and leaves Kortkommandon open behind it", async () => {
