@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The login page's BankID view by the QR way asks nothing of another site
-// (issue #153, section 9, W13; docs/design/screens/login.md, section 1): the
-// page draws the QR code itself, and BankID is asked by the server alone. So
-// through each state of the view, the browser sends no request to another
-// origin than the page's, and the page holds no address of one but the
-// operator's privacy notice, which the operator set. The browser's own
-// record tells of each request, also of one that failed.
+// The login page's BankID view asks nothing of another site (issue #153,
+// section 9, W13; docs/design/screens/login.md, section 1): the page draws
+// the QR code itself, and BankID is asked by the server alone. So through
+// each state of the view, the browser sends no request to another origin than
+// the page's, and the page holds no address of one but the operator's privacy
+// notice, which the operator set, and with the app on this device the link
+// that opens it, which loads nothing by itself. The browser's own record
+// tells of each request, also of one that failed.
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { VIEW_STATES } from "../../test/bankid-states.ts";
@@ -66,13 +67,13 @@ async function told(): Promise<void> {
   await heard;
 }
 
-describe("the BankID view by the QR way", () => {
-  it.each(VIEW_STATES)("sends no request to another origin, and holds no address of one, in $name", async ({ show }) => {
+describe("the BankID view", () => {
+  it.each(VIEW_STATES)("sends no request to another origin, and holds no address of one but the operator's and the app's, in $name", async ({ show, appLink }) => {
     const elsewhere = requestsElsewhere();
     await show(server, clock);
     await told();
     expect(elsewhere).toEqual([]);
-    expect(addressesElsewhere()).toEqual([BOTH_LINKS.privacyNotice]);
+    expect(addressesElsewhere()).toEqual([...(appLink === undefined ? [] : [appLink]), BOTH_LINKS.privacyNotice]);
   });
 
   it("would show one here, had it sent it", async () => {

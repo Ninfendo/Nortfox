@@ -6,8 +6,18 @@
 // press gives a control's place to others has the page take no click for that
 // long: the BankID view as it opens and at its own buttons
 // (bankid/bankid-login.tsx), and the login page as that view closes
-// (login/login-page.tsx). The dialog of the idle warning stays as long itself
-// (app/idle-dialog.tsx).
+// (login/login-page.tsx) and as its form takes the place of the line that a
+// sign-in goes on in another tab (bankid/other-tab.tsx). The dialog of the
+// idle warning stays as long itself (app/idle-dialog.tsx).
+//
+// It ends by the time alone, and not when the part of the page goes: a
+// sign-in that succeeds between the two halves brings the company picker,
+// whose rows the second half must not press either (issue #274).
+//
+// A press that the page makes itself is no half of a person's double-click,
+// so it goes through (ownPress): the BankID app's link, which the page
+// presses as the order's start answers, most often within that half second
+// (bankid/app-link.tsx).
 
 /** How long after a press the second half of a double-click may come, in milliseconds. */
 export const SECOND_CLICK_MS = 500;
@@ -17,25 +27,50 @@ function mayBeSecondClick(event: { readonly timeStamp: number }, since: number):
   return event.timeStamp - since < SECOND_CLICK_MS;
 }
 
+/** Whether a press of the page's own runs now. */
+let isOwn = false;
+
+/** Runs `press`, which presses a control of the page: its click goes through, also in the half second in which the page takes none of a person's. */
+export function ownPress(press: () => void): void {
+  isOwn = true;
+  try {
+    press();
+  } finally {
+    isOwn = false;
+  }
+}
+
+/** What ends each half second that still runs. */
+const running = new Set<AbortController>();
+
 /**
  * Has the page take no click from now on until half a second has passed, nor
- * the mousedown before it, which would move the focus. Gives the function
- * that ends it.
+ * the mousedown before it, which would move the focus. The first of these
+ * events after that ends it.
  */
-export function ignoreSecondClick(): () => void {
+export function ignoreSecondClick(): void {
   const since = performance.now();
-  // On the way down, so before the page's own listeners.
-  const options = { capture: true } as const;
+  const over = new AbortController();
+  running.add(over);
   const ignore = (event: MouseEvent) => {
-    if (mayBeSecondClick(event, since)) {
+    if (!mayBeSecondClick(event, since)) {
+      over.abort();
+      running.delete(over);
+    } else if (!isOwn) {
       event.preventDefault();
       event.stopPropagation();
     }
   };
+  // On the way down, so before the page's own listeners.
+  const options = { capture: true, signal: over.signal } as const;
   document.addEventListener("mousedown", ignore, options);
   document.addEventListener("click", ignore, options);
-  return () => {
-    document.removeEventListener("mousedown", ignore, options);
-    document.removeEventListener("click", ignore, options);
-  };
+}
+
+/** A test ends within the half second of its last press, and the next one's first click comes in the same page: test/setup.ts ends it between them. The app never calls it. */
+export function forgetSecondClick(): void {
+  for (const over of running) {
+    over.abort();
+  }
+  running.clear();
 }

@@ -100,6 +100,7 @@ import { PageLoading } from "./loading.tsx";
 import { OfflineBar } from "./offline-bar.tsx";
 import { useOnline } from "./online.ts";
 import { OutsidePage } from "./outside.tsx";
+import { readablePath } from "./readable-path.ts";
 import { keyOf, useSession, type SessionState } from "./session.tsx";
 import { useTexts, useTextsReady } from "./texts.tsx";
 
@@ -201,26 +202,11 @@ interface Given extends Landing {
   readonly from: SessionState | undefined;
 }
 
-/** Whether every escape of the pathname decodes: %FF, which is no UTF-8, and a lone % do not. */
-function decodes(pathname: string): boolean {
-  try {
-    decodeURIComponent(pathname);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * What React Router's Routes do, with no token in the console: they would
- * write a pathname that does not decode there, whole. Such a pathname goes
- * to them with each % escaped, so it decodes to the pathname as the address
- * holds it. Any other address they read themselves.
- */
+/** What React Router's Routes do, with no token in the console: a pathname that does not decode goes to them as one that does (readable-path.ts). Any other address they read themselves. */
 function ReadableRoutes({ children }: { readonly children: ReactNode }) {
   const address = useLocation();
-  const { pathname } = address;
-  return useRoutes(createRoutesFromElements(children), decodes(pathname) ? undefined : { ...address, pathname: pathname.replace(/%/gu, "%25") });
+  const pathname = readablePath(address.pathname);
+  return useRoutes(createRoutesFromElements(children), pathname === address.pathname ? undefined : { ...address, pathname });
 }
 
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */

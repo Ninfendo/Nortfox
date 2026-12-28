@@ -6,7 +6,9 @@
 // password step: both tell the idle warning so (api/call.ts), and only they.
 // The page then reads the session, as after any sign-in. No authorization
 // request goes with the start: the consent page, where one waits, offers no
-// BankID (login/sign-in-buttons.tsx).
+// BankID (login/sign-in-buttons.tsx). An order for this device starts with the
+// path that the BankID app comes back to (return-path.ts); one for another
+// device has none, and the server would refuse it.
 //
 // Two starts of a page never run at once. The login cookie binds an order to
 // the browser, and a browser that has none gets one with the start's answer.
@@ -18,13 +20,17 @@
 
 import type { BankIdOrder, Operations } from "@nortfox/client";
 import { CallFailed, call } from "../api/call.ts";
+import { returnPathOf } from "./return-path.ts";
 import type { OrderKind, OrderUse } from "./use-order.ts";
+
+/** What a start sends. */
+type StartBody = Parameters<Operations["startBankIdLogin"]>[0];
 
 /** The start of each client's that runs now, as a promise that ends with it, however it ends. */
 const running = new WeakMap<Operations, Promise<void>>();
 
 /** Starts an order once no other start of the page runs, if the view still wants it then. */
-async function startAlone(client: Operations, kind: OrderKind, wanted: () => boolean): Promise<BankIdOrder> {
+async function startAlone(client: Operations, body: StartBody, wanted: () => boolean): Promise<BankIdOrder> {
   for (let other = running.get(client); other !== undefined; other = running.get(client)) {
     await other;
     if (!wanted()) {
@@ -32,7 +38,7 @@ async function startAlone(client: Operations, kind: OrderKind, wanted: () => boo
       throw new CallFailed({ kind: "server-failed" });
     }
   }
-  const start = call((options) => client.startBankIdLogin({ kind }, options));
+  const start = call((options) => client.startBankIdLogin(body, options));
   const ended = () => {
     running.delete(client);
   };
@@ -40,10 +46,17 @@ async function startAlone(client: Operations, kind: OrderKind, wanted: () => boo
   return start;
 }
 
-/** A sign-in with BankID; `signedIn` reads the session that it gave, as useSession's does. */
-export function loginOrder(client: Operations, signedIn: () => Promise<void>): OrderUse {
+/** What the start of an order of the kind sends from the page at `path`. */
+function startBody(kind: OrderKind, path: string): StartBody {
+  const returnPath = kind === "this-device" ? returnPathOf(path) : undefined;
+  return returnPath === undefined ? { kind } : { kind, returnPath };
+}
+
+/** A sign-in with BankID on the page at `path`, its path with its query; `signedIn` reads the session that it gave, as useSession's does. */
+export function loginOrder(client: Operations, signedIn: () => Promise<void>, path: string): OrderUse {
   return {
-    start: (kind, wanted) => startAlone(client, kind, wanted),
+    purpose: "login",
+    start: (kind, wanted) => startAlone(client, startBody(kind, path), wanted),
     collect: (orderId, body) => call((options) => client.collectBankIdLogin({ orderId, ...body }, options), { signsIn: ({ status }) => status === "complete" }),
     cancel: (orderId) => call((options) => client.cancelBankIdLogin({ orderId }, options)),
     confirm: (orderId, password) => call((options) => client.confirmBankIdLogin({ orderId, password }, options), { signsIn: () => true }),

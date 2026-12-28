@@ -5,9 +5,8 @@
 // its message, in Swedish and in English, word for word as the catalogues
 // hold BankID's texts, and those that packages/i18n's bankid.test.ts holds
 // to BankID's own. Each row shows through the part that shows it: the status
-// line while the order waits, and the message once it has ended. The login
-// page has the QR way alone, so the rows of an order for this device show
-// through the parts, as slice 2f's parts 6 and 7 will use them. Then the view
+// line while the order waits, and the message once it has ended. The view's
+// own texts for this device are this-device.browser.test.tsx's. Then the view
 // itself: what a failure takes with it, and what follows it.
 
 import type { BankIdLoginStatus } from "@nortfox/client";

@@ -10,9 +10,10 @@
 // leave the path's black, and no app could read the code. Never an SVG text, a data: or a blob:
 // address, so nothing loads and the CSP's img-src 'self' holds. The
 // invitation page shows the authenticator app's secret with it, and BankID's
-// view its code (bankid/qr-way.tsx), in a button that has the name: so the
-// code can be hidden from a screen reader, and its tile is a span, since a
-// button may hold no div. Slice 2g's profile screens use it too.
+// view its code (bankid/qr-way.tsx, and in full screen bankid/full-screen.tsx),
+// in a button that has the name: so the code can be hidden from a screen
+// reader, and its tile is a span, since a button may hold no div. Slice 2g's
+// profile screens use it too.
 
 import { useMemo } from "react";
 import { encode } from "uqr";
@@ -45,8 +46,8 @@ export interface QrCodeProps {
   readonly text: string;
   /** The code's name for a screen reader; with none the code is hidden from it, as in a button that has the name. */
   readonly label?: string | undefined;
-  /** Its width and height in pixels; 200 by default. */
-  readonly size?: number | undefined;
+  /** Its width and height, in pixels or as a length of CSS, such as one that follows the window; 200 px by default. */
+  readonly size?: number | string | undefined;
 }
 
 export function QrCode({ text, label, size = 200 }: QrCodeProps) {
@@ -56,7 +57,7 @@ export function QrCode({ text, label, size = 200 }: QrCodeProps) {
   }, [text]);
   return (
     <span className="block w-fit bg-white forced-color-adjust-none">
-      <svg role={label === undefined ? undefined : "img"} aria-label={label} aria-hidden={label === undefined || undefined} width={size} height={size} viewBox={`0 0 ${String(modules)} ${String(modules)}`} shapeRendering="crispEdges" className="block">
+      <svg role={label === undefined ? undefined : "img"} aria-label={label} aria-hidden={label === undefined || undefined} style={{ width: size, height: size }} viewBox={`0 0 ${String(modules)} ${String(modules)}`} shapeRendering="crispEdges" className="block">
         <path d={path} fill="#000" />
       </svg>
     </span>

@@ -9,10 +9,11 @@
 // lets a person join. The icon after the words shows that a new tab opens,
 // and the link's name says it to a screen reader.
 //
-// This is the only module that gives a link an address that is not written
-// as it stands (eslint.config.js). The server gives https alone
-// (apps/server/src/modules/status/operator-links.ts), and this module reads
-// the address once more, as the browser does: anything else gives no link.
+// This module and bankid/app-link.tsx are the only ones that give a link an
+// address that is not written as it stands (eslint.config.js). The server
+// gives https alone (apps/server/src/modules/status/operator-links.ts), and
+// this module reads the address once more, as the browser does: anything else
+// gives no link.
 
 import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
