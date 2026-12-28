@@ -6,8 +6,9 @@
 // An event about nothing else, and one that lacks its thing, has the words
 // alone. A client's name, which an MCP client gave itself and a company gave
 // a client of the compatible API, stands in quotes, so a client named "Webb"
-// never reads as the page's own words, and a double quote in the name shows
-// as a single one, so no name ends its quotes itself.
+// never reads as the page's own words. A double quote in the name shows as a
+// single one, as does each other sign that NortFox knows to read as one
+// (docs/design/screens/profile.md).
 // What a person, a client or a provider's account is named is isolated, in
 // a box of its own, so no character in it reorders the text around it or
 // paints over it (shared/isolated.tsx).
@@ -36,13 +37,21 @@ const nothing: ThingOf = () => undefined;
  * 39) gives for one, with the six that hold a quote and an accent in one
  * character. Then what a drawing of each sign in the page's font showed, and
  * in Windows' where that font has none: two raised dots, also with an
- * accent, and two or three raised strokes. That list's letters of other
- * scripts, such as the Hebrew yod, are left alone: a name in their script
- * needs them.
+ * accent, two or three raised strokes, and signs that are drawn as « and »
+ * are, such as the brackets of a title in Chinese. That list's letters of
+ * other scripts, such as the Hebrew yod, are left alone: a name in their
+ * script needs them.
  */
-const DOUBLE = "\"\\u00A8\\u00AB\\u00BB\\u02BA\\u02DD\\u02EE\\u02F5\\u02F6\\u0385\\u05F4\\u0832\\u1CD3\\u1FC1\\u1FCD-\\u1FCF\\u1FDD-\\u1FDF\\u1FED\\u1FEE\\u201C-\\u201F\\u2033\\u2034\\u2036\\u2037\\u2057\\u275D\\u275E\\u2760\\u2E42\\u3003\\u301D-\\u301F\\uA4C6\\uFF02\\u{10108}\\u{10109}\\u{1F676}-\\u{1F678}";
-/** The same for a single one, of which two side by side read as a double one: any small raised stroke that is no letter's accent, such as a breath mark of sheet music. The first is a combining mark, the comma at the end of the letter before it. */
-const SINGLE = "\\u0315'`\\u00B4\\u02B9\\u02BB-\\u02BF\\u02C8\\u02CA\\u02CB\\u02D2\\u02D3\\u02D9\\u02E1\\u02F4\\u02F9\\u02FA\\u0374\\u0384\\u0559-\\u055D\\u05F3\\u06E5\\u07F4\\u07F5\\u0824\\u1FBD\\u1FBF\\u1FEF\\u1FFD\\u1FFE\\u2018-\\u201B\\u2032\\u2035\\u2039\\u203A\\u275B\\u275C\\u275F\\u2CFF\\u2E2F\\uA67F\\uA717\\uA718\\uA724\\uA725\\uA78B\\uA78C\\uFE10\\uFE11\\uFF07\\uFF40\\u{10107}\\u{10EAD}\\u{11A41}\\u{1D04F}\\u{1D0B9}-\\u{1D0D9}\\u{1D0EA}\\u{1D112}\\u{1D19E}-\\u{1D1A0}\\u{1D1A5}\\u{1E94B}";
+const DOUBLE = "\"\\u00A8\\u00AB\\u00BB\\u02BA\\u02DD\\u02EE\\u02F5\\u02F6\\u0385\\u05F4\\u0832\\u1809\\u1C7F\\u1CD3\\u1FC1\\u1FCD-\\u1FCF\\u1FDD-\\u1FDF\\u1FED\\u1FEE\\u201C-\\u201F\\u2033\\u2034\\u2036\\u2037\\u2057\\u226A\\u226B\\u275D\\u275E\\u2760\\u27EA\\u27EB\\u2AA1\\u2AA2\\u2E42\\u3003\\u300A\\u300B\\u301D-\\u301F\\uA4C6\\uFBB4\\uFF02\\u{10108}\\u{10109}\\u{107B7}\\u{1F676}-\\u{1F678}";
+/**
+ * The same for a single one, of which two side by side read as a double one:
+ * any small stroke or dot that stands clear of the line's foot and is no
+ * letter's accent, such as a breath mark of sheet music or half a raised
+ * bracket, every sign of Byzantine music, and signs that are drawn as ‹ and
+ * › are. The first is a combining mark, the comma at the end of the letter
+ * before it.
+ */
+const SINGLE = "\\u0315'`\\u00B4\\u02B9\\u02BB-\\u02BF\\u02C2\\u02C3\\u02C8\\u02CA\\u02CB\\u02D1-\\u02D3\\u02D9\\u02E1\\u02F4\\u02F9\\u02FA\\u0374\\u0384\\u0559-\\u055D\\u05F3\\u06E5\\u07F4\\u07F5\\u0824\\u0828\\u0971\\u1808\\u1C78\\u1C7E\\u1D35\\u1DA5\\u1DA6\\u1FBD\\u1FBF\\u1FEF\\u1FFD\\u1FFE\\u2018-\\u201B\\u2032\\u2035\\u2039\\u203A\\u207D\\u207E\\u2329\\u232A\\u275B\\u275C\\u275F\\u276E\\u276F\\u27E8\\u27E9\\u2CFF\\u2E00-\\u2E0D\\u2E22\\u2E23\\u2E2F\\u2E59\\u2E5A\\u3008\\u3009\\uA67F\\uA717\\uA718\\uA724\\uA725\\uA78B\\uA78C\\uFBB2\\uFE10\\uFE11\\uFE45\\uFE46\\uFF07\\uFF40\\u{10107}\\u{1056F}\\u{10782}\\u{107B6}\\u{10A50}\\u{10EAD}\\u{11A41}\\u{11C43}\\u{1D000}-\\u{1D0F5}\\u{1D105}\\u{1D112}\\u{1D13E}\\u{1D18C}\\u{1D19B}\\u{1D19E}-\\u{1D1A0}\\u{1D1A5}\\u{1D1A8}\\u{1D1B4}\\u{1D1B5}\\u{1D1C1}-\\u{1D1C3}\\u{1E94B}";
 /** A character that shows nothing. */
 const UNSEEN = "\\p{Default_Ignorable_Code_Point}";
 /** What leaves two marks side by side: a character that shows nothing, or a space narrower than a word's in the page's font. */
@@ -72,10 +81,10 @@ const BESIDE_A_LETTER = `(?<![\\p{sc=Hira}\\p{sc=Kana}])[${VOICED}]|(?<!\\p{sc=C
  * it. The scripts are Hebrew, Arabic, Syriac, Thaana, Samaritan, N'Ko, Thai,
  * Lao, Rejang, Ethiopic and Pahawh Hmong. India's are not among them: a
  * Latin word there may have an ending in Hindi or Bengali, which begins with
- * a mark. The accents of no one script are left out, which Unicode gives to
- * some of these scripts too.
+ * a mark. The accents that Latin has too are left out, which Unicode gives to
+ * some of these scripts as well.
  */
-const OF_ANOTHER_SCRIPT = `(?=\\p{M})(?![\\p{scx=Latin}\\u0300-\\u036F])[\\p{scx=Hebr}\\p{scx=Arab}\\p{scx=Syrc}\\p{scx=Thaa}\\p{scx=Samr}\\p{scx=Nkoo}\\p{scx=Thai}\\p{scx=Laoo}\\p{scx=Rjng}\\p{scx=Ethi}\\p{scx=Hmng}](?<=[\\p{sc=Latin}0-9\\p{P}\\p{S}][\\p{M}${UNSEEN}]*.)`;
+const OF_ANOTHER_SCRIPT = `(?=\\p{M})(?!\\p{scx=Latin})[\\p{scx=Hebr}\\p{scx=Arab}\\p{scx=Syrc}\\p{scx=Thaa}\\p{scx=Samr}\\p{scx=Nkoo}\\p{scx=Thai}\\p{scx=Laoo}\\p{scx=Rjng}\\p{scx=Ethi}\\p{scx=Hmng}](?<=[\\p{sc=Latin}0-9\\p{P}\\p{S}][\\p{M}${UNSEEN}]*.)`;
 /** Those that show as a single quote by themselves. */
 const ALONE = `${ON_A_SPACE}|${ON_NOTHING}|${ON_A_SIGN}|${BESIDE_A_LETTER}|${OF_ANOTHER_SCRIPT}`;
 /** A high combining mark of one stroke, as an apostrophe on the sign that it stands on. */

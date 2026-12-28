@@ -312,9 +312,13 @@ describe("a name that somebody else wrote", () => {
     // A quote and an accent in one character.
     ...Array.from("\u1FCD\u1FCE\u1FCF\u1FDD\u1FDE\u1FDF"),
     // Two raised dots, also with an accent, and signs of two or three raised strokes.
-    ...Array.from("\u00A8\u0385\u1FC1\u1FED\u1FEE\u0832\uA4C6\uA9E6\u{10108}\u{10109}"),
+    ...Array.from("\u00A8\u0385\u1FC1\u1FED\u1FEE\u0832\u1C7F\uA4C6\uA9E6\uFBB4\u{10108}\u{10109}\u{107B7}"),
+    // Signs that are drawn as « and » are.
+    ...Array.from("\u1809\u226A\u226B\u27EA\u27EB\u2AA1\u2AA2\u300A\u300B"),
     // Two of a small raised stroke that is no quotation mark, and one beside a single quote.
-    ...Array.from("\u02BF\u02D2\u02D3\u02D9\u02E1\u02F9\u02FA\u0559\u055C\u06E5\u0824\u2E2F\uA67F\uA717\uA718\uA724\uA725\uFE10\uFE11\u{10107}\u{10EAD}\u{11A41}\u{1D04F}\u{1D0B9}\u{1D0D9}\u{1D0EA}\u{1D112}\u{1D19E}\u{1D19F}\u{1D1A0}\u{1D1A5}\u{1E94B}", (stroke) => [stroke + stroke, `\u2019${stroke}`]).flat(),
+    ...Array.from("\u02BF\u02D1\u02D2\u02D3\u02D9\u02E1\u02F9\u02FA\u0559\u055C\u06E5\u0824\u0828\u0971\u1C78\u1C7E\u1D35\u1DA5\u1DA6\u207D\u207E\u2E22\u2E23\u2E2F\u2E59\u2E5A\uA67F\uA717\uA718\uA724\uA725\uFBB2\uFE10\uFE11\uFE45\uFE46\u{10107}\u{1056F}\u{10782}\u{107B6}\u{10A50}\u{10EAD}\u{11A41}\u{11C43}\u{1D105}\u{1D112}\u{1D13E}\u{1D18C}\u{1D19B}\u{1D19E}\u{1D19F}\u{1D1A0}\u{1D1A5}\u{1D1A8}\u{1D1B4}\u{1D1B5}\u{1D1C1}\u{1D1C2}\u{1D1C3}\u{1E94B}", (stroke) => [stroke + stroke, `\u2019${stroke}`]).flat(),
+    // Two of a sign that is drawn as ‹ or › is, and one beside a single quote.
+    ...Array.from("\u02C2\u02C3\u1808\u2329\u232A\u276E\u276F\u27E8\u27E9\u3008\u3009", (angle) => [angle + angle, `\u2019${angle}`]).flat(),
     "''",
     "\u2019\u2019",
     "\u2018\u201B",
@@ -387,21 +391,20 @@ describe("a name that somebody else wrote", () => {
     ["U+059E on a full stop", ".\u059E", ".’"],
     ["U+1CDA on a letter", "\u1CDA", "’"],
     // A mark of another script stands beside a Latin letter, a digit or a sign, not over it, and reads as a stroke or two there.
-    ...(["0595", "059C", "05A8", "064E", "0670", "07AB", "07F2", "0E48", "0EC8", "135F", "A950"] as const).flatMap((code) => {
+    ...(["0595", "059C", "05A8", "0610", "064E", "0670", "0730", "07AB", "07F2", "0816", "0E48", "0EC8", "135F", "A950", "16B30"] as const).flatMap((code) => {
       const mark = String.fromCodePoint(Number.parseInt(code, 16));
       return [[`U+${code} on a Latin letter`, mark, "’"], [`U+${code} on a Latin letter, and a quote`, `${mark}\u2019`, "’"]] as const;
     }),
     ["U+059C and U+059D on a Latin letter", "\u059C\u059D", "’"],
     ["U+05A8 on a digit", "7\u05A8", "7’"],
     ["U+05A8 on a full stop, after U+200B", ".\u200B\u05A8", ".\u200B’"],
+    ["U+05A8 on a plus sign", "+\u05A8", "+’"],
     ["U+A9E6 and a quote", "\uA9E6\u2019", "’"],
     // A high mark and a single quote beside each other are as large as the page's own quote.
     ["U+0313 on U+200B, and a quote", "\u200B\u0313\u2019", "\u200B’"],
     ["U+0313 on a full stop, and a quote", ".\u0313\u2019", ".’"],
     ["U+0313 on U+2800, and a quote", "\u2800\u0313\u2019", "\u2800’"],
-    ["U+030D on a full stop, and a quote", ".\u030D\u2019", ".’"],
-    ["U+0301 on a full stop, and a quote", ".\u0301\u2019", ".’"],
-    ["U+0486 on a full stop, and a quote", ".\u0486\u2019", ".’"],
+    ...(["0300", "0301", "030D", "0312", "0314", "0340", "0341", "0343", "0351", "0485", "0486"] as const).map((code) => [`U+${code} on a full stop, and a quote`, `.${String.fromCodePoint(Number.parseInt(code, 16))}\u2019`, ".’"] as const),
     ["U+0357 on a full stop, and a quote after U+200B", ".\u0357\u200B\u2019", ".’"],
     // The voiced sound mark is no combining mark, and stands beside a quote as another quote does.
     ["a double quote and U+309B", "\u201D\u309B", "’"],
@@ -443,6 +446,10 @@ describe("a name that somebody else wrote", () => {
     ["ľ", "Fakturaľ’ - granskat", "Fakturaľ\u00A0’ - granskat"],
     ["Ľ", "SOĽ’ - granskat", "SOĽ\u00A0’ - granskat"],
     ["ď, with its caron apart", "Kund\u030C’ - granskat", "Kund\u030C\u00A0’ - granskat"],
+    ["ť, with its caron apart", "Enhet\u030C’ - granskat", "Enhet\u030C\u00A0’ - granskat"],
+    ["ľ, with its caron apart", "Faktural\u030C’ - granskat", "Faktural\u030C\u00A0’ - granskat"],
+    ["Ľ, with its caron apart", "SOL\u030C’ - granskat", "SOL\u030C\u00A0’ - granskat"],
+    ["ď, and a quote after a dot below", "Kunď\u0323’ - granskat", "Kunď\u0323\u00A0’ - granskat"],
     ["ď, and a double quote", "Kunď” - granskat", "Kunď\u00A0’ - granskat"],
     ["ď, and a quote after U+200B", "Kunď\u200B’ - granskat", "Kunď\u00A0’ - granskat"],
     ["ď at the end of a word in quotes", "Program ‘loď’ och ‘noc’", "Program ‘loď\u00A0’ och ‘noc’"],
@@ -450,6 +457,20 @@ describe("a name that somebody else wrote", () => {
   ])("a letter that is drawn with a stroke of its own never makes a double quote of the single one beside it: %s (#249)", async (_letter, clientName, shown) => {
     await show([event("consent-given", { ...CLIENT, clientName })]);
     await expect.poll(lines).toEqual([`Program fick åtkomst - ”${shown}”`]);
+  });
+
+  it.each([
+    ["Byzantine music", 0x1d000, 0x1d0f5],
+    ["those that mark a passage in an edition of the New Testament", 0x2e00, 0x2e0d],
+  ])("two of any sign of %s, which are small strokes and hooks, show as a single quote, and one stays (#249)", (_of, first, last) => {
+    const signs = Array.from({ length: last - first + 1 }, (_sign, at) => String.fromCodePoint(first + at));
+    expect(signs.filter((sign) => asQuoted(`Webb${sign}${sign} - granskat`) !== "Webb’ - granskat")).toEqual([]);
+    expect(signs.filter((sign) => asQuoted(`Webb${sign} - granskat`) !== `Webb${sign} - granskat`)).toEqual([]);
+  });
+
+  it("an accent of no one script stays on its Latin letter, each of them (#249)", () => {
+    const accents = Array.from({ length: 0x70 }, (_accent, at) => String.fromCodePoint(0x300 + at));
+    expect(accents.filter((accent) => asQuoted(`Webb${accent} och bokföring`) !== `Webb${accent} och bokföring`)).toEqual([]);
   });
 
   it("no name of the marks above shows two single quotes side by side, a double one, or another text when the rule takes it once more (#249)", () => {
@@ -493,9 +514,15 @@ describe("a name that somebody else wrote", () => {
     ["two of them around a word", "Rapporter ‘natt’"],
     ["two words with their own", "Rapporter ‘natt’ ‘dag’"],
     ["an acute accent alone", "L´Atelier"],
+    ["a word in raised half brackets", "\u2E22Webb\u2E23 och \u2E02a\u2E03"],
+    ["a word in raised half parentheses", "\u2E59Webb\u2E5A"],
+    ["a word in angle brackets", "\u27E8Webb\u27E9 och \u3008a\u3009"],
+    ["a raised number of Roman letters, and one of digits", "Avtal\u1D35\u1D5B, version\u00B9\u00B9"],
+    ["two greater-than signs between words", "Webb >> Bokslut"],
     // The letters as some systems write them: the letter first, and then its accents.
     ["a double acute on a letter", "O\u030Brse\u0301g"],
     ["two accents on a letter", "\u0391\u0313\u0301lfa"],
+    ["an accent that Latin shares with Syriac", "Webb\u1DF8 Bokslut"],
     ["a digit in its key", "1\uFE0F\u20E3 Bokslut"],
     ["the number sign in its key", "#\uFE0F\u20E3 Bokslut"],
     ["another mark on a sign", "Debet =\u0338 kredit"],
