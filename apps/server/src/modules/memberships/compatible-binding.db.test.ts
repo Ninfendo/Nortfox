@@ -37,7 +37,7 @@ import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { asMember } from "../../../test/memberships.ts";
 import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
 import { rightCheck } from "../../../test/rights.ts";
-import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
+import { MINUTE, SECOND, expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
 import { apiCompany, calls, invite, joinWith, newMember, sessionIn, type ApiCompany, type TestMember } from "../../../test/users.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 import { compatibleRoute } from "../compatible-api/route.ts";
@@ -249,6 +249,8 @@ describe("a compatible client's consent and its membership", () => {
     await expectAllRefused(login);
     expect(await consentsOf(member.id)).toEqual(before);
     expect(await listed()).toContain(before[0]?.id);
+    // A used refresh token is taken again for 60 seconds. After them, only one that the refusal left unused works.
+    server.clock.advance(MINUTE + SECOND);
     await jsonOf(await calls.updateUser(server, alfa.session, member.id, { active: true }));
     await expectReads(server, login.tokens.access_token);
     await programTokensOf(await refreshProgram(server, program, login.tokens.refresh_token));

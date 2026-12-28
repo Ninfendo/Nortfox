@@ -26,7 +26,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { appPool, appPoolHolding, appPoolRewriting, problemIn, untilAtGate, type AppPool } from "../../../test/api.ts";
 import { testCertificates } from "../../../test/bankid-certificates.ts";
 import {
@@ -51,7 +51,7 @@ import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
 import { SECOND, addSignInIdentity, expectNoSecretsAtRestFromSignInApps, jsonOf, setCookiesOf, signInApp, testClock, untilSomeoneWaitsForLock, type SignInApp, type TestClock, type TestIdentity } from "../../../test/sign-in.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 import { qrData, type BankIdProvider, type BankIdStarted } from "./bankid/provider.ts";
-import { bankIdCredentials, relyingParty } from "./bankid/relying-party.ts";
+import { REQUEST_TIMEOUT_MS, bankIdCredentials, relyingParty } from "./bankid/relying-party.ts";
 
 /** What a later collect of an order that NortFox failed on its own error reports, with its new error id: no error of the provider's. */
 const OWN_ERROR_AGAIN = "A BankID order that failed on an error of NortFox's own at an earlier collect was collected again.";
@@ -67,6 +67,53 @@ function messagesOf(reports: readonly unknown[]): string[] {
   return reports.map((error) => (error instanceof Error ? error.message : String(error)));
 }
 
+/** A BankID provider whose starts and collects have their time-outs in the test's hand. */
+interface TimedByHand {
+  readonly provider: BankIdProvider;
+  /** Ends the last start or collect, as its time-out does. */
+  readonly timeOut: () => void;
+}
+
+/**
+ * `provider` with the time-out of each start and collect in the test's hand,
+ * so no slow machine meets one before the test sets it off (issue #271). The
+ * provider sets the time-out while it sends the call, and only that one timer
+ * is taken: the database's client has timers of its own, which run on. A
+ * cancel keeps its time-out, the server's 10 seconds.
+ */
+function timedByHand(provider: BankIdProvider): TimedByHand {
+  let expire = (): void => {
+    throw new Error("The provider sent no start and no collect.");
+  };
+  const sent = <T>(send: () => Promise<T>): Promise<T> => {
+    const timers = vi.fn(setTimeout);
+    vi.stubGlobal("setTimeout", timers);
+    try {
+      const answer = send();
+      const set = timers.mock.calls.findIndex(([, ms]) => ms === REQUEST_TIMEOUT_MS);
+      const timer = timers.mock.results[set];
+      if (timer?.type !== "return") {
+        throw new Error("The provider set no time-out while it sent the call.");
+      }
+      clearTimeout(timer.value);
+      expire = timers.mock.calls[set]?.[0] as () => void;
+      return answer;
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  };
+  return {
+    provider: {
+      start: (order) => sent(() => provider.start(order)),
+      collect: (orderRef) => sent(() => provider.collect(orderRef)),
+      cancel: (orderRef) => provider.cancel(orderRef),
+    },
+    timeOut: () => {
+      expire();
+    },
+  };
+}
+
 describe("BankID's errors", () => {
   let db: TestDatabase;
   let owner: Client;
@@ -80,8 +127,10 @@ describe("BankID's errors", () => {
   let stand: StandIn;
   /** The app whose relying party provider speaks to the stand-in. */
   let standServer: SignInApp;
-  /** The same, with a time-out of 300 ms of real time for each call to the stand-in. */
-  let impatient: SignInApp;
+  /** The same, with the time-out of each start and collect set off by the test. */
+  let handTimed: SignInApp;
+  /** Sets it off for the call that the stand-in holds. */
+  let timeOut: () => void;
   /** The same, with a client certificate that the stand-in refuses: an expired one of its own client root, and one of another root. */
   let expired: SignInApp;
   let otherRoot: SignInApp;
@@ -100,7 +149,9 @@ describe("BankID's errors", () => {
     stand = await standIn();
     const provider = relyingParty(stand.endpoint, stand.credentials);
     standServer = signInApp(pool.database, { clock, options: { bankId: provider } });
-    impatient = signInApp(pool.database, { clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials, { timeoutMs: 300 }) } });
+    const byHand = timedByHand(provider);
+    handTimed = signInApp(pool.database, { clock, options: { bankId: byHand.provider } });
+    timeOut = byHand.timeOut;
     const certificates = testCertificates();
     const refused = (pfx: Buffer, passphrase: string): BankIdProvider => relyingParty(stand.endpoint, bankIdCredentials(pfx, passphrase, stand.serverRoot));
     expired = signInApp(pool.database, { clock, options: { bankId: refused(certificates.expiredClient().pfx, certificates.expiredClient().passphrase) } });
@@ -279,7 +330,8 @@ describe("BankID's errors", () => {
     { name: "an unknown error code", through: () => standServer, arrange: answerNext(400, bankIdError("somethingNew")), kind: "somethingNew (bankid), status 400" },
     { name: "an unknown status with no error code", through: () => standServer, arrange: answerNext(502, "Bad Gateway"), kind: "unknown-code (bankid), status 502" },
     { name: "a closed connection", through: () => standServer, arrange: () => { stand.closeNext(); }, kind: "connection (transport)" },
-    { name: "a time-out", through: () => impatient, arrange: () => { stand.hangNext(); }, kind: "timeout (transport)" },
+    // The time-out comes once the stand-in holds the request, so the call that it ends is this one, and the next request gets its answer.
+    { name: "a time-out", through: () => handTimed, arrange: () => { void stand.holdNext().reached.then(timeOut); }, kind: "timeout (transport)" },
     { name: "an answer that is no JSON", through: () => standServer, arrange: answerNext(200, "{ not json"), kind: "unreadable-answer (transport), status 200" },
   ];
 
@@ -1225,7 +1277,7 @@ describe("BankID's errors", () => {
 
   it("leaves no token in an answer or a report, and no secret in clear in the database", async () => {
     expect(standServer.providerStarts.length).toBeGreaterThan(0);
-    for (const target of [standServer, impatient, expired, otherRoot, broken]) {
+    for (const target of [standServer, handTimed, expired, otherRoot, broken]) {
       target.reports.splice(0);
     }
     expectNoTokensButIssuedFromSignInApps();

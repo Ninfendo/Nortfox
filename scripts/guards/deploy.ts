@@ -21,6 +21,11 @@
 // line where it starts, a list or a mapping in brackets too, and no anchor,
 // alias, merge key or tag. The Caddyfile keeps one directive to a line, opens
 // a block at the end of its line and closes it on a line of its own.
+//
+// The guard compares the lines of the script, pgBackRest's config,
+// .dockerignore and the Dockerfiles with the white space around them taken
+// off. So it first refuses every white space in them but a space, a tab and
+// a line's end.
 
 import { imagesIn, isPostgres } from "./images.ts";
 
@@ -786,6 +791,27 @@ export function composeTestProblems(text: string, compose: string): string[] {
   return testComposeProblems(COMPOSE_TEST_COMPOSE, "nortfox-compose-test", "run.sh", text, compose);
 }
 
+/**
+ * The lines of a file with a white space that is neither a space, a tab nor
+ * a line's end, such as a no-break space, a byte order mark or a wide space.
+ * JavaScript's trim and \s take each of them, and the program that reads the
+ * file may keep one: for bash it is a part of the word that it stands at. A
+ * line could then be right for the guard and do something else.
+ */
+function whiteSpaceProblems(path: string, text: string): string[] {
+  return text.split(/\r?\n/).flatMap((line, index) => {
+    const found = /[^\S \t]/.exec(line)?.[0];
+    if (found === undefined) {
+      return [];
+    }
+    const sign = `U+${found.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`;
+    return [
+      `${path}:${String(index + 1)} holds ${sign}, a white space that is neither a space, a tab nor a line's end. ` +
+        "The program that reads the file may keep it as a part of a word, where the guard would take it off and find the line that it wants.",
+    ];
+  });
+}
+
 interface Option {
   readonly line: number;
   readonly section: string;
@@ -816,7 +842,7 @@ const PGBACKREST_FORBIDDEN: ReadonlyMap<string, string> = new Map([
 
 /** What is wrong with deploy/postgres/pgbackrest.conf; empty when nothing is. */
 export function pgbackrestProblems(text: string): string[] {
-  const problems: string[] = [];
+  const problems = whiteSpaceProblems(PGBACKREST_CONF, text);
   const options: Option[] = [];
   let section: string | undefined;
   for (const [index, raw] of text.split(/\r?\n/).entries()) {
@@ -894,7 +920,7 @@ const POSTGRES_COPIES: readonly (readonly [line: string, why: string])[] = [
 
 /** What is wrong with deploy/postgres/Dockerfile; empty when nothing is. Its digest is the image guard's to check. */
 export function postgresImageProblems(text: string): string[] {
-  const problems: string[] = [];
+  const problems = whiteSpaceProblems(POSTGRES_IMAGE, text);
   const images = imagesIn(POSTGRES_IMAGE, text);
   if (images.length !== 1 || !images.every((use) => isPostgres(use.image))) {
     problems.push(`${POSTGRES_IMAGE} must build FROM the postgres image, and from nothing else.`);
@@ -914,14 +940,14 @@ export function postgresImageProblems(text: string): string[] {
 
 /** What is wrong with deploy/server/Dockerfile, given the root package.json; empty when nothing is. */
 export function serverImageProblems(text: string, packageJson: string): string[] {
+  const problems = whiteSpaceProblems(SERVER_IMAGE, text);
   const manifest: unknown = JSON.parse(packageJson);
   const manager =
     typeof manifest === "object" && manifest !== null && "packageManager" in manifest ? String(manifest.packageManager) : "";
   const wanted = /^pnpm@(\S+)$/.exec(manager)?.[1];
   if (wanted === undefined) {
-    return ["package.json names no pnpm version in packageManager."];
+    return [...problems, "package.json names no pnpm version in packageManager."];
   }
-  const problems: string[] = [];
   const lines = instructions(text);
   const installed = [...text.matchAll(/\bpnpm@(\S+)/g)].map((found) => found[1] ?? "");
   if (installed.length === 0) {
@@ -952,7 +978,7 @@ export function serverImageProblems(text: string, packageJson: string): string[]
  * image gets the build at /srv. The digests are the image guard's to check.
  */
 export function caddyImageProblems(text: string, packageJson: string, serverImage: string): string[] {
-  const problems: string[] = [];
+  const problems = whiteSpaceProblems(CADDY_IMAGE_FILE, text);
   const manifest: unknown = JSON.parse(packageJson);
   const manager = typeof manifest === "object" && manifest !== null && "packageManager" in manifest ? String(manifest.packageManager) : "";
   const lines = instructions(text);
@@ -1051,10 +1077,13 @@ const DOCKERIGNORE_LINES: readonly (readonly [line: string, why: string])[] = [
 
 /** What is wrong with .dockerignore; empty when nothing is. */
 export function dockerignoreProblems(text: string): string[] {
+  const problems = whiteSpaceProblems(DOCKERIGNORE, text);
   const lines = text.split(/\r?\n/).map((line) => line.trim());
-  const problems = DOCKERIGNORE_LINES.filter(([line]) => !lines.includes(line)).map(
-    ([line, why]) => `${DOCKERIGNORE} must hold the line "${line}": ${why}`,
-  );
+  for (const [line, why] of DOCKERIGNORE_LINES) {
+    if (!lines.includes(line)) {
+      problems.push(`${DOCKERIGNORE} must hold the line "${line}": ${why}`);
+    }
+  }
   for (const [index, line] of lines.entries()) {
     if (line.startsWith("!")) {
       problems.push(`${DOCKERIGNORE}:${String(index + 1)} takes files back into the build context with "!". The file only leaves files out.`);
@@ -1087,11 +1116,11 @@ function indexesOf(lines: readonly string[], line: string): number[] {
  * nothing.
  */
 export function stanzaScriptProblems(text: string): string[] {
+  const problems = whiteSpaceProblems(STANZA_SCRIPT, text);
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== "" && !line.startsWith("#"));
-  const problems: string[] = [];
   const stanza = lines.indexOf("pgbackrest --stanza=nortfox stanza-create");
   const mountCase = lines.indexOf(MOUNT_CASE);
   const mountCheck = lines.indexOf(MOUNT_CHECK);

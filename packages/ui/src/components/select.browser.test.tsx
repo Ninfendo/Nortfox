@@ -294,7 +294,10 @@ describe("Select", () => {
     const chosen = vi.fn<Chosen>();
     const control = await shown(chosen);
     await userEvent.tab();
-    await userEvent.keyboard("{Enter}{ArrowDown}");
+    // One key at a time: an arrow key that comes before the open list has the focus moves nothing (issue #272).
+    await userEvent.keyboard("{Enter}");
+    await expect.element(option(ITEMS.sv)).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
     await expect.element(option(ITEMS.en)).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.element(list()).not.toBeInTheDocument();
