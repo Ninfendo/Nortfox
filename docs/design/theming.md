@@ -97,7 +97,8 @@ When a style's or a font's file does not load, the page keeps the style that it 
 
 - **Every style:** the height of a closed Select is its least height, so it grows with a text that breaks onto more lines.
 - **Every style:** a field with an error has its border in `--destructive-ink` in both modes ([rules.md](rules.md), section 3). Upstream it is `destructive`, and in dark at half, which is under 3:1 there.
-- **Luma and Rhea:** a field has a border in `--input`. Upstream they draw it with a fill alone, which is under the 3:1 of [README.md](README.md) rule 5.
+- **Luma and Rhea:** a field has a border in `--input`. Upstream they draw it with a fill alone, which is under the 3:1 of [README.md](README.md) rule 5. A switch that is off has its track in the whole `--input`. Upstream it is 90 % of that, and in light both the track on the page and the knob on the track are under 3:1.
+- **Lyra:** the focus ring of an entry in a menu, and of an option in an open Select, stands inside the entry. Lyra's popups have no gutter, so they would cut a ring outside it.
 - **Mira:** an option in an open Select leaves room for its check.
 
 **Radius rules** (from shadcn's pickers): every base colour's default radius is 0.625rem, the same as `medium`. Lyra and Sera lock radius to `none`. Rhea disables `large`.

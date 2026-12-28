@@ -32,3 +32,14 @@
     }
   }
 }
+
+/*
+ * The focus ring of a menu's entry and of a select's option, inside its
+ * edge: Lyra's popups have no gutter, so the entries reach the edge, where
+ * the popup cuts what goes past it. The engine holds the ring on --accent,
+ * the fill that such an entry has then. The rule is outside the layers, as
+ * the ring of a contrast theme is (theme.css), so it holds there too.
+ */
+.style-lyra :is(.cn-dropdown-menu-item, .cn-dropdown-menu-radio-item, .cn-select-item):focus-visible {
+  outline-offset: -2px;
+}

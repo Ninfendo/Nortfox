@@ -44,5 +44,14 @@
     .cn-input-group {
       @apply has-[[data-slot][aria-invalid=true]]:border-destructive-ink dark:has-[[data-slot][aria-invalid=true]]:border-destructive-ink;
     }
+
+    /*
+     * A switch that is off, in the whole --input: Rhea thins it to 90 %,
+     * where both the track on the page and the knob on the track are under
+     * 3:1 in light (docs/design/README.md, rule 5).
+     */
+    .cn-switch {
+      @apply data-unchecked:bg-input;
+    }
   }
 }
