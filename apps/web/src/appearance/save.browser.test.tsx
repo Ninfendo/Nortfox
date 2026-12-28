@@ -23,7 +23,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
-import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, NO_METHODS, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
@@ -353,7 +353,7 @@ describe("a choice in the theme switcher", () => {
       choosing = held.promise;
       return held;
     };
-    const server = appearanceServer(undefined, { getSession, getMe: () => Promise.resolve(meIn(company, [])), getMyAppearance, selectCompany, listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])), getOperatorLinks: () => Promise.resolve(NO_LINKS) });
+    const server = appearanceServer(undefined, { getSession, getMe: () => Promise.resolve(meIn(company, [])), getMyAppearance, selectCompany, listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])), getOperatorLinks: () => Promise.resolve(NO_LINKS), getLoginMethods: () => Promise.resolve(NO_METHODS) });
     const sent = () => server.updateMyAppearance.mock.calls.map(([values]) => values);
     /** The window's return, whose slow read has left. */
     const comeBack = async () => {
