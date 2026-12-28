@@ -24,6 +24,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { takeClipboard } from "../test/clipboard.ts";
 import { withFonts, withLook } from "../test/look.ts";
+import { mouse } from "../test/mouse.ts";
 import { AmountField, type AmountFieldError } from "./amount-field.tsx";
 import { NumberFormProvider } from "./amount.tsx";
 import { Field, FieldError, FieldGroup, FieldLabel, Label } from "./components/field.tsx";
@@ -135,6 +136,21 @@ async function clickAt(x: number): Promise<void> {
   const box = boxOf(field());
   await page.elementLocator(groupOf(field())).click({ position: { x: x - box.left, y: box.height / 2 } });
 }
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** The texts of the amount 1 234 567,89 in the two number forms, and where each of its digits stands: in the shown amount, and in the text that opens. */
+const DIGITS = (
+  [
+    ["space-comma", "1234567,89"],
+    ["comma-point", "1,234,567.89"],
+  ] as const
+).map(([form, text]) => {
+  const signs = form === "comma-point" ? "," : " ";
+  const digits = Array.from(text).flatMap((character, at) => (/[0-9]/u.test(character) ? [{ at, before: Array.from(text.slice(0, at)).filter((one) => one !== signs).length }] : []));
+  return [form, text, digits] as const;
+});
+/** What the open field has selected, or where its caret stands. */
+const selected = () => [field().selectionStart, field().selectionEnd];
 
 /** Types `text` in place of what the field holds, and leaves it. */
 async function enter(text: string): Promise<void> {
@@ -340,8 +356,10 @@ describe("AmountField", () => {
     onTestFinished(() => {
       put.mockRestore();
     });
-    field().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: boxOf(field()).right - 40 }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    for (const part of ["mousedown", "mouseup"]) {
+      field().dispatchEvent(new MouseEvent(part, { bubbles: true, clientX: boxOf(field()).right - 40 }));
+    }
+    await wait(50);
     expect(put).not.toHaveBeenCalled();
   });
 
@@ -359,13 +377,142 @@ describe("AmountField", () => {
     expect(value.slice(selectionStart ?? 0)).toMatch(/^4?567,89$/u);
   });
 
-  it("leaves what a press has selected already when the caret would be put", async () => {
+  it.each(DIGITS.flatMap(([form, text]) => [0, 80].map((pause) => [form, pause, text] as const)))(
+    "selects the digits that a press on the closed field drags over in %s, also when it begins on the right part of a digit, %i ms before the mouse moves (#252)",
+    async (form, pause, text) => {
+      await render(<Form form={form} start={123456789n} />);
+      await document.fonts.ready;
+      const { top, height } = boxOf(field());
+      const y = top + height / 2;
+      const seen: string[] = [];
+      const wanted: string[] = [];
+      for (const [digit, share] of [["1", 0.8], ["1", 1], ["2", 0.6], ["2", 0.8], ["3", 0.8], ["4", 0.8]] as const) {
+        const { left, width } = characterAt(text.indexOf(digit));
+        const to = characterAt(text.indexOf("7")).right - 0.5;
+        // A whole pixel, as a mouse gives one: between two, Chromium selects nothing where a digit's halves meet, in a plain input too.
+        const from = Math.floor(left + width * share);
+        await mouse("down", from, y);
+        await wait(pause);
+        for (const part of [0.3, 0.7, 1]) {
+          await mouse("move", from + (to - from) * part, y);
+        }
+        await mouse("up", to, y);
+        await wait(20);
+        seen.push(field().value.slice(field().selectionStart ?? 0, field().selectionEnd ?? 0));
+        wanted.push("1234567".slice("1234567".indexOf(digit)));
+        // The next press begins on no selected text, which the browser would drag.
+        field().setSelectionRange(0, 0);
+        field().blur();
+        await expect.poll(() => shown()?.textContent).toBe(text);
+      }
+      expect(seen).toEqual(wanted);
+    },
+  );
+
+  it("gives the amount that the person meant when they drag over digits of the closed field and type (#252)", async () => {
+    const tell = vi.fn();
+    await render(<Form form="space-comma" start={123456789n} tell={tell} />);
+    await document.fonts.ready;
+    const { top, height } = boxOf(field());
+    const y = top + height / 2;
+    const to = characterAt(6).right - 0.5;
+    const { left, width } = characterAt(1);
+    await mouse("down", Math.floor(left + width * 0.8), y);
+    await wait(80);
+    await mouse("move", to - 20, y);
+    await mouse("move", to, y);
+    await mouse("up", to, y);
+    await wait(20);
+    await userEvent.keyboard("5");
+    expect(field().value).toBe("15,89");
+    await after().click();
+    expect(tell).toHaveBeenLastCalledWith({ value: 1589n, error: undefined });
+  });
+
+  it.each(DIGITS.flatMap(([form, text, digits]) => ([["to the side", -1, 0], ["down", 0, 1], ["nowhere", 0, 0]] as const).map(([way, x, y]) => [form, way, { text, digits, x, y }] as const)))(
+    "puts the caret after the digit that was clicked at its right edge in %s, when the mouse moves %s before the release (#252)",
+    async (form, _way, { text, digits, x, y }) => {
+      await render(<Form form={form} start={123456789n} />);
+      await document.fonts.ready;
+      const box = boxOf(field());
+      const placed: (number | null)[][] = [];
+      for (const { at } of digits) {
+        const from = characterAt(at).right - 1;
+        const middle = box.top + box.height / 2;
+        await mouse("down", from, middle);
+        await wait(50);
+        await mouse("move", from + x, middle + y);
+        await mouse("up", from + x, middle + y);
+        await wait(20);
+        placed.push(selected());
+        field().blur();
+        await expect.poll(() => shown()?.textContent).toBe(text);
+      }
+      expect(placed).toEqual(digits.map(({ before }) => [before + 1, before + 1]));
+    },
+  );
+
+  it("selects the whole number by a double-click on the closed field, as any field does (#252)", async () => {
     await render(<Form form="space-comma" start={123456789n} />);
-    field().dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: characterAt(2).left }));
-    // As a drag that is faster than the page.
-    field().setSelectionRange(1, 4);
-    await new Promise((resolve) => setTimeout(resolve));
-    expect([field().selectionStart, field().selectionEnd]).toEqual([1, 4]);
+    await document.fonts.ready;
+    await page.elementLocator(groupOf(field())).dblClick({ position: { x: characterAt(1).right - 1 - boxOf(field()).left, y: boxOf(field()).height / 2 } });
+    await wait(50);
+    expect(selected()).toEqual([0, field().value.length]);
+  });
+
+  it.each([
+    ["never came up, as when the press opened a menu", ["mousedown"]],
+    ["came up right before it", ["mousedown", "mouseup"]],
+  ])("leaves the caret alone once the next press has begun, when the mouse %s (#252)", async (_when, press) => {
+    await render(<Form form="space-comma" start={123456789n} />);
+    const put = vi.spyOn(HTMLInputElement.prototype, "setSelectionRange");
+    onTestFinished(() => {
+      put.mockRestore();
+    });
+    const clientX = characterAt(0).right - 1;
+    for (const part of press) {
+      field().dispatchEvent(new MouseEvent(part, { bubbles: true, clientX }));
+    }
+    for (const part of ["mousedown", "mouseup"]) {
+      after().element().dispatchEvent(new MouseEvent(part, { bubbles: true, clientX }));
+    }
+    await wait(50);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("selects up to a click with Shift on the closed field, as any field does (#252)", async () => {
+    await render(<Form form="space-comma" start={123456789n} />);
+    await document.fonts.ready;
+    field().focus();
+    field().setSelectionRange(1, 1);
+    field().blur();
+    await expect.poll(shown).not.toBeNull();
+    const box = boxOf(field());
+    const place = [Math.floor(characterAt(6).right - 1), box.top + box.height / 2] as const;
+    await mouse("down", ...place, "Shift");
+    await mouse("up", ...place, "Shift");
+    await wait(50);
+    expect(selected()).toEqual([1, 7]);
+  });
+
+  it("takes only the first press after the window's return as the one that brought it back, so a double-click there selects too (#252)", async () => {
+    await render(<Form form="space-comma" start={123456789n} />);
+    field().focus();
+    field().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await expect.poll(shown).not.toBeNull();
+    const put = vi.spyOn(HTMLInputElement.prototype, "setSelectionRange");
+    onTestFinished(() => {
+      put.mockRestore();
+    });
+    const clientX = characterAt(0).right - 1;
+    field().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    for (const pause of [10, 50]) {
+      for (const part of ["mousedown", "mouseup"]) {
+        field().dispatchEvent(new MouseEvent(part, { bubbles: true, clientX }));
+      }
+      await wait(pause);
+      expect(put.mock.calls).toEqual([[1, 1]]);
+    }
   });
 
   it("opens with a click on the shown amount and with Tab, and is one Tab stop between what stands before and after it", async () => {

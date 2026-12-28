@@ -19,7 +19,11 @@
 // either way. So the digits keep their place, but for the gaps and the group
 // signs, which are in the shown amount alone. A click that opens the text
 // therefore puts the caret beside the digit that the person clicked, on the
-// side of it that was clicked (caretAt). So does the click that brings the
+// side of it that was clicked (caretAt). It does so once the mouse is up,
+// and only where it came up on the same side of the same digit
+// (caretAfterPress): a drag selects as in any field, from the place that the
+// browser gave the press, and a caret that is put while the button is down
+// would take that place away. So does the click that brings the
 // window back to the field: the browser gives the field its focus first
 // then, which opens it, and tells of the press right after. The input fills
 // the box, the code's place too, so its focus ring goes around the whole.
@@ -181,6 +185,33 @@ function caretAt(x: number, shown: Element, digits: string): number {
   return caret;
 }
 
+/**
+ * Puts the caret where a press at `x` px on the amount that `shown` shows
+ * wants it, once the mouse comes up at the same place in the digits, also
+ * when it moved a little on the way. A release at another place ends a drag,
+ * and what the browser selected by it stays. The next press drops what the
+ * last one still waits for: the second one of a double-click selects.
+ */
+function caretAfterPress(input: HTMLInputElement, shown: Element, x: number): void {
+  const digits = input.value;
+  const caret = caretAt(x, shown, digits);
+  let wait: number | undefined;
+  const up = (event: MouseEvent) => {
+    if (caretAt(event.clientX, shown, digits) === caret) {
+      // The browser may put its own caret as late as at the release, right after mouseup.
+      wait = window.setTimeout(() => {
+        input.setSelectionRange(caret, caret);
+      });
+    }
+  };
+  const next = () => {
+    window.clearTimeout(wait);
+    window.removeEventListener("mouseup", up, true);
+  };
+  window.addEventListener("mouseup", up, { capture: true, once: true });
+  window.addEventListener("mousedown", next, { capture: true, once: true });
+}
+
 /** The line under the box: the error, if there is one, in the help text's place. */
 function lineOf(error: string | undefined, hint: string | undefined): Line | undefined {
   if (error !== undefined) {
@@ -259,17 +290,12 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
           onChange={(event) => {
             setTyped({ text: event.target.value, error: own, value });
           }}
-          onMouseDown={({ button, clientX, currentTarget, timeStamp }) => {
-            // The amount keeps its place while it does not show, so a field that the window's return has just opened is measured as it was.
-            if (button === 0 && (shows || timeStamp - openedAt.current < SAME_PRESS_MS) && drawn.current !== null) {
-              const caret = caretAt(clientX, drawn.current, digits);
-              // The press gives the input focus and a caret of the browser's own first, and may have gone on to select by then.
-              window.setTimeout(() => {
-                if (currentTarget.selectionStart === currentTarget.selectionEnd) {
-                  currentTarget.setSelectionRange(caret, caret);
-                }
-              });
+          onMouseDown={({ button, clientX, currentTarget, shiftKey, timeStamp }) => {
+            // The amount keeps its place while it does not show, so a field that the window's return has just opened is measured as it was. A press with Shift selects.
+            if (button === 0 && !shiftKey && (shows || timeStamp - openedAt.current < SAME_PRESS_MS) && drawn.current !== null) {
+              caretAfterPress(currentTarget, drawn.current, clientX);
             }
+            openedAt.current = Number.NEGATIVE_INFINITY;
           }}
           onFocus={({ timeStamp }) => {
             if (shows && away.current) {
