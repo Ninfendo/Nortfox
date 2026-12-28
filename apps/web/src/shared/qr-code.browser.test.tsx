@@ -104,6 +104,16 @@ describe("QrCode", () => {
     expect(() => modulesOf("M4 4h7v1h-6z", 49)).toThrow();
   });
 
+  it("is smaller in a place that is narrower than it, as on a phone with a large font, and still square and whole", async () => {
+    await render(
+      <div style={{ width: 144 }}>
+        <QrCode text={URI} label={t("invitation.qr-code")} />
+      </div>,
+    );
+    const { width, height } = page.getByRole("img", { name: t("invitation.qr-code") }).element().getBoundingClientRect();
+    expect([width, height]).toEqual([144, 144]);
+  });
+
   it("stays black on a white tile in the dark look, never inverted, with no filter or blend on its way to the page", async () => {
     await setColourScheme("dark");
     await showAppearance({ ...DEFAULT_APPEARANCE, mode: "dark" }).ready;

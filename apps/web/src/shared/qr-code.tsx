@@ -45,7 +45,7 @@ export interface QrCodeProps {
   readonly text: string;
   /** The code's name for a screen reader; with none the code is hidden from it, as in a button that has the name. */
   readonly label?: string | undefined;
-  /** Its width and height in pixels; 200 by default. */
+  /** Its width and height in pixels; 200 by default. It is smaller in a place that is narrower. */
   readonly size?: number | undefined;
 }
 
@@ -56,7 +56,7 @@ export function QrCode({ text, label, size = 200 }: QrCodeProps) {
   }, [text]);
   return (
     <span className="block w-fit bg-white forced-color-adjust-none">
-      <svg role={label === undefined ? undefined : "img"} aria-label={label} aria-hidden={label === undefined || undefined} width={size} height={size} viewBox={`0 0 ${String(modules)} ${String(modules)}`} shapeRendering="crispEdges" className="block">
+      <svg role={label === undefined ? undefined : "img"} aria-label={label} aria-hidden={label === undefined || undefined} width={size} height={size} viewBox={`0 0 ${String(modules)} ${String(modules)}`} shapeRendering="crispEdges" className="block h-auto max-w-full">
         <path d={path} fill="#000" />
       </svg>
     </span>
