@@ -61,7 +61,7 @@ function withoutRefusal(search: string): string {
 export interface ReturnedSignIn {
   /** Whether a tab goes on with it: another one, or this one, whose own view then shows (login/login-page.tsx). */
   readonly goesOn: boolean;
-  /** The person turns to the login form here, so the page says no more of it. */
+  /** The person turns to the login form here, or has the view of an order of this tab's own, so the page says no more of it. */
   readonly leave: () => void;
 }
 

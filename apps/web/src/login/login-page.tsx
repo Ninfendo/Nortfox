@@ -84,7 +84,7 @@ export function LoginPage({ notice }: LoginPageProps) {
   const refusedWith = params.get("error");
   const [methods, setMethods] = useState<LoginMethods | undefined>(undefined);
   const [card, setCard] = useState<Card>("form");
-  // A sign-in that the BankID app came back with. The view under which this tab's own goes on stays.
+  // A sign-in that the BankID app came back with.
   const { goesOn, leave } = useReturnedSignIn();
   const bankIdButton = useRef<HTMLButtonElement>(null);
 
@@ -95,6 +95,13 @@ export function LoginPage({ notice }: LoginPageProps) {
       controller.abort();
     };
   }, [client]);
+
+  // This tab's own BankID view stays, whichever tab goes on, and says itself how its order does. So what follows it is the form, also for a person who has gone back to a page before this one, and with it from the order.
+  useEffect(() => {
+    if (card === "bankid" && goesOn) {
+      leave();
+    }
+  }, [card, goesOn, leave]);
 
   const loadsAhead = methods?.bankId === true && isPhoneOrTablet();
   useEffect(() => {
@@ -125,7 +132,6 @@ export function LoginPage({ notice }: LoginPageProps) {
           onOffline={recheck}
           onSignedIn={signedIn}
           onLeave={() => {
-            leave();
             setCard("form-again");
           }}
         />

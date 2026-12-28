@@ -344,6 +344,30 @@ describe("the tab that started the order, when the BankID app comes back to it",
     expect(elsewhere().elements()).toEqual([]);
   });
 
+  it("gives the login form, and says nothing of another tab, to a person who goes back to a page before it and then to the login page again, where the order is gone", async () => {
+    onAPhone();
+    await renderAppInHistory(loginClient(server), "/login/forgot");
+    const toLogin = page.getByRole("link", { name: t("forgot.back") });
+    await toLogin.click();
+    await bankId.opens().click();
+    await expect.element(bankId.app()).toBeVisible();
+    await comeBack();
+    await allHeard();
+    await allHeard();
+    await clock.pass(SECOND);
+    expect(server.calls.at(-1)).toBe(WITH_NONCE);
+    // Past the entry that the app's return made, and past the login page.
+    history.back();
+    await settle();
+    history.back();
+    await expect.element(toLogin).toBeVisible();
+    await secondClickPassed();
+    await toLogin.click();
+    await expect.element(submit()).toBeVisible();
+    await expect.element(bankId.opens()).toBeVisible();
+    expect(elsewhere().elements()).toEqual([]);
+  });
+
   it("signs the person in with the collect that has it", async () => {
     onAPhone();
     const browser = browserOf();
