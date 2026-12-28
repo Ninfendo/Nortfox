@@ -22,6 +22,7 @@ export const meEn = {
   "me.page.section": "Section",
   "me.title.section": "{section} | Manage NortFox ID",
   "me.sections.personal": "Personal information",
+  "me.sections.security": "Security",
   "me.sections.activity": "Account activity",
   "me.sections.privacy": "Data and privacy",
   "me.sections.terms": "Terms and conditions",
@@ -77,6 +78,8 @@ export const meEn = {
   "me.refusal.email": "Enter a valid email address. Before the @ it may not have å, ä or ö.",
   "me.refusal.mobile": "Enter a mobile number of at most 50 characters, on one line.",
   "me.refusal.personal-identity-number": "The personal identity number is not valid. Check the digits.",
+  "me.refusal.new-password": "Enter a password of 12 to 1024 characters.",
+  "me.refusal.new-password-characters": "The password has characters that cannot be used. Enter another one.",
 
   // What a change did, said once it is saved.
   "me.notice.name": "The name is saved.",
@@ -84,8 +87,17 @@ export const meEn = {
   "me.notice.mobile-removed": "The mobile number is removed.",
   "me.notice.email": "The personal email is changed.",
   "me.notice.pin": "The personal identity number is added.",
+  "me.notice.password": "The password is changed.",
+  "me.notice.two-step": "The two-step verification is saved.",
 
-  // The two-step choices, which the account activity names too.
+  // Security: the password, and how often a sign-in asks for a code, whose choices the account activity names too.
+  "me.security.password": "Change password",
+  "me.security.old-password": "Current password",
+  "me.security.old-password-missing": "Enter your current password.",
+  "me.security.password-ends": "You are signed out everywhere else when you change the password.",
+  "me.security.two-step-title": "Two-step verification",
+  "me.security.two-step-legend": "Ask for the code from the app",
+  "me.security.two-step-ends": "You are signed out everywhere else when you save.",
   "me.security.two-step.new_device_90_days": "On new devices, and every 90 days on a known device",
   "me.security.two-step.every_login": "At every sign-in",
 

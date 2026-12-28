@@ -4,10 +4,12 @@
 // profile.md; plan 2.19, G24; issue #148): NortFox's own text for each code
 // that the pages' operations can answer, never the server's detail. A 400
 // says it by the field that it points at, and so does a verification that
-// failed, whose field is the password's or the code's. So each part of slice
-// 2g adds here the codes and the fields of the operations that it calls.
+// failed, whose field is the password's or the code's. A new password says
+// by the code too what is wrong: that its length is, or its characters. So
+// each part of slice 2g adds here the codes and the fields of the operations
+// that it calls.
 
-import type { Problem } from "@nortfox/client";
+import type { FieldProblem, Problem } from "@nortfox/client";
 import { message, type AnyTextKey, type Message } from "@nortfox/i18n";
 
 /** A text of the pages of /me, in no language yet. */
@@ -32,27 +34,34 @@ const BY_CODE = new Map<string, Text>([
 const NOT_VERIFIED = new Map<string, Text>([
   ["/verification", message("me.verify.password-wrong")],
   ["/password", message("me.verify.password-wrong")],
+  ["/oldPassword", message("me.verify.password-wrong")],
   ["/code", message("recovery.email-code-wrong")],
 ]);
 
-/** By the field that a 400 points at. */
+/** By the field that a 400 points at, or by the field and the code. */
 const NOT_VALID = new Map<string, Text>([
   ["/firstName", message("me.refusal.first-name")],
   ["/lastName", message("me.refusal.last-name")],
   ["/email", message("me.refusal.email")],
   ["/mobile", message("me.refusal.mobile")],
   ["/personalIdentityNumber", message("me.refusal.personal-identity-number")],
+  ["/newPassword", message("me.refusal.new-password")],
+  ["/newPassword invalid-value", message("me.refusal.new-password-characters")],
 ]);
+
+/** What a 400 says of one field. */
+const notValid = ({ pointer, code }: FieldProblem): Text | undefined => NOT_VALID.get(`${pointer} ${code}`) ?? NOT_VALID.get(pointer);
 
 /** The page's own text of a refusal, or undefined for one that these pages' operations never give. */
 export function refusalText({ code, pointer, errors = [] }: Problem): Text | undefined {
   if (code === "verification-failed") {
     return NOT_VERIFIED.get(pointer ?? "");
   }
-  return BY_CODE.get(code) ?? errors.map((problem) => NOT_VALID.get(problem.pointer)).find((text) => text !== undefined);
+  return BY_CODE.get(code) ?? errors.map(notValid).find((text) => text !== undefined);
 }
 
 /** What a refusal says of the field at `pointer`, on the field, or undefined when it does not point at it. A 400 can point at more fields than one. */
 export function fieldText(problem: Problem, pointer: string): Text | undefined {
-  return problem.pointer === pointer ? refusalText(problem) : problem.errors?.some((one) => one.pointer === pointer) === true ? NOT_VALID.get(pointer) : undefined;
+  const invalid = problem.errors?.find((one) => one.pointer === pointer);
+  return problem.pointer === pointer ? refusalText(problem) : invalid && notValid(invalid);
 }

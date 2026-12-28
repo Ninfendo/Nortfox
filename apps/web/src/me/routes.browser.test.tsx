@@ -3,8 +3,8 @@
 // The routes of Hantera NortFox ID (issue #148, E2's half; docs/design/
 // screens/profile.md, The page): each section of the issue that is built
 // shows at its own address, with a company and with none, and sets the
-// document's title; any other address under /me, a section's not yet built
-// among them, goes to Personuppgifter; a signed-out visit shows the login
+// document's title; any other address under /me goes to
+// Personuppgifter; a signed-out visit shows the login
 // page and keeps nothing; a signed-in one never goes to the company picker;
 // and the title that stood before comes back when the person leaves. The
 // test writes the sections of the issue itself, so a section that falls out
@@ -31,14 +31,14 @@ const { t } = ME_TEXTS.sv;
 
 /**
  * The issue's sections that are built, as literals: the address, the key of
- * the name in the side menu, and the key of the heading. Säkerhet
- * (/me/security) comes with the part that builds it, which adds its line
- * here. Data och integritet (/me/privacy) and Avtal och villkor (/me/terms)
- * are there when the operator has set their addresses, which no test here
- * does: operator-links.browser.test.tsx has them.
+ * the name in the side menu, and the key of the heading. Data och
+ * integritet (/me/privacy) and Avtal och villkor (/me/terms) are there when
+ * the operator has set their addresses, which no test here does:
+ * operator-links.browser.test.tsx has them.
  */
 const SECTIONS = [
   ["/me", "me.sections.personal", "me.personal.title"],
+  ["/me/security", "me.sections.security", "me.sections.security"],
   ["/me/activity", "me.sections.activity", "me.sections.activity"],
   ["/me/about", "me.sections.about", "me.sections.about"],
 ] as const;
@@ -80,8 +80,8 @@ describe("the routes of /me", () => {
     expect(document.title).toBe(`${meEn["me.sections.activity"]} | Manage NortFox ID`);
   });
 
-  it.each(["/me/security", "/me/privacy", "/me/terms", "/me/oidc/google/callback", "/me/none", "/me/activity/more", "/me/%FF"])(
-    "another path under /me, a section's path not yet in the list and the two whose link is not set among them, goes to /me in place of its own address: %s",
+  it.each(["/me/privacy", "/me/terms", "/me/oidc/google/callback", "/me/none", "/me/activity/more", "/me/%FF"])(
+    "another path under /me, the two whose link is not set among them, goes to /me in place of its own address: %s",
     async (path) => {
       const length = history.length;
       const app = await renderAppInHistory(profileClient(SESSION_IN_COMPANY), path);

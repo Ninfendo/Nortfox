@@ -30,6 +30,7 @@ export const meSv = {
   "me.page.section": "Avsnitt",
   "me.title.section": "{section} | Hantera NortFox ID",
   "me.sections.personal": "Personuppgifter",
+  "me.sections.security": "Säkerhet",
   "me.sections.activity": "Kontoaktivitet",
   "me.sections.privacy": "Data och integritet",
   "me.sections.terms": "Avtal och villkor",
@@ -109,6 +110,8 @@ export const meSv = {
   "me.refusal.email": "Ange en giltig e-postadress. Före @ får den inte ha å, ä eller ö.",
   "me.refusal.mobile": "Ange ett mobilnummer på högst 50 tecken, på en rad.",
   "me.refusal.personal-identity-number": "Personnumret är inte giltigt. Kontrollera siffrorna.",
+  "me.refusal.new-password": "Ange ett lösenord på 12 till 1024 tecken.",
+  "me.refusal.new-password-characters": "Lösenordet har tecken som inte går att använda. Ange ett annat.",
 
   // What a change did, said once it is saved. Provisional. The language's own
   // confirmation is the user menu's.
@@ -117,8 +120,24 @@ export const meSv = {
   "me.notice.mobile-removed": "Mobilnumret är borttaget.",
   "me.notice.email": "Den personliga e-posten är ändrad.",
   "me.notice.pin": "Personnumret är tillagt.",
+  "me.notice.password": "Lösenordet är bytt.",
+  "me.notice.two-step": "Tvåstegsverifieringen är sparad.",
 
-  // Säkerhet's two-step choices, which Kontoaktivitet names too. Provisional.
+  // Säkerhet, a card for each block. "Byt lösenord", the first card's
+  // heading and its button, is established. Provisional: the name of its
+  // first field, what that field says when it is empty, and the line about
+  // the other sessions. "Nytt lösenord" and its hint are the reset page's
+  // and the invitation page's.
+  "me.security.password": "Byt lösenord",
+  "me.security.old-password": "Nuvarande lösenord",
+  "me.security.old-password-missing": "Ange ditt nuvarande lösenord.",
+  "me.security.password-ends": "Dina andra inloggningar avslutas när du byter lösenord.",
+  // "Tvåstegsverifiering" is established. Provisional: the name of its
+  // choice, the line about the other sessions, and the two choices, which
+  // Kontoaktivitet names too.
+  "me.security.two-step-title": "Tvåstegsverifiering",
+  "me.security.two-step-legend": "Fråga efter koden från appen",
+  "me.security.two-step-ends": "Dina andra inloggningar avslutas när du sparar.",
   "me.security.two-step.new_device_90_days": "På nya enheter och var 90:e dag på en känd enhet",
   "me.security.two-step.every_login": "Vid varje inloggning",
 
