@@ -122,7 +122,7 @@ test("a computed code confirms the new app: this page stays signed in, a second 
 
   // A step that the old app has not used, so its code is refused for the app that it is of.
   const anew = await atCodeStep(browser, someone);
-  expect(await giveCode(anew, (await freshCode(someone)).code)).toBe(401);
+  expect(await giveCode(anew, (await freshCode(someone)).code)).toBe(422);
   await expect(anew.getByLabel(t("login.code"), { exact: true })).toBeVisible();
   expect(await giveCode(anew, (await freshCode({ ...newApp, totpStepUsed: confirming.step })).code)).toBe(204);
   await showsPicker(anew);
