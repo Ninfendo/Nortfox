@@ -9,10 +9,15 @@
 //
 // It is a layer over the page, and no modal dialog: one would silence the
 // view's status line and what it says of the time left (time-left.tsx), which
-// a screen reader must go on hearing. So Tab goes round in it here, since the
-// focus must not go where the layer hides it, and Esc works wherever the
-// focus is, also on the page itself after a click on the white. It keeps
-// nothing from scrolling, and in a low window it scrolls itself.
+// a screen reader must go on hearing. So the focus is kept in it here, since
+// it must not go where the layer hides it. The page moves it itself at each
+// Tab, round the layer's buttons, and leaves none to the browser: Safari on a
+// Mac takes Tab past the buttons, and goes to every control by Option with
+// Tab. A focus that comes to the page behind the layer in another way, as from
+// the browser's own bar, goes back to the nearest end of the layer. Esc works
+// wherever the focus is, also on the page itself after a click on the white.
+// The layer keeps nothing from scrolling, and in a low window it scrolls
+// itself.
 //
 // It is white in dark mode too, as the QR code's tile (login.md, section 2),
 // so all that stands on it has fixed colours: a token of the dark mode would
@@ -59,22 +64,30 @@ export function FullScreen({ qrData, secondsLeft, online, onExtend, onClose, onP
   }, []);
   const keys = useCallback(
     (layer: HTMLDivElement) => {
+      const buttons = () => [...layer.querySelectorAll("button")];
       const pressed = (event: KeyboardEvent) => {
         if (event.key === "Escape") {
           onClose();
-        } else if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey) {
-          const stops = [...layer.querySelectorAll("button")];
+        } else if (event.key === "Tab" && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          const stops = buttons();
+          // -1 when none of them has it: Tab then goes to the first, and Shift with Tab to the last.
           const at = stops.findIndex((stop) => stop === document.activeElement);
-          // Past the last one, before the first, and from outside of them.
-          if (at === -1 || at === (event.shiftKey ? 0 : stops.length - 1)) {
-            event.preventDefault();
-            stops.at(event.shiftKey ? -1 : 0)?.focus();
-          }
+          stops.at(event.shiftKey ? Math.max(at, 0) - 1 : (at + 1) % stops.length)?.focus();
+        }
+      };
+      const cameTo = ({ target }: FocusEvent) => {
+        const there = target as Node;
+        if (!layer.contains(there)) {
+          const isBefore = (layer.compareDocumentPosition(there) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+          buttons().at(isBefore ? 0 : -1)?.focus();
         }
       };
       document.addEventListener("keydown", pressed);
+      document.addEventListener("focusin", cameTo);
       return () => {
         document.removeEventListener("keydown", pressed);
+        document.removeEventListener("focusin", cameTo);
       };
     },
     [onClose],

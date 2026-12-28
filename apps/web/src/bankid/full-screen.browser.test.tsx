@@ -17,11 +17,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { bankId, holdEnter, openBankId, openFullScreen, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, qrCode, type BankIdServer } from "../../test/bankid.ts";
-import { refusal } from "../../test/fake-client.ts";
+import { BOTH_LINKS, refusal } from "../../test/fake-client.ts";
 import { settle, type HeldClock } from "../../test/held-clock.ts";
 import { goOffline } from "../../test/online.ts";
 import { holdOrderClock } from "../../test/order-clock.ts";
-import { drawn } from "../../test/privacy-notice.ts";
+import { drawn, noticeLink } from "../../test/privacy-notice.ts";
 import { holdKey } from "../../test/still-press.ts";
 import { qrPath } from "../shared/qr-code.tsx";
 
@@ -302,11 +302,53 @@ describe("the keys", () => {
     await expect.element(bankId.close()).toHaveFocus();
   });
 
-  it("leaves Tab with Ctrl, Alt or the system's key to the browser", async () => {
+  it.each([
+    ["Tab, which Safari on a Mac takes past the buttons by itself", {}],
+    ["Option with Tab, its key for every control, which tells of Alt", { altKey: true }],
+  ])("moves the focus itself at each %s, both ways round, so it never goes behind the layer", async (_key, held) => {
+    await openBankId(server);
+    await inTheLastSeconds();
+    await openFullScreen();
+    const stops = [bankId.fullCode().element(), bankId.fullExtend().element(), bankId.close().element()];
+    for (const [shiftKey, order] of [
+      [false, [2, 0, 1, 2]],
+      [true, [1, 0, 2, 1]],
+    ] as const) {
+      for (const stop of order) {
+        // No key of the browser's own: only the page moves the focus here.
+        const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true, shiftKey, ...held });
+        document.activeElement?.dispatchEvent(tab);
+        expect(tab.defaultPrevented).toBe(true);
+        expect(stops.findIndex((element) => element === document.activeElement)).toBe(stop);
+      }
+    }
+  });
+
+  it("brings the focus back that comes to the page behind it, as a Tab from the browser's own bar does: to the first button from over it, and to the last from under it", async () => {
+    await openBankId(server, { methods: { getOperatorLinks: () => Promise.resolve(BOTH_LINKS) } });
+    await drawn();
+    await openFullScreen();
+    for (const [behind, button] of [
+      [page.getByText(t("outside.skip")), bankId.fullCode],
+      [bankId.code(), bankId.fullCode],
+      [bankId.cancel(), bankId.close],
+      [noticeLink(), bankId.close],
+    ] as const) {
+      focus(behind.element());
+      await expect.element(button()).toHaveFocus();
+    }
+    // Once it has closed, the page has its focus as before.
+    await pressKey("{Escape}");
+    await expect.element(bankId.code()).toHaveFocus();
+    focus(bankId.cancel().element());
+    await expect.element(bankId.cancel()).toHaveFocus();
+  });
+
+  it("leaves Tab with Ctrl or the system's key to the browser", async () => {
     await openBankId(server);
     await openFullScreen();
     focus(bankId.close().element());
-    for (const held of ["ctrlKey", "altKey", "metaKey"]) {
+    for (const held of ["ctrlKey", "metaKey"]) {
       const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true, [held]: true });
       bankId.close().element().dispatchEvent(tab);
       expect(tab.defaultPrevented, held).toBe(false);
@@ -322,9 +364,14 @@ describe("the keys", () => {
     }
     server.newCalls();
     const off = [
-      () => {
-        focus(bankId.heading().element());
-      },
+      // The full screen lets nothing behind it have the focus.
+      ...(where === "the view"
+        ? [
+            () => {
+              focus(bankId.heading().element());
+            },
+          ]
+        : []),
       () => {
         (document.activeElement as HTMLElement | null)?.blur();
       },

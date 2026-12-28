@@ -18,6 +18,7 @@
 // its own Button as an icon, 16 px.
 
 import { useCallback, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { QrCode } from "../shared/qr-code.tsx";
 import { FullScreen } from "./full-screen.tsx";
 import { ignoreHeldEnter } from "./held-enter.ts";
@@ -40,7 +41,10 @@ export function QrWay({ qrData, secondsLeft, online, onPress, onExtend }: QrWayP
   const extend = useRef<HTMLButtonElement>(null);
   const [isFull, setIsFull] = useState(false);
   const close = useCallback(() => {
-    setIsFull(false);
+    // Off the page first: while it stands there, the full screen lets nothing behind it have the focus.
+    flushSync(() => {
+      setIsFull(false);
+    });
     (extend.current ?? code.current)?.focus();
   }, []);
   return (
