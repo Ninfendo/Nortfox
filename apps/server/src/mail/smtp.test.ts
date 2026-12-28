@@ -104,6 +104,9 @@ describe("the SMTP settings", () => {
     ["a sender with a second entry after a semicolon", { ...ALL, NORTFOX_MAIL_FROM: "nortfox@mail.example;x" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender with a second entry after a comma", { ...ALL, NORTFOX_MAIL_FROM: "nortfox@mail.example,x" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender with a quote that is never closed", { ...ALL, NORTFOX_MAIL_FROM: '"NortFox <nortfox@mail.example>' }, "NORTFOX_MAIL_FROM must be one e-mail address"],
+    // Mail programs disagree on the domain of the next two: one stops at the quote, another reads on after it.
+    ["a sender whose domain has an empty quoted text in it", { ...ALL, NORTFOX_MAIL_FROM: 'nortfox@mail.example"".other.example' }, "NORTFOX_MAIL_FROM must be one e-mail address"],
+    ["a sender whose address is in quotes, with a domain after it", { ...ALL, NORTFOX_MAIL_FROM: '"nortfox@mail.example".other.example' }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender that nodemailer reads as a group", { ...ALL, NORTFOX_MAIL_FROM: "NortFox: <nortfox@mail.example>" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender of two mailboxes", { ...ALL, NORTFOX_MAIL_FROM: "NortFox <nortfox@mail.example>, Other <other@mail.example>" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender whose address the API would not take", { ...ALL, NORTFOX_MAIL_FROM: "NortFox <nort\u202Efox@mail.example>" }, "NORTFOX_MAIL_FROM must be one e-mail address"],

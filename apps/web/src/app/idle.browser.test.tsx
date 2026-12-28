@@ -529,6 +529,57 @@ describe("the dialog 2 minutes before the end", () => {
   });
 
   it.each([
+    [
+      "the user menu",
+      async () => {
+        await inFrame();
+        await openUserMenu();
+        return [userMenuButton(), page.getByRole("menu")] as const;
+      },
+    ],
+    [
+      "a company's menu on the picker's page",
+      async () => {
+        await renderApp(browserWith(QUARTER).client, "/companies");
+        const button = page.getByRole("button", { name: t("companies.row-menu", { company: COMPANY.name }) });
+        await button.click();
+        return [button, page.getByRole("menu")] as const;
+      },
+    ],
+    [
+      "the company switcher",
+      async () => {
+        await inFrame();
+        const button = page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") });
+        await button.click();
+        return [button, page.getByRole("dialog", { name: t("companies.switch") })] as const;
+      },
+    ],
+  ])("leaves %s open behind it after Enter and Esc, with focus where it was, and closes it with a click, which gives focus to its button", async (_what, open) => {
+    await page.viewport(1280, 800);
+    const [button, popup] = await open();
+    await expect.poll(() => popup.element().contains(document.activeElement)).toBe(true);
+    const before = document.activeElement;
+    for (const [minutes, key] of [
+      [12, "{Enter}"],
+      [24, "{Escape}"],
+    ] as const) {
+      to(minutes);
+      await expect.element(continueButton()).toHaveFocus();
+      await userEvent.keyboard(key);
+      await expectKept();
+      await expect.poll(() => document.activeElement).toBe(before);
+      await expect.element(popup).toBeVisible();
+    }
+    to(36);
+    await expect.element(continueButton()).toHaveFocus();
+    await continueButton().click();
+    await expectKept();
+    await expect.element(button).toHaveFocus();
+    await expect.element(popup).not.toBeInTheDocument();
+  });
+
+  it.each([
     ["a click, which closes the list", () => continueButton().click(), false],
     ["Enter, which leaves the list open", () => userEvent.keyboard("{Enter}"), true],
   ])("takes focus from the open list of a select, and gives it back after %s: to the select, or to its option", async (_way, keep, stays) => {

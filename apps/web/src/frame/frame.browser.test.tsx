@@ -392,6 +392,25 @@ describe("the frame", () => {
     expect(tooltip()).toBeNull();
   });
 
+  it.each([
+    ["the company switcher", () => switcher(), "dialog", [COMPANY.name, COMPANY.organizationNumber]],
+    ["the user menu", () => userMenuButton(), "menu", [SESSION.user.name, COMPANY.name]],
+  ] as const)("shows the names of %s's button again when Esc closes what it opened, by a click and by Enter: focus is back on it (app-shell.md)", async (_which, control, opens, names) => {
+    await page.viewport(1280, 800);
+    const tooltip = () => [...(document.querySelector("[data-slot=tooltip-content]")?.querySelectorAll("span") ?? [])].map((line) => line.textContent);
+    await renderApp(rechoiceClient([], []).client, "/");
+    await toggle(t("frame.menu")).click();
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    for (const open of [() => control().click(), () => userEvent.keyboard("{Enter}")]) {
+      await open();
+      await expect.element(page.getByRole(opens)).toBeVisible();
+      await expect.poll(tooltip).toEqual([]);
+      await userEvent.keyboard("{Escape}");
+      await expect.element(control()).toHaveFocus();
+      await expect.poll(tooltip).toEqual(names);
+    }
+  });
+
   // The switcher's tooltip lies over Meny, which stands beside the collapsed sidebar.
   it.each([
     ["the pointer comes from the switcher", () => switcher().hover()],

@@ -49,7 +49,6 @@ import {
   MenuShortcut,
   MenuTrigger,
   Spinner,
-  Tooltip,
   TooltipTrigger,
   useSidebar,
 } from "@nortfox/ui";
@@ -59,7 +58,7 @@ import { useGo } from "../app/go.tsx";
 import { useOnline } from "../app/online.ts";
 import type { LanguageChange, Logout } from "../app/person-actions.tsx";
 import { useTexts } from "../app/texts.tsx";
-import { NamesTip } from "../companies/names-tip.tsx";
+import { NamesTip, NamesTooltip } from "../companies/names-tip.tsx";
 import type { SessionInCompany } from "./frame.tsx";
 import { useOpenShortcuts } from "./shortcuts.tsx";
 
@@ -80,7 +79,7 @@ export interface UserMenuProps {
 export function UserMenu({ session, me, language, logout, openAppearance, buttonRef, toggle }: UserMenuProps) {
   const { t } = useTexts();
   const { online } = useOnline();
-  const { openNarrow, setOpenNarrow, state, narrow } = useSidebar();
+  const { openNarrow, setOpenNarrow } = useSidebar();
   const openShortcuts = useOpenShortcuts();
   const go = useGo();
   const first = useRef<HTMLDivElement>(null);
@@ -116,7 +115,7 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
         }
       }}
     >
-      <Tooltip disabled={open || state === "expanded" || narrow} disableHoverablePopup>
+      <NamesTooltip open={open}>
         <MenuTrigger
           ref={buttonRef}
           render={
@@ -140,7 +139,7 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
           <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
         </MenuTrigger>
         <NamesTip name={user.name} more={company.name} />
-      </Tooltip>
+      </NamesTooltip>
       <MenuContent
         side="top"
         align="start"
