@@ -9,8 +9,9 @@
 //   colour's five chart values over both, as shadcn's switcher builds a
 //   theme (buildRegistryTheme). A grey theme colour or chart colour of
 //   another base gives the base's own grey.
-// - NortFox's own status pairs, ok and warning, from theming.md; and the
-//   derived values: the destructive tint (the destructive colour at 10 % over
+// - NortFox's own status pairs, ok and warning, from theming.md; the fill
+//   that a browser gives a field that it has filled in; and the derived
+//   values: the destructive tint (the destructive colour at 10 % over
 //   the background, 20 % in dark mode, as shadcn's destructive variants paint
 //   it), its ink and its solid fill, the link (the primary), and the menu's
 //   current entry (the sidebar-accent pair, or the sidebar-primary pair for
@@ -44,19 +45,21 @@ export type ThemeData = Readonly<Record<string, ThemeModes>>;
 /** The two modes a theme has. System resolves both. */
 export type ModeName = "light" | "dark";
 
-/** NortFox's own status pairs, from theming.md's table. */
+/** NortFox's own status pairs, from theming.md's table, and Chromium's own fill of a field that it has filled in, rgb(232 240 254) in light and rgb(70 90 126 / 40%) in dark, which no page can change. */
 export const NORTFOX_TOKENS: Readonly<Record<ModeName, Tokens>> = {
   light: {
     "ok-tint": "oklch(0.962 0.044 156.743)",
     "ok-ink": "oklch(0.448 0.119 151.328)",
     "warning-tint": "oklch(0.987 0.022 95.277)",
     "warning-ink": "oklch(0.473 0.137 46.201)",
+    autofill: "oklch(0.954 0.02 260)",
   },
   dark: {
     "ok-tint": "oklch(0.266 0.065 152.934)",
     "ok-ink": "oklch(0.871 0.15 154.449)",
     "warning-tint": "oklch(0.279 0.077 45.635)",
     "warning-ink": "oklch(0.879 0.169 91.605)",
+    autofill: "oklch(0.467 0.063 262 / 40%)",
   },
 };
 

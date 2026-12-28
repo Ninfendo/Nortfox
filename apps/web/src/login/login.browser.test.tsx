@@ -21,6 +21,7 @@ import type { LoginMethods, Operations, OperatorLinks, Session } from "@nortfox/
 import { message, sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { filledInByTheBrowser } from "../../test/autofill.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { lineContrast } from "../../test/contrast.ts";
 import { ANOTHER_IN_COMPANY, BOTH_LINKS, COMPANY, NO_LINKS, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
@@ -296,6 +297,30 @@ describe("the password", () => {
     await expect.element(password()).toHaveAttribute("aria-invalid", "true");
     await Promise.all(field.getAnimations().map((one) => one.finished));
     expect(border()).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(
+    (["light", "dark"] as const).flatMap((scheme) => ([400, 1280] as const).map((width) => ({ scheme, width }))),
+  )("shows the focus ring of Visa lösenord with at least 3:1 also on the fill that the browser gives a password that it has filled in, in a $scheme browser at $width px (#207)", async ({ scheme, width }) => {
+    onTestFinished(async () => {
+      await setColourScheme("light");
+      await page.viewport(1280, 800);
+    });
+    await page.viewport(width, 800);
+    await setColourScheme(scheme);
+    await renderApp(loginClient().client, "/login");
+    await expect.element(password()).toBeVisible();
+    await expect.poll(() => [...document.documentElement.classList]).toEqual(expect.arrayContaining(["style-nova", ...(scheme === "dark" ? ["dark"] : [])]));
+    const field = password().element();
+    await filledInByTheBrowser(field);
+    // Chromium's own fill, which the ring's colour is made for (NORTFOX_TOKENS of the engine).
+    await expect.poll(() => getComputedStyle(field).backgroundColor).toBe(scheme === "dark" ? "rgba(70, 90, 126, 0.4)" : "rgb(232, 240, 254)");
+    (field as HTMLElement).focus();
+    await userEvent.keyboard("{Tab}");
+    const toggle = page.getByRole("button", { name: t("login.show-password") });
+    await expect.element(toggle).toHaveFocus();
+    await expect.poll(() => focusRingOf(toggle.element())).toMatchObject({ outline: "solid 2px 2px", inRing: true });
+    expect(lineContrast(getComputedStyle(toggle.element()).outlineColor, field)).toBeGreaterThanOrEqual(3);
   });
 
   it("has one primary, Logga in, in each step, and when the server failed", async () => {

@@ -76,7 +76,9 @@ describe("a link", () => {
 // field, as "Visa lösenord" does, and most styles fill a field with a part
 // of --input, so the ring holds on that fill too, in each style: the fill is
 // computed here as the browser paints it, and not taken from the tokens. A
-// field with an error has its border in --destructive-ink. The adjustment
+// field that the browser has filled in, such as a saved password, has the
+// browser's own fill in place of the style's: here Chromium's, as its own
+// style sheet has it for each mode. A field with an error has its border in --destructive-ink. The adjustment
 // holds that on the error's tint alone; this test holds it where a field
 // stands.
 
@@ -87,6 +89,9 @@ describe("the focus ring and a field's border, also that of an error", () => {
     input: FIELD_SURFACES,
     "destructive-ink": FIELD_SURFACES,
   };
+
+  /** Chromium's fill of a field that it has filled in: rgb(232, 240, 254) in light, and rgba(70, 90, 126, 0.4) in dark. */
+  const FILLED_IN = { light: { rgb: [232, 240, 254], alpha: 1 }, dark: { rgb: [70, 90, 126], alpha: 0.4 } } as const;
 
   it.each(STYLES)("hold 3:1 on every surface that a control sits on, in every shipped base colour, theme colour, menu and mode, in the style %s", { timeout: 60_000 }, (style) => {
     const failures: string[] = [];
@@ -112,12 +117,15 @@ describe("the focus ring and a field's border, also that of an error", () => {
             for (const surface of FIELD_SURFACES) {
               const field = blendOver({ ...colourOf("input"), alpha: FIELD_FILL[style][mode] }, srgbOf(colourOf(surface)));
               hold("ring", `a field on ${surface}`, contrastRatio(srgbOf(colourOf("ring")), field));
+              const { rgb, alpha } = FILLED_IN[mode];
+              const [red, green, blue] = srgbOf(colourOf(surface)).map((behind, at) => ((rgb[at] ?? 0) / 255) * alpha + behind * (1 - alpha));
+              hold("ring", `a filled-in field on ${surface}`, contrastRatio(srgbOf(colourOf("ring")), [red ?? 0, green ?? 0, blue ?? 0]));
             }
           }
         }
       }
     }
-    expect(checked).toBe(7 * 18 * 4 * 2 * 18);
+    expect(checked).toBe(7 * 18 * 4 * 2 * 21);
     expect(failures.slice(0, 20)).toEqual([]);
     expect(failures).toHaveLength(0);
   });

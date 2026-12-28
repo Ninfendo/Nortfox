@@ -6,7 +6,7 @@ The standard shadcn token names, unchanged, so any theme from ui.shadcn.com work
 
 `background foreground card card-foreground popover popover-foreground primary primary-foreground secondary secondary-foreground muted muted-foreground accent accent-foreground destructive border input ring chart-1 … chart-5 sidebar sidebar-foreground sidebar-primary sidebar-primary-foreground sidebar-accent sidebar-accent-foreground sidebar-border sidebar-ring radius`
 
-Added by NortFox, two status pairs:
+Added by NortFox, two status pairs and the fill of a field that the browser has filled in:
 
 | Token | Light | Dark |
 |---|---|---|
@@ -14,6 +14,9 @@ Added by NortFox, two status pairs:
 | `--ok-ink` | `oklch(0.448 0.119 151.328)` | `oklch(0.871 0.15 154.449)` |
 | `--warning-tint` | `oklch(0.987 0.022 95.277)` | `oklch(0.279 0.077 45.635)` |
 | `--warning-ink` | `oklch(0.473 0.137 46.201)` | `oklch(0.879 0.169 91.605)` |
+| `--autofill` | `oklch(0.954 0.02 260)` | `oklch(0.467 0.063 262 / 40%)` |
+
+`--autofill` is the fill that Chrome and Edge give a field that they have filled in themselves, such as a saved password: `rgb(232 240 254)` in light and `rgb(70 90 126 / 40%)` in dark. No page can change it. It is here for the check of `ring` alone; no screen paints with it. Another browser's own fill is not checked.
 
 Derived values (computed from the tokens above, never set by a theme):
 
@@ -23,6 +26,7 @@ Derived values (computed from the tokens above, never set by a theme):
 | `--destructive-solid` | `destructive`; darkened in dark mode so white text holds 4.5:1 |
 | `--link` | `primary`, adjusted to 4.5:1 on `background` and on `popover` |
 | `--field-on-background`, `--field-on-card`, `--field-on-popover` | A field's own fill as it shows on that surface: `input` at the style's share over it, which differs by style and by mode, or the surface itself where the style fills no field. For the check of `ring` alone; no screen paints with them |
+| `--autofill-on-background`, `--autofill-on-card`, `--autofill-on-popover` | `--autofill` as it shows on that surface, for the same check |
 | `--nav-active-bg`, `--nav-active-fg` | `sidebar-accent` pair (menu accent subtle) or `sidebar-primary` pair (bold) |
 | `--font-sans`, `--font-heading`, `--font-num` | Body font, heading font, number font (Inter when the body font has no tabular digits) |
 | `--radius-sm/md/lg/xl`, `--radius-control` | From `radius`; `--radius-control` is fully round in pill styles |
@@ -38,7 +42,7 @@ Applied in place to every theme, imported ones included. The value keeps its hue
 |---|---|
 | `muted-foreground` on `muted` | 4.5:1 |
 | `input`, a field's border, on `background`, `card` and `popover` | 3:1 |
-| `ring` on each surface that a control sits on: `background`, `card`, `popover`, `muted`, `sidebar`, `destructive-tint`, `ok-tint` and `warning-tint`, and, for a control inside a field, such as `Visa lösenord`, `--field-on-background`, `--field-on-card` and `--field-on-popover` | 3:1 |
+| `ring` on each surface that a control sits on: `background`, `card`, `popover`, `muted`, `sidebar`, `destructive-tint`, `ok-tint` and `warning-tint`, and, for a control inside a field, such as `Visa lösenord`, `--field-on-background`, `--field-on-card` and `--field-on-popover`, and `--autofill` on the same three | 3:1 |
 | `--link` on `background`, and on `popover`, which a popup and the side panel paint | 4.5:1 |
 | `destructive-ink` on `destructive-tint` (and ok, warning) | 4.5:1 |
 | `chart-1` … `chart-5` on `card` | 3:1 |
@@ -143,7 +147,7 @@ Every control is a radio group with `aria-checked` and one Tab stop, which is th
 
 Under 768 px the side panel opens as a full-screen sheet: the header with `Stäng` stays on top, the controls run in one column, style tiles two across, and `Återställ` sits at the bottom. When the window of an open panel goes under 768 px, the panel becomes that sheet if focus is in it. If focus is elsewhere the panel closes, so it never covers what the person is using.
 
-**Saving.** Every change applies at once and is saved 400 ms after the last change. A save holds what the person changed, over the newest values that the window has read. Another window may have saved meanwhile, so the save goes only once the window's values are fresh: no read of the session or of the values runs, as after the window's return to the front, and nothing has marked them old, as a read of the session at the window's return does, also when it fails. A read of the values that began before the window came back is dropped then, and made again once the session is read. Only when the session cannot be read does a first read that the page waits for go on, since nothing would make another. When the values are not fresh, the save reads them itself, also when the person has gone to Hantera ditt NortFox ID or to another company. So it takes back nothing else that another window saved before this one came to the front. If that read fails, or the browser is offline, the save goes over the values that the window has. A window sends one save at a time: a change waits for the save before it, asks for fresh values then, and goes with what that save changed, also when it failed. When the answer to a save comes after the window has read the values again, the window keeps the values that it read, with the change over them, and reads them once more. The wait has no upper limit but the 30 seconds of each call. A tab that closes, reloads or leaves sends the choice that waits at once instead, over the values that it has, and the browser sends it on after the page has gone. Firefox does that from version 133, so in Firefox 128 to 132 such a choice may be lost. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
+**Saving.** Every change applies at once and is saved 400 ms after the last change. A save holds what the person changed, over the newest values that the window has read. Another window may have saved meanwhile, so the save goes only once the window's values are fresh: no read of the session or of the values runs, as after the window's return to the front, and nothing has marked them old, as a read of the session at the window's return does, also when it fails. A read of the values that began before the window came back is dropped then, and made again once the session is read. Only when the session cannot be read does a first read that the page waits for go on, since nothing would make another. When the values are not fresh, the save reads them itself, also when the person has gone to Hantera ditt NortFox ID or to another company. So it takes back nothing else that another window saved before this one came to the front. If that read fails, or the browser is offline, the save goes over the values that the window has. A window sends one save at a time: a change waits for the save before it, asks for fresh values then, and goes with what that save changed when it failed. What the server holds already is not sent again, so another window's later choice of the same setting stays. When the answer to a save comes after the window has read the values again, the window keeps the values that it read, with the change over them, and reads them once more. The wait has no upper limit but the 30 seconds of each call. A tab that closes, reloads or leaves sends the choice that waits at once instead, over the values that it has, and the browser sends it on after the page has gone. Firefox does that from version 133, so in Firefox 128 to 132 such a choice may be lost. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
 
 ### Words in the switcher
 

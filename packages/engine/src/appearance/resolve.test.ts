@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { DEFAULT_APPEARANCE, MENU_COLOURS, NUMBER_FORMATS, type AppearanceValues } from "./catalogue.ts";
-import { parseOklch } from "./colour.ts";
+import { parseOklch, srgbOf } from "./colour.ts";
 import { checkPairs } from "./contrast.ts";
 import { NORTFOX_TOKENS, contrastFailures, resolveAppearance, type ThemeData } from "./resolve.ts";
 import { SHADCN_THEMES } from "./values.ts";
@@ -34,21 +34,29 @@ describe("resolveAppearance: the tokens", () => {
     expect(tokens["link"]).toBe(tokens["primary"]);
   });
 
-  it("takes NortFox's status pairs from theming.md", () => {
+  it("takes NortFox's status pairs from theming.md, and the browser's own fill of a field that it has filled in", () => {
     expect(NORTFOX_TOKENS).toEqual({
       light: {
         "ok-tint": "oklch(0.962 0.044 156.743)",
         "ok-ink": "oklch(0.448 0.119 151.328)",
         "warning-tint": "oklch(0.987 0.022 95.277)",
         "warning-ink": "oklch(0.473 0.137 46.201)",
+        autofill: "oklch(0.954 0.02 260)",
       },
       dark: {
         "ok-tint": "oklch(0.266 0.065 152.934)",
         "ok-ink": "oklch(0.871 0.15 154.449)",
         "warning-tint": "oklch(0.279 0.077 45.635)",
         "warning-ink": "oklch(0.879 0.169 91.605)",
+        autofill: "oklch(0.467 0.063 262 / 40%)",
       },
     });
+    // As Chromium's own style sheet writes them: rgb(232 240 254), and rgb(70 90 126 / 40%).
+    const channels = (mode: "light" | "dark") => srgbOf(parseOklch(NORTFOX_TOKENS[mode]["autofill"] ?? "")).map((channel) => Math.round(channel * 255));
+    expect([channels("light"), channels("dark")]).toEqual([
+      [232, 240, 254],
+      [70, 90, 126],
+    ]);
   });
 
   it("puts the theme colour's values over the base colour's, and the chart colour's chart values over both, as shadcn's switcher does", () => {
@@ -155,13 +163,18 @@ describe("the focus ring", () => {
     expect(themes["neutral"]?.dark["sidebar-ring"]).toBe("oklch(0.556 0 0)");
   });
 
-  it("shows on a control inside a field too, whose fill is the style's own part of --input: Sera has none, Nova has one in dark, and Luma a stronger one in both modes (#207)", () => {
-    const ringIn = (style: AppearanceValues["style"], mode: "light" | "dark") => parseOklch(resolve({ style, mode: "system" })[mode].tokens["ring"] ?? "").l;
-    expect(ringIn("sera", "dark")).toBe(parseOklch(themes["neutral"]?.dark["ring"] ?? "").l);
-    expect(ringIn("nova", "dark")).toBeGreaterThan(ringIn("sera", "dark"));
-    expect(ringIn("luma", "dark")).toBeGreaterThan(ringIn("nova", "dark"));
+  const ringIn = (style: AppearanceValues["style"], mode: "light" | "dark") => parseOklch(resolve({ style, mode: "system" })[mode].tokens["ring"] ?? "").l;
+
+  it("shows on a control inside a field too, whose fill is the style's own part of --input: Sera has none, Maia has one in light, and Luma a stronger one in both modes (#207)", () => {
+    expect(ringIn("luma", "dark")).toBeGreaterThan(ringIn("sera", "dark"));
     expect(ringIn("nova", "light")).toBe(ringIn("sera", "light"));
-    expect(ringIn("luma", "light")).toBeLessThan(ringIn("nova", "light"));
+    expect(ringIn("maia", "light")).toBeLessThan(ringIn("nova", "light"));
+    expect(ringIn("luma", "light")).toBeLessThan(ringIn("maia", "light"));
+  });
+
+  it("shows on a field that the browser has filled in too, which has one fill in every style: in dark a lighter one than Sera's or Nova's own (#207)", () => {
+    expect(ringIn("sera", "dark")).toBeGreaterThan(parseOklch(themes["neutral"]?.dark["ring"] ?? "").l);
+    expect(ringIn("nova", "dark")).toBe(ringIn("sera", "dark"));
   });
 });
 

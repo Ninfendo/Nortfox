@@ -46,6 +46,10 @@ const CLEAN: Readonly<Record<string, string>> = {
   "field-on-background": "oklch(1 0 0)",
   "field-on-card": "oklch(1 0 0)",
   "field-on-popover": "oklch(1 0 0)",
+  autofill: "oklch(1 0 0)",
+  "autofill-on-background": "oklch(1 0 0)",
+  "autofill-on-card": "oklch(1 0 0)",
+  "autofill-on-popover": "oklch(1 0 0)",
 };
 
 const ratioOf = (foreground: string, background: string): number => contrastRatio(srgbOf(parseOklch(foreground)), srgbOf(parseOklch(background)));
@@ -68,6 +72,9 @@ describe("the contrast pairs", () => {
       "ring on field-on-background: 3, foreground",
       "ring on field-on-card: 3, foreground",
       "ring on field-on-popover: 3, foreground",
+      "ring on autofill-on-background: 3, foreground",
+      "ring on autofill-on-card: 3, foreground",
+      "ring on autofill-on-popover: 3, foreground",
       "chart-1 on card: 3, foreground",
       "chart-2 on card: 3, foreground",
       "chart-3 on card: 3, foreground",
@@ -254,6 +261,7 @@ describe("a field's own fill", () => {
     "destructive-tint": "oklch(0.205 0 0)",
     "ok-tint": "oklch(0.205 0 0)",
     "warning-tint": "oklch(0.205 0 0)",
+    autofill: "oklch(0 0 0 / 0%)",
     input: "oklch(0.52 0 0)",
     ring: "oklch(0.556 0 0)",
   };
@@ -290,9 +298,22 @@ describe("a field's own fill", () => {
     expect(checkPairs(adjusted, false).filter((check) => check.foreground === "ring" && check.ratio < check.minimum)).toEqual([]);
   });
 
-  it("is a surface of the check too: a ring that is too near it fails there", () => {
-    const failing = checkPairs({ ...CLEAN, "field-on-card": "oklch(0.3 0 0)" }, false).filter((check) => check.ratio < check.minimum);
-    expect(failing.map((check) => `${check.foreground} on ${check.background}`)).toEqual(["ring on field-on-card"]);
+  it("is the browser's own once the browser has filled the field in: that part of its colour over each surface, whatever the style, and the focus ring holds there too (#207)", () => {
+    const autofill = "oklch(0.467 0.063 262 / 40%)";
+    const [none = {}, some = {}] = [0, 0.3].map((share) => adjustTokens({ ...DARK, autofill }, false, share));
+    for (const surface of ["background", "card", "popover"] as const) {
+      const shown = blendOver(parseOklch(autofill), srgbOf(parseOklch(DARK[surface])));
+      expect(contrastRatio(srgbOf(parseOklch(none[`autofill-on-${surface}`] ?? "")), shown)).toBeCloseTo(1, 2);
+      expect(some[`autofill-on-${surface}`]).toBe(none[`autofill-on-${surface}`]);
+      expect(contrastRatio(srgbOf(parseOklch(none["ring"] ?? "")), shown)).toBeGreaterThanOrEqual(3 + MARGIN - 0.01);
+    }
+    expect(adjustTokens(DARK, false, 0)["ring"]).toBe(DARK.ring);
+    expect(parseOklch(none["ring"] ?? "").l).toBeGreaterThan(parseOklch(DARK.ring).l);
+  });
+
+  it.each(["field-on-card", "autofill-on-card"])("is a surface of the check too: a ring that is too near it fails there: %s", (surface) => {
+    const failing = checkPairs({ ...CLEAN, [surface]: "oklch(0.3 0 0)" }, false).filter((check) => check.ratio < check.minimum);
+    expect(failing.map((check) => `${check.foreground} on ${check.background}`)).toEqual([`ring on ${surface}`]);
   });
 });
 

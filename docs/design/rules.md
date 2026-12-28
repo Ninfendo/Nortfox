@@ -171,7 +171,7 @@ Patterns:
 | The server failed | 5xx, timeout | `--destructive-tint` / `--destructive-ink`, `server-off` icon | What did **not** happen, error id | `Försök igen`, `Kopiera fel-ID` |
 | You are offline | No network | `--warning-tint` / `--warning-ink`, `wifi-off` icon, one bar under the top bar, app-wide | What still works, what will sync | None. Disappears by itself |
 
-Validation errors (422) are none of these; they show on the field (section 3). Actions that need a connection show `Kräver anslutning` as their reason while offline.
+Validation errors (422) are none of these; they show on the field (section 3). Actions that need a connection show `Kräver anslutning` as their reason while offline. Where the window is under 12 rem wide, as a phone's is with a font of twice the size, the offline bar has no icon, so its words have the room, and a word that is still longer than its line breaks.
 
 ## 6. Status
 
@@ -223,7 +223,7 @@ Dialogs never stack, but for the warning before the idle sign-out, which comes o
 
 ## 9. Keyboard and focus
 
-- **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against each surface that a control sits on: the page, a card, a popover, the muted and the tinted surfaces, the sidebar, and a field's own fill, for a control inside a field ([theming.md](theming.md#aa-adjustments)). One colour in the whole app. The style Lyra has it inside an entry of a menu or of an open list, whose popup would cut it off ([theming.md](theming.md#styles)). Global `:focus-visible` rule. Never removed.
+- **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against each surface that a control sits on: the page, a card, a popover, the muted and the tinted surfaces, the sidebar, and, for a control inside a field, the field's own fill and the one that Chrome and Edge give a field that they have filled in ([theming.md](theming.md#aa-adjustments)). One colour in the whole app. The style Lyra has it inside an entry of a menu or of an open list, whose popup would cut it off ([theming.md](theming.md#styles)). Global `:focus-visible` rule. Never removed.
 - Every page starts with a `Hoppa till innehållet` skip link.
 - Tab order equals visual order, unless the screen spec gives a measured Tab path.
 - One-key shortcuts (one character with no modifier: `?`, `/`, `N`) only fire when focus is not in a field, and only while the person's switch `Kortkommandon med en tangent` is on (WCAG 2.1.4). It is on by default and sits in the Kortkommandon dialog ([app-shell.md](app-shell.md#kortkommandon)). `Ctrl K`, `Ctrl Enter` and `Esc` do not obey it.
