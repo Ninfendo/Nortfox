@@ -143,6 +143,46 @@ describe("Button", () => {
     await expect.poll(() => element.getBoundingClientRect().top - (tip()?.getBoundingClientRect().bottom ?? 0)).toBeCloseTo(6, 0);
   });
 
+  it.each([true, false])("measures its reason as it will stand when the window gets narrower, not as wide as the old place leaves it: under it %s (#257)", async (reasonUnder) => {
+    await page.viewport(1280, 640);
+    await render(
+      <div style={{ paddingTop: 120, textAlign: "right" }}>
+        <Button disabledReason={REASON} reasonUnder={reasonUnder}>
+          {LABEL}
+        </Button>
+      </div>,
+    );
+    const element = page.getByRole("button", { name: LABEL }).element();
+    await userEvent.tab();
+    await expect.poll(tip).not.toBeNull();
+    const { width, height } = tip()?.getBoundingClientRect() ?? new DOMRect();
+    // The reason's old place is outside this window, to the right.
+    await page.viewport(360, 640);
+    await expect.poll(() => document.documentElement.clientWidth).toBe(360);
+    await expect.poll(() => tip()?.getBoundingClientRect().right).toBeLessThanOrEqual(352);
+    const over = tip()?.getBoundingClientRect() ?? new DOMRect();
+    expect([over.width, over.height]).toEqual([width, height]);
+    const button = element.getBoundingClientRect();
+    expect(reasonUnder ? over.top - button.bottom : button.top - over.bottom).toBeCloseTo(6, 0);
+  });
+
+  it.each(["animation", "transition"] as const)("follows the button to where an %s around it ended, as those of a dialog that zooms in and that gets lower with its window (#257)", async (kind) => {
+    await page.viewport(360, 640);
+    await render(
+      <div data-testid="around" style={{ paddingTop: 80 }}>
+        <Button disabledReason={REASON} reasonUnder>
+          {LABEL}
+        </Button>
+      </div>,
+    );
+    await userEvent.tab();
+    await expect.poll(tip).not.toBeNull();
+    const around = page.getByTestId("around").element() as HTMLElement;
+    around.style.paddingTop = "120px";
+    around.dispatchEvent(kind === "animation" ? new AnimationEvent("animationend", { bubbles: true }) : new TransitionEvent("transitionend", { bubbles: true }));
+    await expect.poll(() => (tip()?.getBoundingClientRect().top ?? 0) - page.getByRole("button", { name: LABEL }).element().getBoundingClientRect().bottom).toBeCloseTo(6, 0);
+  });
+
   it("keeps a description that the caller gives beside its reason", async () => {
     await render(
       <>

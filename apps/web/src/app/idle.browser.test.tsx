@@ -39,6 +39,7 @@ import {
   refusal,
 } from "../../test/fake-client.ts";
 import { ownAppearance } from "../../test/appearance-server.ts";
+import { setDefaultFontSize } from "../../test/font-size.ts";
 import { holdIdleClock, type IdleClock } from "../../test/idle-clock.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
@@ -982,37 +983,80 @@ describe("Fortsätt calls getSession only", () => {
     expect(app.names()).toEqual(["getSession"]);
   });
 
-  it.each(APPEARANCE_SETTINGS.style.flatMap((style) => (["sv", "en"] as const).map((language) => [style, language] as const)))("shows the reason of Fortsätt clear of the offline text on a narrow screen: %s, %s (#257)", async (style, language) => {
-    const texts = { sv: t, en: english.t }[language];
-    await page.viewport(360, 740);
+  const LANGUAGES = { sv: t, en: english.t } as const;
+  const tip = () => document.querySelector("[data-slot=reason-tip]");
+  const UNDER = /^(?:6 px under|under, at the window's edge)$/u;
+  /** Shows the frame's start page in a style and a language, with the session of 15 minutes. */
+  async function startIn(style: (typeof APPEARANCE_SETTINGS.style)[number], language: keyof typeof LANGUAGES) {
     const app = browserWith({ ...QUARTER, user: { ...QUARTER.user, language } }, { getMyAppearance: () => Promise.resolve(ownAppearance({ style })) });
     await renderApp(app.client, "/");
-    await expect.element(page.getByRole("heading", { level: 1, name: texts("start.title") })).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 1, name: LANGUAGES[language]("start.title") })).toBeVisible();
     await expect.poll(() => document.documentElement.classList.contains(`style-${style}`), { timeout: 10_000 }).toBe(true);
     await settle();
+  }
+  /**
+   * Where the reason stands once the dialog has come to rest: its room under
+   * the button, the 6 px that it asks for or what the window's edge leaves,
+   * or over the button; whether the window has the room for it under the
+   * button; and what it covers.
+   */
+  async function placeOfReason(texts: (typeof LANGUAGES)[keyof typeof LANGUAGES]) {
+    const words = dialog(texts).getByText(texts("idle.offline"));
+    await expect.element(words).toBeVisible();
+    await expect.poll(() => tip()?.textContent).toBe(texts("outside.needs-connection"));
+    await document.fonts.ready;
+    await expect.poll(() => dialog(texts).element().getAnimations({ subtree: true })).toEqual([]);
+    await settle();
+    const over = tip()?.getBoundingClientRect() ?? new DOMRect();
+    const button = continueButton(texts).element().getBoundingClientRect();
+    const meets = (one: DOMRect) => over.top < one.bottom && over.bottom > one.top && over.left < one.right && over.right > one.left;
+    const height = document.documentElement.clientHeight;
+    const room = over.top - button.bottom;
+    const place = room < 0 ? "over" : Math.abs(room - 6) < 0.5 ? "6 px under" : Math.abs(height - over.bottom) < 0.5 ? "under, at the window's edge" : `${String(room)} px under`;
+    return { place, fits: button.bottom + over.height <= height, covers: [...(meets(words.element().getBoundingClientRect()) ? ["the text"] : []), ...(meets(button) ? ["the button"] : []), ...(over.bottom > height + 0.5 ? ["the window's edge"] : [])] };
+  }
+
+  it.each(APPEARANCE_SETTINGS.style.flatMap((style) => (["sv", "en"] as const).map((language) => [style, language] as const)))("shows the reason of Fortsätt clear of the offline text on a narrow screen: %s, %s (#257)", async (style, language) => {
+    const texts = LANGUAGES[language];
+    await page.viewport(360, 740);
+    await startIn(style, language);
     to(12, 30);
     await expect.element(continueButton(texts)).toHaveFocus();
     goOffline();
-    const words = dialog(texts).getByText(texts("idle.offline"));
-    await expect.element(words).toBeVisible();
-    const tip = () => document.querySelector("[data-slot=reason-tip]");
-    await expect.poll(() => tip()?.textContent).toBe(texts("outside.needs-connection"));
-    await document.fonts.ready;
     // The last is a window of 1280 x 1024 px at a zoom of 400 % (WCAG 2.2, 1.4.10), where the dialog scrolls in most styles.
     for (const [width, height, under] of [[320, 740, true], [360, 740, true], [320, 256, style === "lyra" || style === "mira"]] as const) {
       await page.viewport(width, height);
       await expect.poll(() => [document.documentElement.clientWidth, document.documentElement.clientHeight]).toEqual([width, height]);
-      // The dialog zooms in as it opens, and the tip follows the window.
-      await expect.poll(() => dialog(texts).element().getAnimations({ subtree: true })).toEqual([]);
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      const [text, over] = [words.element().getBoundingClientRect(), tip()?.getBoundingClientRect()];
-      const meets = over !== undefined && over.top < text.bottom && over.bottom > text.top && over.left < text.right && over.right > text.left;
-      expect([over !== undefined, meets], `${String(width)} x ${String(height)} px`).toEqual([true, false]);
-      // It stands under the button where the window has the room, and whole in the window.
-      expect((over?.top ?? 0) >= continueButton(texts).element().getBoundingClientRect().bottom, `${String(width)} x ${String(height)} px`).toBe(under);
-      expect(over?.bottom).toBeLessThanOrEqual(height);
+      const { place, fits, covers } = await placeOfReason(texts);
+      expect(covers, `${String(width)} x ${String(height)} px`).toEqual([]);
+      // It stands under the button where the window has the room.
+      expect(fits, `${String(width)} x ${String(height)} px`).toBe(under);
+      expect(place, `${String(width)} x ${String(height)} px`).toMatch(under ? UNDER : /^over$/u);
     }
+  });
+
+  it.each(
+    APPEARANCE_SETTINGS.style.flatMap((style) =>
+      (
+        [
+          ["sv", 360, 740, 16],
+          ["en", 360, 740, 32],
+          ["sv", 320, 256, 16],
+        ] as const
+      ).map(([language, width, height, font]) => ({ style, language, width, height, font })),
+    ),
+  )("shows the reason of Fortsätt clear of the button, its focus ring and the offline text when the browser was offline as the dialog opened, which zooms in: $style, $language, $width x $height px, a font of $font px (#257)", async ({ style, language, width, height, font }) => {
+    onTestFinished(() => setDefaultFontSize(16));
+    await setDefaultFontSize(font);
+    await page.viewport(width, height);
+    await startIn(style, language);
+    goOffline();
+    to(12, 30);
+    await expect.element(continueButton(LANGUAGES[language])).toHaveFocus();
+    // Nothing moves the page or the window: the end of the zoom alone tells of the button's place.
+    const { place, fits, covers } = await placeOfReason(LANGUAGES[language]);
+    expect(covers).toEqual([]);
+    expect(place).toMatch(fits ? UNDER : /^over$/u);
   });
 
   it("hides the reason over Fortsätt with Esc while the browser is offline, sends nothing, and leaves Kortkommandon open behind it", async () => {

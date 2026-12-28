@@ -197,7 +197,7 @@ Variants: primary (`--primary`), secondary (`--secondary`), outline (`--border` 
   - Dialog: footer, right-aligned, `Avbryt` left of the primary.
 - **Labels** start with a verb and say what happens: `Bokför`, `Attestera`, `Lås perioden`. Never `Ja`. Where NortFox follows an established accounting workflow, that workflow's own labels and messages are kept as they are, including `OK` in the delete confirmation.
 - **Destructive colour** only on the button that confirms a destructive action, inside the dialog. On the page the same action is an outline button.
-- **Unavailable:** prefer an enabled button that explains on click. If disabled (`aria-disabled`), the reason shows as a tooltip on hover and on focus and is the button's accessible description. The tooltip stands over the button. A screen can put it under, as the idle warning does, whose offline text stands right above ([app-shell.md](app-shell.md)). By default it stays focusable; whether it is a Tab stop follows the screen spec.
+- **Unavailable:** prefer an enabled button that explains on click. If disabled (`aria-disabled`), the reason shows as a tooltip on hover and on focus and is the button's accessible description. The tooltip stands over the button, clear of its focus ring where the window has the room. A screen can put it under, as the idle warning does, whose offline text stands right above ([app-shell.md](app-shell.md)). By default it stays focusable; whether it is a Tab stop follows the screen spec.
 - **Icon-only** buttons have `aria-label` and a tooltip. Shortcuts show in the tooltip. Whether a view also shows them on screen follows its screen spec; the voucher screens show none.
 
 ### A link to another site
