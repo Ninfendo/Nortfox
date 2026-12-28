@@ -14,7 +14,7 @@ import type { Operations, RecoveryCode, Session } from "@nortfox/client";
 import type { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, refusal } from "../../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { held } from "../../../test/held.ts";
 import { holdIdleClock } from "../../../test/idle-clock.ts";
@@ -25,8 +25,11 @@ import { PASSWORD, button, cancel, dialog, field, notice, password, verify } fro
 import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderAppInHistory } from "../../../test/render-app.tsx";
 import { CODES, card, securityServer, showSecurity } from "../../../test/security-cards.ts";
+import { renderInLanguage } from "../../../test/texts.tsx";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
+import type { SecretBox } from "../shared/secret-views.ts";
+import { RecoveryDialog } from "./recovery-dialog.tsx";
 
 const { t } = ME_TEXTS.sv;
 
@@ -185,7 +188,7 @@ describe("with a personnummer", () => {
     await shows();
     server.becomes({ ...server.me(), personalIdentityNumber: PIN });
     window.dispatchEvent(new Event("focus"));
-    await expect.poll(() => card(CARD).element().textContent).toContain(LOCKED);
+    await expect.element(page.getByText(LOCKED, { exact: true })).toBeInTheDocument();
     await expect.element(codeDialog().getByText(CODE, { exact: true })).toBeVisible();
     await closes();
     await expect.poll(() => document.activeElement?.textContent).toBe(LOCKED);
@@ -465,6 +468,30 @@ describe("the code's dialog", () => {
     await expect.element(box()).toHaveFocus();
   });
 
+  it("is as wide as the verification dialog before it on a wide window, also with a small font", async () => {
+    await setDefaultFontSize(12);
+    await showSecurity(securityServer().client());
+    await userEvent.click(make());
+    await expect.element(password()).toHaveFocus();
+    // Its own width, not the one that it is drawn with while it opens.
+    const before = (dialog().element() as HTMLElement).offsetWidth;
+    await verify();
+    await shows();
+    expect((codeDialog().element() as HTMLElement).offsetWidth).toBe(before);
+  });
+
+  it("once it has closed, the button that gets the focus stands inside a window that has become lower, as on a phone that is turned", async () => {
+    await page.viewport(360, 800);
+    await showSecurity(securityServer().client());
+    await asks();
+    await shows();
+    await page.viewport(360, 300);
+    await closes();
+    await expect.element(make()).toHaveFocus();
+    await expect.poll(() => Math.ceil(make().element().getBoundingClientRect().bottom)).toBeLessThanOrEqual(300);
+    expect(make().element().getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+  });
+
   it.each([
     [320, 16],
     [320, 32],
@@ -552,9 +579,9 @@ describe("a code whose answer is lost (O6's half)", () => {
 });
 
 describe("a person who gives up on the code while it is made", () => {
-  it("after a try that got no answer, the card says that the old code may have stopped working, and the next press takes that away", async () => {
+  it("after a try that got no answer, the card says that the old code may have stopped working, the next press takes that away, and a second try with no answer brings it back", async () => {
     const server = securityServer();
-    server.createRecoveryCode.mockRejectedValueOnce(dropped());
+    server.createRecoveryCode.mockRejectedValueOnce(dropped()).mockRejectedValueOnce(dropped());
     await showSecurity(server.client());
     await asks();
     await expect.element(dialog().getByRole("alert")).toBeVisible();
@@ -568,6 +595,10 @@ describe("a person who gives up on the code while it is made", () => {
     await userEvent.click(make());
     await expect.element(password()).toHaveFocus();
     expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    await verify();
+    await expect.element(dialog().getByRole("alert")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(unsure()).toBeVisible();
   });
 
   it("an answer that comes once the dialog has closed is not shown: the card says that the old code may have stopped working, takes no focus from where the person has gone, and Skapa en ny återställningskod is busy until then, so two codes are never on their way at once", async () => {
@@ -600,6 +631,23 @@ describe("a person who gives up on the code while it is made", () => {
     await expect.element(elsewhere).toHaveFocus();
     expectGone();
     expect(calls).toBe(1);
+  });
+
+  it("another person who signs in in the same tab has a button that is not busy: the call is not theirs", async () => {
+    const out = held<RecoveryCode>();
+    const { shown } = await showSecurity(securityServer().client({ createRecoveryCode: (_, options) => out.call(options) }));
+    await asks();
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(make()).toHaveAttribute("aria-busy", "true");
+    await shown.unmount();
+    await showSecurity(securityServer(ANOTHER_IN_COMPANY).client());
+    await expect.element(make()).not.toHaveAttribute("aria-busy");
+    await asks();
+    await shows();
+    out.answer().reject(wrongPassword());
+    await aWhile();
+    await closes();
   });
 
   it("while a try runs that is then refused, the card says nothing: the old code counts", async () => {
@@ -699,6 +747,21 @@ describe("what the page keeps of the code (O1, O3 and O5's halves)", () => {
     await expect.element(box()).not.toBeChecked();
   });
 
+  it("takes the address of its file with it as the browser leaves the page right after Ladda ner kodfil, in the event itself (S5)", async () => {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    const made = vi.spyOn(URL, "createObjectURL");
+    const revoked = vi.spyOn(URL, "revokeObjectURL");
+    await showSecurity(securityServer().client());
+    await asks();
+    await shows();
+    // Without a wait: the next task would revoke it too.
+    (codeDialog().getByRole("button", { name: "Ladda ner kodfil", exact: true }).element() as HTMLElement).click();
+    expect(made).toHaveBeenCalledOnce();
+    expect(revoked).not.toHaveBeenCalled();
+    leavePage();
+    expect(revoked).toHaveBeenCalledExactlyOnceWith(made.mock.results[0]?.value);
+  });
+
   it("goes with the session: the login page shows, and keeps nothing", async () => {
     const server = securityServer(SESSION_IN_COMPANY);
     await showSecurity(server.client());
@@ -751,6 +814,16 @@ describe("what the page keeps of the code (O1, O3 and O5's halves)", () => {
     expect(await made.alive()).toBe(1);
     leavePage();
     expect(await made.alive()).toBe(0);
+  });
+
+  it("goes from the box that the card keeps it in as the browser leaves the page, in the event itself: React may keep the box itself for longer", async () => {
+    const made: SecretBox<RecoveryCode> = { secret: { code: CODE } };
+    const closes = vi.fn();
+    await renderInLanguage("sv", <RecoveryDialog made={made} heading={{ current: null }} onClose={closes} finalFocus={() => null} />);
+    await expect.element(codeDialog().getByText(CODE, { exact: true })).toBeVisible();
+    leavePage();
+    expect(made.secret).toEqual({ code: "" });
+    expect(closes).toHaveBeenCalledOnce();
   });
 
   it.each<readonly [string, () => Promise<void>]>([

@@ -38,7 +38,7 @@ import { useMeTexts } from "../texts.ts";
 import { useClosed } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
 import { AnswerLost, CARD_BUTTON, Card } from "./card.tsx";
-import { RecoveryDialog } from "./recovery-dialog.tsx";
+import { CLOSED, RecoveryDialog } from "./recovery-dialog.tsx";
 
 /** The people whose call for a code runs, by user id. The call outlives the card, and so does this. */
 const making = new Set<string>();
@@ -51,20 +51,25 @@ function onMaking(changed: () => void): () => void {
   };
 }
 
-/** Says that a call of the person's runs, until it ends. */
+/** Notes whether a call of the person's runs, and tells every card. */
+function note(person: string, runs: boolean): void {
+  if (runs) {
+    making.add(person);
+  } else {
+    making.delete(person);
+  }
+  for (const changed of listeners) {
+    changed();
+  }
+}
+
+/** Notes that a call of the person's runs, until it ends. */
 async function whileMaking<T>(person: string, sends: () => Promise<T>): Promise<T> {
-  const tell = () => {
-    for (const changed of listeners) {
-      changed();
-    }
-  };
-  making.add(person);
-  tell();
+  note(person, true);
   try {
     return await sends();
   } finally {
-    making.delete(person);
-    tell();
+    note(person, false);
   }
 }
 
@@ -86,7 +91,7 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
   const heading = useRef<HTMLHeadingElement>(null);
   const [asks, setAsks] = useState(false);
   // The new code, while its dialog is open.
-  const [made, setMade] = useState<SecretBox<RecoveryCode> | undefined>(undefined);
+  const [made, setMade] = useState<SecretBox<RecoveryCode>>(CLOSED);
   // What became of a code that the person never saw: it was made, or it may have been.
   const [unseen, setUnseen] = useState<"made" | "unsure" | undefined>(undefined);
   // Whether the server has said that there is a personnummer, before getMe did.
@@ -94,7 +99,7 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
   // Whether the person has been told what became of the code that they asked for last.
   const told = useRef(false);
   const close = useCallback(() => {
-    setMade(undefined);
+    setMade(CLOSED);
   }, []);
   /** The person has gone from a code that the server has made, or may have. */
   const gaveUp = () => {

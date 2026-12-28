@@ -97,11 +97,12 @@ describe("Ladda ner kodfil", () => {
   it("revokes the address when the view closes before that, as when the browser leaves the page, and only once", async () => {
     const view = await renderInLanguage("sv", <CodeFileButton code={CODE} />);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // The press does both before it returns. A wait of vitest's would let the next task run.
     press();
-    await vi.waitUntil(() => steps.length >= 2);
     expect(did()).toEqual(["made", "pressed"]);
     await view.unmount();
     expect(did()).toEqual(["made", "pressed", "revoked"]);
+    expect(vi.getTimerCount()).toBe(0);
     vi.runAllTimers();
     vi.useRealTimers();
     expect(did()).toEqual(["made", "pressed", "revoked"]);

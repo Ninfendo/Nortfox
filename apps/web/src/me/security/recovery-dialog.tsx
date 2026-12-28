@@ -29,15 +29,18 @@ import { useMeTexts } from "../texts.ts";
 import { CopyButton } from "./card.tsx";
 import { CodeFileButton } from "./code-file.tsx";
 
-/** What the box of the state holds once the dialog has closed. */
+/** What a box holds once its dialog has closed. */
 const NONE: RecoveryCode = { code: "" };
+
+/** The box while there is no code to show, and the dialog is closed. */
+export const CLOSED: SecretBox<RecoveryCode> = { secret: NONE };
 
 /** The checkbox: ticked or not, and whether a press has asked for the tick. */
 type Tick = "clear" | "missing" | "ticked";
 
 export interface RecoveryDialogProps {
-  /** The code, while the dialog is open. */
-  readonly made: SecretBox<RecoveryCode> | undefined;
+  /** The code, which opens the dialog, or CLOSED. */
+  readonly made: SecretBox<RecoveryCode>;
   /** The dialog's heading, which has the focus as it opens. */
   readonly heading: RefObject<HTMLHeadingElement | null>;
   /** Takes the code from the card, which closes the dialog. */
@@ -49,16 +52,15 @@ export interface RecoveryDialogProps {
 export function RecoveryDialog({ made, heading, onClose, finalFocus }: RecoveryDialogProps) {
   const [tick, setTick] = useState<Tick>("clear");
   const drop = useCallback(() => {
-    if (made !== undefined) {
-      made.secret = NONE;
-    }
+    made.secret = NONE;
     setTick("clear");
     onClose();
   }, [made, onClose]);
-  const open = made !== undefined;
+  const open = made !== CLOSED;
   useSecretView(open ? drop : undefined);
   useHoldsReload(open);
-  const { shows, keepMounted } = useDialogOver(open);
+  // The code and its box are in the state here and in the card, so the dialog need not stay in the document while the page is covered.
+  const { shows } = useDialogOver(open);
   const ticked = tick === "ticked";
   return (
     <Dialog
@@ -73,13 +75,12 @@ export function RecoveryDialog({ made, heading, onClose, finalFocus }: RecoveryD
     >
       <DialogContent
         showCloseButton={false}
-        keepMounted={keepMounted}
         initialFocus={heading}
         finalFocus={finalFocus}
-        className="w-[440px] max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
+        className="w-[440px] max-w-[calc(100%-2rem)]"
       >
         {/* The key takes the code, and the address of its file, from the document as the dialog closes, not when it has faded. */}
-        <CodeOnce key={open ? "open" : "closed"} code={made?.secret.code ?? ""} heading={heading} tick={tick} onTick={setTick} onClose={drop} />
+        <CodeOnce key={open ? "open" : "closed"} code={made.secret.code} heading={heading} tick={tick} onTick={setTick} onClose={drop} />
       </DialogContent>
     </Dialog>
   );
