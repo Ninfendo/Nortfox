@@ -27,3 +27,25 @@ export function watched<T extends object>(give: () => T) {
     },
   };
 }
+
+/**
+ * The same for a call that the test answers when it likes, as for an answer
+ * that comes after its view has closed. held.ts keeps the promise of its last
+ * call, and so its answer. This one lets go of both as it answers.
+ */
+export function watchedLater<T extends object>(give: () => T) {
+  const { call, alive } = watched(give);
+  let waits: ((answer: Promise<T>) => void) | undefined;
+  return {
+    call: () =>
+      new Promise<T>((resolve) => {
+        waits = resolve;
+      }),
+    /** Answers the call that came last. */
+    answer: () => {
+      waits?.(call());
+      waits = undefined;
+    },
+    alive,
+  };
+}

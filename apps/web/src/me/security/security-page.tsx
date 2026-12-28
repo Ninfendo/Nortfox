@@ -13,6 +13,7 @@ import { ME_QUERY_KEY, READ_AGAIN_WITH_SESSION } from "../../app/session.tsx";
 import { ReadPlace } from "../shared/read-place.tsx";
 import { useSessionQuery } from "../shared/session-query.ts";
 import { useMeTexts } from "../texts.ts";
+import { AuthenticatorCard } from "./authenticator-card.tsx";
 import { PasswordCard } from "./password-card.tsx";
 import { TwoStepCard } from "./two-step-card.tsx";
 
@@ -26,6 +27,7 @@ export function SecurityPage({ session }: { readonly session: Session }) {
         <>
           <PasswordCard email={user.email} />
           <TwoStepCard session={session} twoStep={twoStep} showMeanwhile={showMeanwhile} />
+          <AuthenticatorCard session={session} />
         </>
       )}
     </ReadPlace>

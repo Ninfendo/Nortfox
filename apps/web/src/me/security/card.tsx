@@ -2,9 +2,11 @@
 
 // What Säkerhet's cards share (docs/design/screens/profile.md, section 2):
 // a card for each block, with the block's heading in it and a button of its
-// own. A word that is wider than the card breaks.
+// own. A word that is wider than the card breaks. A card that shows a secret
+// once also says when its answer got lost, so it cannot be shown again.
 
-import { useId, type ReactNode } from "react";
+import { CircleAlert } from "lucide-react";
+import { useId, type ReactNode, type RefObject } from "react";
 
 export interface CardProps {
   readonly title: string;
@@ -25,3 +27,19 @@ export function Card({ title, children }: CardProps) {
 
 /** The classes of a card's button, whose words break too where the card is narrower than they are, as with a large font. */
 export const CARD_BUTTON = "min-h-fit max-w-full self-start py-1 whitespace-normal";
+
+export interface AnswerLostProps {
+  /** The text's place, for the focus as the change's dialog closes. */
+  readonly place: RefObject<HTMLDivElement | null>;
+  readonly children: ReactNode;
+}
+
+/** What a card says when the server has made a secret whose answer never came: the same key brings no new answer (issue #148, 409 answer-shown-once). */
+export function AnswerLost({ place, children }: AnswerLostProps) {
+  return (
+    <div ref={place} role="alert" data-look="refusal" tabIndex={-1} className="flex items-start gap-2 rounded-lg bg-destructive-tint p-3 text-destructive-ink">
+      <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <span className="min-w-0">{children}</span>
+    </div>
+  );
+}

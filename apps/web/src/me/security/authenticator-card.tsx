@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// "Autentiseringsapp" (docs/design/screens/profile.md, section 2; issue
+// #148): the app whose code is the second step of a password sign-in, and
+// the change to another app or phone. "Byt autentiseringsapp" opens the
+// verification dialog. The server then makes a new secret, which shows in
+// the card in place of its text: as a QR code that the page draws
+// (shared/qr-code.tsx), and as its key in groups of four. A code of the new
+// app confirms it, and the old app counts until then. So "Avbryt", another
+// section and a closed tab change nothing, and starting again gives another
+// secret in place of the one that waits.
+//
+// The secret shows once, and lives in this card's state alone, never in a
+// cache, an address or storage. It goes when its view closes: with "Avbryt",
+// once the code has confirmed it, with the card, and when the browser leaves
+// the page, which it may keep as it stands (shared/secret-views.ts). An
+// answer that comes once the person has closed the dialog, or has left the
+// section, is dropped before it gets into any state. While the view shows, a
+// file of the app that fails does not reload the page (app/chunk-reload.tsx):
+// a reload would not bring the secret back.
+//
+// An answer that got lost cannot be shown again: "Försök igen" sends the same
+// key, and the server says answer-shown-once. The card then says so, and
+// "Byt autentiseringsapp" starts again with a new key and a new verification.
+// A confirmation that got no answer may be made all the same. Its "Försök
+// igen" settles it, and a person who leaves the view instead is told to keep
+// both apps: which of them counts shows at the next sign-in.
+//
+// The server knows one waiting secret, so the card has one call on its way at
+// a time: after a view that closed while its call ran, "Byt
+// autentiseringsapp" is busy until the call has ended.
+
+import type { Session, TotpEnrolment } from "@nortfox/client";
+import { message } from "@nortfox/i18n";
+import { Button } from "@nortfox/ui";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { useClient } from "../../api/client.ts";
+import { useHoldsReload } from "../../app/chunk-reload.tsx";
+import { useOnline } from "../../app/online.ts";
+import { authenticatorKeyOf } from "../../shared/authenticator-key.ts";
+import { CodeField } from "../../shared/fields.tsx";
+import { QrCode } from "../../shared/qr-code.tsx";
+import { goneFrom } from "../shared/gone-from.ts";
+import { focusWrong } from "../shared/in-view.ts";
+import { useMeCache } from "../shared/me-cache.ts";
+import { useNotices } from "../shared/notices.tsx";
+import { useSecretView } from "../shared/secret-views.ts";
+import { useMeTexts } from "../texts.ts";
+import { ChangeFailure } from "../verification/change-failure.tsx";
+import { fieldText } from "../verification/refusal-texts.ts";
+import { useChange, useClosed, type ChangeOptions } from "../verification/use-change.ts";
+import { VerifyDialog } from "../verification/verify-dialog.tsx";
+import { AnswerLost, CARD_BUTTON, Card } from "./card.tsx";
+
+/** Puts a text on the clipboard. A browser that does not let the page leaves it on the page, to be copied by hand. */
+async function copy(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // The text stands beside the button.
+  }
+}
+
+export interface AuthenticatorCardProps {
+  readonly session: Session;
+}
+
+export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
+  const { t } = useMeTexts();
+  const client = useClient();
+  const { online } = useOnline();
+  const button = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lostText = useRef<HTMLDivElement>(null);
+  const [asks, setAsks] = useState(false);
+  // The new app's secret, while its view shows.
+  const [made, setMade] = useState<TotpEnrolment | undefined>(undefined);
+  // Whether the server has made a secret whose answer never came.
+  const [lost, setLost] = useState(false);
+  const [runs, setRuns] = useState(false);
+  /** Says that a call of the card's runs, until it ends. */
+  const tracked = async <T,>(sends: () => Promise<T>): Promise<T> => {
+    setRuns(true);
+    try {
+      return await sends();
+    } finally {
+      setRuns(false);
+    }
+  };
+  const drop = useCallback(() => {
+    setMade(undefined);
+  }, []);
+  return (
+    <Card title={t("me.security.app")}>
+      {made === undefined ? (
+        <>
+          <p>{t("me.security.app-intro")}</p>
+          {lost && <AnswerLost place={lostText}>{t("me.security.app-lost")}</AnswerLost>}
+          <Button
+            ref={button}
+            type="button"
+            variant="outline"
+            className={CARD_BUTTON}
+            busy={runs && !asks}
+            disabledReason={online ? undefined : t("outside.needs-connection")}
+            onClick={() => {
+              setLost(false);
+              setAsks(true);
+            }}
+          >
+            {t("me.security.app-change")}
+          </Button>
+        </>
+      ) : (
+        <NewApp made={made} heading={heading} send={(body, options) => tracked(() => client.confirmTotp(body, options))} onDrop={drop} toButton={() => button.current?.focus()} />
+      )}
+      {/* It stands beside what the answer replaces, so it can give the focus to the secret's heading. */}
+      <VerifyDialog
+        session={session}
+        open={asks}
+        change={{}}
+        send={(_, verification, options) => tracked(() => client.enrolTotp({ verification }, options))}
+        notDone={t("me.security.app-not-made")}
+        onDone={(answer, _, late) => {
+          if (!late) {
+            setMade(answer);
+          }
+        }}
+        onRefused={({ code }) => {
+          if (code !== "answer-shown-once") {
+            return false;
+          }
+          setLost(true);
+          return true;
+        }}
+        onClose={() => {
+          setAsks(false);
+        }}
+        finalFocus={() => heading.current ?? lostText.current ?? button.current}
+      />
+    </Card>
+  );
+}
+
+interface NewAppProps {
+  readonly made: TotpEnrolment;
+  /** The view's heading, which has the focus as the view opens. */
+  readonly heading: RefObject<HTMLHeadingElement | null>;
+  /** Sends the code. */
+  readonly send: (body: { readonly code: string }, options: ChangeOptions) => Promise<void>;
+  /** Drops the secret, which closes the view. */
+  readonly onDrop: () => void;
+  /** Gives the focus to the button that stands there once the view has closed. */
+  readonly toButton: () => void;
+}
+
+/** The new app's secret, with the code that confirms it. */
+function NewApp({ made, heading, send, onDrop, toButton }: NewAppProps) {
+  const texts = useMeTexts();
+  const { t } = texts;
+  const { say } = useNotices();
+  const { readAgain } = useMeCache();
+  const view = useRef<HTMLDivElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const [code, setCode] = useState("");
+  const [short, setShort] = useState(false);
+  const { run, busy, waits, failure, online, clear } = useChange(send, undefined, () => {
+    say(message("me.security.app-unsure"));
+  });
+  const closed = useClosed();
+  useSecretView(onDrop);
+  useHoldsReload(true);
+  const { key, grouped } = authenticatorKeyOf(made.otpauthUri);
+
+  const wrong = failure?.kind === "refused" ? fieldText(failure.problem, "/code") : undefined;
+  useEffect(() => {
+    if (wrong !== undefined && !goneFrom(form.current)) {
+      focusWrong(field.current);
+    }
+  }, [failure]);
+
+  const submit = async (again: boolean) => {
+    const tooShort = code.length < 6;
+    // What is wrong shows before its field gets the focus.
+    flushSync(() => {
+      setShort(tooShort);
+      if (tooShort) {
+        clear();
+      }
+    });
+    if (tooShort) {
+      focusWrong(field.current);
+      return;
+    }
+    const { done } = await run({ code }, again);
+    if (done) {
+      if (!closed()) {
+        const gone = goneFrom(view.current);
+        flushSync(onDrop);
+        if (!gone) {
+          toButton();
+        }
+      }
+      say(message("me.notice.app"));
+      void readAgain();
+    }
+  };
+
+  return (
+    <div ref={view} className="flex flex-col gap-4">
+      <h4 ref={heading} tabIndex={-1} className="font-medium outline-none">
+        {t("me.security.app-add")}
+      </h4>
+      <p>{t("me.security.app-old-works")}</p>
+      <QrCode text={made.otpauthUri} label={t("invitation.qr-code")} />
+      {key !== "" && (
+        <>
+          <div className="flex flex-col gap-1">
+            <p className="font-medium">{t("invitation.key")}</p>
+            <p className="font-num tabular-nums tracking-wider">{grouped}</p>
+          </div>
+          <Button type="button" variant="outline" className={CARD_BUTTON} aria-label={t("me.security.app-copy")} onClick={() => void copy(key)}>
+            {t("invitation.copy")}
+          </Button>
+        </>
+      )}
+      <p>{t("me.security.app-shown-once")}</p>
+      <form
+        ref={form}
+        noValidate
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit(false);
+        }}
+      >
+        <ChangeFailure failure={wrong === undefined ? failure : undefined} notDone={t("me.security.app-unsure")} busy={busy} onRetry={() => void submit(true)} />
+        <CodeField label={t("login.code")} inputRef={field} value={code} readOnly={busy} onChange={setCode} error={short ? t("recovery.email-code-missing") : wrong && texts.text(wrong)} />
+        {/* It says aria-live too, so the text is read behind another card's dialog (shared/notices.tsx). */}
+        <p role="status" aria-live="polite" className="text-sm empty:sr-only">
+          {waits && t("me.refusal.idempotency-key-in-use")}
+        </p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className={CARD_BUTTON}
+            onClick={() => {
+              flushSync(onDrop);
+              toButton();
+            }}
+          >
+            {t("me.verify.cancel")}
+          </Button>
+          {/* Not the primary button: a view has one, and the section's is "Byt lösenord". */}
+          <Button type="submit" variant="outline" className={CARD_BUTTON} busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")}>
+            {t("me.security.app-confirm")}
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}

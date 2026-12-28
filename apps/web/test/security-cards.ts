@@ -2,8 +2,9 @@
 
 // What the tests of Säkerhet's cards share (issue #148, S1 to S6): the
 // made-up server of one person (personal-rows.ts), which also takes a new
-// password and a new two-step choice, as the real one does; and each card by
-// its heading. The people and the passwords are made up.
+// password and a new two-step choice, and makes a new authenticator secret,
+// another one each time, as the real one does; and each card by its heading.
+// The people, the passwords and the secrets are made up.
 
 import type { Me, Operations, Session } from "@nortfox/client";
 import { expect, vi } from "vitest";
@@ -14,7 +15,13 @@ import { renderApp } from "./render-app.tsx";
 
 export const NEW_PASSWORD = "a-made-up-new-password";
 
-/** The made-up server of the person of `session`, with `more` in getMe's answer. It takes any password: a test gives the refusals. */
+/** The keys of the made-up server's authenticator secrets, in the order that it makes them, and the first one as the card shows it. */
+export const KEYS = ["MADEUPKEYMADEUPKEYMADEUPKEYMADEU", "ANOTHERMADEUPKEYANOTHERMADEUPKEY"] as const;
+export const GROUPED_KEY = "MADE UPKE YMAD EUPK EYMA DEUP KEYM ADEU";
+/** The address of a secret, as enrolTotp answers it. */
+export const uriOf = (key: string) => `otpauth://totp/NortFox:elin.sten%40example.org?secret=${key}&issuer=NortFox`;
+
+/** The made-up server of the person of `session`, with `more` in getMe's answer. It takes any password and any code: a test gives the refusals. */
 export function securityServer(session: Session = SESSION, more: Partial<Me> = {}) {
   const server = personServer(session, more);
   const changePassword = vi.fn<Operations["changePassword"]>(() => Promise.resolve());
@@ -22,11 +29,20 @@ export function securityServer(session: Session = SESSION, more: Partial<Me> = {
     server.becomes({ ...server.me(), twoStep });
     return Promise.resolve();
   });
+  let secrets = 0;
+  const enrolTotp = vi.fn<Operations["enrolTotp"]>(() => {
+    const key = KEYS[secrets % KEYS.length] ?? "";
+    secrets += 1;
+    return Promise.resolve({ otpauthUri: uriOf(key) });
+  });
+  const confirmTotp = vi.fn<Operations["confirmTotp"]>(() => Promise.resolve());
   return {
     ...server,
     changePassword,
     updateTwoStep,
-    client: (others: Partial<Operations> = {}) => server.client({ changePassword, updateTwoStep, ...others }),
+    enrolTotp,
+    confirmTotp,
+    client: (others: Partial<Operations> = {}) => server.client({ changePassword, updateTwoStep, enrolTotp, confirmTotp, ...others }),
   };
 }
 

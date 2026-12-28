@@ -7,8 +7,10 @@
 // 429 and 503 show their texts with no countdown. The forms here are made
 // up, as the pages' own forms use the dialog (verify-dialog.tsx) and the
 // hook (use-change.ts), but for Byt lösenord, whose key knows neither of its
-// passwords (security/password-card.tsx). The client sends the key that it
-// is given as the Idempotency-Key header (packages/client/src/client.test.ts).
+// passwords (security/password-card.tsx), and for Byt autentiseringsapp, both
+// of whose writes know nothing but proofs (security/authenticator-card.tsx).
+// The client sends the key that it is given as the Idempotency-Key header
+// (packages/client/src/client.test.ts).
 
 import type { Operations, Profile } from "@nortfox/client";
 import { useRef, useState } from "react";
@@ -215,6 +217,23 @@ describe("the key of a change", () => {
     }
     const [first, second] = changePassword.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey);
     expect(second).not.toBe(first);
+  });
+
+  it("after a success, Byt autentiseringsapp's next change sends new Idempotency-Keys for the secret and for its code, or the server would say that a second app is confirmed, and keep the first", async () => {
+    const { client, enrolTotp, confirmTotp } = securityServer();
+    await showSecurity(client());
+    const button = page.getByRole("button", { name: "Byt autentiseringsapp", exact: true });
+    for (const count of [1, 2]) {
+      await userEvent.click(button);
+      await verify();
+      await expect.element(card("Autentiseringsapp").getByRole("heading", { level: 4 })).toHaveFocus();
+      await userEvent.fill(page.getByLabelText("Kod", { exact: true }), "123458");
+      await userEvent.keyboard("{Enter}");
+      await expect.element(button).toHaveFocus();
+      expect(confirmTotp).toHaveBeenCalledTimes(count);
+    }
+    const keys = [...enrolTotp.mock.calls, ...confirmTotp.mock.calls].map(([, { idempotencyKey }]) => idempotencyKey);
+    expect(new Set(keys).size).toBe(4);
   });
 });
 

@@ -122,6 +122,7 @@ export const meSv = {
   "me.notice.pin": "Personnumret är tillagt.",
   "me.notice.password": "Lösenordet är bytt.",
   "me.notice.two-step": "Tvåstegsverifieringen är sparad.",
+  "me.notice.app": "Den nya appen gäller nu. Dina andra inloggningar har avslutats.",
 
   // Säkerhet, a card for each block. "Byt lösenord", the first card's
   // heading and its button, is established. Provisional: the name of its
@@ -140,6 +141,24 @@ export const meSv = {
   "me.security.two-step-ends": "Dina andra inloggningar avslutas när du sparar.",
   "me.security.two-step.new_device_90_days": "På nya enheter och var 90:e dag på en känd enhet",
   "me.security.two-step.every_login": "Vid varje inloggning",
+  // "Autentiseringsapp" is a block of NortFox's own, and all its words are
+  // provisional: the card's text and its button, and then the new app's
+  // secret, with the whole name of its "Kopiera". The last three say what a
+  // failure left: the key was made and its answer lost, no key was made, and
+  // a confirmation got no answer, so either app may be the one that counts.
+  // "Nyckel", "Kopiera", the QR code's name and "Kod" are the invitation
+  // page's and the login page's.
+  "me.security.app": "Autentiseringsapp",
+  "me.security.app-intro": "Koden från appen är det andra steget när du loggar in. Byter du telefon eller app lägger du till NortFox i den nya appen här.",
+  "me.security.app-change": "Byt autentiseringsapp",
+  "me.security.app-add": "Lägg till NortFox i den nya appen",
+  "me.security.app-old-works": "Den gamla appen fungerar tills du har bekräftat med en kod från den nya.",
+  "me.security.app-copy": "Kopiera nyckeln",
+  "me.security.app-shown-once": "Nyckeln visas bara en gång.",
+  "me.security.app-confirm": "Bekräfta",
+  "me.security.app-lost": "Nyckeln kan inte visas igen. Den gamla appen gäller fortfarande. Välj Byt autentiseringsapp för att få en ny nyckel.",
+  "me.security.app-not-made": "Den gamla appen gäller fortfarande.",
+  "me.security.app-unsure": "Det är inte säkert vilken app som gäller. Behåll NortFox i båda apparna tills du har loggat in nästa gång.",
 
   // Kontoaktivitet: the heading over the list, the line under it, and the
   // form of an event's line with the one thing that it is about are

@@ -89,6 +89,7 @@ export const meEn = {
   "me.notice.pin": "The personal identity number is added.",
   "me.notice.password": "The password is changed.",
   "me.notice.two-step": "The two-step verification is saved.",
+  "me.notice.app": "The new app is in use now. You are signed out everywhere else.",
 
   // Security: the password, and how often a sign-in asks for a code, whose choices the account activity names too.
   "me.security.password": "Change password",
@@ -100,6 +101,17 @@ export const meEn = {
   "me.security.two-step-ends": "You are signed out everywhere else when you save.",
   "me.security.two-step.new_device_90_days": "On new devices, and every 90 days on a known device",
   "me.security.two-step.every_login": "At every sign-in",
+  "me.security.app": "Authenticator app",
+  "me.security.app-intro": "The code from the app is the second step when you sign in. If you change your phone or app, add NortFox to the new app here.",
+  "me.security.app-change": "Change authenticator app",
+  "me.security.app-add": "Add NortFox to the new app",
+  "me.security.app-old-works": "The old app works until you have confirmed with a code from the new one.",
+  "me.security.app-copy": "Copy the key",
+  "me.security.app-shown-once": "The key is shown only once.",
+  "me.security.app-confirm": "Confirm",
+  "me.security.app-lost": "The key cannot be shown again. The old app still works. Choose Change authenticator app to get a new key.",
+  "me.security.app-not-made": "The old app still works.",
+  "me.security.app-unsure": "It is not certain which app is in use. Keep NortFox in both apps until you have signed in once more.",
 
   // Account activity.
   "me.activity.title": "Latest activity on your account",

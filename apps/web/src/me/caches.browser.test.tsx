@@ -19,7 +19,7 @@ import { dropped } from "../../test/online.ts";
 import { CODE, PASSWORD, button, dialog, field, notice, open, password, personServer, row, verify } from "../../test/personal-rows.ts";
 import { ME_TEXTS } from "../../test/profile.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { NEW_PASSWORD, card, securityServer } from "../../test/security-cards.ts";
+import { GROUPED_KEY, KEYS, NEW_PASSWORD, card, securityServer } from "../../test/security-cards.ts";
 
 const PIN = "19900101-2385";
 const BANKID: LoginMethods = { ...NO_METHODS, bankId: true };
@@ -149,6 +149,27 @@ it.each<readonly [string, Partial<Operations>, () => Promise<void>]>([
   expect(caches()).toContain(SESSION.user.email);
   expect(caches()).not.toContain(PASSWORD);
   expect(caches()).not.toContain(NEW_PASSWORD);
+});
+
+it("the new authenticator app's address and key, its code and the password are in no cache: not while the secret shows, not once it is confirmed, and not after Avbryt", async () => {
+  const caches = await shown();
+  const holdNone = () => {
+    expect(caches()).toContain(SESSION.user.email);
+    for (const secret of ["otpauth", ...KEYS, GROUPED_KEY, CODE, PASSWORD]) {
+      expect(caches()).not.toContain(secret);
+    }
+  };
+  await toSecurity();
+  for (const ends of [() => userEvent.keyboard("{Enter}"), () => userEvent.click(button("Avbryt"))]) {
+    await userEvent.click(button("Byt autentiseringsapp"));
+    await verify();
+    await expect.element(card("Autentiseringsapp").getByRole("heading", { level: 4 })).toHaveFocus();
+    holdNone();
+    await userEvent.fill(field("Kod"), CODE);
+    await ends();
+    await expect.element(button("Byt autentiseringsapp")).toHaveFocus();
+    holdNone();
+  }
 });
 
 /** What the server says of a try of the change, or that no answer comes. */

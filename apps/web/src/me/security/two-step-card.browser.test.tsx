@@ -84,7 +84,7 @@ describe("the card", () => {
 
   it("the cards stand in the issue's order", async () => {
     await showSecurity(securityServer().client());
-    expect(page.getByRole("heading", { level: 3 }).elements().map((one) => one.textContent)).toEqual(["Byt lösenord", CARD]);
+    expect(page.getByRole("heading", { level: 3 }).elements().map((one) => one.textContent)).toEqual(["Byt lösenord", CARD, "Autentiseringsapp"]);
   });
 
   it("the choice is one Tab stop, and the arrows move in it and choose", async () => {
