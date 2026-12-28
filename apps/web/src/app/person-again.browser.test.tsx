@@ -26,10 +26,12 @@ interface ReadsProps {
   readonly getMe: () => Promise<Me>;
   /** What the tab reads beside getMe on its return. */
   readonly onReturn: () => Promise<boolean>;
+  /** Whether it reads getMe again on its return too, as Personuppgifter does. */
+  readonly meOnReturn?: boolean;
 }
 
-function Reads({ getMe, onReturn }: ReadsProps) {
-  useQuery({ queryKey: ME_QUERY_KEY, queryFn: getMe });
+function Reads({ getMe, onReturn, meOnReturn = false }: ReadsProps) {
+  useQuery({ queryKey: ME_QUERY_KEY, queryFn: getMe, ...(meOnReturn && { meta: READ_AGAIN_WITH_SESSION }) });
   useQuery({ queryKey: ["made-up", "on-return"], queryFn: onReturn, meta: READ_AGAIN_WITH_SESSION });
   return null;
 }
@@ -42,11 +44,11 @@ function Page(reads: ReadsProps) {
 }
 
 /** A tab of the person in a company, whose reads of the session and of getMe the test answers after the first of each. */
-async function tab(selectCompany: () => Promise<Session> = () => Promise.reject(new Error("The test chose no company."))) {
+async function tab(selectCompany: () => Promise<Session> = () => Promise.reject(new Error("The test chose no company.")), meOnReturn = false) {
   const getSession = vi.fn(() => Promise.resolve(SESSION_IN_COMPANY));
   const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
   const onReturn = vi.fn(() => Promise.resolve(true));
-  await renderSession(fakeClient({ getSession, selectCompany, logout: () => Promise.resolve() }), <Page getMe={getMe} onReturn={onReturn} />);
+  await renderSession(fakeClient({ getSession, selectCompany, logout: () => Promise.resolve() }), <Page getMe={getMe} onReturn={onReturn} meOnReturn={meOnReturn} />);
   await expect.poll(shownStatus).toBe("signed-in");
   await pause();
   for (const mock of [getSession, getMe, onReturn]) {
@@ -193,6 +195,23 @@ describe("a change with no answer", () => {
     await expect.poll(person).toEqual(ELINA);
     await pause();
     expect(getSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("is settled by getMe's answer when the return's read of the session fails after it, also on a page that reads getMe again at the return", async () => {
+    const { getSession, getMe } = await tab(undefined, true);
+    const [before, after] = [deferred<Session>(), deferred<Session>()];
+    getSession.mockImplementationOnce(() => before.promise).mockImplementationOnce(() => after.promise);
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => getSession.mock.calls.length).toBe(1);
+    getMe.mockResolvedValue({ ...meIn(SESSION_IN_COMPANY, []), user: ELINA });
+    api?.readPersonAgain();
+    await expect.poll(() => getMe.mock.calls.length).toBe(1);
+    before.resolve(SESSION_IN_COMPANY);
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    await pause();
+    expect(person()).toEqual(ELIN);
+    after.reject(failed());
+    await expect.poll(person).toEqual(ELINA);
   });
 
   it("is not settled by the answer of a read that began before it: when the next one fails, the session is read again once the browser is online again", async () => {

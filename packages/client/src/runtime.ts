@@ -27,7 +27,8 @@ export interface CallOptions {
   /**
    * Whether the browser sends the call on after the page that made it has
    * gone, such as a save as its tab closes: fetch's own `keepalive`. A
-   * browser takes at most 64 KiB in the bodies of such calls.
+   * browser takes at most 64 KiB in the bodies of such calls. Firefox has it
+   * from version 133; before, the call may end with its page.
    */
   readonly keepalive?: boolean;
 }

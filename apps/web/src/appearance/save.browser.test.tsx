@@ -183,7 +183,8 @@ describe("a choice in the theme switcher", () => {
   it.each<readonly [of: string, session: "answers" | "fails", read: "answers" | "fails", others: Partial<AppearanceValues>]>([
     ["over what the other window saved", "answers", "answers", { style: "vega", singleKeyShortcuts: false }],
     ["over the values that it had, when they cannot be read", "answers", "fails", {}],
-    ["over the values that it had, when the session cannot be read", "fails", "answers", {}],
+    ["over what the other window saved, when the session cannot be read, so the save reads the values", "fails", "answers", { style: "vega", singleKeyShortcuts: false }],
+    ["over the values that it had, when neither can be read", "fails", "fails", {}],
   ])("waits for the reads that the window's return started, when the 400 ms end before them, and saves the change %s (D33)", async (_of, session, read, others) => {
     const wait = holdSaveWait();
     const server = serverWithHeldReads(ownAppearance({ radius: "small" }));
@@ -199,19 +200,42 @@ describe("a choice in the theme switcher", () => {
       server.session.reject(refusal(500, "internal-error", t("problem.internal-error")));
     } else {
       server.session.resolve(SESSION_IN_COMPANY);
-      await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
-      await pause();
-      expect(server.sent()).toEqual([]);
-      if (read === "fails") {
-        server.read.reject(refusal(500, "internal-error", t("problem.internal-error")));
-      } else {
-        server.read.resolve(ownAppearance({ radius: "small", ...others }));
-      }
+    }
+    await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    await pause();
+    expect(server.sent()).toEqual([]);
+    if (read === "fails") {
+      server.read.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    } else {
+      server.read.resolve(ownAppearance({ radius: "small", ...others }));
     }
     await expect.element(status()).toHaveTextContent("Sparat.");
     expect(server.sent()).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", ...others, mode: "dark" }]);
-    // The save waited for the read that ran, and made none of its own.
-    expect(server.getMyAppearance).toHaveBeenCalledTimes(session === "fails" ? 1 : 2);
+    // The save waited for the read that ran, or made the one that the session's answer would have brought.
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["the session", "the values"] as const)("keeps what another window saved when the return's read of %s failed once, some time before the choice (#253)", async (failed) => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({ radius: "small" }));
+    await pageFor(server);
+    const failure = refusal(500, "internal-error", t("problem.internal-error"));
+    if (failed === "the values") {
+      server.session.resolve(SESSION_IN_COMPANY);
+      server.getMyAppearance.mockImplementationOnce(() => Promise.reject(failure));
+    }
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => server.getSession.mock.calls.length).toBe(2);
+    server.session.reject(failure);
+    await pause();
+    // The failure itself reads nothing: a window with no network would go on asking.
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(failed === "the values" ? 2 : 1);
+    server.read.resolve(ownAppearance({ radius: "small", style: "vega" }));
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    expect(server.sent()).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
+    await expect.element(option("Stil", "Vega")).toBeChecked();
   });
 
   it("sends one save for two changes when the second comes while the first one's save waits for a read, 400 ms after the second", async () => {

@@ -21,7 +21,9 @@
 // a tab that gains focus or becomes visible, reads the session again, and
 // shows the session's company, the picker or the login page; in the same
 // company, it then reads the person's appearance again, which another tab
-// may have saved (D33, READ_AGAIN_WITH_SESSION). The tab hears
+// may have saved (D33, READ_AGAIN_WITH_SESSION). When the tab's return
+// cannot read the session, it only counts the appearance as old, so a save
+// reads it first. The tab hears
 // them from its start, while its first read runs and while the failed look
 // shows too. No news is lost, and no answer older than the tab's own change
 // of the session is taken: neither a read's nor a choice's that answers
@@ -250,14 +252,20 @@ function takePermissionsAnew(shown: Shown | undefined, session: Session): void {
  * session, and each choice of a company, that keeps the person and the
  * company, such as on the tab's return: the person's appearance, which
  * another tab may have saved meanwhile (D33). The session is read first (D41).
+ * A query gives this object itself.
  */
 export const READ_AGAIN_WITH_SESSION = { readAgainWithSession: true } as const;
 
-/** Reads again the queries of the cache that the page shows that a new session brings, when it keeps the key. */
-function readAgainWithSession(shown: Shown | undefined, session: Session): void {
-  if (shown?.key === keyOf(session)) {
-    void shown.cache.invalidateQueries({ predicate: (query) => query.meta?.["readAgainWithSession"] === true });
+/**
+ * Reads again the queries of the cache that the page shows that a new
+ * session brings, when it keeps the key. With no session, whose read has
+ * failed, it only marks them old: who needs them next reads them first.
+ */
+function readAgainWithSession(shown: Shown | undefined, session?: Session): void {
+  if (session && shown?.key !== keyOf(session)) {
+    return;
   }
+  void shown?.cache.invalidateQueries({ predicate: ({ meta }) => meta === READ_AGAIN_WITH_SESSION, refetchType: session ? "active" : "none" });
 }
 
 /**
@@ -420,14 +428,18 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       }
       // The leaves that came before this read have their answer, unless it
       // failed: a session that ended is told to the other tabs, once.
-      if (next?.status === "signed-in" || next?.status === "signed-out") {
+      if (next !== undefined && next.status !== "failed") {
         if (next.status === "signed-out" && at.leaves > 0) {
           tabs.current?.tell("signed-out");
         }
         leaves.current -= at.leaves;
       }
-      readAgain();
       takeFromMe();
+      // The tab's return, whose news this read did not bring.
+      if (next === undefined && why !== "kept") {
+        readAgainWithSession(shown.current);
+      }
+      readAgain();
       return failure;
     };
     /** Keeps one more read for later. News wins over a return, so a failure of that read shows the failed look, and either over "kept", which reads the session alone. */

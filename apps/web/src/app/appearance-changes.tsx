@@ -15,7 +15,8 @@
 // the tab starts on its return bring: the session's, and then the values'.
 // So the save goes once the one before it has ended, no read of the session
 // runs and the values in the cache of the company that the tab shows then
-// are fresh: they are there, nothing has marked them old, and no read of
+// are fresh: they are there, nothing has marked them old, as a read of the
+// session at the tab's return does, also one that fails, and no read of
 // them runs. When they are not, the save reads them itself, with the frame's
 // own query, and asks again. The frame may have gone meanwhile, and its read
 // with it, or another company's cache may have come. When that read fails,
@@ -132,7 +133,11 @@ interface Kept {
 const NO_CHANGES: ShownChanges = { problems: [] };
 /** The change of a write, shown while it waits and runs. */
 const showing = ({ changed, source }: Write): ShownChanges => ({ changed, source, status: "saving", problems: [] });
-const newSaves = (): Saves => ({ changed: {} });
+/** Drops one person's saves: what waits goes, and a save that runs ends in nothing. */
+const startAnew = (saves: { current: Saves }): void => {
+  saveWait.stop(saves.current.wait);
+  saves.current = { changed: {} };
+};
 /** Drops what waits. */
 const waitNoMore = (mine: Saves): void => {
   saveWait.stop(mine.wait);
@@ -155,26 +160,24 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
     setKept({ person, shown: NO_CHANGES });
   }
   const { shown } = kept;
-  const saves = useRef<Saves>(newSaves());
+  const saves = useRef<Saves>({ changed: {} });
   // The cache of the company that the tab shows, for a save that ends after a move.
   const cacheNow = useRef(cache);
   useLayoutEffect(() => {
     cacheNow.current = cache;
   }, [cache]);
-  // A new person, or none: what waits goes, and a save that runs ends in nothing.
+  // A new person, or none.
   const personNow = useRef(person);
   useLayoutEffect(() => {
     if (person === undefined || person === personNow.current) {
       return;
     }
     personNow.current = person;
-    saveWait.stop(saves.current.wait);
-    saves.current = newSaves();
+    startAnew(saves);
   }, [person]);
   useEffect(
     () => () => {
-      saveWait.stop(saves.current.wait);
-      saves.current = newSaves();
+      startAnew(saves);
     },
     [],
   );
