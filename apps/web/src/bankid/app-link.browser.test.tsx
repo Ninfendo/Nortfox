@@ -4,9 +4,9 @@
 // and section 9; docs/design/screens/login.md, section 4): its address for a
 // phone or a tablet and for a computer, what goes with it, and that the page
 // opens the app once for each order by itself, while the browser holds the
-// person's press, and else only at their press on the link. The tokens are
-// made up, and nothing here opens the app: a test reads the address that
-// would have (test/bankid-app.ts).
+// person's press and the page is in sight, and else only at their press on
+// the link. The tokens are made up, and nothing here opens the app: a test
+// reads the address that would have (test/bankid-app.ts).
 
 import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
@@ -130,6 +130,25 @@ describe("the BankID app, once the browser has forgotten the person's press", ()
     holdPress(true);
     await rerender(<AppLink token="made-up-third-token" phone />);
     expect(takeOpened()).toEqual(["https://app.bankid.com/?autostarttoken=made-up-third-token"]);
+  });
+});
+
+describe("the BankID app, while the page is out of the person's sight", () => {
+  it.each([
+    [true, PHONE],
+    [false, COMPUTER],
+  ])("does not open by itself, though the browser still holds the press: a browser gives a phone's address to no app from a hidden page, and would go to it (a phone: %s)", async (phone, address) => {
+    holdPress(true);
+    const sight = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const { rerender } = await render(<AppLink token={TOKEN} phone={phone} />);
+    expect(takeOpened()).toEqual([]);
+    // Nor as the person comes back: they open it by the link.
+    sight.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    await rerender(<AppLink token={TOKEN} phone={phone} />);
+    expect(takeOpened()).toEqual([]);
+    await link().click();
+    expect(takeOpened()).toEqual([address]);
   });
 });
 

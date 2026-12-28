@@ -9,10 +9,12 @@
 // such order comes from the person's own press, on "Logga in med BankID",
 // "Öppna BankID på den här enheten" or "Försök igen". It does so only while
 // the browser still holds that press, which it forgets after a few seconds
-// (navigator.userActivation). After that a phone's or a tablet's browser
-// gives the address to no app: it would leave this page, with the order, for
-// BankID's own. So when the start was slow, or had to wait, the app opens at
-// the person's press on the link, which stays for as long as the order waits.
+// (navigator.userActivation), and while the page is in sight: the person may
+// have gone to the app by themselves before the start had its answer. Else a
+// phone's or a tablet's browser gives the address to no app: it would leave
+// this page, with the order, for BankID's own. So when the start was slow, or
+// had to wait, the app opens at the person's press on the link, which stays
+// for as long as the order waits.
 //
 // Its address has two forms: https://app.bankid.com on a phone or a tablet,
 // where the system gives it to the app, and BankID's own scheme on a computer.
@@ -55,7 +57,7 @@ export function AppLink({ token, phone }: AppLinkProps) {
   useLayoutEffect(() => {
     if (last.current !== token) {
       last.current = token;
-      if (navigator.userActivation.isActive) {
+      if (navigator.userActivation.isActive && document.visibilityState === "visible") {
         opening.by(link.current);
       }
     }
