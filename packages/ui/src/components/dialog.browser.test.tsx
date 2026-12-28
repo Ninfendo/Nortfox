@@ -56,6 +56,26 @@ describe("Dialog", () => {
     await expect.element(opener).toHaveFocus();
   });
 
+  it("keeps what it holds while it is closed when it is told to, off the screen and out of reach, and shows it again", async () => {
+    const dialog = (open: boolean) => (
+      <Dialog open={open}>
+        <DialogContent showCloseButton={false} keepMounted>
+          <DialogTitle>{TITLE}</DialogTitle>
+          <input aria-label={TEXT} />
+        </DialogContent>
+      </Dialog>
+    );
+    const shown = await render(dialog(true));
+    const field = page.getByRole("textbox");
+    await field.fill("made-up text");
+    await shown.rerender(dialog(false));
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    expect(document.querySelector("input")?.checkVisibility()).toBe(false);
+    await shown.rerender(dialog(true));
+    await expect.element(page.getByRole("dialog", { name: TITLE })).toBeVisible();
+    await expect.element(field).toHaveValue("made-up text");
+  });
+
   it("closes with Esc, and gives focus back to its opener", async () => {
     await render(
       <Dialog>

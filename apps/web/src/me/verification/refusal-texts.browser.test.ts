@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import type { Problem } from "@nortfox/client";
+import { describe, expect, it } from "vitest";
+
+import { ME_TEXTS } from "../../../test/profile.ts";
+import { fieldText, refusalText } from "./refusal-texts.ts";
+
+const DETAIL = "Made-up detail of the server.";
+
+/** The problem of a refusal, with a detail that no page may show. */
+const problemOf = (status: number, code: string, extra: Partial<Problem> = {}): Problem => ({ type: "about:blank", title: "Made up", status, detail: DETAIL, code, ...extra });
+
+/** A 400 with a problem at each of the fields. */
+const invalid = (...pointers: readonly string[]) => problemOf(400, "invalid-request", { errors: pointers.map((pointer) => ({ code: "bad-format", detail: DETAIL, pointer })) });
+
+/** The text in both languages, or undefined for none. */
+const inBoth = (text: ReturnType<typeof refusalText>) => (text === undefined ? undefined : [ME_TEXTS.sv.text(text), ME_TEXTS.en.text(text)]);
+
+describe("the text of a refused change", () => {
+  it.each([
+    ["too-many-attempts", 429, "För många försök. Vänta en stund och försök igen.", "Too many attempts. Wait a while and try again."],
+    ["server-busy", 503, "Servern är upptagen just nu. Vänta en stund och försök igen.", "The server is busy right now. Wait a while and try again."],
+    ["verification-required", 422, "Ändringen måste verifieras. Ange ditt lösenord.", "The change must be verified. Enter your password."],
+    ["bankid-login-required", 422, "Du har inte loggat in med BankID. Ange ditt lösenord i stället.", "You have not signed in with BankID. Enter your password instead."],
+    ["password-verification-required", 422, "BankID räcker inte för den här ändringen. Ange ditt lösenord.", "BankID is not enough for this change. Enter your password."],
+    ["idempotency-key-in-use", 409, "Ändringen pågår redan. Vänta en stund.", "The change is already being made. Wait a while."],
+    ["idempotency-key-reused", 422, "Ändringen kunde inte skickas. Avbryt och börja om.", "The change could not be sent. Cancel and start again."],
+    [
+      "mail-not-configured",
+      422,
+      "Den här installationen kan inte skicka e-post, så e-postadressen går inte att byta. Kontakta den som driver installationen.",
+      "This installation cannot send email, so the email address cannot be changed. Contact whoever runs the installation.",
+    ],
+    ["email-taken", 422, "E-postadressen finns redan på ett annat NortFox ID.", "Another NortFox ID already has this email address."],
+    ["personal-identity-number-taken", 422, "Personnumret finns redan på ett annat NortFox ID.", "Another NortFox ID already has this personal identity number."],
+    ["personal-identity-number-set", 422, "Ditt NortFox ID har redan ett personnummer.", "Your NortFox ID already has a personal identity number."],
+  ])("of %s is the page's own, not the server's, in both languages", (code, status, swedish, english) => {
+    expect(inBoth(refusalText(problemOf(status, code)))).toEqual([swedish, english]);
+  });
+
+  it.each([
+    ["/firstName", "Ange ett förnamn på högst 100 tecken, på en rad.", "Enter a first name of at most 100 characters, on one line."],
+    ["/lastName", "Ange ett efternamn på högst 100 tecken, på en rad.", "Enter a last name of at most 100 characters, on one line."],
+    ["/email", "Ange en giltig e-postadress. Före @ får den inte ha å, ä eller ö.", "Enter a valid email address. Before the @ it may not have å, ä or ö."],
+    ["/mobile", "Ange ett mobilnummer på högst 50 tecken, på en rad.", "Enter a mobile number of at most 50 characters, on one line."],
+    ["/personalIdentityNumber", "Personnumret är inte giltigt. Kontrollera siffrorna.", "The personal identity number is not valid. Check the digits."],
+  ])("of a 400 at %s is the page's own, by the field", (pointer, swedish, english) => {
+    expect(inBoth(refusalText(invalid(pointer)))).toEqual([swedish, english]);
+    expect(inBoth(fieldText(invalid(pointer), pointer))).toEqual([swedish, english]);
+  });
+
+  it.each([
+    ["/verification", "Lösenordet stämmer inte.", "The password is not right."],
+    ["/password", "Lösenordet stämmer inte.", "The password is not right."],
+    ["/code", "Koden stämmer inte.", "The code is not right."],
+  ])("of a verification that failed at %s says what is wrong there", (pointer, swedish, english) => {
+    const problem = problemOf(422, "verification-failed", { pointer });
+    expect(inBoth(refusalText(problem))).toEqual([swedish, english]);
+    expect(inBoth(fieldText(problem, pointer))).toEqual([swedish, english]);
+  });
+
+  it("stands on each field that a 400 points at, and on no other", () => {
+    const both = invalid("/firstName", "/lastName");
+    expect(inBoth(fieldText(both, "/firstName"))?.[0]).toBe("Ange ett förnamn på högst 100 tecken, på en rad.");
+    expect(inBoth(fieldText(both, "/lastName"))?.[0]).toBe("Ange ett efternamn på högst 100 tecken, på en rad.");
+    expect(fieldText(both, "/mobile")).toBeUndefined();
+    expect(fieldText(problemOf(429, "too-many-attempts"), "/mobile")).toBeUndefined();
+  });
+
+  it("is a rule's own on the field that the rule points at", () => {
+    const taken = problemOf(422, "personal-identity-number-taken", { pointer: "/personalIdentityNumber" });
+    expect(inBoth(fieldText(taken, "/personalIdentityNumber"))?.[0]).toBe("Personnumret finns redan på ett annat NortFox ID.");
+  });
+
+  it("is none for a refusal that these pages never meet", () => {
+    expect(refusalText(problemOf(422, "made-up-code"))).toBeUndefined();
+    expect(refusalText(invalid("/made-up", "/other"))).toBeUndefined();
+    expect(refusalText(problemOf(422, "verification-failed"))).toBeUndefined();
+    expect(refusalText(problemOf(422, "verification-failed", { pointer: "/made-up" }))).toBeUndefined();
+  });
+});

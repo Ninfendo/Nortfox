@@ -14,7 +14,8 @@
 // is. The login page's run is login.spec.ts's, the side panel's and Mitt
 // utseende's is appearance.spec.ts's, and part 6's pages have their own. The
 // sections of Hantera NortFox ID are checked at 320 and at 1280 px, with
-// "Avsnitt" open too (issue #148, X7).
+// "Avsnitt" open too, and so are the rows of Personuppgifter open and its
+// dialogs, with what they say of empty fields (issue #148, X7).
 
 import AxeBuilder from "@axe-core/playwright";
 import type { Company } from "@nortfox/client";
@@ -26,6 +27,7 @@ import { chooseInUserMenu, startOf, userMenuButton } from "./support/frame.ts";
 import { motionEnded } from "./support/motion.ts";
 import { expectNoAxeViolations } from "./support/pages.ts";
 import { sessionOf, signIn, world } from "./support/people.ts";
+import { OPENINGS, offerBankId } from "./support/personal.ts";
 import { PROFILE_SECTIONS, sectionSelect, showsSection } from "./support/profile.ts";
 import { Jar, SESSION_COOKIE } from "./support/stack.ts";
 
@@ -184,18 +186,31 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("axe finds nothing on each section of Hantera NortFox ID, in light and dark, at 320 and 1280 px, with the four tags (X7)", async ({ page }) => {
-  await signIn(page, "owner");
-  for (const width of [320, 1280]) {
+// A test for each width, so none comes near the 30 seconds that a test has.
+for (const width of [320, 1280]) {
+  test(`axe finds nothing on each section of Hantera NortFox ID, in light and dark, at ${String(width)} px, with the four tags (X7)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
+    await signIn(page, "owner");
     for (const section of PROFILE_SECTIONS) {
       await page.goto(section.path);
       await showsSection(page, section);
       await expectNoAxeViolations(page);
     }
-  }
-  await page.setViewportSize({ width: 320, height: 800 });
-  await sectionSelect(page).click();
-  await expect(page.getByRole("option")).toHaveText(PROFILE_SECTIONS.map(({ name }) => name));
-  await expectNoAxeViolations(page);
-});
+    if (width === 320) {
+      await sectionSelect(page).click();
+      await expect(page.getByRole("option")).toHaveText(PROFILE_SECTIONS.map(({ name }) => name));
+      await expectNoAxeViolations(page);
+    }
+  });
+
+  test(`axe finds nothing on the open rows and the dialogs of Personuppgifter, in light and dark, at ${String(width)} px, with the four tags (X7)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await signIn(page, "owner");
+    await offerBankId(page);
+    for (const { open } of OPENINGS) {
+      await page.goto("/me");
+      await open(page);
+      await expectNoAxeViolations(page);
+    }
+  });
+}

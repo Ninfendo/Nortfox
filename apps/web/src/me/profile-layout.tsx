@@ -17,16 +17,19 @@
 // and "Logga ut" keep their places. With a large font in the browser the
 // name has its own line in a wider window too, and "Logga ut" goes under the
 // link back where the two have no room beside each other. Below the top bar
-// stand the page's looks: the offline bar, a logout that failed, and what a
+// stand the page's looks: the offline bar, a logout that failed, what a
 // change of the language ended with, also one that the person started in the
-// frame (app/person-actions.tsx). Then the heading. The side menu lists the
+// frame (app/person-actions.tsx), and the notice of any other change
+// (shared/notices.tsx). Then the heading. The side menu lists the
 // sections that routes.tsx gives it, the current one marked. Under 768 px,
 // the frame's own breakpoint, the Select "Avsnitt" takes its place, and the
 // focus that the one had goes to the other. A chosen section's heading takes
 // focus, so a screen reader reads it and Tab goes on into the section; the
 // first section of a visit moves no focus, as a page that loads does. The
 // heading also takes the focus of a look that goes, such as a failed read's
-// "Försök igen" that succeeded. The document's title names the section.
+// "Försök igen" that succeeded. The document's title names the section. The
+// second half of a double press on what has just gone does nothing on any of
+// the pages (shared/second-press.ts).
 
 import type { Company, Session } from "@nortfox/client";
 import {
@@ -56,6 +59,10 @@ import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
 import type { Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
+import { LanguageLookProvider } from "./shared/language-look.ts";
+import { NoticeRegion } from "./shared/notices.tsx";
+import { useListOver } from "./shared/over-page.ts";
+import { useIgnoresSecondPress } from "./shared/second-press.ts";
 import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
 
@@ -78,8 +85,10 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
   const { user, company } = session;
   const reason = online ? undefined : t("outside.needs-connection");
   useDocumentTitle(t("me.title.section", { section: texts.text(section.name) }));
+  useIgnoresSecondPress();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
+  const languageLook = useRef<HTMLDivElement>(null);
   // The section that showed last: a move to another one gives its heading focus, and the first one shows without.
   const last = useRef(section);
   useEffect(() => {
@@ -111,18 +120,22 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
           <div className="mx-auto flex w-full max-w-[960px] flex-col gap-4 px-4 pt-6">
             {!online && <OfflineBar text={t("me.page.offline")} />}
             <LogoutFailure logout={logout} disabledReason={reason} />
-            <LanguageLooks language={language} place="profile" focusAfter={heading} />
+            <LanguageLooks language={language} place="profile" focusAfter={heading} look={languageLook} />
+            <NoticeRegion section={section.path} />
             <h1 className="text-2xl font-semibold">{t("me.page.title")}</h1>
           </div>
         </header>
         <div className="mx-auto grid w-full max-w-[960px] grid-cols-[13rem_minmax(0,1fr)] gap-x-8 gap-y-6 px-4 py-6 max-[768px]:grid-cols-1">
           <SideMenu section={section} sections={sections} />
-          <main id="content" tabIndex={-1} className="min-w-0 outline-none">
+          {/* A control that the page scrolls to keeps room for its focus ring. */}
+          <main id="content" tabIndex={-1} className="min-w-0 outline-none **:scroll-my-2">
             <section key={section.path} aria-labelledby={headingId} className="flex flex-col gap-4">
               <h2 ref={heading} id={headingId} tabIndex={-1} className="text-xl font-semibold wrap-anywhere outline-none">
                 {texts.text(section.heading)}
               </h2>
-              <SectionHeadingProvider value={heading}>{children}</SectionHeadingProvider>
+              <SectionHeadingProvider value={heading}>
+                <LanguageLookProvider value={languageLook}>{children}</LanguageLookProvider>
+              </SectionHeadingProvider>
             </section>
           </main>
         </div>
@@ -197,7 +210,7 @@ function SideMenu({ section, sections }: SideMenuProps) {
         focused.current = event.target === document.activeElement;
       }}
     >
-      {narrow ? <SectionSelect section={section} sections={sections} /> : <SectionLinks section={section} sections={sections} />}
+      {narrow ? <SectionSelect key={section.path} section={section} sections={sections} /> : <SectionLinks section={section} sections={sections} />}
     </nav>
   );
 }
@@ -225,7 +238,7 @@ function SectionLinks({ section, sections }: SideMenuProps) {
 /**
  * "Avsnitt", the side menu under 768 px. A choice moves to the section, whose
  * heading takes focus, and the list that closes leaves it there. Each section
- * has a Select of its own, so a list that stands open while the browser's
+ * has one of its own (its key), so a list that stands open while the browser's
  * Back brings another section goes with the one before.
  */
 function SectionSelect({ section, sections }: SideMenuProps) {
@@ -233,10 +246,19 @@ function SectionSelect({ section, sections }: SideMenuProps) {
   const { t } = texts;
   const go = useGo();
   const id = useId();
+  const list = useListOver();
   return (
     <Field>
       <FieldLabel htmlFor={id}>{t("me.page.section")}</FieldLabel>
-      <Select key={section.path} items={sections.map(({ path, name }) => ({ value: path, label: texts.text(name) }))} value={section.path} onValueChange={(path: Section["path"]) => { go(path); }}>
+      <Select
+        items={sections.map(({ path, name }) => ({ value: path, label: texts.text(name) }))}
+        value={section.path}
+        onValueChange={(path: Section["path"]) => {
+          go(path);
+        }}
+        open={list.open}
+        onOpenChange={list.onOpenChange}
+      >
         <SelectTrigger id={id} className="w-full">
           <SelectValue />
         </SelectTrigger>

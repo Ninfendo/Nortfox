@@ -35,7 +35,10 @@
 // The consent page asks for one person's answer, so it mounts anew with the
 // person. It stays as it is when the session's company changes, such as by a
 // choice in another tab: the person picks the answer's company on the page.
-// It reads a request that came with no company again by itself then.
+// It reads a request that came with no company again by itself then. The
+// pages of /me are one person's too: a row half filled in, an open dialog
+// and a secret shown once stay, over the new company's cache, also when the
+// session cannot be read at first after that choice.
 // A page outside the app may send the person on, with a notice for the next page (landing.ts): the router keeps it in
 // memory, takes the person there as soon as the session's routes hold that
 // page, and drops it once the person leaves the page that gave it or the
@@ -56,11 +59,12 @@
 // the page's own read after its change, a reset with a session live or an
 // acceptance. A page of the four that stay does so then too: hidden under
 // the look, with the session that was read last, until the session has been
-// read (kept-page.tsx; issue #231). The look stands at one place, whatever
-// address the person goes to under it, so its button keeps the focus. The
-// texts of a person who has just signed in may have to come: such a page
-// stays meanwhile, in the language that it had, and then follows the
-// session's.
+// read (kept-page.tsx; issue #231). So does a page of /me, but another
+// person's session then gets one of its own. The look stands at one place,
+// whatever address the person goes to under it, so its button keeps the
+// focus. The texts of a person who has just signed in may have to come: one
+// of the four stays meanwhile, in the language that it had, and then follows
+// the session's.
 // React Router writes a pathname whose escapes do not decode to the
 // console, whole, in production too, and an address may hold a token. So
 // the routes read such a pathname with its percent signs escaped
@@ -165,11 +169,14 @@ const STAYS = ["/invitations/:token", "/password-reset/:token", "/login/forgot",
 /** The session as the app read it: its person and company, or that nobody is signed in. */
 type Known = Extract<SessionState, { readonly status: "signed-out" | "signed-in" }>;
 
-/** The consent page, which is the person's, whatever company the session has: a change of the person alone mounts it anew. */
-const OF_THE_PERSON = "/oauth/authorize";
+/** The pages of Hantera NortFox ID. */
+const ME = "/me/*";
+
+/** The consent page and the pages of /me, which are the person's, whatever company the session has: a change of the person alone mounts them anew. */
+const OF_THE_PERSON = ["/oauth/authorize", ME] as const;
 
 /** The addresses that close the side panel "Utseende": every page outside the frame, and the page with the panel's controls. */
-const NO_PANEL = ["/companies", "/me/*", OF_THE_PERSON, ...STAYS, APPEARANCE_PATH] as const;
+const NO_PANEL = ["/companies", ...OF_THE_PERSON, ...STAYS, APPEARANCE_PATH] as const;
 
 /**
  * The person and the company of the routes, and the address where they last
@@ -297,14 +304,17 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   // The same key signed out and signed in, so React keeps the page.
   const stays = STAYS.some((path) => matchPath(path, pathname) !== null) ? pathname : undefined;
   // Such a page that shows stays also while the texts of a person who has just signed in come: it keeps the language that it
-  // has until then. So it does, hidden, while the session cannot be read, with the session that was read last.
+  // has until then. So it does, hidden, while the session cannot be read, with the session that was read last. And so do the
+  // pages of /me, by their person: another one's never show in the language of the person before.
   const [shownThere, setShownThere] = useState<string | undefined>(undefined);
   const [last, setLast] = useState<Known | undefined>(undefined);
   if (state.status === "loading") {
     return <PageLoading />;
   }
   const known = state.status === "failed" ? undefined : state;
-  const showsThere = stays !== undefined && (shownThere === stays || (known !== undefined && textsReady)) ? stays : undefined;
+  const whose = known ?? last;
+  const there = stays ?? (whose?.status === "signed-in" && matchPath(ME, pathname) !== null ? `${ME} ${whose.session.user.id}` : undefined);
+  const showsThere = there !== undefined && (shownThere === there || (known !== undefined && textsReady)) ? there : undefined;
   // React renders again at once with the new state, before the routes render.
   if (shownThere !== showsThere) {
     setShownThere(showsThere);
@@ -410,7 +420,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
         return <GoTo to={pending} replace />;
       }
       routes = (
-        <ReadableRoutes key={stays ?? (matchPath(OF_THE_PERSON, pathname) === null ? key : user)}>
+        <ReadableRoutes key={stays ?? (OF_THE_PERSON.some((path) => matchPath(path, pathname) !== null) ? user : key)}>
           <Route
             path="/companies"
             element={
@@ -429,7 +439,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
           />
           {staying}
           <Route
-            path="/me/*"
+            path={ME}
             element={
               <InFile name="me">
                 <MeRoutes session={session} />
@@ -473,7 +483,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   return (
     <>
       {over}
-      {stays === undefined || routes === undefined ? (
+      {there === undefined || routes === undefined ? (
         routes
       ) : (
         <KeptPage over={over}>{routes}</KeptPage>

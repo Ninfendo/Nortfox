@@ -467,6 +467,7 @@ describe("the company picker's page", () => {
         listRecentCompanies: () => Promise.resolve({ companies: [] }),
         getMe: () => Promise.resolve(meIn(SESSION, [])),
         getOperatorLinks: () => Promise.resolve(NO_LINKS),
+        getLoginMethods: () => Promise.resolve(NO_METHODS),
       }),
       "/companies",
     );
@@ -492,7 +493,7 @@ describe("the company picker's page", () => {
 
   it("a choice that ends after the person has gone on to Hantera NortFox ID leaves them there, in the chosen company (login.md, section 5)", async () => {
     const answer = deferred<Session>();
-    const { client, selectCompany } = pickerClient([COMPANY, COMPANY_B], [], SESSION, { getOperatorLinks: () => Promise.resolve(NO_LINKS) });
+    const { client, selectCompany } = pickerClient([COMPANY, COMPANY_B], [], SESSION, { getOperatorLinks: () => Promise.resolve(NO_LINKS), getLoginMethods: () => Promise.resolve(NO_METHODS) });
     selectCompany.mockImplementation(() => answer.promise);
     const app = await renderApp(client, "/companies");
     await rowOf(COMPANY_B.name).click();

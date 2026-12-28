@@ -358,6 +358,16 @@ describe("the page of Hantera NortFox ID", () => {
     expect(languageRow()).toBe(english.t("language.en"));
   });
 
+  it("the page's own notices have a status of their own there, which is empty until a change is saved", async () => {
+    await renderApp(profileClient(SESSION_IN_COMPANY), "/me");
+    await expect.element(heading(1, t("me.page.title"))).toBeVisible();
+    // The language's confirmation, and then the notices (shared/notices.tsx), both above the heading.
+    const both = [...document.querySelectorAll("header [role=status]")];
+    expect(both).toHaveLength(2);
+    expect(both.map(({ textContent }) => textContent)).toEqual(["", ""]);
+    expect(both.every((status) => (status.compareDocumentPosition(heading(1, t("me.page.title")).element()) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)).toBe(true);
+  });
+
   it("a change of the language that fails after the move offers Försök igen here, with the same key", async () => {
     const language = await movedWhileItRuns();
     language.answer().reject(refusal(500, "internal-error", t("problem.internal-error")));
