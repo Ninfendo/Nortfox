@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import Color from "colorjs.io";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { contrastRatio, formatOklch, parseOklch, srgbOf, type Oklch } from "./colour.ts";
 
@@ -24,8 +24,8 @@ function oracleRatio(a: Oklch, b: Oklch): number {
 }
 
 describe("contrastRatio, for any two colours", () => {
-  it("is the same both ways, and from 1 to 21", () => {
-    fc.assert(
+  it("is the same both ways, and from 1 to 21", async () => {
+    await fc.assert(
       fc.property(colour, colour, (a, b) => {
         const ratio = contrastRatio(srgbOf(a), srgbOf(b));
         expect(ratio).toBe(contrastRatio(srgbOf(b), srgbOf(a)));
@@ -35,16 +35,16 @@ describe("contrastRatio, for any two colours", () => {
     );
   });
 
-  it("equals, within 1e-9, WCAG's ratio of colorjs.io's clipped channels", () => {
-    fc.assert(
+  it("equals, within 1e-9, WCAG's ratio of colorjs.io's clipped channels", async () => {
+    await fc.assert(
       fc.property(colour, colour, (a, b) => {
         expect(Math.abs(contrastRatio(srgbOf(a), srgbOf(b)) - oracleRatio(a, b))).toBeLessThan(1e-9);
       }),
     );
   });
 
-  it("reads back what formatOklch writes, to four decimals", () => {
-    fc.assert(
+  it("reads back what formatOklch writes, to four decimals", async () => {
+    await fc.assert(
       fc.property(colour, (value) => {
         const back = parseOklch(formatOklch(value));
         expect(Math.abs(back.l - value.l)).toBeLessThanOrEqual(0.00005 + 1e-12);

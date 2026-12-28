@@ -64,7 +64,7 @@ catalog:
   clsx: 2.1.1
   colorjs.io: 0.7.1
   eslint: 10.17.0
-  fast-check: 4.11.0
+  fast-check: 5.0.1
   globals: 17.15.0
   hono: 5.0.3
   lucide-react: 1.92.0

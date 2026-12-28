@@ -5,7 +5,7 @@
 // with no padding: 43 characters. A verifier is 43 to 128 unreserved
 // characters. Appendix B of the RFC gives the worked example.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { isChallenge, isVerifier, s256Challenge } from "./pkce.ts";
 
@@ -23,8 +23,8 @@ describe("s256Challenge", () => {
     expect(s256Challenge(APPENDIX_B.verifier)).toBe(APPENDIX_B.challenge);
   });
 
-  it("gives 43 characters of base64url without padding for any verifier", () => {
-    fc.assert(
+  it("gives 43 characters of base64url without padding for any verifier", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: fc.constantFrom(...UNRESERVED.split("")), minLength: 43, maxLength: 128 }), (verifier) => {
         expect(s256Challenge(verifier)).toMatch(/^[A-Za-z0-9_-]{43}$/);
         expect(isChallenge(s256Challenge(verifier))).toBe(true);

@@ -16,7 +16,7 @@
 // here, and no text holds such a key before a key that could meet it.
 
 import { createContext, runInContext } from "node:vm";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { BODY_LIMIT } from "../../../api/v1.ts";
 import { parseJsonFloats } from "./parse.ts";
@@ -173,7 +173,7 @@ describe("parseJsonFloats and JSON.parse", { timeout: 60_000 }, () => {
     expect([read[1], read[10], read[13], read[16]]).toEqual([-0, 9007199254740992, Infinity, -0]);
   });
 
-  it("give every number of JSON's grammar as the float that JSON.parse makes of it, integers of 15 to 25 digits among them", () => {
+  it("give every number of JSON's grammar as the float that JSON.parse makes of it, integers of 15 to 25 digits among them", async () => {
     // The reader makes an integer of at most 15 digits digit by digit. Past
     // 16 digits that way rounds more than once and can miss JSON.parse's
     // float. So the edges hold integers of 15 to 20 digits, and the ones of
@@ -200,7 +200,7 @@ describe("parseJsonFloats and JSON.parse", { timeout: 60_000 }, () => {
     }
     // At its default size fast-check makes no integer part longer than 11
     // digits; at "max" it makes them up to 25 digits long.
-    fc.assert(
+    await fc.assert(
       fc.property(fc.stringMatching(/^-?(0|[1-9][0-9]{0,24})(\.[0-9]{1,24})?([eE][+-]?[0-9]{1,10})?$/, { size: "max" }), (text) => {
         expect(Object.is((parseJsonFloats(`{"a":[${text}]}`) as { readonly a: readonly unknown[] }).a[0], JSON.parse(text))).toBe(true);
       }),

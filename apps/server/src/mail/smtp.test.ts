@@ -7,7 +7,7 @@
 // mail server.
 
 import { emailAddress } from "@nortfox/contract";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { domainToUnicode } from "node:url";
 import nodemailer from "nodemailer";
 import { describe, expect, it } from "vitest";
@@ -252,7 +252,7 @@ describe("the SMTP mailer", () => {
     const domainOf = (email: string): string => email.slice(email.lastIndexOf("@") + 1);
     let taken = 0;
     await fc.assert(
-      fc.asyncProperty(address, async (email) => {
+      fc.property(address, async (email) => {
         if (!emailAddress().safeParse(email).success) {
           return;
         }

@@ -19,7 +19,7 @@
 // parse.test.ts reads such keys case by case.
 
 import { createContext, runInContext } from "node:vm";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { JsonNumber, parseJson } from "./parse.ts";
 
@@ -119,14 +119,17 @@ const key = fc.oneof(
   fc.constantFrom('"a"', '"b"', '"0"', '"1"', '"__proto__"', '"\\u005f_proto__"', '"constructor"', '"toString"', '"hasOwnProperty"', '"valueOf"', '"length"', '""'),
 );
 
+/** How many items an array and an object of the texts hold: up to four at any depth. With another size than max, fast-check leaves more of them empty the deeper they lie. */
+const FEW = { maxLength: 4, size: "max" } as const;
+
 /** A JSON value, as text: a scalar, or an array or an object of such values, with whitespace around each token. */
 const { value } = fc.letrec<{ value: string; array: string; object: string }>((tie) => ({
   value: fc.oneof({ depthSize: "small" }, number, string, fc.constantFrom("true", "false", "null"), tie("array"), tie("object")),
   array: fc
-    .tuple(space, fc.array(fc.tuple(space, tie("value"), space), { maxLength: 4 }))
+    .tuple(space, fc.array(fc.tuple(space, tie("value"), space), FEW))
     .map(([inside, items]) => (items.length === 0 ? `[${inside}]` : `[${items.map((parts) => parts.join("")).join(",")}]`)),
   object: fc
-    .tuple(space, fc.array(fc.tuple(space, key, space, space, tie("value"), space), { maxLength: 4 }))
+    .tuple(space, fc.array(fc.tuple(space, key, space, space, tie("value"), space), FEW))
     .map(([inside, members]) => (members.length === 0 ? `{${inside}}` : `{${members.map(([before, name, after, colon, item, end]) => `${before}${name}${after}:${colon}${item}${end}`).join(",")}}`)),
 }));
 
@@ -200,8 +203,8 @@ const nearJson = fc.tuple(document, fc.array(change, { minLength: 1, maxLength: 
 // The coverage run makes the reader about thirty times slower
 // (wire/parse.test.ts), so these get more time than the default.
 describe("parseJson and JSON.parse", { timeout: 60_000 }, () => {
-  it("give the same value of every JSON text, each number as its slice of the source", () => {
-    fc.assert(
+  it("give the same value of every JSON text, each number as its slice of the source", async () => {
+    await fc.assert(
       fc.property(document, (text) => {
         const read = parseJson(text);
         expect(shape(read, HERE)).toEqual(shape(withSource(text, HERE), HERE));
@@ -211,8 +214,8 @@ describe("parseJson and JSON.parse", { timeout: 60_000 }, () => {
     );
   });
 
-  it("keep each number's text exactly as it was written, between any whitespace", () => {
-    fc.assert(
+  it("keep each number's text exactly as it was written, between any whitespace", async () => {
+    await fc.assert(
       fc.property(fc.array(fc.tuple(space, number, space), { minLength: 1, maxLength: 20 }), (items) => {
         const text = `[${items.map((parts) => parts.join("")).join(",")}]`;
         const read = parseJson(text) as JsonNumber[];
@@ -223,10 +226,10 @@ describe("parseJson and JSON.parse", { timeout: 60_000 }, () => {
     );
   });
 
-  it("take and refuse the same texts near JSON, and the reader refuses with a SyntaxError", () => {
+  it("take and refuse the same texts near JSON, and the reader refuses with a SyntaxError", async () => {
     let runs = 0;
     let refusals = 0;
-    fc.assert(
+    await fc.assert(
       fc.property(nearJson, (text) => {
         const read = attempt(parseJson, text);
         // A text that may hold a key with a backslash goes to a realm of its own.

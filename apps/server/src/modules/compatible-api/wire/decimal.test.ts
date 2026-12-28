@@ -10,7 +10,7 @@
 // with a huge exponent, or a very long one, costs one pass over its text.
 // decimal.property.test.ts reads random decimals back.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExactDecimal } from "./decimal.ts";
 
@@ -32,8 +32,8 @@ describe("ExactDecimal.toJSONText", () => {
     expect(ExactDecimal.of(unscaled, scale).toJSONText()).toBe(text);
   });
 
-  it("gives a text that a JSON reader reads as a number of the same value, with no trailing zero and no exponent", () => {
-    fc.assert(
+  it("gives a text that a JSON reader reads as a number of the same value, with no trailing zero and no exponent", async () => {
+    await fc.assert(
       fc.property(fc.bigInt({ min: -(10n ** 30n), max: 10n ** 30n }), fc.integer({ min: 0, max: 30 }), (unscaled, scale) => {
         const text = ExactDecimal.of(unscaled, scale).toJSONText();
         expect(text).toMatch(/^-?(0|[1-9][0-9]*)(\.[0-9]*[1-9])?$/);

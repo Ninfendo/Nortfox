@@ -8,7 +8,7 @@
 // writes before one. A random text from all of Unicode almost never holds
 // either, so each text here mixes both in.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { wireText } from "./json.ts";
 
@@ -23,8 +23,8 @@ const anyText = slashed(fc.string({ unit: "binary", minLength: 1, maxLength: 1 }
 const anyUnits = slashed(fc.integer({ min: 0, max: 0xffff }).map((unit) => String.fromCharCode(unit)));
 
 describe("wireText and JSON.parse", () => {
-  it("give back every text as a value and as a key", () => {
-    fc.assert(
+  it("give back every text as a value and as a key", async () => {
+    await fc.assert(
       fc.property(fc.oneof(anyText, anyUnits), fc.oneof(anyText, anyUnits), (key, value) => {
         const written = wireText({ [key]: value, list: [value] });
         expect(JSON.parse(written)).toEqual({ [key]: value, list: [value] });
@@ -33,8 +33,8 @@ describe("wireText and JSON.parse", () => {
     );
   });
 
-  it("write only printable ASCII, with every / escaped", () => {
-    fc.assert(
+  it("write only printable ASCII, with every / escaped", async () => {
+    await fc.assert(
       fc.property(fc.oneof(anyText, anyUnits), (value) => {
         const written = wireText(value);
         expect(written).toMatch(/^[\x20-\x7e]*$/);

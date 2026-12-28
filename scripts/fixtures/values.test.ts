@@ -8,7 +8,7 @@
 // in this file as written. Such an address is at zarquon.zz, or at another
 // name that no one can register (scripts/testing/personal-data.ts).
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { address, checkDigit, numberWith } from "../testing/personal-data.ts";
 import { hasValueShape, identityKind, isOrganisationNumber, luhnValid, valuesIn, valuesInPath, type Kind } from "./values.ts";
@@ -181,8 +181,8 @@ describe("identity numbers", () => {
     expect(of("18991231")).toBe("personal-identity-number");
   });
 
-  it("finds a 10-digit number exactly when its date is on the calendar in some century and its check digit is right", () => {
-    fc.assert(
+  it("finds a 10-digit number exactly when its date is on the calendar in some century and its check digit is right", async () => {
+    await fc.assert(
       fc.property(digits(6), digits(3), (date, birth) => {
         const year = Number(date.slice(0, 2));
         const month = Number(date.slice(2, 4));
@@ -208,8 +208,8 @@ describe("identity numbers", () => {
     );
   });
 
-  it("finds a 12-digit number exactly when its century is 18, 19 or 20, its date is on the calendar and its check digit is right", () => {
-    fc.assert(
+  it("finds a 12-digit number exactly when its century is 18, 19 or 20, its date is on the calendar and its check digit is right", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 15, max: 22 }), digits(6), digits(3), (century, date, birth) => {
         const year = century * 100 + Number(date.slice(0, 2));
         const month = Number(date.slice(2, 4));
@@ -276,8 +276,8 @@ describe("organisation numbers", () => {
     expect(valuesIn(line)).toEqual([]);
   });
 
-  it("finds an organisation number exactly when its group digit is given out, its third digit is 2 or more and its check digit is right", () => {
-    fc.assert(
+  it("finds an organisation number exactly when its group digit is given out, its third digit is 2 or more and its check digit is right", async () => {
+    await fc.assert(
       fc.property(digits(9), (nine) => {
         const right = checkDigit(nine);
         const shaped = "12356789".includes(nine.charAt(0)) && Number(nine.charAt(2)) >= 2;
@@ -291,10 +291,10 @@ describe("organisation numbers", () => {
     );
   });
 
-  it("finds nothing in a made-up reference that follows the advice in CONTRIBUTING.md", () => {
+  it("finds nothing in a made-up reference that follows the advice in CONTRIBUTING.md", async () => {
     // In 10 digits: a first digit of 0 or 4, and a third and fourth digit of 13 or more.
     const tenDigits = fc.tuple(fc.constantFrom("0", "4"), digits(1), fc.integer({ min: 13, max: 99 }), digits(5));
-    fc.assert(
+    await fc.assert(
       fc.property(tenDigits, ([first, second, month, rest]) => {
         const nine = `${first}${second}${String(month)}${rest}`;
         const reference = `${nine}${checkDigit(nine)}`;
@@ -305,7 +305,7 @@ describe("organisation numbers", () => {
     );
     // Any other length than 10 or 12 digits.
     const otherLength = fc.constantFrom(7, 8, 9, 11, 13, 14, 15, 16).chain((length) => digits(length));
-    fc.assert(
+    await fc.assert(
       fc.property(otherLength, (reference) => {
         expect(valuesIn(`OCR ${reference}`)).toEqual([]);
       }),
@@ -347,8 +347,8 @@ describe("VAT numbers", () => {
     expect(valuesIn(line)).toEqual([]);
   });
 
-  it("finds a VAT number exactly when its ten digits, written NNNNNN-NNNN, are found", () => {
-    fc.assert(
+  it("finds a VAT number exactly when its ten digits, written NNNNNN-NNNN, are found", async () => {
+    await fc.assert(
       fc.property(digits(10), (number) => {
         const written = `${number.slice(0, 6)}-${number.slice(6)}`;
         expect(kinds(`SE${number}01`)).toEqual(kinds(written));
@@ -582,8 +582,8 @@ describe("random data", () => {
     }
   });
 
-  it("finds nothing in a run of digits that touches a letter", () => {
-    fc.assert(
+  it("finds nothing in a run of digits that touches a letter", async () => {
+    await fc.assert(
       fc.property(digits(10), fc.constantFrom("a", "f", "Z"), (run, letter) => {
         expect(valuesIn(`${letter}${run}`)).toEqual([]);
         expect(valuesIn(`${run}${letter}`)).toEqual([]);
