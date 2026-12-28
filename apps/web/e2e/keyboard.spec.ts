@@ -33,7 +33,7 @@ import { roomFor } from "./support/pace.ts";
 import { signIn, world } from "./support/people.ts";
 import { MOBILE, addPinOf, changeOf, fieldOf, offerBankId, passwordOf, pinDialog, pinOf, saveOf, showsPersonal, verification } from "./support/personal.ts";
 import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu, wholeSideMenu, type ProfileSection } from "./support/profile.ts";
-import { appCodeOf, cancelAppOf, changeAppOf, choiceOf, newAppOf, newPasswordOf, oldPasswordOf, openSecurity, saveChoiceOf, showMadeUpSecret } from "./support/security.ts";
+import { appCodeOf, cancelAppOf, changeAppOf, choiceOf, codeDialog, continueOf, copyCodeOf, makeCodeOf, newAppOf, newPasswordOf, oldPasswordOf, openSecurity, saveChoiceOf, savedOf, showMadeUpCode, showMadeUpSecret } from "./support/security.ts";
 import { gotoAppearance, panel, setting, signInStylist } from "./support/switcher.ts";
 
 const { t } = translator("sv", sv);
@@ -551,10 +551,10 @@ test("the new authenticator app's secret with the keyboard alone, in the issue's
   await expect(verification(page)).toHaveCount(0);
   await expect(changeAppOf(page)).toBeFocused();
 
-  // The secret's heading has the focus as it shows. Tab goes from there to "Kopiera", the code, "Avbryt" and "Bekräfta", which the section ends with.
+  // The secret's heading has the focus as it shows. Tab goes from there to "Kopiera", the code, "Avbryt" and "Bekräfta", and then to the card below.
   await showMadeUpSecret(page);
   await page.keyboard.press("Tab");
-  const stops = [`button ${p("me.security.app-copy")}`, `input ${t("login.code")}`, `button ${p("me.verify.cancel")}`, `button ${p("me.security.app-confirm")}`];
+  const stops = [`button ${p("me.security.app-copy")}`, `input ${t("login.code")}`, `button ${p("me.verify.cancel")}`, `button ${p("me.security.app-confirm")}`, `button ${p("me.security.recovery-new")}`];
   expect(await stopsIn(page, page.getByRole("main"))).toEqual({ stops, wrong: [] });
 
   // Enter in the field sends the code: a missing one is said on it. Esc closes no secret, which would not show again. "Avbryt" does, with focus on the button that stands there then.
@@ -569,6 +569,42 @@ test("the new authenticator app's secret with the keyboard alone, in the issue's
   await page.keyboard.press("Enter");
   await expect(changeAppOf(page)).toBeFocused();
   await expect(newAppOf(page)).toHaveCount(0);
+});
+
+test("the new recovery code's dialog with the keyboard alone, in the issue's order and focus moves, with that ring (X6)", async ({ page }) => {
+  // A window so low that the dialog scrolls under the keys.
+  await page.setViewportSize({ width: 1280, height: 240 });
+  await signIn(page, "owner");
+  await openSecurity(page);
+  const p = meTexts.t;
+
+  // The dialog's heading has the focus as it opens. Tab goes from there through all that it holds, and round.
+  await showMadeUpCode(page);
+  await page.keyboard.press("Tab");
+  const stops = [`button ${p("me.security.recovery-copy")}`, `button ${p("me.security.recovery-file")}`, `span ${p("me.security.recovery-saved").slice(0, 40)}`, `button ${t("recovery.back")}`, `button ${t("recovery.continue")}`];
+  expect(await stopsIn(page, codeDialog(page))).toEqual({ stops, wrong: [] });
+  await expect(copyCodeOf(page)).toBeFocused();
+
+  // Esc closes nothing while the box is clear, and "Fortsätt" leads to the box. Space ticks it, and "Fortsätt" then closes the dialog, with focus on the card's button.
+  await page.keyboard.press("Escape");
+  await continueOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(savedOf(page)).toBeFocused();
+  await expect(savedOf(page)).toHaveAccessibleDescription(p("me.security.recovery-not-saved"));
+  await page.keyboard.press("Space");
+  await expect(savedOf(page)).toBeChecked();
+  await continueOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(codeDialog(page)).toHaveCount(0);
+  await expect(makeCodeOf(page)).toBeFocused();
+
+  // With the box ticked Esc closes it too.
+  await showMadeUpCode(page);
+  await savedOf(page).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Escape");
+  await expect(codeDialog(page)).toHaveCount(0);
+  await expect(makeCodeOf(page)).toBeFocused();
 });
 
 test("a section that the keys choose on the profile page gives its heading focus, from the side menu and from Avsnitt (X6)", async ({ page }) => {

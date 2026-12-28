@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Säkerhet of Hantera NortFox ID as the specs use it (issue #148, S1 to S3
+// Säkerhet of Hantera NortFox ID as the specs use it (issue #148, S1 to S6
 // and their half of V1, and its halves of X5 to X8; docs/design/screens/
-// profile.md, section 2): its cards, their fields and buttons, and a second
-// browser that the person is signed in to, which a change of any card signs
-// out. A person of the global setup's is never changed here (personal.ts):
-// what SECURITY_OPENINGS opens writes nothing. The new authenticator app's
-// secret there is made up, and the page's own call for it never leaves the
-// browser (showMadeUpSecret).
+// profile.md, section 2): its cards, their fields and buttons, the dialog of
+// a new recovery code, and a second browser that the person is signed in to,
+// which a change of the first three cards signs out. A person of the global
+// setup's is never changed here (personal.ts): what SECURITY_OPENINGS opens
+// writes nothing. The new authenticator app's secret and the recovery code
+// there are made up, and the page's own calls for them never leave the
+// browser (showMadeUpSecret, showMadeUpCode).
 
 import type { Me } from "@nortfox/client";
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
@@ -89,18 +90,59 @@ export async function showsNoSecret(page: Page): Promise<void> {
   await expect(keyOf(page)).toHaveCount(0);
 }
 
-/** A secret of nobody's, as enrolTotp gives one. */
-const MADE_UP_SECRET = "otpauth://totp/NortFox:elsa.lind%40example.org?secret=MADEUPKEYMADEUPKEYMADEUPKEYMADEU&issuer=NortFox";
+const codeCard = (page: Page): Locator => cardOf(page, t("me.security.recovery"));
 
-/** Opens the new app's secret, which the spec answers itself, so the person's own app counts still and no secret waits at the server. The focus is on the secret's heading. */
-export async function showMadeUpSecret(page: Page): Promise<void> {
-  const isEnrolment = ({ pathname }: URL) => pathname === "/v1/me/totp";
-  await page.route(isEnrolment, (route) => route.fulfill({ status: 201, json: { otpauthUri: MADE_UP_SECRET } }));
-  await changeAppOf(page).click();
-  await verifyWith(page, "a made-up password of nobody's");
-  await expect(newAppOf(page)).toBeFocused();
-  await page.unroute(isEnrolment);
+/** The card "Återställning": its button, and why a NortFox ID with a personnummer has none. */
+export const makeCodeOf = (page: Page): Locator => codeCard(page).getByRole("button", { name: t("me.security.recovery-new"), exact: true });
+export const lockedCodeOf = (page: Page): Locator => codeCard(page).getByText(t("me.security.recovery-locked"), { exact: true });
+
+/** The dialog that shows a new recovery code, with its heading and the code, "Kopiera" and "Ladda ner kodfil", the box, and "Tillbaka" and "Fortsätt". */
+export const codeDialog = (page: Page): Locator => page.getByRole("dialog", { name: t("recovery.code"), exact: true });
+const codeHeadingOf = (page: Page): Locator => codeDialog(page).getByRole("heading", { level: 2, name: t("recovery.code"), exact: true });
+export const codeOf = (page: Page): Locator => codeDialog(page).getByText(/^(?:[A-Z2-7]{4}-){6}[A-Z2-7]{2}$/u);
+export const copyCodeOf = (page: Page): Locator => codeDialog(page).getByRole("button", { name: t("me.security.recovery-copy"), exact: true });
+export const codeFileOf = (page: Page): Locator => codeDialog(page).getByRole("button", { name: t("me.security.recovery-file"), exact: true });
+export const savedOf = (page: Page): Locator => codeDialog(page).getByRole("checkbox", { name: t("me.security.recovery-saved"), exact: true });
+export const backOf = (page: Page): Locator => codeDialog(page).getByRole("button", { name: t("recovery.back"), exact: true });
+export const continueOf = (page: Page): Locator => codeDialog(page).getByRole("button", { name: t("recovery.continue"), exact: true });
+
+/** Asks for a new recovery code with the password, and gives it as its dialog shows it, with the focus on the heading. */
+export async function makeCode(page: Page, password: string): Promise<string> {
+  await makeCodeOf(page).click();
+  await verifyWith(page, password);
+  await expect(codeHeadingOf(page)).toBeFocused();
+  await expect(verification(page)).toHaveCount(0);
+  return codeOf(page).innerText();
 }
+
+/** No recovery code shows, and "Skapa en ny återställningskod" stands there. */
+export async function showsNoCode(page: Page): Promise<void> {
+  await expect(codeDialog(page)).toHaveCount(0);
+  await expect(makeCodeOf(page)).toBeVisible();
+}
+
+/** A password that is nobody's, for the calls that a spec answers itself. */
+const NOBODYS = "a made-up password of nobody's";
+
+/** While `shows` runs, the spec answers the page's own call to `path` with `secret`: the server hears nothing of it, so what the person has there stays as it is. */
+async function answersItself(page: Page, path: string, secret: object, shows: () => Promise<unknown>): Promise<void> {
+  const isCall = ({ pathname }: URL) => pathname === path;
+  await page.route(isCall, (route) => route.fulfill({ status: 201, json: secret }));
+  await shows();
+  await page.unroute(isCall);
+}
+
+/** Opens the new app's secret, one of nobody's. The focus is on its heading. */
+export async function showMadeUpSecret(page: Page): Promise<void> {
+  await answersItself(page, "/v1/me/totp", { otpauthUri: "otpauth://totp/NortFox:elsa.lind%40example.org?secret=MADEUPKEYMADEUPKEYMADEUPKEYMADEU&issuer=NortFox" }, async () => {
+    await changeAppOf(page).click();
+    await verifyWith(page, NOBODYS);
+    await expect(newAppOf(page)).toBeFocused();
+  });
+}
+
+/** Opens the dialog of a new recovery code, one of nobody's. The focus is on its heading. */
+export const showMadeUpCode = (page: Page): Promise<void> => answersItself(page, "/v1/me/recovery-code", { code: "MADE-UPCO-DEOF-ELSA-MADE-UPCO-DE" }, () => makeCode(page, NOBODYS));
 
 /**
  * Signs the person in to a second browser as well, with the device cookie
@@ -134,7 +176,7 @@ export async function signedOut(elsewhere: Page): Promise<void> {
   await expect(elsewhere).toHaveURL((url) => url.pathname === "/login");
 }
 
-/** "Byt lösenord" with both fields empty, the verification dialog of "Tvåstegsverifiering" with no password, and the new authenticator app's secret with no code. */
+/** "Byt lösenord" with both fields empty, the verification dialog of "Tvåstegsverifiering" with no password, the new authenticator app's secret with no code, and the new recovery code with its box clear. */
 export const SECURITY_OPENINGS: readonly Opening[] = [
   {
     what: "Byt lösenord with nothing in its fields",
@@ -165,5 +207,15 @@ export const SECURITY_OPENINGS: readonly Opening[] = [
       await confirmAppOf(page).click();
       await expect(appCodeOf(page)).toHaveAccessibleDescription(t("recovery.email-code-missing"));
     },
+  },
+  {
+    what: "the new recovery code",
+    path: PATH,
+    open: async (page) => {
+      await showMadeUpCode(page);
+      await continueOf(page).click();
+      await expect(savedOf(page)).toHaveAccessibleDescription(t("me.security.recovery-not-saved"));
+    },
+    dialog: codeDialog,
   },
 ];

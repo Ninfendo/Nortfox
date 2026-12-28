@@ -31,7 +31,7 @@ export interface ProfileSection {
 /** The Tab stops of Personuppgifter in Swedish: "Ändra" of each row that can be changed, by its whole name, and Språk's Select, which shows its value. */
 const PERSONAL = [...[t("me.personal.name"), t("me.personal.email"), t("me.personal.mobile")].map((row) => t("me.personal.change-row", { row: row.toLowerCase() })), t("language.sv")].map((name) => `button ${name}`);
 
-/** Those of Säkerhet: the two passwords, each with its toggle, and "Byt lösenord"; then the choice of the owner, who has never changed it, as one stop, and "Spara", which keeps its place while it is unavailable; and then "Byt autentiseringsapp". */
+/** Those of Säkerhet: the two passwords, each with its toggle, and "Byt lösenord"; then the choice of the owner, who has never changed it, as one stop, and "Spara", which keeps its place while it is unavailable; and then "Byt autentiseringsapp" and "Skapa en ny återställningskod". */
 const SECURITY = [
   `input ${t("me.security.old-password")}`,
   `button ${t("login.show-password")}`,
@@ -41,6 +41,7 @@ const SECURITY = [
   `span ${t("me.security.two-step-legend")}${t("me.security.two-step.new_device_90_days").slice(0, 40)}`,
   `button ${t("me.personal.save")}`,
   `button ${t("me.security.app-change")}`,
+  `button ${t("me.security.recovery-new")}`,
 ];
 
 /** The sections that are built, in the side menu's order. The compose test sets both addresses of the operator, so the two sections that show them are there (issue #245). */

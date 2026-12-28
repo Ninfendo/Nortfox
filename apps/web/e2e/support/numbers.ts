@@ -12,3 +12,6 @@ export const ADDED = "19900101-2385";
 
 /** The number, a samordningsnummer, that another person of pin.spec.ts has already. */
 export const HELD = "20260161-2381";
+
+/** The number of recovery-code.spec.ts's person, whose "Återställning" then has no code to make. */
+export const FOR_THE_CODE_CARD = "20000101-2384";
