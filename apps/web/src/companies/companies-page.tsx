@@ -13,9 +13,13 @@
 // still chooses the company, and moves the person nowhere: they stay on the
 // page that they went to. What went wrong with a row's action shows under
 // the row the person used alone, though the company may stand in both
-// lists, and it is the failure of the last action the person took there;
-// the page that a move to an earlier choice's company brings shows the
-// later choice's failure under its row (choose.tsx). A second choice while
+// lists, and it is the failure of the last action the person took there.
+// The page that a move to an earlier choice's company brings shows the
+// later choice's failure too (choose.tsx). The move changes Senaste, so the
+// row that the person used may have gone: the failure of a choice then shows
+// under the company's row in the other list, or above the lists when the
+// page shows no row of the company (picker.tsx), and its "Försök igen" sends
+// the same choice from there. A second choice while
 // one runs starts nothing and hides no failure, and so does a second leave;
 // a choice and a leave may run at once, each failure under its own row.
 // While one runs, its row, or the row's menu button, is busy with a
@@ -47,7 +51,7 @@ import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, useChoose } from "./choose.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
-import { CompanyPicker, type LeftCompany, type PickerRow, type RowParts } from "./picker.tsx";
+import { CompanyPicker, type LeftCompany, type PickerRow, type RowParts, type UsedRow } from "./picker.tsx";
 import { RowFailure } from "./row-failure.tsx";
 
 /**
@@ -141,27 +145,40 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   const { departure, leave } = useLeave(onLeft);
   // The row the person left from: a company can stand in both lists, and the failure of an action shows under its row alone.
   const [acted, setActed] = useState<Acted | undefined>(undefined);
+  // How many choices started from a row, and not from "Försök igen": the picker shows each at its own row.
+  const [picks, setPicks] = useState(0);
   const startChoice = (row: PickerRow) => {
     if (choose(row.choice.company.id, undefined, row.key)) {
+      setPicks((was) => was + 1);
       setActed((was) => ({ ...was, last: "choose" }));
     }
   };
+  const chooseFailure = choice?.failure !== undefined && (
+    <RowFailure
+      failure={choice.failure}
+      busy={choice.running}
+      failedText={t("companies.choose-failed")}
+      refusalText={(code) => refusalTextOf(code, texts)}
+      onRetry={() => {
+        // The same choice as it was made, wherever its failure stands now, so the look stays while it runs.
+        if (choose(choice.companyId, undefined, choice.at)) {
+          setActed((was) => ({ ...was, last: "choose" }));
+        }
+      }}
+    />
+  );
+  const used: UsedRow | undefined = choice?.at === undefined ? undefined : { key: choice.at, companyId: choice.companyId, picks, failure: chooseFailure };
   const startLeave = (row: PickerRow) => {
     if (leave(row.choice.company, row.key)) {
       leftFrom.current = row;
       setActed((was) => ({ ...was, leave: row.key, last: "leave" }));
     }
   };
-  const partsOf = (row: PickerRow): RowParts => {
-    const choseHere = choice?.at === row.key;
+  const partsOf = (row: PickerRow, choseHere: boolean): RowParts => {
     const leftHere = acted?.leave === row.key;
-    // The row's last action: a choice and a leave of the same row show the failure of the one that started last.
-    const used = choseHere && leftHere ? acted.last : choseHere ? "choose" : leftHere ? "leave" : undefined;
-    const chosen = choseHere ? choice : undefined;
     const departed = departure?.at === row.key ? departure : undefined;
-    const action = used === "choose" ? chosen : used === "leave" ? departed : undefined;
     return {
-      busy: chosen?.running === true,
+      busy: choseHere && choice?.running === true,
       menu: (tabIndex) => (
         <RowMenu
           company={row.choice.company}
@@ -172,22 +189,22 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
           }}
         />
       ),
-      under: action?.failure !== undefined && (
-        <RowFailure
-          failure={action.failure}
-          busy={action.running}
-          failedText={used === "choose" ? t("companies.choose-failed") : t("companies.leave-failed")}
-          refusalText={(code) => refusalTextOf(code, texts)}
-          onRetry={() => {
-            if (used === "leave") {
-              startLeave(row);
-            } else {
-              startChoice(row);
-            }
-          }}
-        />
-      ),
+      // The row's last action: a choice and a leave of the same row show the failure of the one that started last.
+      under:
+        choseHere && !(leftHere && acted.last === "leave")
+          ? chooseFailure
+          : departed?.failure !== undefined && (
+              <RowFailure
+                failure={departed.failure}
+                busy={departed.running}
+                failedText={t("companies.leave-failed")}
+                refusalText={(code) => refusalTextOf(code, texts)}
+                onRetry={() => {
+                  startLeave(row);
+                }}
+              />
+            ),
     };
   };
-  return <CompanyPicker heading={heading} onPick={startChoice} partsOf={partsOf} left={left} none={<p>{t("companies.none")}</p>} />;
+  return <CompanyPicker heading={heading} onPick={startChoice} partsOf={partsOf} used={used} left={left} none={<p>{t("companies.none")}</p>} />;
 }

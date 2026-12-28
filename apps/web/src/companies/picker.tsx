@@ -33,6 +33,15 @@
 // they are read again. While the browser is offline, the rows say "Kräver
 // anslutning" and pick nothing, and a read that the network dropped keeps the
 // rows (list-failure.tsx).
+// What went wrong with the row that a page says the person used shows under
+// that row (UsedRow). The row may have gone: from Senaste, which a choice
+// moves and a search hides, or from the pages of Alla företag that have
+// come. Then it shows under the company's row in the other list, and above
+// the lists when the page shows no row of the company. It waits until both
+// lists have answered, and then keeps its place while the place is there,
+// until the person picks a row or searches: a screen reader reads each new
+// place anew, so a list that comes later moves it nowhere. A company that the
+// person has left shows none.
 
 import type { CompanyChoice, CompanySummary } from "@nortfox/client";
 import { FieldError, Input, Spinner } from "@nortfox/ui";
@@ -62,6 +71,16 @@ export interface RowParts {
   readonly under: ReactNode;
 }
 
+/** The row that the person picked last, whose pick runs or failed. */
+export interface UsedRow {
+  readonly key: string;
+  readonly companyId: string;
+  /** How many rows the person has picked on the page. Each pick shows at its own row, and a try again where the last one's failure stands. */
+  readonly picks: number;
+  /** What went wrong, for above the lists. */
+  readonly failure: ReactNode;
+}
+
 /** A company that the person left on the page, and the row that they left it from. */
 export interface LeftCompany {
   readonly company: CompanySummary;
@@ -79,13 +98,46 @@ export interface CompanyPickerProps {
   readonly above?: ReactNode;
   /** Whether focus starts in the search field: not when the page has a message that takes it. */
   readonly autoFocus?: boolean | undefined;
-  /** What the page adds to each row; without it a row holds its company alone. */
-  readonly partsOf?: ((row: PickerRow) => RowParts) | undefined;
+  /** What the page adds to each row; without it a row holds its company alone. `isUsed` says that the row is the one of `used`, or stands in for it. */
+  readonly partsOf?: ((row: PickerRow, isUsed: boolean) => RowParts) | undefined;
+  /** The row that the person picked last, for what went wrong there: the picker finds its place, also when the row has gone. */
+  readonly used?: UsedRow | undefined;
   /** The companies that the person has left on the page, the last one last: their rows are gone, and a status names the last. None where a person cannot leave one. */
   readonly left?: readonly LeftCompany[] | undefined;
 }
 
-export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, partsOf, left }: CompanyPickerProps) {
+/** The place of a company with no row on the page: no row has this key. */
+const ABOVE_LISTS = "above-lists";
+
+/** Where the used row's failure stands: at a row, by its key, or above the lists; and the pick and the search that the place is for. */
+interface Place {
+  readonly at: string;
+  readonly key: string;
+  readonly picks: number;
+  readonly query: string;
+}
+
+/**
+ * The place for the used row's failure among the rows that the page shows:
+ * `was` while it is there, for the same pick and search; else the used row
+ * itself; else, once the lists have come, the company's row in the other
+ * list, or above them. While a search loads, what stands above the lists
+ * stays, and what stood at a row has gone with it.
+ */
+function placeOf({ key, companyId, picks }: UsedRow, rows: readonly PickerRow[], query: string, loading: boolean, was: Place | undefined): Place | undefined {
+  const has = (at: string) => rows.some((row) => row.key === at);
+  const kept = was?.key === key && was.picks === picks ? was : undefined;
+  if (kept?.query === query && (kept.at === ABOVE_LISTS || has(kept.at))) {
+    return kept;
+  }
+  if (loading && !has(key)) {
+    return kept?.at === ABOVE_LISTS ? kept : undefined;
+  }
+  const at = has(key) ? key : (rows.find((row) => row.choice.company.id === companyId)?.key ?? ABOVE_LISTS);
+  return { at, key, picks, query };
+}
+
+export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, partsOf, used, left }: CompanyPickerProps) {
   const texts = useTexts();
   const { t } = texts;
   const { online } = useOnline();
@@ -178,6 +230,15 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
 
   const { failure: listFailure, retrying, waits } = useListReads(recent, pages, query);
   const queryProblem = queryProblemOf(listFailure, texts);
+  // While a failure stands in the lists' place, the page shows no row.
+  const [lastPlace, setPlace] = useState<Place | undefined>(undefined);
+  const place =
+    used === undefined || left?.some(({ company }) => company.id === used.companyId) === true
+      ? undefined
+      : placeOf(used, listFailure === undefined ? rows : [], query, pages.isPending || (!searching && recent.isPending), lastPlace);
+  if (place !== lastPlace) {
+    setPlace(place);
+  }
   const reason = online ? undefined : t("outside.needs-connection");
   // A search with no match after a leave may hide that the person has no
   // company left: the whole list's total decides, and until it answers the
@@ -227,7 +288,7 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
     <ul className="flex flex-col gap-1">
       {shown.map((row) => {
         const index = offset + row.place;
-        const parts = partsOf?.(row);
+        const parts = partsOf?.(row, row.key === place?.at);
         const tabIndex = index === current ? 0 : -1;
         return (
           <li key={row.key} className="flex flex-col gap-2">
@@ -338,6 +399,7 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
           {reason}
         </span>
       )}
+      {!empty && place?.at === ABOVE_LISTS && used?.failure}
       <div ref={rowsBox} aria-busy={loading || undefined} className="relative flex flex-col gap-4">
         {empty ? none : lists}
       </div>
