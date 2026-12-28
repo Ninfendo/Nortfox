@@ -8,7 +8,7 @@
 // minor unit is always refused, also when its extra digits are zeros. What
 // a screen draws and what a field holds are the same amount as the text.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { DASHES } from "./check.ts";
 import { AmountFormatError, GROUP_SIGNS, amountOnScreen, editableAmount, formatAmount, minorUnits, parseAmount } from "./amount.ts";
@@ -95,8 +95,8 @@ describe("amount form properties", () => {
   // writes some three-decimal amounts so. Both cannot hold, and issue #13
   // and D48 win (issue #125): the refusal stays, in both forms, and I13 has
   // this range as its one exception. This pins it, by the bounds too.
-  it("every amount of the wire range reads back as it was, in each form and currency, but a text that the two forms read as two amounts, which is refused", () => {
-    fc.assert(
+  it("every amount of the wire range reads back as it was, in each form and currency, but a text that the two forms read as two amounts, which is refused", async () => {
+    await fc.assert(
       fc.property(wire, currency, form, (minor, code, of) => {
         const read = outcome(digitsOf(formatAmount(minor, code, of), code), code, of);
         expect(read).toBe(writesTwoAmounts(minor, code, of) ? "ambiguous" : minor);
@@ -105,16 +105,16 @@ describe("amount form properties", () => {
     );
   });
 
-  it("an amount in SEK, with SEK left out, reads back as it was", () => {
-    fc.assert(
+  it("an amount in SEK, with SEK left out, reads back as it was", async () => {
+    await fc.assert(
       fc.property(wire, form, (minor, of) => {
         expect(parseAmount(formatAmount(minor, "SEK", of, { allSek: true }), "SEK", of)).toBe(minor);
       }),
     );
   });
 
-  it("a written amount holds no dash of the texts' list and no typographic minus", () => {
-    fc.assert(
+  it("a written amount holds no dash of the texts' list and no typographic minus", async () => {
+    await fc.assert(
       fc.property(wire, currency, form, (minor, code, of) => {
         const text = formatAmount(minor, code, of);
         for (const dash of [...DASHES, "\u2212"]) {
@@ -124,8 +124,8 @@ describe("amount form properties", () => {
     );
   });
 
-  it("a written amount has exactly its currency's decimals and groups of three", () => {
-    fc.assert(
+  it("a written amount has exactly its currency's decimals and groups of three", async () => {
+    await fc.assert(
       fc.property(wire, form, (minor, of) => {
         const pattern = of === "space-comma" ? /^-?(0|[1-9][0-9]{0,2}( [0-9]{3})*),[0-9]{2}$/u : /^-?(0|[1-9][0-9]{0,2}(,[0-9]{3})*)\.[0-9]{2}$/u;
         expect(formatAmount(minor, "SEK", of, { allSek: true })).toMatch(pattern);
@@ -133,8 +133,8 @@ describe("amount form properties", () => {
     );
   });
 
-  it("a screen's pieces, with the gap between them written as a space, are the written amount, and hold no space themselves", () => {
-    fc.assert(
+  it("a screen's pieces, with the gap between them written as a space, are the written amount, and hold no space themselves", async () => {
+    await fc.assert(
       fc.property(wire, currency, form, (minor, code, of) => {
         const pieces = amountOnScreen(minor, code, of);
         expect(pieces.join(" ")).toBe(formatAmount(minor, code, of));
@@ -143,8 +143,8 @@ describe("amount form properties", () => {
     );
   });
 
-  it("a field's text is the written amount with no group sign, and reads back as it was unless the two forms read it as two amounts", () => {
-    fc.assert(
+  it("a field's text is the written amount with no group sign, and reads back as it was unless the two forms read it as two amounts", async () => {
+    await fc.assert(
       fc.property(wire, currency, form, (minor, code, of) => {
         const text = editableAmount(minor, code, of);
         expect(text).toBe(digitsOf(formatAmount(minor, code, of), code).replaceAll(GROUP_SIGNS[of], ""));
@@ -154,8 +154,8 @@ describe("amount form properties", () => {
     );
   });
 
-  it("any space a person types between groups in the Swedish form reads the same", () => {
-    fc.assert(
+  it("any space a person types between groups in the Swedish form reads the same", async () => {
+    await fc.assert(
       fc.property(wire, fc.constantFrom(" ", "\u00A0", "\u202F"), (minor, typed) => {
         const text = formatAmount(minor, "SEK", "space-comma", { allSek: true }).replaceAll(" ", typed);
         expect(parseAmount(text, "SEK", "space-comma")).toBe(minor);
@@ -163,8 +163,8 @@ describe("amount form properties", () => {
     );
   });
 
-  it("a fraction of the currency's minor unit is always refused, also when its extra digits are zeros", () => {
-    fc.assert(
+  it("a fraction of the currency's minor unit is always refused, also when its extra digits are zeros", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom("", "-", "\u2212"),
         fc.bigInt({ min: 0n }),
@@ -180,8 +180,8 @@ describe("amount form properties", () => {
     );
   });
 
-  it("the other form refuses it or reads the same amount: no text means two amounts", () => {
-    fc.assert(
+  it("the other form refuses it or reads the same amount: no text means two amounts", async () => {
+    await fc.assert(
       fc.property(fc.oneof(amountLike, groupedLike), fc.constantFrom("SEK", "JPY", "KWD"), (text, code) => {
         const swedish = outcome(text, code, "space-comma");
         const english = outcome(text, code, "comma-point");
@@ -193,8 +193,8 @@ describe("amount form properties", () => {
     );
   });
 
-  it("a text that one form reads as another amount than the other is refused in both, as ambiguous", () => {
-    fc.assert(
+  it("a text that one form reads as another amount than the other is refused in both, as ambiguous", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 1, max: 999 }), fc.integer({ min: 0, max: 999 }), fc.boolean(), (head, tail, negative) => {
         const text = `${negative ? "-" : ""}${String(head)},${String(tail).padStart(3, "0")}`;
         expect(outcome(text, "KWD", "space-comma")).toBe("ambiguous");
@@ -203,8 +203,8 @@ describe("amount form properties", () => {
     );
   });
 
-  it("any text either reads as an amount or is refused with an AmountFormatError", () => {
-    fc.assert(
+  it("any text either reads as an amount or is refused with an AmountFormatError", async () => {
+    await fc.assert(
       fc.property(fc.string(), currency, form, (text, code, of) => {
         expect(["bigint", "string"]).toContain(typeof outcome(text, code, of));
       }),

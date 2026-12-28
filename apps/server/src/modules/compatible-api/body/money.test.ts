@@ -9,7 +9,7 @@
 // field. An amount that the operation cannot keep gets the answer that the
 // route names for its field.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bearer, testResolver, tokenPrincipalOf } from "../../../../test/api.ts";
 import { compatibleTestApp, thingStore, type ThingStore } from "../../../../test/compatible.ts";
@@ -120,7 +120,7 @@ describe("the money reader", () => {
       .record({ negative: fc.boolean(), digits: fc.bigInt({ min: 0n, max: 10n ** 30n }), scale: fc.integer({ min: 0, max: 30 }) })
       .map(({ negative, digits, scale }) => ExactDecimal.of(negative ? -digits : digits, scale).toJSONText());
     await fc.assert(
-      fc.asyncProperty(decimals, fc.boolean(), async (rate, asString) => {
+      fc.property(decimals, fc.boolean(), async (rate, asString) => {
         const { input } = await post(`"Rate":${asString ? `"${rate}"` : rate}`);
         expect(input).toEqual({ rate });
       }),

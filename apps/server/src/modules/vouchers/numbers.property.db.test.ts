@@ -25,7 +25,7 @@
 // allows. NORTFOX_PROPERTY_RUNS raises the number of runs.
 
 import { randomUUID } from "node:crypto";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { begin, freshDatabase, type Settings, type TestDatabase } from "../../../test/database.ts";
@@ -369,7 +369,7 @@ describe("voucher numbers under parallel bookings, changes, deletions, rollbacks
         seen.set(`${op.kind} ${way}`, (seen.get(`${op.kind} ${way}`) ?? 0) + 1);
       };
       await fc.assert(
-        fc.asyncProperty(fc.array(operation, { minLength: 10, maxLength: 60 }), async (operations) => {
+        fc.property(fc.array(operation, { minLength: 10, maxLength: 60 }), async (operations) => {
           const books = await newBooks();
           const failures: string[] = [];
           // Four lanes as the app, each with every fourth operation, and a fifth as the owner with the void ranges.

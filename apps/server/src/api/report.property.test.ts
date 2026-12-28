@@ -6,7 +6,7 @@
 // refused invitation never puts the invited person's address in the log.
 
 import { emailAddress } from "@nortfox/contract";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { scrub } from "./report.ts";
 
@@ -38,9 +38,9 @@ const label = fc.array(fc.constantFrom(...DOMAIN), { minLength: 1, maxLength: 8 
 const domain = fc.tuple(fc.array(label, { minLength: 0, maxLength: 2 }), fc.constantFrom("example", "example.com", "example.org", "test")).map(([labels, end]) => [...labels, end].join("."));
 
 describe("the report's scrub of an address", () => {
-  it("takes out every address that the contract takes, whole, as a mail server quotes it", () => {
+  it("takes out every address that the contract takes, whole, as a mail server quotes it", async () => {
     let taken = 0;
-    fc.assert(
+    await fc.assert(
       fc.property(localPart, domain, (local, name) => {
         const address = `${local}@${name}`;
         if (!ADDRESS.safeParse(address).success) {

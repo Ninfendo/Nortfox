@@ -20,6 +20,13 @@ import { coverageOf } from "./vitest.floors.ts";
 // The run's global setup makes one temporary folder for the files that its
 // tests make, such as the BankID stand-in's certificates, and removes it
 // when the run ends (apps/server/test/run-folder.ts).
+//
+// Vitest finds a package's files, and Node.js loads them. So the conditions
+// are Vite's for a server without "module", which bundlers know and Node.js
+// does not. @opentelemetry/api, which the MCP packages bring, answers
+// "module" with files that Node.js cannot load: their imports have no file
+// ending. The built server never meets them, since Node.js picks the
+// package's default files (scripts/guards/vitest-conditions.test.ts).
 
 export default defineConfig({
   resolve: {
@@ -27,7 +34,7 @@ export default defineConfig({
   },
   ssr: {
     resolve: {
-      conditions: ["@nortfox/source", ...defaultServerConditions],
+      conditions: ["@nortfox/source", ...defaultServerConditions.filter((condition) => condition !== "module")],
     },
   },
   test: {
