@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// "Återställningskod", the dialog that shows a new recovery code once
+// (docs/design/screens/profile.md, section 2; plan 2.12; issue #148, Shown
+// once). The old code stopped working as this one was made, so the person
+// must say that they have saved it before the dialog closes: until the box is
+// ticked, Esc and a press outside do nothing, and "Tillbaka" and "Fortsätt"
+// say at the box what is missing. The dialog has no close button.
+//
+// The code lives in its card's state alone, in a box that the close empties
+// (shared/secret-views.ts), never in a cache, an address or storage. It goes
+// when the dialog closes, with the card, and when the browser leaves the
+// page, whether or not the box is ticked: the browser may keep the page as
+// it stands. The dialog leaves the screen, and comes back with its code,
+// while the session cannot be read after another tab's news
+// (shared/over-page.ts), and a file of the app that fails reloads the page
+// only once it has closed (app/chunk-reload.tsx): a reload would not bring
+// the code back.
+
+import type { RecoveryCode } from "@nortfox/client";
+import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, FieldError } from "@nortfox/ui";
+import { useCallback, useId, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { useHoldsReload } from "../../app/chunk-reload.tsx";
+import { bringsFocusIntoView, focusWrong } from "../shared/in-view.ts";
+import { useDialogOver } from "../shared/over-page.ts";
+import { useSecretView, type SecretBox } from "../shared/secret-views.ts";
+import { useMeTexts } from "../texts.ts";
+import { CopyButton } from "./card.tsx";
+import { CodeFileButton } from "./code-file.tsx";
+
+/** What the box of the state holds once the dialog has closed. */
+const NONE: RecoveryCode = { code: "" };
+
+/** The checkbox: ticked or not, and whether a press has asked for the tick. */
+type Tick = "clear" | "missing" | "ticked";
+
+export interface RecoveryDialogProps {
+  /** The code, while the dialog is open. */
+  readonly made: SecretBox<RecoveryCode> | undefined;
+  /** The dialog's heading, which has the focus as it opens. */
+  readonly heading: RefObject<HTMLHeadingElement | null>;
+  /** Takes the code from the card, which closes the dialog. */
+  readonly onClose: () => void;
+  /** What takes the focus once the dialog has closed. */
+  readonly finalFocus: () => HTMLElement | null;
+}
+
+export function RecoveryDialog({ made, heading, onClose, finalFocus }: RecoveryDialogProps) {
+  const [tick, setTick] = useState<Tick>("clear");
+  const drop = useCallback(() => {
+    if (made !== undefined) {
+      made.secret = NONE;
+    }
+    setTick("clear");
+    onClose();
+  }, [made, onClose]);
+  const open = made !== undefined;
+  useSecretView(open ? drop : undefined);
+  useHoldsReload(open);
+  const { shows, keepMounted } = useDialogOver(open);
+  const ticked = tick === "ticked";
+  return (
+    <Dialog
+      open={shows}
+      disablePointerDismissal={!ticked}
+      onOpenChange={() => {
+        if (ticked) {
+          drop();
+        }
+      }}
+      onOpenChangeComplete={bringsFocusIntoView}
+    >
+      <DialogContent
+        showCloseButton={false}
+        keepMounted={keepMounted}
+        initialFocus={heading}
+        finalFocus={finalFocus}
+        className="w-[440px] max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
+      >
+        {/* The key takes the code, and the address of its file, from the document as the dialog closes, not when it has faded. */}
+        <CodeOnce key={open ? "open" : "closed"} code={made?.secret.code ?? ""} heading={heading} tick={tick} onTick={setTick} onClose={drop} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface CodeOnceProps {
+  readonly code: string;
+  readonly heading: RefObject<HTMLHeadingElement | null>;
+  readonly tick: Tick;
+  readonly onTick: (tick: Tick) => void;
+  readonly onClose: () => void;
+}
+
+/** What the dialog holds: the code, how to save it, and the box that says that it is saved. */
+function CodeOnce({ code, heading, tick, onTick, onClose }: CodeOnceProps) {
+  const { t } = useMeTexts();
+  const box = useRef<HTMLElement>(null);
+  const errorId = useId();
+  const missing = tick === "missing";
+  /** "Tillbaka" and "Fortsätt", which both need the box. */
+  const leave = () => {
+    if (tick === "ticked") {
+      onClose();
+      return;
+    }
+    // What is missing shows before the box gets the focus.
+    flushSync(() => {
+      onTick("missing");
+    });
+    focusWrong(box.current);
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-4 wrap-anywhere **:scroll-my-2">
+      <DialogHeader>
+        <DialogTitle ref={heading} tabIndex={-1} className="outline-none">
+          {t("recovery.code")}
+        </DialogTitle>
+        <DialogDescription>{t("me.security.recovery-once")}</DialogDescription>
+      </DialogHeader>
+      <p className="font-medium">{t("me.security.recovery-important")}</p>
+      <p>{t("me.security.recovery-tip")}</p>
+      <p className="font-num tabular-nums tracking-wider">{code}</p>
+      <div className="flex flex-wrap gap-2">
+        <CopyButton name={t("me.security.recovery-copy")} text={code} />
+        <CodeFileButton code={code} />
+      </div>
+      <Field data-invalid={missing}>
+        <label className="flex items-start gap-3">
+          <Checkbox
+            ref={box}
+            required
+            className="mt-0.5"
+            checked={tick === "ticked"}
+            aria-invalid={missing}
+            aria-describedby={missing ? errorId : undefined}
+            onCheckedChange={(checked) => {
+              onTick(checked ? "ticked" : "clear");
+            }}
+          />
+          <span className="min-w-0">{t("me.security.recovery-saved")}</span>
+        </label>
+        <FieldError id={errorId}>{missing && t("me.security.recovery-not-saved")}</FieldError>
+      </Field>
+      {/* Under one another on a narrow window, in the order that Tab takes them. */}
+      <DialogFooter className="flex-col">
+        <Button type="button" variant="outline" onClick={leave}>
+          {t("recovery.back")}
+        </Button>
+        <Button type="button" onClick={leave}>
+          {t("recovery.continue")}
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}

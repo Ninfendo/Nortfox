@@ -3,8 +3,8 @@
 // What the caches of the app keep of a change (issue #148, O3): once the
 // dialog, or the code step of a new address, has closed, neither the cache
 // of the reads nor that of the writes holds a password or a code. Each
-// change of Personuppgifter and Säkerhet is made here, and given up; the
-// parts of slice 2g that show a secret add theirs. Once the person has
+// change of Personuppgifter and Säkerhet is made here, and given up, and the
+// two secrets that Säkerhet shows once are shown. Once the person has
 // logged out, the tab has nothing in its memory of what the server told of
 // them, whatever became of a change (app/session.tsx, D19). The people are
 // made up, with the test values of scripts/fixtures/test-values.txt.
@@ -19,7 +19,7 @@ import { dropped } from "../../test/online.ts";
 import { CODE, PASSWORD, button, dialog, field, notice, open, password, personServer, row, verify } from "../../test/personal-rows.ts";
 import { ME_TEXTS } from "../../test/profile.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { GROUPED_KEY, KEYS, NEW_PASSWORD, card, securityServer } from "../../test/security-cards.ts";
+import { CODES, GROUPED_KEY, KEYS, NEW_PASSWORD, card, securityServer } from "../../test/security-cards.ts";
 
 const PIN = "19900101-2385";
 const BANKID: LoginMethods = { ...NO_METHODS, bankId: true };
@@ -170,6 +170,26 @@ it("the new authenticator app's address and key, its code and the password are i
     await expect.element(button("Byt autentiseringsapp")).toHaveFocus();
     holdNone();
   }
+});
+
+it("the new recovery code and the password are in no cache: not while the code shows, and not once its dialog has closed", async () => {
+  const caches = await shown();
+  const holdNone = () => {
+    expect(caches()).toContain(SESSION.user.email);
+    for (const secret of [CODES[0], CODES[0].replaceAll("-", ""), PASSWORD]) {
+      expect(caches()).not.toContain(secret);
+    }
+  };
+  await toSecurity();
+  await userEvent.click(button("Skapa en ny återställningskod"));
+  await verify();
+  const code = page.getByRole("dialog", { name: "Återställningskod", exact: true });
+  await expect.element(code.getByText(CODES[0], { exact: true })).toBeVisible();
+  holdNone();
+  await userEvent.click(code.getByRole("checkbox"));
+  await userEvent.click(code.getByRole("button", { name: "Fortsätt", exact: true }));
+  await expect.element(button("Skapa en ny återställningskod")).toHaveFocus();
+  holdNone();
 });
 
 /** What the server says of a try of the change, or that no answer comes. */

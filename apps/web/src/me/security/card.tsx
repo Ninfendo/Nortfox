@@ -55,8 +55,8 @@ export function CopyButton({ name, text }: CopyButtonProps) {
 }
 
 export interface AnswerLostProps {
-  /** The text's place, for the focus as the change's dialog closes. */
-  readonly place: RefObject<HTMLDivElement | null>;
+  /** The text's place, for the focus as the change's dialog closes, in a card that finds it by no other way. */
+  readonly place?: RefObject<HTMLDivElement | null> | undefined;
   readonly children: ReactNode;
 }
 

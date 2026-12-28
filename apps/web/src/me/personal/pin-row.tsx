@@ -21,8 +21,9 @@ import { Lock } from "lucide-react";
 import { useState } from "react";
 import { useOnline } from "../../app/online.ts";
 import { useNotices } from "../shared/notices.tsx";
+import { useRowFocus } from "../shared/row-focus.ts";
 import { useMeTexts } from "../texts.ts";
-import { Missing, Row, useRowFocus } from "./editable-row.tsx";
+import { Missing, Row } from "./editable-row.tsx";
 import type { PersonOnPage } from "./me-changes.ts";
 import { PinDialog } from "./pin-dialog.tsx";
 

@@ -15,6 +15,7 @@ import { useSessionQuery } from "../shared/session-query.ts";
 import { useMeTexts } from "../texts.ts";
 import { AuthenticatorCard } from "./authenticator-card.tsx";
 import { PasswordCard } from "./password-card.tsx";
+import { RecoveryCard } from "./recovery-card.tsx";
 import { TwoStepCard } from "./two-step-card.tsx";
 
 export function SecurityPage({ session }: { readonly session: Session }) {
@@ -23,11 +24,12 @@ export function SecurityPage({ session }: { readonly session: Session }) {
   const me = useSessionQuery<Me>({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }), meta: READ_AGAIN_WITH_SESSION });
   return (
     <ReadPlace read={me} failedText={t("me.page.section-failed")}>
-      {({ user, twoStep }, showMeanwhile) => (
+      {({ user, twoStep, personalIdentityNumber }, showMeanwhile) => (
         <>
           <PasswordCard email={user.email} />
           <TwoStepCard session={session} twoStep={twoStep} showMeanwhile={showMeanwhile} />
           <AuthenticatorCard session={session} />
+          <RecoveryCard session={session} personalIdentityNumber={personalIdentityNumber} />
         </>
       )}
     </ReadPlace>

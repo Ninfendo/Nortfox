@@ -7,8 +7,9 @@
 // 429 and 503 show their texts with no countdown. The forms here are made
 // up, as the pages' own forms use the dialog (verify-dialog.tsx) and the
 // hook (use-change.ts), but for Byt lösenord, whose key knows neither of its
-// passwords (security/password-card.tsx), and for Byt autentiseringsapp, both
-// of whose writes know nothing but proofs (security/authenticator-card.tsx).
+// passwords (security/password-card.tsx), and for Byt autentiseringsapp and
+// Skapa en ny återställningskod, whose writes know nothing but proofs
+// (security/authenticator-card.tsx, security/recovery-card.tsx).
 // The client sends the key that it is given as the Idempotency-Key header
 // (packages/client/src/client.test.ts).
 
@@ -234,6 +235,23 @@ describe("the key of a change", () => {
     }
     const keys = [...enrolTotp.mock.calls, ...confirmTotp.mock.calls].map(([, { idempotencyKey }]) => idempotencyKey);
     expect(new Set(keys).size).toBe(4);
+  });
+
+  it("after a success, Skapa en ny återställningskod's next change sends a new Idempotency-Key, or the server would say that its code has been shown", async () => {
+    const { client, createRecoveryCode } = securityServer();
+    await showSecurity(client());
+    const button = page.getByRole("button", { name: "Skapa en ny återställningskod", exact: true });
+    const shown = page.getByRole("dialog", { name: "Återställningskod", exact: true });
+    for (const count of [1, 2]) {
+      await userEvent.click(button);
+      await verify();
+      await expect.element(shown.getByRole("heading")).toHaveFocus();
+      await userEvent.click(shown.getByRole("checkbox"));
+      await userEvent.click(shown.getByRole("button", { name: "Fortsätt", exact: true }));
+      await expect.element(button).toHaveFocus();
+      expect(createRecoveryCode).toHaveBeenCalledTimes(count);
+    }
+    expect(new Set(createRecoveryCode.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey)).size).toBe(2);
   });
 });
 
