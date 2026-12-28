@@ -16,7 +16,8 @@
 // number and "Systemadministratör" where the person has an admin level
 // (D7). Up and Down move between the rows, which are one Tab stop, followed
 // by the row's menu; the stop stays on the row with focus when Senaste
-// comes after Alla företag or grows after a leave. Enter chooses: selectCompany with
+// comes after Alla företag or grows after a leave, and goes to the row in
+// its place, or the last one, when a new query takes that row away. Enter chooses: selectCompany with
 // a key, whose answer the session takes as it is, and the page lands on
 // Startsida, with no second render of the picker. A choice that ends once
 // the person has gone on to Hantera NortFox ID leaves them there. A failure
@@ -635,6 +636,29 @@ describe("the company picker's page", () => {
     await expect.element(rowOf(COMPANY_B.name)).toHaveFocus();
     await userEvent.tab();
     await expect.element(page.getByRole("button", { name: t("companies.row-menu", { company: COMPANY_B.name }) })).toHaveFocus();
+  });
+
+  it.each([
+    ["the row now in its place", 1, "Testbolaget Nummer", "Testbolaget Nummer 2 AB"],
+    ["the last row, when there are fewer rows", 4, "Testbolaget M", COMPANY_B.name],
+  ])("gives the Tab stop to %s once a new query has taken away the row that had it (#215)", async (_what, index, query, next) => {
+    // Two companies match the shorter query, so its last row is not its first.
+    const other: Company = { ...COMPANY, id: "7a2c4e6f-8b1d-4f3a-9c5e-2d4f6a8b0c1e", name: "Testbolaget Mora AB" };
+    const { client } = pickerClient([other, COMPANY, COMPANY_B, ...madeUpCompanies(3)]);
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    const rows = page.getByRole("listitem").getByRole("button", { name: /^T/ });
+    await userEvent.keyboard("{ArrowDown}".repeat(index + 1));
+    await expect.element(rows.nth(index)).toHaveFocus();
+    const stop = rows.nth(index).element();
+    await search().fill(query);
+    await expect.poll(() => stop.isConnected).toBe(false);
+    await expect.element(rowOf(next)).toBeVisible();
+    await userEvent.tab();
+    await expect.element(rowOf(next)).toHaveFocus();
+    expect(rows.elements().filter((row) => row.tabIndex === 0)).toEqual([rowOf(next).element()]);
+    // The stop is not back at the first row.
+    expect(rows.elements().indexOf(rowOf(next).element())).toBe(1);
   });
 
   it("keeps the row with focus as the Tab stop when Senaste grows after a leave", async () => {
