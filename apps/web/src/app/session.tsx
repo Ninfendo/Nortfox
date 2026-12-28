@@ -236,18 +236,6 @@ interface Shown {
 }
 
 /**
- * The server takes the permissions anew at each choice of a company, the
- * company that the page shows too (select-company.ts). Such a choice keeps
- * the key and the cache, so getMe's answer goes, and is read again: the
- * frame shows nothing that needs a permission until the new answer comes.
- */
-function takePermissionsAnew(shown: Shown | undefined, session: Session): void {
-  if (shown?.key === keyOf(session)) {
-    void shown.cache.resetQueries({ queryKey: ME_QUERY_KEY });
-  }
-}
-
-/**
  * The meta of a query that the tab reads again after each read of the
  * session, and each choice of a company, that keeps the person and the
  * company, such as on the tab's return: the person's appearance, which
@@ -263,13 +251,22 @@ export const READ_AGAIN_WITH_SESSION = { readAgainWithSession: true } as const;
  * answer count as fresh. With no session, whose read has failed, it only
  * marks them old: who needs them next reads them first. A read that the page
  * itself waits for goes on then, since nothing would make another.
+ *
+ * The server takes the permissions anew at each choice of a company, the
+ * company that the page shows too (select-company.ts). After such a choice,
+ * `chosen`, which keeps the key and the cache, getMe's answer goes, and is
+ * read again, once: the frame shows nothing that needs a permission until
+ * the new answer comes.
  */
-function readAgainWithSession(shown: Shown | undefined, session?: Session): void {
+function readAgainWithSession(shown: Shown | undefined, session?: Session, chosen?: boolean): void {
   if (session && shown?.key !== keyOf(session)) {
     return;
   }
   const again = { predicate: ({ meta }: Query) => meta === READ_AGAIN_WITH_SESSION };
   void shown?.cache.cancelQueries(session ? again : { ...again, type: "inactive" });
+  if (chosen) {
+    void shown?.cache.resetQueries({ queryKey: ME_QUERY_KEY });
+  }
   void shown?.cache.invalidateQueries({ ...again, refetchType: session ? "active" : "none" });
 }
 
@@ -417,17 +414,14 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       }
       if (sets.current === at.sets && next !== undefined) {
         take(next);
-        // News is a choice, a sign-in or a logout, the tab's own choices among them: a choice may have kept the key.
-        if (why === "news" && next.status === "signed-in") {
-          takePermissionsAnew(shown.current, next.session);
-        }
         unsure.current = false;
         if (next.status === "signed-in") {
           mine.current = next.session.user;
           told.current += 1;
           tabs.current?.tellIdleTimeout(next.session.idleTimeout);
           if (why !== "kept") {
-            readAgainWithSession(shown.current, next.session);
+            // News is a choice, a sign-in or a logout, the tab's own choices among them: a choice may have kept the key.
+            readAgainWithSession(shown.current, next.session, why === "news");
           }
         }
       }
@@ -545,8 +539,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       const user = known?.id === session.user.id ? known : session.user;
       mine.current = user;
       take({ status: "signed-in", session: { ...session, user } });
-      takePermissionsAnew(shown.current, session);
-      readAgainWithSession(shown.current, session);
+      readAgainWithSession(shown.current, session, true);
       tellChoice(session);
       // The answer holds the person as they were before a change, or as another tab has changed them since: a read tells.
       if (!alike(user, session.user)) {
