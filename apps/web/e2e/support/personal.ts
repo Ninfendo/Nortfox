@@ -6,9 +6,9 @@
 // "Ändra" and "Spara"; the verification dialog and "Lägg till
 // personnummer"; and what the page writes to the server. A person of the
 // global setup's is never changed here, since the other specs sign them in
-// by these details. The specs that every page passes through (layout,
-// keyboard, a11y and requests) open the rows and the dialogs with OPENINGS,
-// which writes nothing, so they may do it as such a person.
+// by these details. The specs that every page passes through (layout, a11y
+// and requests) open the rows and the dialogs with PERSONAL_OPENINGS, which
+// writes nothing, so they may do it as such a person (openings.ts).
 
 import { randomUUID } from "node:crypto";
 import type { LoginMethods, Operations } from "@nortfox/client";
@@ -146,9 +146,11 @@ export function writesOf(page: Page): Write[] {
   return writes;
 }
 
-/** One thing that Personuppgifter opens over the page or in it, with what it says of fields that hold nothing. */
+/** One thing that a section opens over the page or in it, with what it says of fields that hold nothing. */
 export interface Opening {
   readonly what: string;
+  /** The section's address. */
+  readonly path: string;
   /** Opens it, from the section as it loads. It writes nothing to the server. */
   readonly open: (page: Page) => Promise<void>;
   /** The dialog, when it is one. */
@@ -156,9 +158,10 @@ export interface Opening {
 }
 
 /** The open rows, the verification dialog and "Lägg till personnummer", which shows with offerBankId alone. */
-export const OPENINGS: readonly Opening[] = [
+export const PERSONAL_OPENINGS: readonly Opening[] = [
   {
     what: "the open rows",
+    path: "/me",
     open: async (page) => {
       const [name, email, mobile] = [t("me.personal.name"), t("me.personal.email"), t("me.personal.mobile")];
       await changeOf(page, name).click();
@@ -177,6 +180,7 @@ export const OPENINGS: readonly Opening[] = [
   },
   {
     what: "the verification dialog",
+    path: "/me",
     open: async (page) => {
       const mobile = t("me.personal.mobile");
       await changeOf(page, mobile).click();
@@ -189,6 +193,7 @@ export const OPENINGS: readonly Opening[] = [
   },
   {
     what: "Lägg till personnummer",
+    path: "/me",
     open: async (page) => {
       await addPinOf(page).click();
       await addWith(page, "");

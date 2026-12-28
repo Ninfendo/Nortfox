@@ -29,6 +29,7 @@ const { t } = meTexts;
 /** The issue's sections that are built, in its order: the address, the name in the side menu, and the heading. */
 const SECTIONS = [
   { path: "/me", name: t("me.sections.personal"), heading: t("me.personal.title") },
+  { path: "/me/security", name: t("me.sections.security"), heading: t("me.sections.security") },
   { path: "/me/activity", name: t("me.sections.activity"), heading: t("me.sections.activity") },
   { path: "/me/privacy", name: t("me.sections.privacy"), heading: t("me.sections.privacy") },
   { path: "/me/terms", name: t("me.sections.terms"), heading: t("me.sections.terms") },

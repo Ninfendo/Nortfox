@@ -156,13 +156,14 @@ describe("a new password", () => {
   it.each([
     ["Nuvarande lösenord", oldField],
     ["Nytt lösenord", newField],
-  ])("Enter in %s sends the form", async (_, at) => {
+  ])("Enter in %s sends the form, and the focus then goes to Byt lösenord", async (_, at) => {
     const { client, changePassword } = securityServer();
     await showSecurity(client());
     await type();
     focus(at());
     await userEvent.keyboard("{Enter}");
     await expect.element(notice(DONE)).toBeVisible();
+    await expect.element(send()).toHaveFocus();
     expect(changePassword).toHaveBeenCalledTimes(1);
   });
 

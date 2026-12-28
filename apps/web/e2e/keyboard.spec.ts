@@ -17,7 +17,8 @@
 // never covers, and a section that the keys choose gives its heading focus
 // (issue #148, X6). So do the rows of Personuppgifter once they are open,
 // and its dialogs, where Tab stays; Esc closes each, and focus goes back to
-// what opened it. The link to the operator's site is the last stop of the
+// what opened it; and so do the cards of Säkerhet, and the dialog of its
+// choice. The link to the operator's site is the last stop of the
 // two sections that have one, and of the login page and the invitation page,
 // also at phone width (issue #245).
 
@@ -32,13 +33,23 @@ import { roomFor } from "./support/pace.ts";
 import { signIn, world } from "./support/people.ts";
 import { MOBILE, addPinOf, changeOf, fieldOf, offerBankId, passwordOf, pinDialog, pinOf, saveOf, showsPersonal, verification } from "./support/personal.ts";
 import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu, wholeSideMenu, type ProfileSection } from "./support/profile.ts";
+import { choiceOf, newPasswordOf, oldPasswordOf, openSecurity, saveChoiceOf } from "./support/security.ts";
 import { gotoAppearance, panel, setting, signInStylist } from "./support/switcher.ts";
 
 const { t } = translator("sv", sv);
 
+declare global {
+  interface Window {
+    /** The controls that have had focus since the page loaded, each with its number. */
+    nortfoxFocused?: Map<Element, number>;
+  }
+}
+
 /** What has focus, and how its ring is drawn: its outline, its box-shadows, and --ring and --sidebar-ring as the page computes them. */
 interface Focused {
   readonly what: string;
+  /** Its number on the page as it stands: two controls may have one name, as the toggles of two passwords do. */
+  readonly number: number;
   readonly inSidebar: boolean;
   readonly outline: { readonly style: string; readonly width: number; readonly offset: string; readonly colour: string };
   readonly shadows: readonly { readonly colour: string; readonly spread: number }[];
@@ -88,7 +99,11 @@ async function focused(page: Page): Promise<Focused | undefined> {
       .split(" ")
       .map((id) => document.getElementById(id)?.innerText ?? "")
       .join(" ");
+    const numbers = (window.nortfoxFocused ??= new Map<Element, number>());
+    const number = numbers.get(element) ?? numbers.size;
+    numbers.set(element, number);
     return {
+      number,
       what: `${element.tagName.toLowerCase()} ${group}${element.getAttribute("aria-label") ?? (label ?? element).innerText.trim().slice(0, 40)}`,
       inSidebar: element.closest("[data-sidebar=sidebar]") !== null,
       outline: { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth), offset: style.outlineOffset, colour: style.outlineColor },
@@ -114,22 +129,24 @@ function ringProblem({ inSidebar, outline, shadows, ring, sidebarRing }: Focused
     : `the outline ${outline.style}, ${String(outline.width)} px, ${outline.offset} from the edge, in ${outline.colour}, and not a solid one of 2 px in --ring (${ring}), 2 px from the edge`;
 }
 
-/** What a walk over the Tab stops has met: each control, those of the sidebar, and each one whose ring is wrong. */
+/** What a walk over the Tab stops has met: each control, by its name and by its number, those of the sidebar, and each one whose ring is wrong. */
 interface Walked {
   readonly seen: string[];
+  readonly numbers: Set<number>;
   readonly weak: string[];
   inSidebar: number;
 }
 
-const newWalk = (): Walked => ({ seen: [], weak: [], inSidebar: 0 });
+const newWalk = (): Walked => ({ seen: [], numbers: new Set(), weak: [], inSidebar: 0 });
 
 /** Notes the control that has focus now, and says whether the walk goes on: past the last control, focus leaves the page, or comes round to one that it met. */
 async function note(page: Page, walked: Walked): Promise<boolean> {
   const now = await focused(page);
-  if (now === undefined || walked.seen.includes(now.what)) {
+  if (now === undefined || walked.numbers.has(now.number)) {
     return false;
   }
   walked.seen.push(now.what);
+  walked.numbers.add(now.number);
   walked.inSidebar += now.inSidebar ? 1 : 0;
   const problem = ringProblem(now);
   if (problem !== undefined) {
@@ -139,7 +156,7 @@ async function note(page: Page, walked: Walked): Promise<boolean> {
 }
 
 /** Walks from the page's field that has focus at its start to its last Tab stop, which is `last`, and back to the first. */
-async function walkBothWays(page: Page, field: Locator): Promise<Walked & { readonly last: string | undefined }> {
+async function walkBothWays(page: Page, field: Locator): Promise<Pick<Walked, "seen" | "weak"> & { readonly last: string | undefined }> {
   await expect(field).toBeFocused();
   const after = newWalk();
   for (let stop = 0; stop < 30 && (await note(page, after)); stop += 1) {
@@ -151,7 +168,7 @@ async function walkBothWays(page: Page, field: Locator): Promise<Walked & { read
   for (let stop = 0; stop < 30 && (await note(page, before)); stop += 1) {
     await page.keyboard.press("Shift+Tab");
   }
-  return { seen: [...new Set([...after.seen, ...before.seen])], weak: [...after.weak, ...before.weak], inSidebar: 0, last: after.seen.at(-1) };
+  return { seen: [...new Set([...after.seen, ...before.seen])], weak: [...after.weak, ...before.weak], last: after.seen.at(-1) };
 }
 
 /** The link "Integritetsmeddelande" as a Tab stop (issue #245). */
@@ -406,21 +423,22 @@ const names = PROFILE_SECTIONS.map(({ name }) => name);
 /** The Tab stops of the profile page's top bar. */
 const bar = [`a ${t("outside.skip")}`, `a ${meTexts.t("me.page.back-to-picker")}`, `button ${meTexts.t("me.page.logout")}`];
 
-/** The Tab stops of a section: its buttons, and the link that it ends with, whose whole name also says that it opens in a new tab. */
-const stopsOf = ({ buttons = [], link }: ProfileSection): unknown[] => [...buttons.map((name) => `button ${name}`), ...(link === undefined ? [] : [expect.stringMatching(startOf(`a ${link}`))])];
+/** The Tab stops of a section: its own, and the link that it ends with, whose whole name also says that it opens in a new tab. */
+const stopsOf = ({ stops = [], link }: ProfileSection): unknown[] => [...stops, ...(link === undefined ? [] : [expect.stringMatching(startOf(`a ${link}`))])];
 
-test("each profile page with the keyboard alone, in the issue's order, with a ring that the top bar never covers (X6)", async ({ page }) => {
-  // A window so low that the page scrolls under the keys.
-  await page.setViewportSize({ width: 1280, height: 240 });
-  await signIn(page, "owner");
-  for (const section of PROFILE_SECTIONS) {
+// A test for each section, so none comes near the 30 seconds that a test has.
+for (const section of PROFILE_SECTIONS) {
+  test(`the profile page ${section.name} with the keyboard alone, in the issue's order, with a ring that the top bar never covers (X6)`, async ({ page }) => {
+    // A window so low that the page scrolls under the keys.
+    await page.setViewportSize({ width: 1280, height: 240 });
+    await signIn(page, "owner");
     await page.goto(section.path);
     await showsSection(page, section);
     await wholeSideMenu(page);
-    // The top bar, the side menu, and the section's own buttons and link.
+    // The top bar, the side menu, and the section's own Tab stops and link.
     const down = await tabStops(page, "Tab");
-    expect(down.stops, section.path).toEqual([...bar, ...names.map((name) => `a ${name}`), ...stopsOf(section)]);
-    expect(down.wrong, section.path).toEqual([]);
+    expect(down.stops).toEqual([...bar, ...names.map((name) => `a ${name}`), ...stopsOf(section)]);
+    expect(down.wrong).toEqual([]);
     // From the page's end back to its top, where a top bar that stuck would cover what the keys scroll to.
     await page.goto(section.path);
     await showsSection(page, section);
@@ -429,10 +447,10 @@ test("each profile page with the keyboard alone, in the issue's order, with a ri
       window.scrollTo(0, document.documentElement.scrollHeight);
     });
     const up = await tabStops(page, "Shift+Tab");
-    expect(up.stops, section.path).toEqual(down.stops.toReversed());
-    expect(up.wrong, section.path).toEqual([]);
-  }
-});
+    expect(up.stops).toEqual(down.stops.toReversed());
+    expect(up.wrong).toEqual([]);
+  });
+}
 
 test("the rows and the dialogs of Personuppgifter with the keyboard alone, in the issue's order and focus moves, with that ring (X6)", async ({ page }) => {
   // A window so low that the page scrolls under the keys, and a dialog on its own.
@@ -485,6 +503,37 @@ test("the rows and the dialogs of Personuppgifter with the keyboard alone, in th
   await page.keyboard.press("Escape");
   await expect(pinDialog(page)).toHaveCount(0);
   await expect(addPinOf(page)).toBeFocused();
+});
+
+test("the cards of Säkerhet with the keyboard alone, with the arrows in the choice and in the issue's focus moves, with that ring (X6)", async ({ page }) => {
+  // A window so low that the page scrolls under the keys, and a dialog on its own.
+  await page.setViewportSize({ width: 1280, height: 240 });
+  await signIn(page, "owner");
+  await openSecurity(page);
+
+  // Enter in a field sends its form: what is missing shows, and the first such field has the focus.
+  await newPasswordOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(oldPasswordOf(page)).toBeFocused();
+  await expect(oldPasswordOf(page)).toHaveAccessibleDescription(meTexts.t("me.security.old-password-missing"));
+
+  // The arrows move in the choice, which is one Tab stop, and "Spara" is the next: no longer unavailable, it opens the dialog on "Lösenord".
+  await choiceOf(page, "new_device_90_days").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(choiceOf(page, "every_login")).toBeFocused();
+  await expect(choiceOf(page, "every_login")).toBeChecked();
+  await page.keyboard.press("Tab");
+  await expect(saveChoiceOf(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(passwordOf(page)).toBeFocused();
+  // Tab goes round in the dialog, and Esc closes it, with focus on "Spara" and the choice as it was.
+  const stops = [`input ${t("login.password")}`, `button ${t("login.show-password")}`, `button ${meTexts.t("me.verify.cancel")}`, `button ${t("recovery.verify")}`];
+  expect(await stopsIn(page, verification(page))).toEqual({ stops, wrong: [] });
+  await expect(passwordOf(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(verification(page)).toHaveCount(0);
+  await expect(saveChoiceOf(page)).toBeFocused();
+  await expect(choiceOf(page, "every_login")).toBeChecked();
 });
 
 test("a section that the keys choose on the profile page gives its heading focus, from the side menu and from Avsnitt (X6)", async ({ page }) => {

@@ -6,15 +6,16 @@
 // origin, the fonts, the styles and the code too, and the page comes with
 // the CSP of D23. The login page's half is login.spec.ts's, each font's and
 // each style's appearance.spec.ts's, and slice 2d's part 6 runs its own
-// pages. The sections of Hantera NortFox ID have a test of their own here
-// (issue #148, X8). The fixture fails each test on a request to another
+// pages. The sections of Hantera NortFox ID have a test of their own here,
+// and so has what each of them opens (issue #148, X8). The fixture fails each test on a request to another
 // origin and on a violation of the CSP (G1).
 
 import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
 import { chooseInUserMenu, startOf } from "./support/frame.ts";
+import { OPENED } from "./support/openings.ts";
 import { signIn, world } from "./support/people.ts";
-import { OPENINGS, offerBankId } from "./support/personal.ts";
+import { offerBankId } from "./support/personal.ts";
 import { PROFILE_SECTIONS, showsSection, sideMenu } from "./support/profile.ts";
 import { APPEARANCE_PATH, panel, setting } from "./support/switcher.ts";
 
@@ -53,7 +54,7 @@ test("makes every request of the picker and the frame to the install's own origi
   expect(requests.length).toBeGreaterThan(picker);
   expect(requests.filter((url) => new URL(url).origin !== site)).toEqual([]);
   // The page itself, as Caddy serves it at each address.
-  for (const path of ["/companies", "/", APPEARANCE_PATH, "/me", "/me/activity", "/me/privacy", "/me/terms", "/me/about"]) {
+  for (const path of ["/companies", "/", APPEARANCE_PATH, "/me", "/me/security", "/me/activity", "/me/privacy", "/me/terms", "/me/about"]) {
     const answer = await page.request.get(path);
     expect(answer.headers()["content-security-policy"], path).toBe(CSP);
   }
@@ -76,12 +77,23 @@ test("every profile page asks only the install (X8)", async ({ page, baseURL }) 
     await page.waitForLoadState("networkidle");
     expect(requests.length, section.path).toBeGreaterThan(before + 3);
   }
-  // The rows of Personuppgifter open, and its dialogs, load nothing from anywhere else either.
-  await offerBankId(page);
-  for (const { open } of OPENINGS) {
-    await page.goto("/me");
-    await open(page);
-    await page.waitForLoadState("networkidle");
-  }
   expect(requests.filter((url) => new URL(url).origin !== site)).toEqual([]);
 });
+
+for (const { section, openings } of OPENED) {
+  test(`what ${section} opens asks only the install (X8)`, async ({ page, baseURL }) => {
+    const site = new URL(String(baseURL)).origin;
+    await signIn(page, "owner");
+    await offerBankId(page);
+    const requests: string[] = [];
+    page.on("request", (request) => requests.push(request.url()));
+    for (const { what, path, open } of openings) {
+      const before = requests.length;
+      await page.goto(path);
+      await open(page);
+      await page.waitForLoadState("networkidle");
+      expect(requests.length, what).toBeGreaterThan(before + 3);
+    }
+    expect(requests.filter((url) => new URL(url).origin !== site)).toEqual([]);
+  });
+}

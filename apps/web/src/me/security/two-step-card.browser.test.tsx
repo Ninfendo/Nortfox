@@ -188,6 +188,17 @@ describe("a changed choice", () => {
     expect(updateTwoStep).not.toHaveBeenCalled();
   });
 
+  it("gives the focus to Spara also where a pressed button got none, as in Safari and in Firefox on macOS", async () => {
+    await showSecurity(securityServer().client());
+    await userEvent.click(radio(EVERY_LOGIN));
+    await expect.element(radio(EVERY_LOGIN)).toHaveFocus();
+    (save().element() as HTMLElement).click();
+    await expect.element(password()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(save()).toHaveFocus();
+  });
+
   it("is saved all the same when the dialog closed while it ran: the notice says so, and the card shows what is saved, whatever the person chose since", async () => {
     const { client, becomes, me } = securityServer();
     const out = held<undefined>();
