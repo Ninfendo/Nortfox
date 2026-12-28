@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// What axe finds in each state of the login page's BankID view by the QR way
-// (issue #153, section 9, W12; docs/design/screens/login.md, section 1): no
-// violation by the tags of WCAG 2.2 AA, in light and in dark mode, on a
-// phone and on a computer. The Playwright specs ask axe about the pages of a
-// server that runs (e2e/support/pages.ts), and that server has no BankID, so
-// this asks it here, about each state that the made-up server can give.
+// What axe finds in each state of the login page's BankID view (issue #153,
+// section 9, W12; docs/design/screens/login.md, section 1): no violation by
+// the tags of WCAG 2.2 AA, in light and in dark mode, on a phone and on a
+// computer. The Playwright specs ask axe about the pages of a server that
+// runs (e2e/support/pages.ts), and that server has no BankID, so this asks it
+// here, about each state that the made-up server can give.
 
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,7 +45,7 @@ async function violations(): Promise<string[]> {
   return found.map(({ id, nodes }) => `${id}: ${nodes.map(({ target }) => target.join(" ")).join(", ")}`);
 }
 
-describe("the BankID view by the QR way", () => {
+describe("the BankID view", () => {
   it.each(VIEW_STATES)("has no violation that axe finds in $name", async ({ show }) => {
     await show(server, clock);
     await drawn();

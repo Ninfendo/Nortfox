@@ -79,6 +79,16 @@ describe("QrCode", () => {
     expect(svg.getBoundingClientRect().width).toBe(200);
   });
 
+  it.each([
+    ["in pixels", 160, 160],
+    ["as a length of CSS, such as one that follows the window", "max(150px, 25vw)", 320],
+  ] as const)("takes its width and height %s", async (_how, size, side) => {
+    await page.viewport(1280, 800);
+    await render(<QrCode text={URI} label={t("invitation.qr-code")} size={size} />);
+    const { width, height } = page.getByRole("img", { name: t("invitation.qr-code") }).element().getBoundingClientRect();
+    expect([width, height]).toEqual([side, side]);
+  });
+
   it("is hidden from a screen reader when it has no label, and fits in a button that has the name", async () => {
     await render(
       <button type="button" aria-label={t("invitation.qr-code")}>

@@ -3,10 +3,14 @@
 // The BankID order that a view shows (issue #153, section 9; plan 2.19): one
 // at a time, and a new one in its place whenever the person asks for it. The
 // view gives the calls (login-order.ts) and the kind, and gets what to show
-// and what its buttons do.
+// and what its buttons do. When it gives another kind, no render shows
+// anything of the old order in the new kind's place: neither a QR code that
+// scans nothing, nor a link to the BankID app of an order that is not for
+// this device.
 //
 // - The first order starts as the view opens. The page collects a second
-//   after each answer, so never twice at once.
+//   after each answer, and at once for a nonce (below), but never twice at
+//   once.
 // - The code of an order for another device shows for 5 minutes, counted on
 //   the clock and not by the page's waits, which a browser slows in a tab
 //   that no one sees. "Förläng tiden" cancels the order, starts a new one and
@@ -28,27 +32,43 @@
 //   last code, and the page asks again the next second, for 30 seconds in a
 //   row. The time that the computer slept, or the browser held the tab still,
 //   is none of these: a collect that was under way then fails as the page
-//   wakes, though the server is well. A 429 and a 503 say how long to wait.
-//   While the browser is offline the page asks nothing. Every other failure is
-//   final, and so is NortFox's own at a start, which has no code to keep. A
-//   start that finds BankID down for maintenance is sent again, and shows it at
-//   the third in a row.
+//   wakes, though the server is well. So it is while the person is in the
+//   BankID app on this device, when a phone holds the hidden page still or
+//   drops its calls: a call during which the page was hidden counts for none.
+//   A 429 and a 503 say how long to wait. While the browser is offline the
+//   page asks nothing. Every other failure is final, and so is NortFox's own at
+//   a start, which has no code to keep. A start that finds BankID down for
+//   maintenance is sent again, and shows it at the third in a row.
 // - An answer belongs to the order that it was asked for, and that of an
 //   order that the person has left is dropped, but for one: a complete order
 //   has signed the person in at the server, so the page goes on to the
 //   session whatever the person has done meanwhile. So a collect that runs is
 //   never given up.
+// - The BankID app gives an order for this device a nonce once the person is
+//   done, in the tab that it opens, and the page gets it from there
+//   (nonce-tabs.ts), from when the order has its id until it has ended. It
+//   goes with every collect from then on, since the server says nothing of
+//   who has signed before it has it. A new order starts without one. The page
+//   asks as the nonce comes, or as the collect that runs then has ended, and
+//   not at the end of its own second: when the app opened another tab, this
+//   one is hidden, and a browser holds a hidden tab's waits back, by up to a
+//   minute. For the same reason the new tab reminds this one each second for
+//   as long as the person waits there, and a wait that is over by then ends.
+//   A reminder ends no other wait, so the page asks no more often for it, and
+//   the time that a 429 or a 503 asked for ends for neither.
 // - "Avbryt" cancels the order at the server, one whose start still runs too,
 //   once that has answered; how the cancel ends shows nowhere. A page that
 //   goes cancels nothing: the server does so at the browser's next start.
 //
 // The order's id, its codes and its tokens stay here and in what the view
-// shows: no storage, no history state and no data cache holds them, so the
-// calls go through call() and not through a query or a mutation.
+// shows, and its nonce stays here: no storage, no history state and no data
+// cache holds them, so the calls go through call() and not through a query or
+// a mutation.
 
 import type { BankIdLoginStatus, BankIdOrder, Operations } from "@nortfox/client";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { CALL_TIMEOUT_MS, failureOf, type Failure } from "../api/call.ts";
+import { hearNonce, type NoncePurpose } from "./nonce-tabs.ts";
 
 /** How the person uses the BankID app: on another device, which scans the QR code, or on this one. */
 export type OrderKind = BankIdOrder["kind"];
@@ -58,6 +78,8 @@ export type CollectBody = Omit<Parameters<Operations["collectBankIdLogin"]>[0], 
 
 /** What the order is for: its calls, each through call(), and what follows it. */
 export interface OrderUse {
+  /** Only a nonce of this purpose comes to the order. */
+  readonly purpose: NoncePurpose;
   /** Starts an order. A start may wait for another one of the page's: it leaves only if `wanted` still says that the view wants the order, and fails otherwise. */
   readonly start: (kind: OrderKind, wanted: () => boolean) => Promise<BankIdOrder>;
   readonly collect: (orderId: string, body: CollectBody) => Promise<BankIdLoginStatus>;
@@ -87,6 +109,8 @@ export interface PendingOrder {
   readonly phase: "pending";
   /** The QR code's data now, of an order for another device; the last one, while a new order starts. */
   readonly qrData?: string | undefined;
+  /** What opens the BankID app, of an order for this device, for as long as the order waits. An order for another device never has one, whatever the server says. */
+  readonly autoStartToken?: string | undefined;
   /** BankID's last hint code, or none before the first. */
   readonly hintCode?: string | undefined;
   /** Whether the person has scanned the code: from then on it does not come back. */
@@ -177,14 +201,16 @@ interface Order {
   readonly kind: OrderKind;
   /** Its id, once its start has answered. */
   id?: string;
+  /** Its nonce, once the BankID app has brought it: only an order for this device gets one. */
+  nonce?: string;
   /** Whether its start is under way. */
   starting: boolean;
   /** Whether the person cancelled it before its start had answered. */
   cancelled: boolean;
   /** Whether the server has said that it works no more, so there is nothing to cancel. */
   over: boolean;
-  /** For how long NortFox's own failures in a row have gone on, from when the first of them left, without the time that the page slept; none before one. */
-  failingFor?: number | undefined;
+  /** NortFox's own failures in a row: for how long they have gone on, from when the first of them left, without the time that the page slept, and when the last of them came, on the page's clock; none before one. */
+  failing?: { readonly ms: number; readonly at: number } | undefined;
   /** How many times in a row its start has found BankID down. */
   down: number;
 }
@@ -215,11 +241,17 @@ function tellsOfScan(hintCode: string | undefined): boolean {
   return hintCode !== undefined && hintCode !== "startFailed";
 }
 
+/** What shows, and the kind that the view had given by then. */
+interface Shown {
+  readonly kind: OrderKind;
+  readonly state: OrderState;
+}
+
 /** What the view gives the orders, as it is now. */
 type Given = Pick<OrderOptions, "use" | "online" | "onOffline">;
 
 /** The orders of one view, outside React: `tell` hears what to show. */
-function openOrders(first: Given, tell: (state: OrderState) => void) {
+function openOrders(first: Given, tell: (shown: Shown) => void) {
   const clock = openClock();
   let given = first;
   let kind: OrderKind = "other-device";
@@ -231,23 +263,32 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
   let displayEnds: number | undefined;
   let ask = 0;
   let tick = 0;
+  // The page's wait for the next call, while it runs: when it is over, on the clock above, and whether the server asked for it.
+  let waits: { readonly ends: number; readonly asked: boolean } | undefined;
+  // When the page last went out of the person's sight, or came back into it, on the clock above.
+  let turned = Number.NEGATIVE_INFINITY;
   // How many collects may still go though the time of the code has run out.
   let late = 0;
   // The call that waits for the browser to be online.
   let held: (() => void) | undefined;
+  // Stops the page from hearing the nonce of its order, while it does.
+  let hears: (() => void) | undefined;
 
   const show = (next: OrderState) => {
     if (!closed) {
       shown = next;
-      tell(next);
+      tell({ kind, state: next });
     }
   };
   /** Whether the order has ended for the view, so the page asks nothing more: an answer may still be on its way. */
   const rests = () => shown.phase === "ended" && !shown.retrying;
   const pending = () => (shown.phase === "pending" ? shown : NEW);
+  /** No call goes for the order any more, so its nonce is of no use either. */
   const stopAsking = () => {
     orderWait.stop(ask);
     held = undefined;
+    hears?.();
+    hears = undefined;
   };
   const stopTime = () => {
     orderWait.stop(tick);
@@ -285,15 +326,34 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     tick = orderWait.start(look, left % SECOND || SECOND);
   };
 
-  const askLater = (order: Order, ms = ASKS_AFTER_MS) => {
+  /** Has the order's next call go a second from now, or after the `asked` milliseconds that the server asked for. */
+  const askLater = (order: Order, asked?: number) => {
     if (!rests() || late > 0) {
+      const ms = asked ?? ASKS_AFTER_MS;
+      waits = { ends: clock() + ms, asked: asked !== undefined };
       ask = orderWait.start(() => {
         next(order);
       }, ms);
     }
   };
+  /** Asks again after a collect that left with the nonce `sent`, or with none: at once when the order's nonce has come since then, and else a second later. */
+  const askAgain = (order: Order, sent: string | undefined) => {
+    if (order.nonce === sent) {
+      askLater(order);
+    } else {
+      next(order);
+    }
+  };
+  /** Ends the page's wait, if one runs, when it is over already, though the browser has held it back, or when the order's nonce `hasCome` now and the wait is the page's own. */
+  const hurry = (order: Order, hasCome: boolean) => {
+    if (waits !== undefined && (waits.ends <= clock() || (hasCome && !waits.asked))) {
+      orderWait.stop(ask);
+      next(order);
+    }
+  };
   /** The order's next call: its start, until it has an id, and then a collect. */
   const next = (order: Order) => {
+    waits = undefined;
     // The page may not have looked at the time yet, as when the computer wakes and this wait ends before the one for the next second.
     if (displayEnds !== undefined && displayEnds <= clock()) {
       timeOut();
@@ -314,10 +374,10 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     if (isLate) {
       late -= 1;
     }
-    const { id } = order;
+    const { id, nonce } = order;
     const left = clock();
     const fails = (error: unknown) => {
-      failed(order, failureOf(error), left, isLate);
+      failed(order, failureOf(error), nonce, left, isLate);
     };
     if (id === undefined) {
       order.starting = true;
@@ -325,8 +385,8 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
         started(order, answer);
       }, fails);
     } else {
-      given.use.collect(id, {}).then((answer) => {
-        collected(order, id, answer, isLate);
+      given.use.collect(id, nonce === undefined ? {} : { nonce }).then((answer) => {
+        collected(order, id, answer, nonce, isLate);
       }, fails);
     }
   };
@@ -345,7 +405,7 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     }
   };
 
-  const started = (order: Order, { orderId, qrData }: BankIdOrder) => {
+  const started = (order: Order, { orderId, qrData, autoStartToken }: BankIdOrder) => {
     order.starting = false;
     order.id = orderId;
     if (order.cancelled) {
@@ -355,9 +415,21 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     if (order !== current || rests()) {
       return;
     }
-    show({ ...pending(), qrData, warning: undefined });
     if (order.kind === "other-device") {
+      show({ ...pending(), qrData, warning: undefined });
       displayEnds ??= clock() + DISPLAY_MS;
+    } else {
+      hears = hearNonce(
+        given.use.purpose,
+        (nonce) => {
+          order.nonce = nonce;
+          hurry(order, true);
+        },
+        () => {
+          hurry(order, false);
+        },
+      );
+      show({ ...pending(), autoStartToken, warning: undefined });
     }
     look();
     // The time may have run out as the start answered: nobody has seen this code, so there is no scan to ask about.
@@ -374,7 +446,8 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     await given.use.complete(orderId);
     end({ why: "used" });
   };
-  const collected = (order: Order, orderId: string, { status, hintCode, qrData }: BankIdLoginStatus, isLate: boolean) => {
+  /** A collect of the order, which left with the nonce `sent` or with none, has its answer. */
+  const collected = (order: Order, orderId: string, { status, hintCode, qrData }: BankIdLoginStatus, sent: string | undefined, isLate: boolean) => {
     if (status === "complete") {
       // A person quicker than the server's two seconds between its asks has signed before the page saw the scan: the last hint code, or none, would ask for one.
       const before = pending();
@@ -385,8 +458,9 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     if (order !== current) {
       return;
     }
-    order.failingFor = undefined;
+    order.failing = undefined;
     if (status === "password-step") {
+      stopAsking();
       stopTime();
       show({
         phase: "password-step",
@@ -419,11 +493,13 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     }
     show({ ...before, qrData: qrData ?? before.qrData, hintCode: hintCode ?? before.hintCode, scanned, secondsLeft: scanned ? undefined : before.secondsLeft, warning: undefined });
     look();
-    askLater(order);
+    askAgain(order, sent);
   };
 
-  /** A call of the order, which left at `left`, failed. */
-  const failed = (order: Order, failure: Failure, left: number, isLate: boolean) => {
+  /** Whether the person may have been in the BankID app on this device while a call of the order ran that left at `left`: the page was hidden for a part of it, or all through it. */
+  const wasAway = (order: Order, left: number) => order.kind === "this-device" && (turned >= left || document.visibilityState === "hidden");
+  /** A call of the order, which left at `left` with the nonce `sent` or with none, failed. */
+  const failed = (order: Order, failure: Failure, sent: string | undefined, left: number, isLate: boolean) => {
     order.starting = false;
     if (order !== current) {
       return;
@@ -436,16 +512,16 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
       }
       return;
     }
-    const waits = asksToWait(failure) ? Math.max((failure.retryAfterSeconds ?? 0) * SECOND, ASKS_AFTER_MS) : ASKS_AFTER_MS;
+    const asked = asksToWait(failure) ? Math.max((failure.retryAfterSeconds ?? 0) * SECOND, ASKS_AFTER_MS) : undefined;
     if (rests()) {
-      askLater(order, waits);
+      askLater(order, asked);
       return;
     }
     const took = clock() - left;
-    // From the end of the failure before to this call's start is the page's own wait, however long the page slept in it.
-    const failingFor = (order.failingFor === undefined ? 0 : order.failingFor + ASKS_AFTER_MS) + took;
+    // From the end of the failure before to this call's start is the page's own wait: a second, however long the page slept in it, or less when the nonce came.
+    const failingFor = (order.failing === undefined ? 0 : order.failing.ms + Math.min(left - order.failing.at, ASKS_AFTER_MS)) + took;
     const { down } = order;
-    order.failingFor = undefined;
+    order.failing = undefined;
     order.down = 0;
     if (failure.kind === "offline") {
       given.onOffline();
@@ -459,16 +535,16 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
       if (order.down === DOWN_LIMIT) {
         end({ why: "call", failure });
       } else {
-        askLater(order, waits);
+        askLater(order, asked);
       }
-    } else if (order.id !== undefined && sleptThrough(failure, took)) {
-      askLater(order);
+    } else if (order.id !== undefined && (sleptThrough(failure, took) || wasAway(order, left))) {
+      askAgain(order, sent);
     } else if (order.id === undefined || failure.kind === "timeout" || failingFor >= FAILS_FOR_MS) {
       // A call that timed out has taken the 30 seconds by itself.
       end({ why: "call", failure });
     } else {
-      order.failingFor = failingFor;
-      askLater(order);
+      order.failing = { ms: failingFor, at: clock() };
+      askAgain(order, sent);
     }
   };
 
@@ -505,6 +581,10 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
     },
     /** The view has gone, or takes another kind. */
     leave: close,
+    /** The page went out of the person's sight, or came back into it. */
+    turn: () => {
+      turned = clock();
+    },
     extend: () => {
       if (displayEnds === undefined || current === undefined) {
         return;
@@ -544,11 +624,12 @@ function openOrders(first: Given, tell: (state: OrderState) => void) {
 /**
  * Keeps the view's order: it starts as the view opens, and the page asks for
  * it until it ends or the view goes. Another `kind` starts one of that kind in
- * its place: the view calls `cancel` first, for the order before.
+ * its place, and shows as starting from its first render on: the view calls
+ * `cancel` first, for the order before.
  */
 export function useOrder({ use, kind, online, onOffline }: OrderOptions): OrderControls {
-  const [state, setState] = useState(STARTING);
-  const [orders] = useState(() => openOrders({ use, online, onOffline }, setState));
+  const [shown, setShown] = useState<Shown>({ kind, state: STARTING });
+  const [orders] = useState(() => openOrders({ use, online, onOffline }, setShown));
   // With the change on the screen, not after it: once the page shows that the browser is offline, no call leaves.
   useLayoutEffect(() => {
     orders.give({ use, online, onOffline });
@@ -557,5 +638,11 @@ export function useOrder({ use, kind, online, onOffline }: OrderOptions): OrderC
     orders.enter(kind);
     return orders.leave;
   }, [orders, kind]);
-  return { state, extend: orders.extend, retry: orders.retry, cancel: orders.cancel };
+  useEffect(() => {
+    document.addEventListener("visibilitychange", orders.turn);
+    return () => {
+      document.removeEventListener("visibilitychange", orders.turn);
+    };
+  }, [orders]);
+  return { state: shown.kind === kind ? shown.state : STARTING, extend: orders.extend, retry: orders.retry, cancel: orders.cancel };
 }

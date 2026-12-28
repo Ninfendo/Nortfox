@@ -204,11 +204,11 @@ Variants: primary (`--primary`), secondary (`--secondary`), outline (`--border` 
 
 The addresses that whoever runs the install has set, the privacy notice and the terms, lead to another site. Their links have one look:
 
-- **A new tab**, so the page stays, with what the person has typed. A sign-in at a provider and the way back to an AI client are steps of the sign-in and no such links: they stay in the tab.
+- **A new tab**, so the page stays, with what the person has typed. A sign-in at a provider, the link that opens the BankID app and the way back to an AI client are steps of the sign-in and no such links: they stay in the tab.
 - **The look.** `--link`, underlined on hover, with the icon `external-link` after the words. A screen reader does not hear the icon: the link's name ends with `öppnas i en ny flik` / `opens in a new tab`.
 - **Nothing goes along.** The new tab has no way back to the page (`noopener`), and the other site gets no address of it (`noreferrer`): the invitation page's own address lets a person join.
 - **Nothing before the click.** No request goes to the other site until the person opens the link.
-- **One module.** `apps/web/src/shared/operator-link.tsx` alone gives a link such an address, and ESLint refuses it in every other file. An address that is not https gives no link. One other module gives a link an address that is not written as it stands, `apps/web/src/me/security/code-file.tsx`: the recovery code's file, which the page makes in its own memory, so that link leads to no site.
+- **One module.** `apps/web/src/shared/operator-link.tsx` alone gives a link such an address, and ESLint refuses it in every other file. An address that is not https gives no link. Two other modules give a link an address that is not written as it stands: `apps/web/src/bankid/app-link.tsx`, which opens the BankID app ([screens/login.md](screens/login.md#4-bankid)), and `apps/web/src/me/security/code-file.tsx`, for the recovery code's file, which the page makes in its own memory, so that link leads to no site.
 
 ## 8. Dialog, side panel, page or popover
 

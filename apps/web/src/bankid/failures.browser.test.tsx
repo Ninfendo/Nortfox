@@ -5,8 +5,10 @@
 // section 9, W2). A 500 and no answer keep the last QR code while the page
 // asks again, for 30 seconds in a row, and then the server-failed look comes.
 // Offline, the page's bar shows and the asking waits. A 429 and a busy
-// server show the warning look over the code, with no focus moved to it. When
-// the page asks what, is use-order.browser.test.tsx's.
+// server show the warning look over the code, with no focus moved to it: the
+// first in the view's own words, since the server's name a header that no
+// person sees, and the second in the server's. When the page asks what, is
+// use-order.browser.test.tsx's.
 
 import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
@@ -171,16 +173,16 @@ describe("offline", () => {
 
 describe("a refusal that asks to wait", () => {
   it.each([
-    [429, "too-many-requests"],
-    [503, "server-busy"],
-  ])("%i %s shows the server's text in the warning look over the code, moves no focus, and asks again after Retry-After, when the look goes", async (status, code) => {
+    [429, "too-many-requests", "the view's own text", "För många försök just nu. Sidan försöker igen av sig själv."],
+    [503, "server-busy", "the server's text", "Made-up detail of server-busy."],
+  ])("%i %s shows %s in the warning look over the code, moves no focus, and asks again after Retry-After, when the look goes", async (status, code, _whose, text) => {
     await openWithCode();
     const drawn = bankId.drawn();
     fails(() => refusal(status, code, `Made-up detail of ${code}.`, {}, 7));
     await clock.pass(SECOND);
     const look = bankId.alert();
     await expect.element(look).toBeVisible();
-    expect(look.element().textContent).toBe(`Made-up detail of ${code}.`);
+    expect(look.element().textContent).toBe(text);
     expect(look.element().getAttribute("data-look")).toBe("warning");
     expect(look.element().compareDocumentPosition(bankId.code().element()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await expect.element(bankId.code()).toHaveFocus();
@@ -201,6 +203,7 @@ describe("a refusal that asks to wait", () => {
     server.start = () => Promise.reject(refusal(429, "too-many-requests", "Made-up detail of too-many-requests.", {}, 3));
     await openBankId(server);
     await expect.element(bankId.alert()).toBeVisible();
+    expect(bankId.alert().element().textContent).toBe("För många försök just nu. Sidan försöker igen av sig själv.");
     expect(bankId.alert().element().getAttribute("data-look")).toBe("warning");
     await expect.element(bankId.heading()).toHaveFocus();
     server.start = (order) => Promise.resolve(order);

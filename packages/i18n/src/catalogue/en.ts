@@ -56,6 +56,10 @@ export const en = {
   "login.with-apple": "Sign in with Apple",
   "login.with-provider": "Sign in with {name}",
 
+  // The login page of a tab that the BankID app has come back to while another tab goes on with the sign-in.
+  "login.in-other-tab": "The sign-in goes on in the tab where you started. Go there if this page does not move on by itself.",
+  "login.here-instead": "Sign in here instead",
+
   // After the sign-in: the pages' failures, the company picker's heading,
   // the start page, and the logout.
   "app.session-failed": "The server did not answer as expected. The page could not be shown.",

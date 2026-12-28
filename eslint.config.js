@@ -909,6 +909,18 @@ function isAmbient(def) {
  */
 const SOURCE_KINDS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".css", ".json"]);
 
+/**
+ * The script that a path from `folder` leads to, in lower case and without
+ * its ending, its query and its %-escapes: TypeScript and Vite find
+ * app-link.tsx by app-link.js and app-link.jsx too, and a browser finds it by
+ * app%2Dlink.tsx.
+ */
+function scriptOf(folder, path) {
+  const [file = ""] = /^[^?#]*/u.exec(path) ?? [];
+  const read = file.replaceAll(/%[0-9a-f]{2}/giu, (escape) => String.fromCharCode(Number.parseInt(escape.slice(1), 16)));
+  return resolve(folder, read).toLowerCase().replace(/\.[cm]?[jt]sx?$/u, "");
+}
+
 /** A component's name: a capital first letter and a lower-case letter after it, as in Button, not FONTS. */
 const isComponentName = (name) => typeof name === "string" && /^[A-Z]/u.test(name) && /[a-z]/u.test(name);
 
@@ -1316,8 +1328,9 @@ function reachesServer(text, relativeToo) {
  *   its own name and then calls it or passes it on.
  * - { module, message }: an import(), an export *, a require() or an
  *   import = require() of that module, from the repository's root, by a
- *   relative path in any case, with or without a query: its namespace
- *   gives each export with no name written.
+ *   relative path in any case, with any ending of a script's or none, with or
+ *   without %-escapes and a query (scriptOf): its namespace gives each export
+ *   with no name written.
  * - { setter, nameAt, loads, message }: a member of that name, such as
  *   setAttribute, by any key that lint reads, wherever it stands but in a
  *   call as it stands whose argument at nameAt is a string, written as it
@@ -1669,13 +1682,10 @@ const wayToServerRule = {
           }
         });
       } else if ("module" in option) {
-        const target = resolve(ROOT, option.module).toLowerCase();
+        const target = scriptOf(ROOT, option.module);
         const check = (source) => {
-          if (source?.type === "Literal" && typeof source.value === "string" && source.value.startsWith(".")) {
-            const [file = ""] = /^[^?#]*/u.exec(source.value) ?? [];
-            if (resolve(dirname(context.filename), file).toLowerCase() === target) {
-              context.report({ node: source, message: option.message });
-            }
+          if (source?.type === "Literal" && typeof source.value === "string" && source.value.startsWith(".") && scriptOf(dirname(context.filename), source.value) === target) {
+            context.report({ node: source, message: option.message });
           }
         };
         on("ImportExpression, ExportAllDeclaration", (node) => {
@@ -2409,7 +2419,7 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  * The browser's other ways to the server, and away from the page, in the
  * source of apps/web and packages/ui (plan 2.12, issue #13 I2). They are a
  * local rule's, no-way-to-server, beside the four guards, so each named
- * module of plan 2.12 drops only its one group in a block of its own, and
+ * module of plan 2.12 drops only its own groups in a block of its own, and
  * every other rule of its package holds. Each group is a list of refusals
  * (wayToServerRule): selectors, as no-restricted-syntax takes them, globals,
  * the spread attributes, and checks that read a key, a style, an address or
@@ -2585,15 +2595,24 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  * - logoSrc: a JSX src that is not written as it stands, in any case, which
  *   only packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
  * - operatorHref: an <a>'s JSX href that is not written as it stands, in any
- *   case, which only apps/web/src/shared/operator-link.tsx gives, once it has
- *   read the address as https (issue #245), and code-file.tsx below. An href
- *   of anything else than an <a>, such as an SVG image, which loads with no
+ *   case, which only three modules give: apps/web/src/shared/operator-link.tsx,
+ *   once it has read the address as https (issue #245),
+ *   apps/web/src/bankid/app-link.tsx, whose address opens the BankID app with
+ *   the order's token (issue #153), and code-file.tsx below. An href of
+ *   anything else than an <a>, such as an SVG image, which loads with no
  *   click, stays in always.
  * - codeFile: a file made in the page's own memory, by any spelling of
  *   URL.createObjectURL, and the browser's download, by an attribute, a
  *   property or a name in any case, which only
  *   apps/web/src/me/security/code-file.tsx uses, for the recovery code's file
  *   (issue #148).
+ * - bankidApp: the opening of the BankID app with no press of its own on the
+ *   link: app-link.tsx's own way out, opening, by any spelling, which only
+ *   that file uses, and an import(), an export * or a require() of it, whose
+ *   namespace holds opening and gives it with no name written. Another file
+ *   shows its AppLink, which opens the app once for an order, and the order
+ *   starts at the person's press. No other module drops it,
+ *   operator-link.tsx and code-file.tsx neither.
  *
  * The tests that a run runs are left to the four guards (RUN_TESTS). A
  * path to another part of the repository is refused everywhere, by
@@ -2718,6 +2737,7 @@ const WAY_TO_SERVER = {
     "Literal[value=/^download$/i]",
     "TemplateElement[value.cooked=/^download$/i]",
   ],
+  bankidApp: [...nameAnywhere('"opening"'), { module: "apps/web/src/bankid/app-link.tsx" }],
 };
 
 /** What each group says when it refuses. */
@@ -2739,9 +2759,10 @@ const WAY_MESSAGES = {
   link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
   logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
   operatorHref:
-    "Only apps/web/src/shared/operator-link.tsx and apps/web/src/me/security/code-file.tsx give a link an href that is not written as it stands: an address that the operator has set, read as https, which opens in a new tab (issue #245), and the recovery code's file, made in the page (issue #148).",
+    "Only apps/web/src/shared/operator-link.tsx, apps/web/src/bankid/app-link.tsx and apps/web/src/me/security/code-file.tsx give a link an href that is not written as it stands: the first an address that the operator has set, read as https, which opens in a new tab (issue #245), the second the address that opens the BankID app (issue #153), the third the recovery code's file, made in the page (issue #148).",
   codeFile:
     "Only apps/web/src/me/security/code-file.tsx makes a file in the page and hands it to the browser's download: the recovery code's file, which goes nowhere over the network (issue #148).",
+  bankidApp: "Only apps/web/src/bankid/app-link.tsx opens the BankID app, once for each order that the person's press started (issue #153): show its AppLink.",
 };
 
 /** The browser guard's options: every group but those that the file's named module may do. */
@@ -2952,6 +2973,7 @@ export default defineConfig(
   { files: ["packages/ui/src/brands/logo.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("logoSrc") } },
   { files: ["apps/web/src/shared/operator-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref") } },
   { files: ["apps/web/src/me/security/code-file.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "codeFile") } },
+  { files: ["apps/web/src/bankid/app-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "bankidApp") } },
   {
     files: ["scripts/**"],
     rules: guards(

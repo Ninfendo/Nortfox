@@ -25,6 +25,7 @@ import type { Ref } from "react";
 import { signInLeaves } from "../api/call.ts";
 import { goToServer } from "../api/navigate.ts";
 import { useTexts } from "../app/texts.tsx";
+import { ignoreHeldEnter } from "../shared/held-enter.ts";
 
 /** One button: its brand, if it has one, its title and what it does. */
 interface SignIn {
@@ -86,11 +87,7 @@ export function SignInButtons({ methods, online, ...options }: SignInButtonsProp
           label={signIn.label}
           disabledReason={reason}
           onClick={signIn.start}
-          onKeyDown={(event) => {
-            if (event.repeat && event.key === "Enter") {
-              event.preventDefault();
-            }
-          }}
+          onKeyDown={ignoreHeldEnter}
         />
       ))}
     </div>
