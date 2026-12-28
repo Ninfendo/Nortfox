@@ -66,8 +66,9 @@ function focus(element: Element): void {
 }
 
 /** Nothing has the focus but the page itself, as when what had it has gone. */
-function leaveFocus(): void {
+async function leaveFocus(): Promise<void> {
   (document.activeElement as HTMLElement | null)?.blur();
+  await settle();
 }
 
 /** A mouse clicks the white of the full screen, on its left edge, beside `element`. */
@@ -387,8 +388,9 @@ describe("the keys", () => {
       // The full screen lets nothing behind it have the focus.
       ...(where === "the view"
         ? [
-            () => {
+            async () => {
               focus(bankId.heading().element());
+              await settle();
             },
           ]
         : []),
