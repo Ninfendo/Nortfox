@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Säkerhet of Hantera NortFox ID as the specs use it (issue #148, S1, S2 and
-// their half of V1, and its halves of X5 to X8; docs/design/screens/
+// Säkerhet of Hantera NortFox ID as the specs use it (issue #148, S1 to S3
+// and their half of V1, and its halves of X5 to X8; docs/design/screens/
 // profile.md, section 2): its cards, their fields and buttons, and a second
-// browser that the person is signed in to, which a change of either card
-// signs out. A person of the global setup's is never changed here
-// (personal.ts): what SECURITY_OPENINGS opens writes nothing.
+// browser that the person is signed in to, which a change of any card signs
+// out. A person of the global setup's is never changed here (personal.ts):
+// what SECURITY_OPENINGS opens writes nothing. The new authenticator app's
+// secret there is made up, and the page's own call for it never leaves the
+// browser (showMadeUpSecret).
 
 import type { Me } from "@nortfox/client";
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
@@ -60,6 +62,46 @@ const CHOICES = { new_device_90_days: t("me.security.two-step.new_device_90_days
 export const choiceOf = (page: Page, choice: keyof typeof CHOICES): Locator => twoStepCard(page).getByRole("radio", { name: CHOICES[choice], exact: true });
 export const saveChoiceOf = (page: Page): Locator => twoStepCard(page).getByRole("button", { name: t("me.personal.save"), exact: true });
 
+const appCard = (page: Page): Locator => cardOf(page, t("me.security.app"));
+
+/** The card "Autentiseringsapp": its button, and, in place of it, the new app's secret with its heading, its QR code and its key in groups of four. */
+export const changeAppOf = (page: Page): Locator => appCard(page).getByRole("button", { name: t("me.security.app-change"), exact: true });
+export const newAppOf = (page: Page): Locator => appCard(page).getByRole("heading", { level: 4, name: t("me.security.app-add"), exact: true });
+export const qrCodeOf = (page: Page): Locator => appCard(page).getByRole("img", { name: t("invitation.qr-code"), exact: true });
+export const keyOf = (page: Page): Locator => appCard(page).getByText(/^(?:[A-Z2-7]{4} )+[A-Z2-7]{1,4}$/u);
+export const copyKeyOf = (page: Page): Locator => appCard(page).getByRole("button", { name: t("me.security.app-copy"), exact: true });
+
+/** The new app's "Kod", with "Bekräfta" and "Avbryt". */
+export const appCodeOf = (page: Page): Locator => appCard(page).getByLabel(t("login.code"), { exact: true });
+export const confirmAppOf = (page: Page): Locator => appCard(page).getByRole("button", { name: t("me.security.app-confirm"), exact: true });
+export const cancelAppOf = (page: Page): Locator => appCard(page).getByRole("button", { name: t("me.verify.cancel"), exact: true });
+
+/** The secret that shows, as an app keeps it: the key without its spaces. */
+export async function shownSecret(page: Page): Promise<string> {
+  return (await keyOf(page).innerText()).replaceAll(" ", "");
+}
+
+/** Everything of the card's secret view is gone, and "Byt autentiseringsapp" stands there again. */
+export async function showsNoSecret(page: Page): Promise<void> {
+  await expect(changeAppOf(page)).toBeVisible();
+  await expect(newAppOf(page)).toHaveCount(0);
+  await expect(qrCodeOf(page)).toHaveCount(0);
+  await expect(keyOf(page)).toHaveCount(0);
+}
+
+/** A secret of nobody's, as enrolTotp gives one. */
+const MADE_UP_SECRET = "otpauth://totp/NortFox:elsa.lind%40example.org?secret=MADEUPKEYMADEUPKEYMADEUPKEYMADEU&issuer=NortFox";
+
+/** Opens the new app's secret, which the spec answers itself, so the person's own app counts still and no secret waits at the server. The focus is on the secret's heading. */
+export async function showMadeUpSecret(page: Page): Promise<void> {
+  const isEnrolment = ({ pathname }: URL) => pathname === "/v1/me/totp";
+  await page.route(isEnrolment, (route) => route.fulfill({ status: 201, json: { otpauthUri: MADE_UP_SECRET } }));
+  await changeAppOf(page).click();
+  await verifyWith(page, "a made-up password of nobody's");
+  await expect(newAppOf(page)).toBeFocused();
+  await page.unroute(isEnrolment);
+}
+
 /**
  * Signs the person in to a second browser as well, with the device cookie
  * of the first, so it takes no code: ends on the company picker's page.
@@ -92,7 +134,7 @@ export async function signedOut(elsewhere: Page): Promise<void> {
   await expect(elsewhere).toHaveURL((url) => url.pathname === "/login");
 }
 
-/** "Byt lösenord" with both fields empty, and the verification dialog of "Tvåstegsverifiering" with no password. */
+/** "Byt lösenord" with both fields empty, the verification dialog of "Tvåstegsverifiering" with no password, and the new authenticator app's secret with no code. */
 export const SECURITY_OPENINGS: readonly Opening[] = [
   {
     what: "Byt lösenord with nothing in its fields",
@@ -113,5 +155,15 @@ export const SECURITY_OPENINGS: readonly Opening[] = [
       await expect(passwordOf(page)).toHaveAccessibleDescription(t("me.verify.password-missing"));
     },
     dialog: verification,
+  },
+  {
+    what: "the new authenticator app's secret",
+    path: PATH,
+    open: async (page) => {
+      await showMadeUpSecret(page);
+      await expect(verification(page)).toHaveCount(0);
+      await confirmAppOf(page).click();
+      await expect(appCodeOf(page)).toHaveAccessibleDescription(t("recovery.email-code-missing"));
+    },
   },
 ];

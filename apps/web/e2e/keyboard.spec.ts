@@ -17,8 +17,8 @@
 // never covers, and a section that the keys choose gives its heading focus
 // (issue #148, X6). So do the rows of Personuppgifter once they are open,
 // and its dialogs, where Tab stays; Esc closes each, and focus goes back to
-// what opened it; and so do the cards of Säkerhet, and the dialog of its
-// choice. The link to the operator's site is the last stop of the
+// what opened it; and so do the cards of Säkerhet, the dialog of its
+// choice, and the new authenticator app's secret. The link to the operator's site is the last stop of the
 // two sections that have one, and of the login page and the invitation page,
 // also at phone width (issue #245).
 
@@ -33,7 +33,7 @@ import { roomFor } from "./support/pace.ts";
 import { signIn, world } from "./support/people.ts";
 import { MOBILE, addPinOf, changeOf, fieldOf, offerBankId, passwordOf, pinDialog, pinOf, saveOf, showsPersonal, verification } from "./support/personal.ts";
 import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu, wholeSideMenu, type ProfileSection } from "./support/profile.ts";
-import { choiceOf, newPasswordOf, oldPasswordOf, openSecurity, saveChoiceOf } from "./support/security.ts";
+import { appCodeOf, cancelAppOf, changeAppOf, choiceOf, newAppOf, newPasswordOf, oldPasswordOf, openSecurity, saveChoiceOf, showMadeUpSecret } from "./support/security.ts";
 import { gotoAppearance, panel, setting, signInStylist } from "./support/switcher.ts";
 
 const { t } = translator("sv", sv);
@@ -534,6 +534,41 @@ test("the cards of Säkerhet with the keyboard alone, with the arrows in the cho
   await expect(verification(page)).toHaveCount(0);
   await expect(saveChoiceOf(page)).toBeFocused();
   await expect(choiceOf(page, "every_login")).toBeChecked();
+});
+
+test("the new authenticator app's secret with the keyboard alone, in the issue's order and focus moves, with that ring (X6)", async ({ page }) => {
+  // A window so low that the page scrolls under the keys.
+  await page.setViewportSize({ width: 1280, height: 240 });
+  await signIn(page, "owner");
+  await openSecurity(page);
+  const p = meTexts.t;
+
+  // Esc closes the dialog, with focus back on its button.
+  await changeAppOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(passwordOf(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(verification(page)).toHaveCount(0);
+  await expect(changeAppOf(page)).toBeFocused();
+
+  // The secret's heading has the focus as it shows. Tab goes from there to "Kopiera", the code, "Avbryt" and "Bekräfta", which the section ends with.
+  await showMadeUpSecret(page);
+  await page.keyboard.press("Tab");
+  const stops = [`button ${p("me.security.app-copy")}`, `input ${t("login.code")}`, `button ${p("me.verify.cancel")}`, `button ${p("me.security.app-confirm")}`];
+  expect(await stopsIn(page, page.getByRole("main"))).toEqual({ stops, wrong: [] });
+
+  // Enter in the field sends the code: a missing one is said on it. Esc closes no secret, which would not show again. "Avbryt" does, with focus on the button that stands there then.
+  await appCodeOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(appCodeOf(page)).toHaveAccessibleDescription(t("recovery.email-code-missing"));
+  await expect(appCodeOf(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(newAppOf(page)).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(cancelAppOf(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(changeAppOf(page)).toBeFocused();
+  await expect(newAppOf(page)).toHaveCount(0);
 });
 
 test("a section that the keys choose on the profile page gives its heading focus, from the side menu and from Avsnitt (X6)", async ({ page }) => {
