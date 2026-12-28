@@ -24,7 +24,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { takeClipboard } from "../test/clipboard.ts";
 import { withFonts, withLook } from "../test/look.ts";
-import { mouse } from "../test/mouse.ts";
+import { mouse, tap } from "../test/mouse.ts";
 import { AmountField, type AmountFieldError } from "./amount-field.tsx";
 import { NumberFormProvider } from "./amount.tsx";
 import { Field, FieldError, FieldGroup, FieldLabel, Label } from "./components/field.tsx";
@@ -339,10 +339,42 @@ describe("AmountField", () => {
     expect(placed).toEqual(wanted);
   });
 
+  it.each(DIGITS.flatMap(([form, text, digits]) => [30, 130, 300].map((ms) => [form, ms, { text, digits }] as const)))(
+    "puts the caret after the digit that a finger taps at its right edge in %s, also by the tap that brings the window back to the field, whose focus comes as the finger lands, %i ms before the mouse's press that the browser makes of it (#252)",
+    async (form, ms, { text, digits }) => {
+      await render(<Form form={form} start={123456789n} />);
+      await document.fonts.ready;
+      field().focus();
+      const box = boxOf(field());
+      const placed: (number | null)[][] = [];
+      // The digits before a gap or a comma, which the open field does not have.
+      const last = digits.filter((_digit, index) => index % 3 === 0 && index < 7);
+      for (const { at } of last) {
+        // A tap soon after another is the second half of a double tap, which selects.
+        await wait(500);
+        // Another window takes the focus, and the field stays the page's active element.
+        field().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        await expect.poll(() => shown()?.textContent).toBe(text);
+        window.addEventListener(
+          "pointerdown",
+          () => {
+            field().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+          },
+          { capture: true, once: true },
+        );
+        await tap(characterAt(at).right - 1, box.top + box.height / 2, ms);
+        await wait(20);
+        placed.push(selected());
+      }
+      expect(placed).toEqual([1, 4, 7].map((caret) => [caret, caret]));
+    },
+  );
+
   it.each([
-    ["the window's return opened a while ago, as with a key", 300],
-    ["something else than the window's return opened just before", 0],
-  ])("leaves the caret to the browser in a press on a field that %s (#252)", async (_opened, after) => {
+    ["the window's return opened a while ago, as with a key", 300, ["pointerdown", "mousedown", "mouseup"]],
+    ["the window's return opened a while ago, when an assistive tool makes the press, with no pointer", 300, ["mousedown", "mouseup"]],
+    ["something else than the window's return opened just before", 0, ["pointerdown", "mousedown", "mouseup"]],
+  ] as const)("leaves the caret to the browser in a press on a field that %s (#252)", async (_opened, after, press) => {
     await render(<Form form="space-comma" start={123456789n} />);
     field().focus();
     if (after > 0) {
@@ -356,8 +388,8 @@ describe("AmountField", () => {
     onTestFinished(() => {
       put.mockRestore();
     });
-    for (const part of ["mousedown", "mouseup"]) {
-      field().dispatchEvent(new MouseEvent(part, { bubbles: true, clientX: boxOf(field()).right - 40 }));
+    for (const part of press) {
+      field().dispatchEvent(new PointerEvent(part, { bubbles: true, clientX: boxOf(field()).right - 40 }));
     }
     await wait(50);
     expect(put).not.toHaveBeenCalled();

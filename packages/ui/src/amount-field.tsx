@@ -23,15 +23,17 @@
 // and only where it came up on the same side of the same digit
 // (caretAfterPress): a drag selects as in any field, from the place that the
 // browser gave the press, and a caret that is put while the button is down
-// would take that place away. So does the click that brings the
-// window back to the field: the browser gives the field its focus first
-// then, which opens it, and tells of the press right after. The input fills
-// the box, the code's place too, so its focus ring goes around the whole.
-// The box is drawn by the style's input group, so its border and its ring
-// are there either way. It is 144 px wide (rules.md, section 3), in a Field
-// too, and as wide as its amount when that needs more, so no digit and no
-// minus is ever cut. The amount keeps its place, unseen, while the input is
-// open, so the box stands still.
+// would take that place away. The click that brings the window back to the
+// field puts its caret so too: the browser gives the field its focus first
+// then, which opens it, and tells of the press right after. It tells of a
+// finger's tap as of a mouse's press too, but only as the finger lifts, so
+// what counts is how soon after the focus the pointer landed. The input
+// fills the box, the code's place too, so its focus ring goes around the
+// whole. The box is drawn by the style's input group, so its border and its
+// ring are there either way. It is 144 px wide (rules.md, section 3), in a
+// Field too, and as wide as its amount when that needs more, so no digit and
+// no minus is ever cut. The amount keeps its place, unseen, while the input
+// is open, so the box stands still.
 //
 // One line stands under the box: the field's own error, or the caller's of an
 // amount that reads well, such as the server's refusal of it, or else the
@@ -99,7 +101,7 @@ interface Shape {
   readonly line: Line | undefined;
 }
 
-/** How soon after the window's return a press is the one that brought the window back, in milliseconds: the browser tells of both at once. */
+/** How soon after the window's return a pointer lands that brought the window back, in milliseconds: the browser tells of both at once. */
 const SAME_PRESS_MS = 100;
 
 /** What ends a press of the mouse: one that drags something, such as a link, ends with dragend alone, and one that opens a menu may have no mouseup. */
@@ -245,6 +247,8 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
   // Whether the window took the focus away with it, which the field gets back at the window's return; and when that last opened the field over the shown amount, by the event's clock.
   const away = useRef(false);
   const openedAt = useRef(Number.NEGATIVE_INFINITY);
+  // When the pointer of the press that runs landed, which is long before its mousedown for a finger. A press by an assistive tool may have none.
+  const landedAt = useRef<number | undefined>(undefined);
   const [typed, setTyped] = useState<Typed | undefined>(undefined);
   // React renders again at once, so a text that the caller's own value took the place of never shows again.
   if (typed !== undefined && typed.value !== value) {
@@ -290,12 +294,16 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
           onChange={(event) => {
             setTyped({ text: event.target.value, error: own, value });
           }}
+          onPointerDown={({ timeStamp }) => {
+            landedAt.current = timeStamp;
+          }}
           onMouseDown={({ button, clientX, currentTarget, shiftKey, timeStamp }) => {
-            // The amount keeps its place while it does not show, so a field that the window's return has just opened is measured as it was. A press with Shift selects.
-            if (button === 0 && !shiftKey && (shows || timeStamp - openedAt.current < SAME_PRESS_MS) && drawn.current !== null) {
+            // The amount keeps its place while it does not show, so a field that the window's return has just opened is measured as it was. The focus may come after the pointer too. A press with Shift selects.
+            if (button === 0 && !shiftKey && (shows || (landedAt.current ?? timeStamp) - openedAt.current < SAME_PRESS_MS) && drawn.current !== null) {
               caretAfterPress(currentTarget, drawn.current, clientX);
             }
             openedAt.current = Number.NEGATIVE_INFINITY;
+            landedAt.current = undefined;
           }}
           onFocus={({ timeStamp }) => {
             if (shows && away.current) {
