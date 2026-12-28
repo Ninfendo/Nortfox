@@ -909,6 +909,18 @@ function isAmbient(def) {
  */
 const SOURCE_KINDS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".css", ".json"]);
 
+/**
+ * The script that a path from `folder` leads to, in lower case and without
+ * its ending, its query and its %-escapes: TypeScript and Vite find
+ * app-link.tsx by app-link.js and app-link.jsx too, and a browser finds it by
+ * app%2Dlink.tsx.
+ */
+function scriptOf(folder, path) {
+  const [file = ""] = /^[^?#]*/u.exec(path) ?? [];
+  const read = file.replaceAll(/%[0-9a-f]{2}/giu, (escape) => String.fromCharCode(Number.parseInt(escape.slice(1), 16)));
+  return resolve(folder, read).toLowerCase().replace(/\.[cm]?[jt]sx?$/u, "");
+}
+
 /** A component's name: a capital first letter and a lower-case letter after it, as in Button, not FONTS. */
 const isComponentName = (name) => typeof name === "string" && /^[A-Z]/u.test(name) && /[a-z]/u.test(name);
 
@@ -1316,8 +1328,9 @@ function reachesServer(text, relativeToo) {
  *   its own name and then calls it or passes it on.
  * - { module, message }: an import(), an export *, a require() or an
  *   import = require() of that module, from the repository's root, by a
- *   relative path in any case, with or without a query: its namespace
- *   gives each export with no name written.
+ *   relative path in any case, with any ending of a script's or none, with or
+ *   without %-escapes and a query (scriptOf): its namespace gives each export
+ *   with no name written.
  * - { setter, nameAt, loads, message }: a member of that name, such as
  *   setAttribute, by any key that lint reads, wherever it stands but in a
  *   call as it stands whose argument at nameAt is a string, written as it
@@ -1669,13 +1682,10 @@ const wayToServerRule = {
           }
         });
       } else if ("module" in option) {
-        const target = resolve(ROOT, option.module).toLowerCase();
+        const target = scriptOf(ROOT, option.module);
         const check = (source) => {
-          if (source?.type === "Literal" && typeof source.value === "string" && source.value.startsWith(".")) {
-            const [file = ""] = /^[^?#]*/u.exec(source.value) ?? [];
-            if (resolve(dirname(context.filename), file).toLowerCase() === target) {
-              context.report({ node: source, message: option.message });
-            }
+          if (source?.type === "Literal" && typeof source.value === "string" && source.value.startsWith(".") && scriptOf(dirname(context.filename), source.value) === target) {
+            context.report({ node: source, message: option.message });
           }
         };
         on("ImportExpression, ExportAllDeclaration", (node) => {

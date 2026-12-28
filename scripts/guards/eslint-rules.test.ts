@@ -2500,6 +2500,16 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["apps/web/src/bankid/probe.tsx", "./app-link.tsx", BANKID_APP],
     ["apps/web/src/login/probe.ts", "../bankid/App-Link.tsx?x", BANKID_APP],
     ["apps/web/src/shared/operator-link.tsx", "../bankid/app-link.tsx", BANKID_APP],
+    // Vite and the browser find a file of TypeScript by a name of JavaScript's too, and a browser reads each %-escape.
+    ["apps/web/src/login/probe.ts", "../api/navigate.js", NAVIGATE],
+    ["apps/web/src/login/probe.ts", "../api/navigate.mjs?x", NAVIGATE],
+    ["apps/web/src/login/probe.ts", "../api/navig%61te.ts", NAVIGATE],
+    ["apps/web/src/login/probe.ts", "../app/chunk-reload.js", RELOAD],
+    ["apps/web/src/app/probe.ts", "./chunk-reload.jsx", RELOAD],
+    ["apps/web/src/app/probe.ts", "./chunk%2Dreload.tsx", RELOAD],
+    ["apps/web/src/bankid/probe.tsx", "./app-link.js", BANKID_APP],
+    ["apps/web/src/bankid/probe.tsx", "./App-Link.jsx?x", BANKID_APP],
+    ["apps/web/src/bankid/probe.tsx", "./app%2Dlink%2Ejs", BANKID_APP],
   ] as const)("refuses in %s a module's whole namespace from %s", async (path, from, refusal) => {
     for (const code of [
       `export async function go(address: string) {\n  const found = await import("${from}");\n  for (const value of Object.values(found)) {\n    if (typeof value === "object") {\n      (value as { to(x: string): void; reload(): void }).to(address);\n    }\n  }\n}`,
@@ -2515,6 +2525,8 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     for (const [path, code] of [
       ["apps/web/src/login/probe.ts", 'import { goToServer } from "../api/navigate.ts";\nexport const go = goToServer;'],
       ["apps/web/src/oauth/consent.tsx", 'import { leaveFor } from "../api/navigate.ts";\nexport const go = (url: string) => { leaveFor(url); };'],
+      // Another file of nearly the same name, and a name with a % that is no escape.
+      ["apps/web/src/bankid/bankid-view.tsx", 'export const load = () => [import("./app-link.css"), import("./app-link.browser.js"), import("./app-links.js"), import("./app%link.js")];'],
       ["apps/web/src/bankid/bankid-view.tsx", 'import { AppLink } from "./app-link.tsx";\nexport const Link = ({ token }: { token: string }) => <AppLink token={token} />;'],
       ["apps/web/src/login/probe.ts", 'export const page = import("../app/outside.tsx");'],
     ] as const) {
