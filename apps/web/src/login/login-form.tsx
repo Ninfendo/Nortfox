@@ -27,9 +27,10 @@
 // "Använd återställningskod" under the password step (login.md, section 3).
 // The form takes focus to its first field as it mounts, but on the
 // invitation page, where it shows when a radio is chosen and focus stays on
-// the radio (login.md, section 7). A page whose own call follows the
-// sign-in, as the invitation page's acceptance does, or runs beside the
-// form, as its new NortFox ID does, can keep "Logga in" and "Försök igen"
+// the radio (login.md, section 7). An Enter that is held down since the press
+// that brought the form sends nothing (shared/held-enter.ts). A page whose
+// own call follows the sign-in, as the invitation page's acceptance does, or
+// runs beside the form, as its new NortFox ID does, can keep "Logga in" and "Försök igen"
 // busy while that call runs, also when the form shows anew meanwhile, so no
 // second sign-in starts. Such a page can also hear when an attempt starts
 // and ends (onBusy), so what it does beside the form waits for it. The form
@@ -46,6 +47,7 @@ import { useClient } from "../api/client.ts";
 import { ServerFailed } from "../app/failure.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { CodeField, PasswordField, TextField } from "../shared/fields.tsx";
+import { ignoreHeldEnter } from "../shared/held-enter.ts";
 import { fieldSaid, refusalSaid, wordsOf, type Said } from "../shared/said.ts";
 
 /** A message at the top of the form: a refusal, a refusal that asks to wait, or the server's failure. */
@@ -235,6 +237,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
     <form
       noValidate
       className="flex flex-col gap-4"
+      onKeyDown={ignoreHeldEnter}
       onSubmit={(event) => {
         event.preventDefault();
         submit(false);

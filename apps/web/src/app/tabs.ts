@@ -23,6 +23,8 @@
 // that left, and how it ended. The idle warning (idle.tsx) tells and hears
 // the calls on an end of its own, which hears the tab's own reads and
 // choices too. Neither message makes a tab read anything.
+// The nonce of a BankID order goes from tab to tab on a channel of its own,
+// which does hold data (bankid/nonce-tabs.ts), so openEnd takes a name.
 
 import type { Session } from "@nortfox/client";
 import type { CountedCall, CountedListener } from "../api/call.ts";
@@ -41,9 +43,9 @@ interface End {
   readonly close: () => void;
 }
 
-/** Opens an end of the channel. `heard` gets each message of another end that is an object. */
-function openEnd(heard: (message: object) => void): End {
-  const channel = new BroadcastChannel(TAB_CHANNEL);
+/** Opens an end of the channel `name`. `heard` gets each message of another end that is an object. */
+export function openEnd(name: string, heard: (message: object) => void): End {
+  const channel = new BroadcastChannel(name);
   channel.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
     if (typeof data === "object" && data !== null) {
       heard(data);
@@ -73,7 +75,7 @@ export interface Tabs {
 
 /** Opens the tab's end of the channel. `heard` gets each news of another tab, `heardIdleTimeout` the idle time of each read and each choice there, and neither anything else that comes on it. */
 export function openTabs(heard: (news: TabNews) => void, heardIdleTimeout: (idleTimeout: Session["idleTimeout"]) => void): Tabs {
-  const { tell, close } = openEnd((message) => {
+  const { tell, close } = openEnd(TAB_CHANNEL, (message) => {
     if ("news" in message && NEWS.includes(message.news)) {
       heard(message.news as TabNews);
     }
@@ -105,7 +107,7 @@ export interface CountedCalls {
  * runs when a tab, this one too, has read or chosen a session, which lives.
  */
 export function openCountedCalls(heard: CountedListener, heardSession: () => void): CountedCalls {
-  return openEnd((message) => {
+  return openEnd(TAB_CHANNEL, (message) => {
     if ("at" in message && Number.isFinite(message.at)) {
       heard(message as CountedCall);
     }
