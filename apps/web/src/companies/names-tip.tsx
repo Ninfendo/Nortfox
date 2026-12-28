@@ -6,25 +6,41 @@
 // itself still holds them for a screen reader.
 
 import { Tooltip, TooltipContent, useSidebar } from "@nortfox/ui";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 /**
  * The tooltip of such a button, around the button and its NamesTip: none
  * while the names show beside the initials, and none while what the button
- * opens is open. It is not disabled for that, but does not open: a press
- * keeps a tooltip away until its button loses focus, and the button of a
- * disabled one does not notice that it does. So the names would stay away
- * once Esc has brought focus back to the button.
+ * opens is open. It is not disabled for that, but kept shut: a press keeps a
+ * tooltip away until its button loses focus, and the button of a disabled
+ * one does not notice that it does. So the names would stay away once Esc
+ * has brought focus back to the button. Shift+Tab brings focus back before
+ * what the button opened has closed, and nothing asks for the names again
+ * once it has, so what focus asked for meanwhile holds. The pointer's wish
+ * does not: a click on the button that closes it leaves no names.
  */
 export function NamesTooltip({ open, children }: { readonly open: boolean; readonly children: ReactNode }) {
   const { state, narrow } = useSidebar();
+  // What the button and the pointer asked for last: whether the names show while nothing is open.
+  const [shown, setShown] = useState(false);
+  // An open ends what was asked for before it: the tooltip that it shuts takes no close from the button as focus leaves.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setShown(false);
+    }
+  }
   return (
     <Tooltip
       disabled={state === "expanded" || narrow}
       disableHoverablePopup
+      open={shown && !open}
       onOpenChange={(shows, details) => {
-        if (shows && open) {
+        if (shows && open && details.reason !== "trigger-focus") {
           details.cancel();
+        } else {
+          setShown(shows);
         }
       }}
     >
