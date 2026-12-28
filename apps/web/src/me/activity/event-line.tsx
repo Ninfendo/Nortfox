@@ -34,7 +34,8 @@ const nothing: ThingOf = () => undefined;
  * The marks that a reader takes for a double quote: Unicode's quotation
  * marks and their ornaments, and the marks that its list of look-alikes (UTS
  * 39) gives for one, with the six that hold a quote and an accent in one
- * character. That list's letters of other scripts are left alone.
+ * character. That list's letters of other scripts, such as the Hebrew yod,
+ * are left alone: a name in their script needs them.
  */
 const DOUBLE = "\"\\u00AB\\u00BB\\u02BA\\u02DD\\u02EE\\u02F5\\u02F6\\u05F4\\u1CD3\\u1FCD-\\u1FCF\\u1FDD-\\u1FDF\\u201C-\\u201F\\u2033\\u2034\\u2036\\u2037\\u2057\\u275D\\u275E\\u2760\\u2E42\\u3003\\u301D-\\u301F\\uFF02\\u{1F676}-\\u{1F678}";
 /** The same for a single one, of which two side by side read as a double one. The first is a combining mark, the comma at the end of the letter before it. */
@@ -54,20 +55,41 @@ const ON_A_SPACE = `(?!${UNSEEN})\\p{M}(?<=\\p{Zs}${UNSEEN}*\\p{M})`;
 const ON_NOTHING = `[\\u0300-\\u034E\\u0350-\\u036F\\u0483-\\u0487\\u1DC0-\\u1DFF\\u20D0-\\u20F0\\uFE20-\\uFE2F\\u1AB0-\\u1AFF](?<=(?:^|\\u2800|(?!\\p{M})${UNSEEN})[\\p{M}${UNSEEN}]*.)`;
 /** A combining mark of two small strokes on a sign, as on a full stop, where it reads as a small double quote. On a letter it is an accent, and another mark on a sign, as in an emoji, is no quote. */
 const ON_A_SIGN = `(?<=[\\p{P}\\p{S}][\\p{M}${UNSEEN}]*)[\\u030B\\u030E\\u030F]`;
-/** Marks of two small strokes that stand beside a letter, or that no name in letters of ours has: the voiced sound mark after anything but kana, and the double accents of Hebrew's and of Vedic's chant. */
-const TWO_STROKES = "(?<![\\p{scx=Hira}\\p{scx=Kana}])[\\u3099\\u309B\\uFF9E]|[\\u059E\\u1CDA]";
-/** Those that read as a double quote by themselves. */
-const ALONE = `${ON_A_SPACE}|${ON_NOTHING}|${ON_A_SIGN}|${TWO_STROKES}`;
-/** A high combining mark of one stroke on a sign, as an apostrophe on a full stop, right before a quote: the two are as large as a double one. With no quote after it, it is one stroke. */
-const HIGH_ON_A_SIGN = `(?<=[\\p{P}\\p{S}][\\p{M}${UNSEEN}]*)[\\u0300\\u0301\\u030D\\u0312-\\u0314\\u0340\\u0341\\u0343\\u0351\\u0357\\u0485\\u0486](?=[${BETWEEN}]*[${SINGLE}${DOUBLE}])`;
-/** What reads as a double quote: marks side by side, of which the later ones may be combining ones, or one double one. */
-const DOUBLE_QUOTE = new RegExp(`(?:[${SINGLE}${DOUBLE}]|${ALONE}|${HIGH_ON_A_SIGN})(?:[${BETWEEN}]*[${SINGLE}${DOUBLE}\\p{M}])+|[${DOUBLE}]|${ALONE}`, "gu");
+/** The voiced sound mark of Japanese, two small strokes, as a combining mark and as a sign of its own. */
+const VOICED = "\\u3099\\u309B\\uFF9E";
+/** The letters of Canada's syllabics, such as Cree's, that end a word and are one or two small raised strokes. */
+const SYLLABIC_ENDS = "\\u141F\\u1420\\u1425\\u1426\\u144A";
+/** Small strokes that stand beside a letter and are no part of its word: the voiced sound mark after anything but a letter of kana, the end of a word in syllabics after anything but them, and the double accents of Hebrew's and of Vedic's chant. */
+const BESIDE_A_LETTER = `(?<![\\p{sc=Hira}\\p{sc=Kana}])[${VOICED}]|(?<!\\p{sc=Cans})[${SYLLABIC_ENDS}]|[\\u059E\\u1CDA]`;
+/** Those that show as a single quote by themselves. */
+const ALONE = `${ON_A_SPACE}|${ON_NOTHING}|${ON_A_SIGN}|${BESIDE_A_LETTER}`;
+/** A high combining mark of one stroke, as an apostrophe on the sign that it stands on. */
+const HIGH = "[\\u0300\\u0301\\u030D\\u0312-\\u0314\\u0340\\u0341\\u0343\\u0351\\u0357\\u0485\\u0486]";
+/** The first such mark on a sign, as on a full stop, before a quote or what shows as one, with only marks between them: the two are as large as a double one. With nothing such after it, it is one stroke. */
+const HIGH_ON_A_SIGN = `(?<=[\\p{P}\\p{S}](?:(?!${HIGH})[\\p{M}${UNSEEN}])*)${HIGH}(?=[${BETWEEN}\\p{M}]*(?:[${SINGLE}${DOUBLE}]|${ALONE}))`;
+/** What reads as a double quote: marks side by side, of which the later ones may be any that ALONE has, or one double one. */
+const DOUBLE_QUOTE = new RegExp(`(?:[${SINGLE}${DOUBLE}]|${ALONE}|${HIGH_ON_A_SIGN})(?:[${BETWEEN}]*[${SINGLE}${DOUBLE}\\p{M}${VOICED}${SYLLABIC_ENDS}])+|[${DOUBLE}]|${ALONE}`, "gu");
+/** A single quote right after ď, ť, ľ or Ľ, whose caron is drawn as an apostrophe at the letter's upper right: the two would stand as a double quote does. */
+const AFTER_A_CARON = new RegExp(`(?<=(?:[\\u010F\\u013D\\u013E\\u0165]|[dtlL][\\p{M}${UNSEEN}]*\\u030C)[\\p{M}${UNSEEN}]*)[${BETWEEN}]*[${SINGLE}]`, "gu");
 
-/** A client's name, in quotes, which are the line's only double ones: one in the name shows as a single quote, as a quote inside a quote is written. */
+/**
+ * A client's name as it shows between the page's quotes, which are the
+ * line's only double ones: one in the name shows as a single quote, as a
+ * quote inside a quote is written. A letter that has such a stroke of its
+ * own is kept apart from the quote after it by a space, and ŉ shows as the
+ * apostrophe and the n that Unicode has for it, so the rule sees its stroke.
+ */
+export const asQuoted = (name: string): string =>
+  name
+    .replaceAll("ŉ", (letter) => letter.normalize("NFKD"))
+    .replaceAll(DOUBLE_QUOTE, "’")
+    .replaceAll(AFTER_A_CARON, "\u00A0’");
+
+/** A client's name, in quotes. */
 const client: ThingOf = ({ clientName }, { texts }) =>
   clientName === undefined ? undefined : (
     <Isolated text={texts.t("me.activity.client-name", { name: VALUE })} inBox>
-      {clientName.replaceAll(DOUBLE_QUOTE, "’")}
+      {asQuoted(clientName)}
     </Isolated>
   );
 
