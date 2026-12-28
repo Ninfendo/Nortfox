@@ -133,16 +133,16 @@ interface Kept {
 const NO_CHANGES: ShownChanges = { problems: [] };
 /** The change of a write, shown while it waits and runs. */
 const showing = ({ changed, source }: Write): ShownChanges => ({ changed, source, status: "saving", problems: [] });
-/** Drops one person's saves: what waits goes, and a save that runs ends in nothing. */
-const startAnew = (saves: { current: Saves }): void => {
-  saveWait.stop(saves.current.wait);
-  saves.current = { changed: {} };
-};
 /** Drops what waits. */
 const waitNoMore = (mine: Saves): void => {
   saveWait.stop(mine.wait);
   mine.waiting = undefined;
   mine.due = undefined;
+};
+/** Drops one person's saves: what waits goes, and a save that runs ends in nothing. */
+const startAnew = (saves: { current: Saves }): void => {
+  waitNoMore(saves.current);
+  saves.current = { changed: {} };
 };
 
 const AppearanceChangesContext = createContext<AppearanceChanges | undefined>(undefined);
@@ -238,8 +238,8 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
           return;
         }
         const now = cacheNow.current;
-        const { data, isInvalidated, fetchStatus } = now.getQueryState(APPEARANCE_QUERY_KEY) ?? {};
-        if (!onlineManager.isOnline() || (fetchStatus !== "fetching" && (now === failed || (data !== undefined && isInvalidated === false)))) {
+        const read = now.getQueryState<MyAppearance>(APPEARANCE_QUERY_KEY);
+        if (!onlineManager.isOnline() || (read?.fetchStatus !== "fetching" && (now === failed || (read?.data && !read.isInvalidated)))) {
           mine.waiting = undefined;
           mine.ended = save(mine, write);
           return;

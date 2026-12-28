@@ -5,8 +5,9 @@
 // at once, with no navigation, and is saved once, 400 ms after the last
 // one, with every value and a new idempotency key. Only what the person
 // changed is this window's: the rest of the values are the newest that it
-// has read, and a read that runs as the 400 ms end is waited for, so a
-// change saves nothing old over another window's save, also in the frame of
+// has read, and a read that runs as the 400 ms end is waited for, and made
+// again when it began before the window came back, so a change saves
+// nothing old over another window's save, also in the frame of
 // another company, once the person has left the frame, and when the save
 // before it answers late (#253). A choice that waits is sent at once when
 // the tab goes. The status line of the panel's header, and of the page, says
@@ -548,6 +549,111 @@ describe("a choice in the theme switcher", () => {
     wait.end();
     await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
     expect(server.getMyAppearance).toHaveBeenCalledTimes(2);
+  });
+
+  /**
+   * A server whose reads of the values are slow while `slow(true)` holds: each
+   * then answers when the test lets it, with what the server had as the call
+   * came. Another window saves Vega with `otherSavesVega`.
+   */
+  function serverWithSlowReads() {
+    let had = ownAppearance({ radius: "small" });
+    let company = SESSION_IN_COMPANY;
+    let slow = false;
+    const running: (() => void)[] = [];
+    const getSession = vi.fn<() => Promise<Session>>(() => Promise.resolve(company));
+    const getMyAppearance = vi.fn<() => Promise<MyAppearance>>(() => {
+      const then = had;
+      if (!slow) {
+        return Promise.resolve(then);
+      }
+      const answer = deferred<MyAppearance>();
+      running.push(() => {
+        answer.resolve(then);
+      });
+      return answer.promise;
+    });
+    const selectCompany = vi.fn<(choice: { readonly companyId: string }) => Promise<Session>>(({ companyId }) => {
+      company = companyId === COMPANY.id ? SESSION_IN_COMPANY : SESSION_IN_B;
+      return Promise.resolve(company);
+    });
+    const server = appearanceServer(undefined, { getSession, getMe: () => Promise.resolve(meIn(company, [])), getMyAppearance, selectCompany, listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])), getOperatorLinks: () => Promise.resolve(NO_LINKS), getLoginMethods: () => Promise.resolve(NO_METHODS) });
+    /** Another window saves Vega, and this one comes back once its reads are fast again; the read of the session ends as `session` says. */
+    const comeBackAfterVega = async (session: "answers" | "fails" = "answers") => {
+      had = ownAppearance({ radius: "small", style: "vega" });
+      slow = false;
+      if (session === "fails") {
+        getSession.mockImplementationOnce(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+      }
+      const reads = getSession.mock.calls.length;
+      window.dispatchEvent(new Event("focus"));
+      await expect.poll(() => getSession.mock.calls.length).toBe(reads + 1);
+      await pause();
+    };
+    return {
+      ...server,
+      getSession,
+      running,
+      slow: (now: boolean) => {
+        slow = now;
+      },
+      /** The slow reads answer, those that count no more too. */
+      answer: () => {
+        for (const read of running) {
+          read();
+        }
+      },
+      sent: () => server.updateMyAppearance.mock.calls.map(([values]) => values),
+      comeBackAfterVega,
+    };
+  }
+
+  it("keeps what another window saved while this one's first read of the values ran, which began before the window came back (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReads();
+    server.slow(true);
+    await renderApp(server.client, PAGE);
+    await expect.poll(() => server.running.length).toBe(1);
+    await server.comeBackAfterVega();
+    server.answer();
+    await expect.element(option("Stil", "Vega")).toBeChecked();
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    expect(server.sent()).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
+  });
+
+  it.each([
+    ["picks another company", "answers"],
+    ["opens Hantera NortFox ID", "answers"],
+    ["opens Hantera NortFox ID", "fails"],
+  ] as const)("keeps what another window saved while the first read of the values ran for a choice that waits, once the person %s, and the window comes back, whose read of the session %s (#253)", async (leave, session) => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReads();
+    await pageFor(server);
+    server.slow(true);
+    if (leave === "opens Hantera NortFox ID") {
+      // The return's read goes with the frame, so the save makes one of its own there.
+      window.dispatchEvent(new Event("focus"));
+      await expect.poll(() => server.running.length).toBe(1);
+    }
+    await option("Läge", "Mörkt").click();
+    await LEAVES[leave]();
+    wait.end();
+    await expect.poll(() => server.running.length).toBe(leave === "opens Hantera NortFox ID" ? 2 : 1);
+    await server.comeBackAfterVega(session);
+    server.answer();
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
+  });
+
+  it("shows the person's look by the first read of the values, which goes on, when the window's return cannot read the session (#253)", async () => {
+    const server = serverWithSlowReads();
+    server.slow(true);
+    await renderApp(server.client, PAGE);
+    await expect.poll(() => server.running.length).toBe(1);
+    await server.comeBackAfterVega("fails");
+    server.answer();
+    await expect.element(option("Hörn", "Små")).toBeChecked();
   });
 
   it("asks for the values once, and saves over those that the window has, when they cannot be read once the person has left the frame (#253)", async () => {

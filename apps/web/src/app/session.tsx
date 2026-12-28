@@ -78,7 +78,7 @@
 // network that comes and goes would keep the session with no one there.
 
 import type { Me, Session, User } from "@nortfox/client";
-import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, hashKey, type Query } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { call, failureOf, onSignedOut, sessionOfNow, signedInOnPage, type Failure } from "../api/call.ts";
@@ -258,14 +258,19 @@ export const READ_AGAIN_WITH_SESSION = { readAgainWithSession: true } as const;
 
 /**
  * Reads again the queries of the cache that the page shows that a new
- * session brings, when it keeps the key. With no session, whose read has
- * failed, it only marks them old: who needs them next reads them first.
+ * session brings, when it keeps the key. A read of them that runs began
+ * before, so it is dropped first: a first one would else go on, and its
+ * answer count as fresh. With no session, whose read has failed, it only
+ * marks them old: who needs them next reads them first. A read that the page
+ * itself waits for goes on then, since nothing would make another.
  */
 function readAgainWithSession(shown: Shown | undefined, session?: Session): void {
   if (session && shown?.key !== keyOf(session)) {
     return;
   }
-  void shown?.cache.invalidateQueries({ predicate: ({ meta }) => meta === READ_AGAIN_WITH_SESSION, refetchType: session ? "active" : "none" });
+  const again = { predicate: ({ meta }: Query) => meta === READ_AGAIN_WITH_SESSION };
+  void shown?.cache.cancelQueries(session ? again : { ...again, type: "inactive" });
+  void shown?.cache.invalidateQueries({ ...again, refetchType: session ? "active" : "none" });
 }
 
 /**
