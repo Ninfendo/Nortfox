@@ -23,7 +23,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -799,7 +799,7 @@ describe("the lookup functions", () => {
         .map((parts) => parts.join(""));
       let run = 0;
       await fc.assert(
-        fc.asyncProperty(storable, spelling, async (stored, tried) => {
+        fc.property(storable, spelling, async (stored, tried) => {
           run += 1;
           const email = `${stored}.${String(run)}@example.com`;
           const other = `${tried}.${String(run)}@example.com`;

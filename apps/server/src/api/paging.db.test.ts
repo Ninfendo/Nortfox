@@ -7,7 +7,7 @@
 // comes once across the pages, the total is right, the last page has no
 // nextCursor, and a cursor the server did not make gets 400.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CURSOR_KEY, appPool, bearer, buildTestApp, principalOf, testResolver, type AppPool } from "../../test/api.ts";
@@ -145,7 +145,7 @@ describe("paging", () => {
       fc.bigInt({ min: -(10n ** 40n), max: -(2n ** 53n) }).map(String),
     );
     await fc.assert(
-      fc.asyncProperty(limits, async (limit) => {
+      fc.property(limits, async (limit) => {
         const number = Number(limit);
         const size = number >= 1 && number <= 500 ? number : 100;
         const pages = await pagesWith(limit);

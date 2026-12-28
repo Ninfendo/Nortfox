@@ -12,7 +12,7 @@
 // current key.
 
 import { randomUUID } from "node:crypto";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { InstallKey } from "./install-key.ts";
 import { HEADER_BYTES, NONCE_BYTES, SEALED_FORMAT_VERSION, TAG_BYTES, open, seal, sealedLength } from "./secret-box.ts";
@@ -53,9 +53,9 @@ describe("a sealed secret", () => {
     expect(open(KEY, "totp-secret v1", sealed, [])).toBeUndefined();
   });
 
-  it("opens to what was sealed in its own row, and to nothing in any other", () => {
+  it("opens to what was sealed in its own row, and to nothing in any other", async () => {
     const row = fc.array(fc.string({ maxLength: 40 }), { maxLength: 3 });
-    fc.assert(
+    await fc.assert(
       fc.property(fc.uint8Array({ maxLength: 64 }), row, row, (secret, context, other) => {
         const sealed = seal(KEY, "totp-secret v1", secret, context);
         expect(sealed).toHaveLength(sealedLength(secret.length));

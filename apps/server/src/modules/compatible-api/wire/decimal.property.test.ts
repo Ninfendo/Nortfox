@@ -5,7 +5,7 @@
 // gives it: plainly, with zeros added before and after, and with an
 // exponent. A float would change many of them.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { ExactDecimal } from "./decimal.ts";
 
@@ -24,8 +24,8 @@ function canonical(decimal: ExactDecimal): string {
 }
 
 describe("ExactDecimal.parse reads back each decimal", () => {
-  it("in its shortest text, and with zeros after its point", () => {
-    fc.assert(
+  it("in its shortest text, and with zeros after its point", async () => {
+    await fc.assert(
       fc.property(decimals, fc.integer({ min: 0, max: 5 }), (decimal, zeros) => {
         const text = canonical(decimal);
         expect(ExactDecimal.parse(text)?.toJSONText()).toBe(text);
@@ -35,8 +35,8 @@ describe("ExactDecimal.parse reads back each decimal", () => {
     );
   });
 
-  it("with an exponent: as its digits with zeros added, and in scientific form", () => {
-    fc.assert(
+  it("with an exponent: as its digits with zeros added, and in scientific form", async () => {
+    await fc.assert(
       fc.property(decimals, fc.integer({ min: 0, max: 5 }), fc.constantFrom("e", "E"), (decimal, zeros, letter) => {
         const { unscaled, scale } = decimal;
         const sign = unscaled < 0n ? "-" : "";

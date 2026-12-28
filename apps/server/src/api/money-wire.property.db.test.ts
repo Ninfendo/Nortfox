@@ -9,7 +9,7 @@
 // is the write's own rule, 422.
 
 import { randomUUID } from "node:crypto";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { ORE_MAX, ORE_MIN, oreToMoney } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -66,7 +66,7 @@ describe("money on the wire", () => {
 
   it("books and answers every amount from 1 öre to the largest bigint exactly, refuses one past the bounds with 400 and one of zero or less with 422", async () => {
     await fc.assert(
-      fc.asyncProperty(amounts, fc.boolean(), async (ore, short) => {
+      fc.property(amounts, fc.boolean(), async (ore, short) => {
         const sent = wireForm(ore, short);
         const response = await postVoucher(server.hono, "writer", randomUUID(), voucherBody(sent));
         if (ore > ORE_MAX || ore < ORE_MIN) {

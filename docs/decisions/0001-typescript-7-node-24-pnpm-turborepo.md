@@ -1,6 +1,6 @@
 # 1. TypeScript 7 on Node 24, with pnpm and Turborepo
 
-Status: accepted, 2026-11-01. Amended 2026-11-02: the database tests need PostgreSQL.
+Status: accepted, 2026-11-01. Amended 2026-11-02: the database tests need PostgreSQL. Amended 2026-12-28: TypeScript 7.1, which is final.
 
 ## Context
 
@@ -8,7 +8,7 @@ NortFox is one repository with a server, a web app and several packages. Type ch
 
 ## Decision
 
-- **TypeScript 7.0** (`typescript@7.0.2`), the native compiler, does all type checking and builds. We move to 7.1 when it is final, not to its beta.
+- **TypeScript 7.1** (`typescript@7.1.2`), the native compiler, does all type checking and builds. A new version is taken when it is final, not its beta.
 - **Node 24 LTS** is the only runtime.
 - **pnpm 12.16.1** is the only package manager. Its version is pinned in `package.json`.
 - **Turborepo** runs the tasks and caches their results.
