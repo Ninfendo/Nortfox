@@ -12,7 +12,9 @@
 // console. The nonce comes in the address, and is out of it before the page
 // shows anything. The hook's own test is in use-order.browser.test.tsx.
 
+import { sv, translator } from "@nortfox/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
 import { allHeard, anotherBankIdTab, holdAnswerWait } from "../../test/bankid-tabs.ts";
 import { bankId, loginClient, openBankId } from "../../test/bankid-view.ts";
 import { autoStartToken, bankIdServer, nonceOfOrder, orderId, qrCode, type BankIdServer } from "../../test/bankid.ts";
@@ -22,6 +24,8 @@ import type { HeldClock } from "../../test/held-clock.ts";
 import { expectNowhere, textOf } from "../../test/nowhere.ts";
 import { holdOrderClock } from "../../test/order-clock.ts";
 import { renderAppInHistory } from "../../test/render-app.tsx";
+
+const { t } = translator("sv", sv);
 
 const SECOND = 1_000;
 
@@ -140,6 +144,10 @@ describe("the nonce that the BankID app comes back with", () => {
       wait.pass();
     } else {
       other.say({ taken: nonce });
+      await expect.element(page.getByText(t("login.in-other-tab"))).toHaveFocus();
+      await expectKept("while the sign-in goes on in the other tab");
+      expectUnseen(entries);
+      await page.getByRole("button", { name: t("login.here-instead") }).click();
     }
     await expect.poll(() => document.querySelector("form")).not.toBeNull();
     await expectKept("once the login page shows");
