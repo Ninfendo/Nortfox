@@ -1000,8 +1000,9 @@ describe("Fortsätt calls getSession only", () => {
    * the button and its focus ring, 6 px from it or as near as the window's
    * edge leaves it, when the window has the room there, and else over it. It
    * covers nothing of the button, its ring or the offline text, and nothing
-   * of it is outside the window. `fits` is whether the window has the room,
-   * where the test knows it.
+   * of it is outside the window. The dialog holds all it shows between its
+   * sides, so it never scrolls sideways. `fits` is whether the window has the
+   * room, where the test knows it.
    */
   async function expectReasonClear(texts: (typeof LANGUAGES)[keyof typeof LANGUAGES], fits?: boolean) {
     const words = dialog(texts).getByText(texts("idle.offline"));
@@ -1018,16 +1019,28 @@ describe("Fortsätt calls getSession only", () => {
       const height = document.documentElement.clientHeight;
       const room = over.top - button.bottom;
       const under = Math.abs(room - 6) < 0.5 || (room > 0 && room < 6 && Math.abs(height - over.bottom) < 0.5);
+      const box = dialog(texts).element();
+      const label = document.createRange();
+      label.selectNodeContents(continueButton(texts).element());
+      const written = label.getBoundingClientRect();
       return {
         fits: ringed.bottom + over.height <= height,
         stands: under ? "under" : over.bottom < button.top ? "over" : `${String(room)} px under`,
         covers: [...(meets(words.element().getBoundingClientRect()) ? ["the text"] : []), ...(meets(ringed) ? ["the button or its ring"] : []), ...(over.bottom > height + 0.5 ? ["the window's edge"] : [])],
+        sideways: box.scrollWidth - box.clientWidth,
+        labelInside: written.left >= button.left && written.right <= button.right,
       };
     };
     const room = fits ?? measured().fits;
     // The reason is placed again as the browser tells of a motion's end, which on a busy computer comes a while after the motion is over.
     const { clientWidth, clientHeight } = document.documentElement;
-    await expect.poll(measured, { timeout: 5000, message: `${String(clientWidth)} x ${String(clientHeight)} px` }).toEqual({ fits: room, stands: room ? "under" : "over", covers: [] });
+    await expect.poll(measured, { timeout: 5000, message: `${String(clientWidth)} x ${String(clientHeight)} px` }).toEqual({
+      fits: room,
+      stands: room ? "under" : "over",
+      covers: [],
+      sideways: 0,
+      labelInside: true,
+    });
   }
 
   it.each(APPEARANCE_SETTINGS.style.flatMap((style) => (["sv", "en"] as const).map((language) => [style, language] as const)))("shows the reason of Fortsätt clear of the offline text on a narrow screen: %s, %s (#257)", async (style, language) => {
@@ -1052,6 +1065,8 @@ describe("Fortsätt calls getSession only", () => {
           ["sv", 360, 740, 16],
           ["en", 360, 740, 32],
           ["sv", 320, 256, 16],
+          ["sv", 320, 740, 32],
+          ["en", 320, 740, 32],
         ] as const
       ).map(([language, width, height, font]) => ({ style, language, width, height, font })),
     ),
@@ -1074,6 +1089,8 @@ describe("Fortsätt calls getSession only", () => {
     await expect.element(page.getByRole("dialog").getByRole("button", { name: t("dialog.close") })).toHaveFocus();
     to(12, 30);
     await expect.element(continueButton()).toHaveFocus();
+    // 420 px wide (app-shell.md), once its opening has run, whatever width a style gives a dialog.
+    await expect.poll(() => dialog().element().getBoundingClientRect().width).toBe(420);
     const reason = () => document.querySelector("[data-slot=reason-tip]")?.textContent;
     expect(reason()).toBeUndefined();
     goOffline();

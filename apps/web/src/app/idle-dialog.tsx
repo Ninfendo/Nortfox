@@ -15,6 +15,8 @@
 // connection, and "Fortsätt" is aria-disabled with the reason, which Esc
 // hides, as it does on any button. The reason stands under "Fortsätt" where
 // the window has the room, since the bar stands right above it.
+// With a large font in a narrow window the dialog's column gets narrower
+// than the button's words and padding, and the words go over the padding.
 //
 // "Fortsätt" can lie over a control of the page, such as a company of the
 // picker. So the dialog stays half a second after a press, busy, also when
@@ -162,7 +164,7 @@ export function IdleDialog({ left, onKeep }: IdleDialogProps) {
           return button.current;
         }}
         finalFocus={control === null ? undefined : () => control.getAttribute("aria-expanded") === "true" || control}
-        className="w-[420px] max-w-[calc(100%-2rem)] sm:max-w-[calc(100%-2rem)]"
+        className="w-[420px] max-w-[calc(100%-2rem)] grid-cols-1"
         onPointerDown={touched}
         onPointerUp={touched}
         onKeyDown={(event) => {
