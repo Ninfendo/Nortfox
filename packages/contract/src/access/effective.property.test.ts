@@ -11,7 +11,7 @@
 // same; time and more grants only ever take away and add; "Full behörighet"
 // never gives a manual-only right. effective.test.ts holds the six roles.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { CATALOGUE_PERMISSIONS, PROGRAMS, fullPermissions, programPermissions, viewPermissionOf, type CataloguePermissionKey, type Program } from "./catalogue.ts";
 import { ROLE_KEYS, effectivePermissions, rolesOf, type GrantAccess, type MemberAccess, type Role } from "./effective.ts";
@@ -95,8 +95,8 @@ function platformOf(access: MemberAccess): string[] {
 }
 
 describe("the effective permissions of any member", () => {
-  it("give a catalogue right only from a grant that holds and gives it, and every right that such a grant gives, with the latest end of them", () => {
-    fc.assert(
+  it("give a catalogue right only from a grant that holds and gives it, and every right that such a grant gives, with the latest end of them", async () => {
+    await fc.assert(
       fc.property(member, moment, (access, now) => {
         const effective = effectivePermissions(access, now);
         const live = access.grants.filter((grant) => holds(grant, now));
@@ -111,8 +111,8 @@ describe("the effective permissions of any member", () => {
     );
   });
 
-  it("give the platform's permissions with no end, and nothing else outside the catalogue", () => {
-    fc.assert(
+  it("give the platform's permissions with no end, and nothing else outside the catalogue", async () => {
+    await fc.assert(
       fc.property(member, moment, (access, now) => {
         const effective = effectivePermissions(access, now);
         const platform = platformOf(access);
@@ -125,8 +125,8 @@ describe("the effective permissions of any member", () => {
     );
   });
 
-  it("give each right an end after the moment, or none", () => {
-    fc.assert(
+  it("give each right an end after the moment, or none", async () => {
+    await fc.assert(
       fc.property(member, moment, (access, now) => {
         for (const end of effectivePermissions(access, now).values()) {
           expect(end === null || end.getTime() > now.getTime()).toBe(true);
@@ -135,8 +135,8 @@ describe("the effective permissions of any member", () => {
     );
   });
 
-  it("give an action right only with its group's view right, which never ends before it", () => {
-    fc.assert(
+  it("give an action right only with its group's view right, which never ends before it", async () => {
+    await fc.assert(
       fc.property(member, moment, (access, now) => {
         const effective = effectivePermissions(access, now);
         for (const [permission, end] of effective) {
@@ -151,8 +151,8 @@ describe("the effective permissions of any member", () => {
     );
   });
 
-  it("list the platform's permissions first, then the catalogue's rights in the catalogue's order", () => {
-    fc.assert(
+  it("list the platform's permissions first, then the catalogue's rights in the catalogue's order", async () => {
+    await fc.assert(
       fc.property(member, moment, (access, now) => {
         const keys = [...effectivePermissions(access, now).keys()];
         const platform = platformOf(access);
@@ -162,16 +162,16 @@ describe("the effective permissions of any member", () => {
     );
   });
 
-  it("are the same for the owner and the admin (open point 1)", () => {
-    fc.assert(
+  it("are the same for the owner and the admin (open point 1)", async () => {
+    await fc.assert(
       fc.property(member, moment, (access, now) => {
         expect(effectivePermissions({ ...access, adminLevel: "owner" }, now)).toEqual(effectivePermissions({ ...access, adminLevel: "admin" }, now));
       }),
     );
   });
 
-  it("give a system administrator no catalogue right that the grants do not give", () => {
-    fc.assert(
+  it("give a system administrator no catalogue right that the grants do not give", async () => {
+    await fc.assert(
       fc.property(member, moment, fc.constantFrom(...ADMIN_LEVELS), (access, now, level) => {
         const asMember = [...effectivePermissions({ ...access, adminLevel: null }, now).keys()].filter((key) => (KEYS as readonly string[]).includes(key));
         const asAdministrator = [...effectivePermissions({ ...access, adminLevel: level }, now).keys()].filter((key) => (KEYS as readonly string[]).includes(key));
@@ -180,8 +180,8 @@ describe("the effective permissions of any member", () => {
     );
   });
 
-  it("only ever lose rights as time goes on", () => {
-    fc.assert(
+  it("only ever lose rights as time goes on", async () => {
+    await fc.assert(
       fc.property(member, moment, moment, (access, first, second) => {
         const [earlier, later] = first.getTime() <= second.getTime() ? [first, second] : [second, first];
         const before = effectivePermissions(access, earlier);
@@ -193,8 +193,8 @@ describe("the effective permissions of any member", () => {
     );
   });
 
-  it("only ever gain rights with one more grant", () => {
-    fc.assert(
+  it("only ever gain rights with one more grant", async () => {
+    await fc.assert(
       fc.property(member, fc.constantFrom(...PROGRAMS).chain(grantOf), moment, (access, extra, now) => {
         const more = effectivePermissions({ ...access, grants: [...access.grants, extra] }, now);
         for (const permission of effectivePermissions(access, now).keys()) {
@@ -204,9 +204,9 @@ describe("the effective permissions of any member", () => {
     );
   });
 
-  it("never give a manual-only right from grants of \"Full behörighet\"", () => {
+  it("never give a manual-only right from grants of \"Full behörighet\"", async () => {
     const manualOnly = CATALOGUE_PERMISSIONS.filter((permission) => permission.manualOnly).map((permission) => permission.key);
-    fc.assert(
+    await fc.assert(
       fc.property(fc.subarray([...PROGRAMS]), fc.option(moment, { nil: null }), member, moment, (programs, end, access, now) => {
         const fullOnly: MemberAccess = { ...access, grants: programs.map((program) => ({ program, permissions: fullPermissions(program), expiresAt: end })) };
         for (const permission of manualOnly) {
@@ -218,8 +218,8 @@ describe("the effective permissions of any member", () => {
 });
 
 describe("the roles of any member", () => {
-  it("are the owner or the admin by the admin level, and a program's role by a grant of it that holds, in the roles' order", () => {
-    fc.assert(
+  it("are the owner or the admin by the admin level, and a program's role by a grant of it that holds, in the roles' order", async () => {
+    await fc.assert(
       fc.property(member, moment, (access, now) => {
         const live = access.grants.filter((grant) => holds(grant, now));
         const wanted = ROLE_RULES.filter(([, rule]) => rule(access, live)).map(([role]) => role);
@@ -228,8 +228,8 @@ describe("the roles of any member", () => {
     );
   });
 
-  it("hold the owner and the admin never both, and each role once", () => {
-    fc.assert(
+  it("hold the owner and the admin never both, and each role once", async () => {
+    await fc.assert(
       fc.property(member, moment, (access, now) => {
         const roles = rolesOf(access, now);
         expect(roles.includes("owner") && roles.includes("admin")).toBe(false);
@@ -239,8 +239,8 @@ describe("the roles of any member", () => {
     );
   });
 
-  it("only ever lose roles as time goes on", () => {
-    fc.assert(
+  it("only ever lose roles as time goes on", async () => {
+    await fc.assert(
       fc.property(member, moment, moment, (access, first, second) => {
         const [earlier, later] = first.getTime() <= second.getTime() ? [first, second] : [second, first];
         const before = rolesOf(access, earlier);

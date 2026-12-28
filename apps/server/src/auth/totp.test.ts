@@ -8,7 +8,7 @@
 // test vectors.
 
 import type * as NodeCrypto from "node:crypto";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import {
   TOTP_DIGITS,
@@ -69,8 +69,8 @@ describe("base32", () => {
     }
   });
 
-  it("gives back the bytes it was given, with or without padding, in either case", () => {
-    fc.assert(
+  it("gives back the bytes it was given, with or without padding, in either case", async () => {
+    await fc.assert(
       fc.property(fc.uint8Array({ maxLength: 64 }), fc.boolean(), fc.boolean(), (bytes, padding, lower) => {
         const encoded = base32Encode(bytes, { padding });
         expect(encoded).toMatch(padding ? /^([A-Z2-7]{8})*([A-Z2-7]{2}={6}|[A-Z2-7]{4}={4}|[A-Z2-7]{5}={3}|[A-Z2-7]{7}=)?$/ : /^[A-Z2-7]*$/);

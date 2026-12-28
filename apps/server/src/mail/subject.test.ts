@@ -11,7 +11,7 @@
 // reads it.
 
 import { NOT_IN_A_NAME } from "@nortfox/contract";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import nodemailer from "nodemailer";
 import { describe, expect, it } from "vitest";
 import { MAIL_ORIGIN } from "../../test/mail.ts";
@@ -116,7 +116,7 @@ describe("a mail's subject", () => {
       fc.string({ minLength: 1, maxLength: 4 }).filter((text) => !NOT_IN_A_NAME.test(text)),
     );
     await fc.assert(
-      fc.asyncProperty(fc.array(piece, { minLength: 1, maxLength: 12 }), async (pieces) => {
+      fc.property(fc.array(piece, { minLength: 1, maxLength: 12 }), async (pieces) => {
         const subject = `Inbjudan till ${pieces.join("")} i NortFox`;
         expect(await shownSubject(subject)).toBe(subject);
       }),

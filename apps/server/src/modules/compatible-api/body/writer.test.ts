@@ -6,7 +6,7 @@
 // endpoint gives a string, the same text is a JSON string. A value read by
 // the money reader is written back as the same number.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { ExactDecimal } from "../wire/decimal.ts";
 import { wireText } from "../wire/json.ts";
@@ -31,8 +31,8 @@ describe("the writer's number forms", () => {
     expect(wireText({ Total: ExactDecimal.fromOre(12500n), Vat: ExactDecimal.fromOre(3125n) })).toBe('{"Total":125,"Vat":31.25}');
   });
 
-  it("writes no exponent and no trailing zero for any decimal, and a value read back is the same number", () => {
-    fc.assert(
+  it("writes no exponent and no trailing zero for any decimal, and a value read back is the same number", async () => {
+    await fc.assert(
       fc.property(fc.bigInt({ min: -(10n ** 34n) + 1n, max: 10n ** 34n - 1n }), fc.integer({ min: 0, max: 34 }), (unscaled, scale) => {
         const amount = ExactDecimal.of(unscaled, scale);
         const written = wireText([amount]);
