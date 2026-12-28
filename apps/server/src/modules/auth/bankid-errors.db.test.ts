@@ -86,7 +86,8 @@ function timedByHand(provider: BankIdProvider): TimedByHand {
     throw new Error("The provider sent no start and no collect.");
   };
   const sent = <T>(send: () => Promise<T>): Promise<T> => {
-    const timers = vi.spyOn(globalThis, "setTimeout");
+    const timers = vi.fn(setTimeout);
+    vi.stubGlobal("setTimeout", timers);
     try {
       const answer = send();
       const set = timers.mock.calls.findIndex(([, ms]) => ms === REQUEST_TIMEOUT_MS);
@@ -98,7 +99,7 @@ function timedByHand(provider: BankIdProvider): TimedByHand {
       expire = timers.mock.calls[set]?.[0] as () => void;
       return answer;
     } finally {
-      timers.mockRestore();
+      vi.unstubAllGlobals();
     }
   };
   return {
