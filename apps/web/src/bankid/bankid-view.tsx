@@ -29,8 +29,9 @@
 //
 // A phone or a tablet starts with the way of this device, a computer with the
 // QR code (device.ts). The app opens as the start of an order for this device
-// answers, and each of these comes from the person's press on "Logga in med
-// BankID", the switch or "Försök igen", never from the page alone.
+// answers, while the browser still holds the person's press on "Logga in med
+// BankID", the switch or "Försök igen", which each of these comes from, and
+// else at their press on the link (app-link.tsx), never from the page alone.
 //
 // The focus goes to the main message of each state: the heading as the view
 // opens, at the switch, and when a new order follows one that has ended, the

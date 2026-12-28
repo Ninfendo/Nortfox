@@ -7,9 +7,12 @@
 //
 // The page presses it once by itself, as the start of an order answers: each
 // such order comes from the person's own press, on "Logga in med BankID",
-// "Öppna BankID på den här enheten" or "Försök igen". The link stays, for
-// when the app did not open, as when the answer was slow and the browser no
-// longer took it as the press's.
+// "Öppna BankID på den här enheten" or "Försök igen". It does so only while
+// the browser still holds that press, which it forgets after a few seconds
+// (navigator.userActivation). After that a phone's or a tablet's browser
+// gives the address to no app: it would leave this page, with the order, for
+// BankID's own. So when the start was slow, or had to wait, the app opens at
+// the person's press on the link, which stays for as long as the order waits.
 //
 // Its address has two forms: https://app.bankid.com on a phone or a tablet,
 // where the system gives it to the app, and BankID's own scheme on a computer.
@@ -48,11 +51,13 @@ export function AppLink({ token, phone }: AppLinkProps) {
   const link = useRef<HTMLAnchorElement>(null);
   // The order that the app was opened for last: React's development mode runs the effect twice.
   const last = useRef<string | undefined>(undefined);
-  // With the link on the screen, not after it: a browser opens the app only soon after the person's press.
+  // With the link on the screen, not after it: a browser opens the app only soon after the person's press. Once for the order, so a later press on something else of the page does not open it.
   useLayoutEffect(() => {
     if (last.current !== token) {
       last.current = token;
-      opening.by(link.current);
+      if (navigator.userActivation.isActive) {
+        opening.by(link.current);
+      }
     }
   }, [token]);
   const query = `?autostarttoken=${encodeURIComponent(token)}`;

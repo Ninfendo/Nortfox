@@ -16,7 +16,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { bankidSv, withBankIdTexts } from "@nortfox/i18n/bankid";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { takeOpened } from "../../test/bankid-app.ts";
+import { holdPress, takeOpened } from "../../test/bankid-app.ts";
 import { bankId, loginClient, openBankId, pressCancel, pressRetry, secondClickPassed } from "../../test/bankid-view.ts";
 import { autoStartToken, bankIdServer, type BankIdServer } from "../../test/bankid.ts";
 import { onAPhone, runOn } from "../../test/device.ts";
@@ -46,6 +46,8 @@ beforeEach(() => {
   clock = holdOrderClock(START);
   server = bankIdServer();
   takeOpened();
+  // The answers of these tests come soon after the press. That the browser itself says so is app-link.browser.test.tsx's.
+  holdPress(true);
 });
 
 afterEach(() => {
@@ -305,7 +307,7 @@ describe("the BankID app", () => {
   it.each([
     ["the server was busy", () => Promise.reject(refusal(503, "server-busy", "Made-up detail of server-busy.", {}, 2))],
     ["there were too many calls", () => Promise.reject(refusal(429, "too-many-requests", "Made-up detail of too-many-requests.", {}, 2))],
-  ])("opens as the answer comes when the start had to wait since %s", async (_why, refused) => {
+  ])("opens as the answer comes when the start had to wait since %s, while the browser holds the press still", async (_why, refused) => {
     onAPhone();
     server.start = refused;
     await openBankId(server);
@@ -317,7 +319,76 @@ describe("the BankID app", () => {
     await expect.element(bankId.app()).toBeVisible();
   });
 
-  it("opens as the answer comes when the browser went offline as the start left", async () => {
+  it.each([
+    ["a phone", onAPhone, undefined, phoneAddress],
+    [
+      "a computer",
+      () => {
+        runOn("windows");
+      },
+      bankId.useThisDevice,
+      computerAddress,
+    ],
+  ] as const)("does not open by itself when the start takes so long that the browser has forgotten the press: the page and the order stay, and a press on the link opens it (%s)", async (_what, on, button, address) => {
+    on();
+    const started = deferred<undefined>();
+    server.start = (order) => (order.kind === "this-device" ? started.promise.then(() => order) : Promise.resolve(order));
+    const app = await openBankId(server);
+    if (button !== undefined) {
+      await press(button);
+    }
+    const number = button === undefined ? 1 : 2;
+    holdPress(false);
+    started.resolve(undefined);
+    await expect.element(bankId.app()).toHaveAttribute("href", address(number));
+    expect(takeOpened()).toEqual([]);
+    server.newCalls();
+    await clock.pass(3 * SECOND);
+    expect(server.newCalls()).toEqual(Array.from({ length: 3 }, () => `collect ${String(number)}`));
+    await expect.element(bankId.useOtherDevice()).toBeVisible();
+    await expect.element(bankId.cancel()).toBeVisible();
+    expect(app.location()).toBe("/login");
+    expect(takeOpened()).toEqual([]);
+    await secondClickPassed();
+    await bankId.app().click();
+    expect(takeOpened()).toEqual([address(number)]);
+  });
+
+  it.each([
+    ["BankID was down for maintenance", () => Promise.reject(refusal(503, "bankid-unavailable", "Made-up detail of bankid-unavailable.", {}, 5)), 5],
+    ["the server was busy", () => Promise.reject(refusal(503, "server-busy", "Made-up detail of server-busy.", {}, 20)), 20],
+    ["there were too many calls", () => Promise.reject(refusal(429, "too-many-requests", "Made-up detail of too-many-requests.", {}, 20)), 20],
+  ])("does not open by itself on a phone when the start had to wait since %s, for longer than the browser holds the press; a press on the link opens it", async (_why, refused, seconds) => {
+    onAPhone();
+    server.start = refused;
+    await openBankId(server);
+    server.start = (order) => Promise.resolve(order);
+    holdPress(false);
+    await clock.pass(seconds * SECOND);
+    await expect.element(bankId.app()).toHaveAttribute("href", phoneAddress(2));
+    expect(takeOpened()).toEqual([]);
+    await bankId.app().click();
+    expect(takeOpened()).toEqual([phoneAddress(2)]);
+  });
+
+  it("does not open by itself on a phone that comes back online minutes after the press; a press on the link opens it", async () => {
+    onAPhone();
+    server.start = () => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    };
+    await openBankId(server);
+    server.start = (order) => Promise.resolve(order);
+    holdPress(false);
+    await clock.pass(3 * MINUTE);
+    goOnline();
+    await expect.element(bankId.app()).toHaveAttribute("href", phoneAddress(2));
+    expect(takeOpened()).toEqual([]);
+    await bankId.app().click();
+    expect(takeOpened()).toEqual([phoneAddress(2)]);
+  });
+
+  it("opens as the answer comes when the browser went offline as the start left, and came back while it held the press still", async () => {
     onAPhone();
     server.start = () => {
       vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);

@@ -5,7 +5,11 @@
 // here, whoever makes it, and the address that it would have opened is kept
 // for the test to read. test/setup.ts puts this in the page of every test,
 // so no test of a part that shows such a link can forget it. The tokens in
-// the addresses are made up (bankid.ts).
+// the addresses are made up (bankid.ts). The page opens the app by itself
+// only while the browser holds the person's press, and a test may say that it
+// does, or that it has forgotten it.
+
+import { vi } from "vitest";
 
 /** The addresses that open the BankID app: on a phone or a tablet, and on a computer. */
 const APP_ADDRESSES = ["https://app.bankid.com/", "bankid:"];
@@ -16,6 +20,11 @@ const opened: string[] = [];
 /** The addresses that the page would have opened in the BankID app since the last time, in order; the list starts empty again. */
 export function takeOpened(): string[] {
   return opened.splice(0);
+}
+
+/** Whether the browser holds a press of the person's now. By itself it forgets one after a few seconds: a test that says so here decides it, so a slow machine does not. Until vi.restoreAllMocks(). */
+export function holdPress(held: boolean): void {
+  vi.spyOn(navigator.userActivation, "isActive", "get").mockReturnValue(held);
 }
 
 /** The address of the BankID app that a click goes to, if it does. */

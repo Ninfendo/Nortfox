@@ -3,17 +3,18 @@
 // The link to the BankID app on this device (issue #153, section 2, item 6,
 // and section 9; docs/design/screens/login.md, section 4): its address for a
 // phone or a tablet and for a computer, what goes with it, and that the page
-// opens the app once for each order by itself, and again only at the
-// person's press. The tokens are made up, and nothing here opens the app: a
-// test reads the address that would have (test/bankid-app.ts).
+// opens the app once for each order by itself, while the browser holds the
+// person's press, and else only at their press on the link. The tokens are
+// made up, and nothing here opens the app: a test reads the address that
+// would have (test/bankid-app.ts).
 
 import { sv, translator } from "@nortfox/i18n";
 import { withBankIdTexts } from "@nortfox/i18n/bankid";
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { takeOpened } from "../../test/bankid-app.ts";
+import { holdPress, takeOpened } from "../../test/bankid-app.ts";
 import { ignoreSecondClick } from "../shared/second-click.ts";
 import { AppLink } from "./app-link.tsx";
 
@@ -61,7 +62,11 @@ describe("the link's address", () => {
   });
 });
 
-describe("the BankID app", () => {
+describe("the BankID app, while the browser holds the person's press", () => {
+  beforeEach(() => {
+    holdPress(true);
+  });
+
   it.each([
     [true, PHONE],
     [false, COMPUTER],
@@ -97,6 +102,60 @@ describe("the BankID app", () => {
     await link().click();
     expect(takeOpened()).toEqual([PHONE]);
     await userEvent.keyboard("{Enter}");
+    expect(takeOpened()).toEqual([PHONE]);
+  });
+});
+
+describe("the BankID app, once the browser has forgotten the person's press", () => {
+  it.each([
+    [true, PHONE],
+    [false, COMPUTER],
+  ])("does not open by itself, since the browser would go to a phone's address as to any page, and opens at a press on the link (a phone: %s)", async (phone, address) => {
+    holdPress(false);
+    const { rerender } = await render(<AppLink token={TOKEN} phone={phone} />);
+    expect(takeOpened()).toEqual([]);
+    // A later press, on something else of the page, does not open it either.
+    holdPress(true);
+    await rerender(<AppLink token={TOKEN} phone={phone} />);
+    expect(takeOpened()).toEqual([]);
+    await link().click();
+    expect(takeOpened()).toEqual([address]);
+  });
+
+  it("does not open for the next order either, and opens for the one after a new press", async () => {
+    holdPress(false);
+    const { rerender } = await render(<AppLink token={TOKEN} phone />);
+    await rerender(<AppLink token="made-up-next-token" phone />);
+    expect(takeOpened()).toEqual([]);
+    holdPress(true);
+    await rerender(<AppLink token="made-up-third-token" phone />);
+    expect(takeOpened()).toEqual(["https://app.bankid.com/?autostarttoken=made-up-third-token"]);
+  });
+});
+
+describe("the person's own press", () => {
+  it("is one that the browser itself says that it holds, as the answer that comes soon after it brings the link", async () => {
+    /** A button that brings the link a moment after its press. */
+    function Starts() {
+      const [token, setToken] = useState<string | undefined>(undefined);
+      return token === undefined ? (
+        <button
+          type="button"
+          onClick={() => {
+            setTimeout(() => {
+              setToken(TOKEN);
+            }, 100);
+          }}
+        >
+          {t("outside.retry")}
+        </button>
+      ) : (
+        <AppLink token={token} phone />
+      );
+    }
+    await render(<Starts />);
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(link()).toBeVisible();
     expect(takeOpened()).toEqual([PHONE]);
   });
 });
