@@ -21,8 +21,19 @@
 // where it was in the page; and when that has gone, to where the page
 // starts: its heading, its message or its first field. So it never falls to
 // the body.
+//
+// The hiding does not reach what such a page draws outside itself in the
+// document, over everything, such as a dialog or an open list. Its owner asks
+// useCovered, and takes it from the screen meanwhile (me/shared/over-page.ts).
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
+
+const Covered = createContext(false);
+
+/** Whether the page that the caller stands in is hidden now, with something else in its place. */
+export function useCovered(): boolean {
+  return useContext(Covered);
+}
 
 /** Where a page or a look starts: the first of its heading, its message and its fields, whichever takes focus. */
 const START = 'main [tabindex="-1"], main input';
@@ -66,7 +77,7 @@ export function KeptPage({ over, children }: KeptPageProps) {
   }, [hidden, over]);
   return (
     <div ref={own} hidden={hidden} className="contents">
-      {children}
+      <Covered value={hidden}>{children}</Covered>
     </div>
   );
 }

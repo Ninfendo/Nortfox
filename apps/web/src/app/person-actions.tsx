@@ -55,7 +55,9 @@
 // that may be another person's.
 // The language: a choice saves it with updateMe and a key, which "Försök
 // igen" sends again. The new language's texts load before the session takes
-// the answer, so the screen changes in one update. While a change runs, the
+// the answer, so the screen changes in one update. It takes the language
+// alone: a name may have been saved while the texts loaded, and the answer
+// holds the one from before. While a change runs, the
 // menu shows the language chosen last: the same language again sends
 // nothing more, and the other one is sent once the running change ends, with
 // a key of its own, so the later choice wins. Another tab takes a change at
@@ -186,7 +188,7 @@ const PersonActionsContext = createContext<PersonActions | undefined>(undefined)
 /** The person's logout and change of the language, kept above the routes. */
 export function PersonActionsProvider({ children }: { readonly children: ReactNode }) {
   const client = useClient();
-  const { state, taken, loggedOut, userChanged } = useSession();
+  const { state, taken, loggedOut, languageChanged } = useSession();
   // The person, and the person and the company: "" with nobody signed in, and undefined while the session is not known.
   const person = personOf(state);
   const here = state.status === "signed-in" ? keyOf(state.session) : person;
@@ -329,7 +331,7 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
             if (was.running !== run) {
               return;
             }
-            userChanged(profile.user);
+            languageChanged(profile.user);
             if (was.queued === undefined) {
               setLanguage({ ...NO_CHANGE, confirmed: { at: shownAt.current, language: profile.user.language, place: undefined } });
             } else {
@@ -367,7 +369,7 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
       }
     };
     return { logout, signedInHere, choose, placed };
-  }, [client, taken, dropLanguage, loggedOut, userChanged]);
+  }, [client, taken, dropLanguage, loggedOut, languageChanged]);
   const value = useMemo<PersonActions>(() => {
     const change = languageState;
     const failed = shownIn(change.failed, here);
