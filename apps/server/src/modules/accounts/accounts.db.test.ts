@@ -5,14 +5,16 @@
 // active flag, a VAT code, an SRU code, a default side and its rules for a
 // voucher row. Every accepted change moves its modified time, and a refused
 // one moves nothing. An unused account can be removed, and the
-// behandlingshistorik keeps its last state. One that holds rows cannot, with
-// the number of vouchers that hold them. Accounts sort by their VAT code in C
-// order and by their name in Swedish order.
+// behandlingshistorik keeps its last state. One that holds rows can neither
+// be removed nor be made inactive, with the number of vouchers that hold
+// them. Accounts sort by their VAT code in C order and by their name in
+// Swedish order.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CHECK_VIOLATION, UNIQUE_VIOLATION, expectError, expectRefusal, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
+import { readRefusal } from "../../db/refusals.ts";
+import { CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, UNIQUE_VIOLATION, expectError, expectRefusal, failureOf, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import {
   ACCOUNT_COLUMNS,
   addAccount,
@@ -426,6 +428,132 @@ describe("accounts", () => {
     await remove(2440);
     const left = await asApp(company, `SELECT ${ACCOUNT_COLUMNS} FROM ledger.accounts ORDER BY number`);
     expect(left.map((account) => account.number)).toEqual([1930, 3001, 6110]);
+  });
+
+  describe("the step from active to inactive", () => {
+    const voucherOf2090 = (year: string, amount: bigint, debit: number, credit: number) => ({ year, series: "A", date: "2090-03-15", rows: balanced(amount, debit, credit) });
+    const deactivate = (company: string, year: string, number: number) =>
+      asApp(company, `UPDATE ledger.accounts SET active = false WHERE fiscal_year_id = $1 AND number = $2 RETURNING ${ACCOUNT_COLUMNS}`, [year, number]);
+
+    /** The account's row and how many rows of the behandlingshistorik it has. */
+    async function stateOf(company: string, year: string, number: number): Promise<{ account: Account | undefined; history: number }> {
+      const [account] = await asApp(company, `SELECT ${ACCOUNT_COLUMNS} FROM ledger.accounts WHERE fiscal_year_id = $1 AND number = $2`, [year, number]);
+      const history = await inTransaction(app, { company }, () => app.query("SELECT FROM audit.history WHERE table_name = 'ledger.accounts' AND row_id = $1", [account?.id]));
+      return { account, history: history.rowCount ?? 0 };
+    }
+
+    it("is refused for an account that holds rows, with its number and the count of vouchers, and changes nothing", async () => {
+      const { company, year } = await addBooks(app, who);
+      await bookVoucher(app, company, voucherOf2090(year.id, 2000n, 6110, 1930), who);
+      await bookVoucher(app, company, { ...voucherOf2090(year.id, 0n, 6110, 1930), rows: [{ account: 6110, debit: 100n }, { account: 6110, debit: 100n }, { account: 1930, credit: 200n }] }, who);
+      const before = await stateOf(company, year.id, 6110);
+      await expectRefusal(deactivate(company, year.id, 6110), "account_used", { number: 6110, count: 2 });
+      // Other fields in the same change go with it.
+      await expectRefusal(asApp(company, "UPDATE ledger.accounts SET description = 'Porto', active = false WHERE number = 6110"), "account_used", { number: 6110, count: 2 });
+      expect(await stateOf(company, year.id, 6110)).toEqual(before);
+      expect(before.account?.active).toBe(true);
+    });
+
+    it("is refused for an account whose only row is struck, and allowed once the voucher is deleted", async () => {
+      const { company, year } = await addBooks(app, who);
+      const voucher = await bookVoucher(app, company, voucherOf2090(year.id, 300n, 6110, 1930), who);
+      await inTransaction(app, { company, ...who }, async () => {
+        await app.query("UPDATE ledger.voucher_rows SET removed = true WHERE voucher_id = $1 AND account_number = 6110", [voucher.id]);
+        await writeRow(app, company, voucher.id, { account: 3001, debit: 300n });
+      });
+      await expectRefusal(deactivate(company, year.id, 6110), "account_used", { number: 6110, count: 1 });
+      await asApp(company, "DELETE FROM ledger.vouchers WHERE id = $1", [voucher.id]);
+      expect((await deactivate(company, year.id, 6110))[0]?.active).toBe(false);
+    });
+
+    it("looks at the account's own company and year alone", async () => {
+      const { company, year } = await addBooks(app, who);
+      const next = await addFiscalYear(app, company, { from: "2091-01-01", to: "2091-12-31" }, who);
+      await addAccount(app, company, next.id, { number: 6110 });
+      const other = await addBooks(app, who);
+      await bookVoucher(app, company, voucherOf2090(year.id, 2000n, 6110, 1930), who);
+      expect((await deactivate(company, next.id, 6110))[0]?.active).toBe(false);
+      expect((await deactivate(other.company, other.year.id, 6110))[0]?.active).toBe(false);
+      await expectRefusal(deactivate(company, year.id, 6110), "account_used", { number: 6110, count: 1 });
+    });
+
+    it("is refused for several accounts at once when one of them holds rows, and then changes none", async () => {
+      const { company, year } = await addBooks(app, who);
+      await addAccount(app, company, year.id, { number: 6250 });
+      await bookVoucher(app, company, voucherOf2090(year.id, 2000n, 6110, 1930), who);
+      await expectRefusal(asApp(company, "UPDATE ledger.accounts SET active = false WHERE number IN (3001, 6110, 6250)"), "account_used", { number: 6110, count: 1 });
+      expect((await asApp(company, `SELECT ${ACCOUNT_COLUMNS} FROM ledger.accounts WHERE NOT active`)).length).toBe(0);
+      const changed = await asApp(company, `UPDATE ledger.accounts SET active = false WHERE number IN (3001, 6250) RETURNING ${ACCOUNT_COLUMNS}`);
+      expect(changed.map((account) => account.active)).toEqual([false, false]);
+    });
+
+    it("closes an account for a new voucher and for a new row, and the way back opens it", async () => {
+      const { company, year } = await addBooks(app, who);
+      const voucher = await bookVoucher(app, company, voucherOf2090(year.id, 2000n, 6110, 1930), who);
+      await deactivate(company, year.id, 3001);
+      const newRow = () => inTransaction(app, { company, ...who }, () => writeRow(app, company, voucher.id, { account: 3001 }));
+      const newVoucher = () => bookVoucher(app, company, voucherOf2090(year.id, 100n, 1930, 3001), who);
+      await expectRefusal(newRow(), "account_inactive", { number: 3001 });
+      await expectRefusal(newVoucher(), "account_inactive", { number: 3001 });
+      const [back] = await asApp(company, `UPDATE ledger.accounts SET active = true WHERE number = 3001 RETURNING ${ACCOUNT_COLUMNS}`);
+      expect(back?.active).toBe(true);
+      expect((await newRow()).account_number).toBe(3001);
+      expect((await newVoucher()).number).toBe(2);
+    });
+
+    // The trigger reads the vouchers of the company that is set. A statement can set another company after it has found the account (row-locks.db.test.ts).
+    it("is refused when the statement sets another company before the rule looks", async () => {
+      const { company, year } = await addBooks(app, who);
+      const other = await addCompany(app);
+      await bookVoucher(app, company, voucherOf2090(year.id, 2000n, 6110, 1930), who);
+      const before = await stateOf(company, year.id, 6110);
+      await expectError(
+        asApp(company, "UPDATE ledger.accounts SET active = false, description = pg_catalog.set_config('nortfox.company_id', $1, true) WHERE number = 6110", [other]),
+        INSUFFICIENT_PRIVILEGE,
+        /row-level security/,
+      );
+      expect(await stateOf(company, year.id, 6110)).toEqual(before);
+    });
+
+    // Before migration 0027 an account with rows could be made inactive, and nothing changes one that is.
+    it("leaves an account that was inactive before the rule as it is: its other fields change, and it can be made active", async () => {
+      const { company, year } = await addBooks(app, who);
+      await bookVoucher(app, company, voucherOf2090(year.id, 2000n, 6110, 1930), who);
+      const owner = await db.connect("owner");
+      await owner.query("ALTER TABLE ledger.accounts DISABLE TRIGGER accounts_rules");
+      try {
+        await inTransaction(owner, { company, ...who }, () => owner.query("UPDATE ledger.accounts SET active = false WHERE number = 6110"));
+      } finally {
+        await owner.query("ALTER TABLE ledger.accounts ENABLE TRIGGER accounts_rules");
+      }
+      const change = async (set: string) => (await asApp(company, `UPDATE ledger.accounts SET ${set} WHERE number = 6110 RETURNING ${ACCOUNT_COLUMNS}`))[0];
+      expect(await change("description = 'Porto', active = false")).toMatchObject({ description: "Porto", active: false });
+      expect(await change("vat_code = 'I'")).toMatchObject({ vat_code: "I", active: false });
+      expect(await change("active = true")).toMatchObject({ description: "Porto", vat_code: "I", active: true });
+      await expectRefusal(change("active = false"), "account_used", { number: 6110, count: 1 });
+    });
+
+    // Both orders of the race, one at a time, are in booking.db.test.ts and row-locks.db.test.ts. Here the two start at once.
+    it("and a booking on the account, started at once: one of the two is refused, and neither meets a deadlock", async () => {
+      const { company, year } = await addBooks(app, who);
+      const [booker, changer] = [await db.connect("app"), await db.connect("app")];
+      for (let number = 6200; number < 6220; number += 1) {
+        await addAccount(app, company, year.id, { number });
+        const book = () => bookVoucher(booker, company, voucherOf2090(year.id, 100n, number, 1930), who);
+        const close = () => inTransaction(changer, { company, ...who }, () => changer.query("UPDATE ledger.accounts SET active = false WHERE number = $1", [number]));
+        // Every other round starts the change first.
+        const started = number % 2 === 0 ? [failureOf(book()), failureOf(close())] : [failureOf(close()), failureOf(book())];
+        const failures: unknown[] = (await Promise.all(started)).filter((failure) => failure !== undefined);
+        expect(failures).toHaveLength(1);
+        const [failure] = failures;
+        const { account } = await stateOf(company, year.id, number);
+        expect(readRefusal(failure), String(failure)).toEqual(
+          account?.active === true
+            ? { reason: "account_used", code: "NF026", facts: { number, count: 1 } }
+            : { reason: "account_inactive", code: "NF004", facts: { number } },
+        );
+      }
+    });
   });
 
   it("counts only the rows of the account's own fiscal year", async () => {

@@ -190,3 +190,62 @@ CREATE INDEX accounts_by_sru ON ledger.accounts (company_id, fiscal_year_id, sru
 
 -- The new columns and the new index with an expression get no statistics either (0001).
 SELECT meta.hide_statistics('ledger.accounts');
+
+-- An account in use stays active --------------------------------------------------------------
+--
+-- 0003's rules of an account, with one more: an account that a voucher of
+-- its year holds a row on cannot be made inactive, struck rows included, as
+-- it cannot be removed. The refusal gives the number of vouchers. It looks
+-- for one row first and counts only to refuse, so a change of an account
+-- that is not used costs one look in the index. Only the step from active to
+-- inactive is refused: an account that was made inactive before this rule
+-- keeps its flag, and may be renamed and made active.
+--
+-- A booking and this step never pass each other. A new row holds the
+-- account's row FOR SHARE, and this trigger runs once the change has the row
+-- for itself. Its look is a statement of its own at READ COMMITTED, so it
+-- sees the row that the change waited for.
+CREATE OR REPLACE FUNCTION ledger.accounts_rules() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $rules$
+DECLARE
+  used bigint;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    used := ledger.account_voucher_count(OLD.company_id, OLD.fiscal_year_id, OLD.number);
+    IF used > 0 THEN
+      PERFORM ledger.refuse('account_has_rows', jsonb_build_object('number', OLD.number, 'count', used));
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.modified_at IS NOT NULL THEN
+      PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'modified_at', 'operation', 'create'));
+    END IF;
+  ELSE
+    IF NEW.id IS DISTINCT FROM OLD.id THEN
+      PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'id', 'operation', 'update'));
+    END IF;
+    IF NEW.fiscal_year_id IS DISTINCT FROM OLD.fiscal_year_id THEN
+      PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'fiscal_year_id', 'operation', 'update'));
+    END IF;
+    IF NEW.number IS DISTINCT FROM OLD.number THEN
+      PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'number', 'operation', 'update'));
+    END IF;
+    IF NEW.modified_at IS DISTINCT FROM OLD.modified_at THEN
+      PERFORM ledger.refuse('internal_only', jsonb_build_object('table', 'ledger.accounts', 'field', 'modified_at'));
+    END IF;
+    IF OLD.active AND NOT NEW.active AND EXISTS (
+      SELECT FROM ledger.voucher_rows AS r
+      WHERE r.company_id = OLD.company_id AND r.fiscal_year_id = OLD.fiscal_year_id AND r.account_number = OLD.number
+    ) THEN
+      PERFORM ledger.refuse('account_used', jsonb_build_object(
+        'number', OLD.number, 'count', ledger.account_voucher_count(OLD.company_id, OLD.fiscal_year_id, OLD.number)
+      ));
+    END IF;
+  END IF;
+  NEW.modified_at := clock_timestamp();
+  RETURN NEW;
+END
+$rules$;
