@@ -18,9 +18,9 @@
 // (issue #148, X6). So do the rows of Personuppgifter once they are open,
 // and its dialogs, where Tab stays; Esc closes each, and focus goes back to
 // what opened it; and so do the cards of Säkerhet, the dialog of its
-// choice, and the new authenticator app's secret. The link to the operator's site is the last stop of the
-// two sections that have one, and of the login page and the invitation page,
-// also at phone width (issue #245).
+// choice, and the new authenticator app's secret. The link to the
+// operator's site is the last stop of the two sections that have one, and of
+// the login page and the invitation page, also at phone width (issue #245).
 
 import { sv, translator } from "@nortfox/i18n";
 import type { Locator, Page } from "@playwright/test";

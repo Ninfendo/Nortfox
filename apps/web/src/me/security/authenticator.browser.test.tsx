@@ -369,6 +369,19 @@ describe("the code of the new app", () => {
     expect(confirmTotp).toHaveBeenCalledTimes(1);
   });
 
+  it("that is wrong, after one that was too short, says that it is wrong, not that digits are missing", async () => {
+    const { client, confirmTotp } = securityServer();
+    confirmTotp.mockRejectedValueOnce(wrongCode());
+    await showSecurity(client());
+    await asks();
+    await shows();
+    await confirms("12345");
+    await expect.element(code()).toHaveAccessibleDescription("Ange koden med sex siffror.");
+    await confirms(WRONG_CODE);
+    await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
+    expect(confirmTotp.mock.calls.map(([body]) => body)).toEqual([{ code: WRONG_CODE }]);
+  });
+
   it("that is wrong says so on Kod, which has the focus, the secret stays, and the right one then sends the same change with its key", async () => {
     const { client, confirmTotp } = securityServer();
     confirmTotp.mockRejectedValueOnce(wrongCode());
@@ -527,6 +540,22 @@ describe("Avbryt on the secret", () => {
     await expect.poll(() => getMe.mock.calls.length).toBe(reads + 1);
   });
 
+  it("while a code is checked leaves the focus where the person has gone since, as the success is announced", async () => {
+    const out = held<undefined>();
+    await showSecurity(securityServer().client({ confirmTotp: (_, options) => out.call(options) }));
+    await asks();
+    await shows();
+    await confirms();
+    await userEvent.click(cancel());
+    await expect.element(change()).toHaveFocus();
+    const elsewhere = field("Nuvarande lösenord");
+    await userEvent.click(elsewhere);
+    out.answer().resolve(undefined);
+    await expect.element(notice(DONE)).toBeVisible();
+    await expect.element(change()).not.toHaveAttribute("aria-busy");
+    await expect.element(elsewhere).toHaveFocus();
+  });
+
   it("while a code is checked, which is then refused, says nothing: the old app counts", async () => {
     const out = held<undefined>();
     await showSecurity(securityServer().client({ confirmTotp: (_, options) => out.call(options) }));
@@ -610,6 +639,19 @@ describe("a secret whose answer is lost (O6's half)", () => {
     expect(enrolTotp.mock.calls[2]?.[0]).toEqual({ verification: { password: PASSWORD } });
   });
 
+  it("what the card says of it is over at the next press, also for a person who closes that dialog: the focus is then on Byt autentiseringsapp", async () => {
+    await showSecurity(losing().client());
+    await asks();
+    await userEvent.click(retry());
+    await expect.element(card(CARD).getByRole("alert")).toHaveFocus();
+    await userEvent.click(change());
+    await expect.element(password()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(change()).toHaveFocus();
+    expect(card(CARD).element().textContent).not.toContain(LOST);
+  });
+
   it("an answer that comes once the person has closed the dialog is not shown, and Byt autentiseringsapp is busy until it has come, so two secrets are never on their way at once", async () => {
     const late = watchedLater<TotpEnrolment>(() => ({ otpauthUri: URI }));
     const server = securityServer();
@@ -622,6 +664,9 @@ describe("a secret whose answer is lost (O6's half)", () => {
     }));
     await asks();
     await expect.poll(() => calls).toBe(1);
+    // While the dialog is open its own button is the busy one, and not the card's behind it.
+    await expect.element(button("Verifiera")).toHaveAttribute("aria-busy", "true");
+    await expect.element(page.getByRole("button", { name: CHANGE, exact: true, includeHidden: true })).not.toHaveAttribute("aria-busy");
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog()).not.toBeInTheDocument();
     await expect.element(change()).toHaveFocus();

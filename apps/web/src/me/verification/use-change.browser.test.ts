@@ -576,6 +576,27 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     }
   });
 
+  it("the caller hears of it as the view closes, and not once more when a try again that ran then is refused", async () => {
+    const write = held<typeof SAVED>();
+    const onUnsure = vi.fn();
+    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), new QueryClient(), undefined, onUnsure);
+    let outcome: Promise<unknown> | undefined;
+    const sends = () => hook.act(() => {
+      outcome = hook.result.current.run(NAME, true);
+    });
+    const ends = (error: Error) => hook.act(async () => {
+      write.answer().reject(error);
+      await outcome;
+    });
+    await sends();
+    await ends(dropped());
+    await sends();
+    await hook.unmount();
+    expect(onUnsure).toHaveBeenCalledTimes(1);
+    await ends(wrong());
+    expect(onUnsure).toHaveBeenCalledTimes(1);
+  });
+
   it("the caller hears nothing of a change that was refused or answered, or that was never sent", async () => {
     for (const settles of [(answer: Answer) => { answer.reject(wrong()); }, (answer: Answer) => { answer.resolve(SAVED); }, undefined]) {
       const write = held<typeof SAVED>();
