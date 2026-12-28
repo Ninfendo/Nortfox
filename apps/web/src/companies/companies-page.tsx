@@ -145,12 +145,18 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   const { departure, leave } = useLeave(onLeft);
   // The row the person left from: a company can stand in both lists, and the failure of an action shows under its row alone.
   const [acted, setActed] = useState<Acted | undefined>(undefined);
+  const startChoice = (companyId: string, at: string | undefined): boolean => {
+    const started = choose(companyId, undefined, at);
+    if (started) {
+      setActed((was) => ({ ...was, last: "choose" }));
+    }
+    return started;
+  };
   // How many choices started from a row, and not from "Försök igen": the picker shows each at its own row.
   const [picks, setPicks] = useState(0);
-  const startChoice = (row: PickerRow) => {
-    if (choose(row.choice.company.id, undefined, row.key)) {
+  const pick = (row: PickerRow) => {
+    if (startChoice(row.choice.company.id, row.key)) {
       setPicks((was) => was + 1);
-      setActed((was) => ({ ...was, last: "choose" }));
     }
   };
   const chooseFailure = choice?.failure !== undefined && (
@@ -161,9 +167,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
       refusalText={(code) => refusalTextOf(code, texts)}
       onRetry={() => {
         // The same choice as it was made, wherever its failure stands now, so the look stays while it runs.
-        if (choose(choice.companyId, undefined, choice.at)) {
-          setActed((was) => ({ ...was, last: "choose" }));
-        }
+        startChoice(choice.companyId, choice.at);
       }}
     />
   );
@@ -206,5 +210,5 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
             ),
     };
   };
-  return <CompanyPicker heading={heading} onPick={startChoice} partsOf={partsOf} used={used} left={left} none={<p>{t("companies.none")}</p>} />;
+  return <CompanyPicker heading={heading} onPick={pick} partsOf={partsOf} used={used} left={left} none={<p>{t("companies.none")}</p>} />;
 }
