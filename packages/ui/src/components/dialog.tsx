@@ -52,8 +52,10 @@ type CloseProps =
   | { readonly closeLabel?: undefined; readonly showCloseButton: false };
 
 /**
- * A dialog's box, in the middle of the window. In a low window, or a large
- * zoom, it is as high as the window allows, and scrolls. With keepMounted
+ * A dialog's box, in the middle of the window. Its margins put it there, as
+ * the browser's own put a <dialog>, and no translate, which would leave an odd
+ * height on half a pixel and smear each line in it over two. In a low window,
+ * or a large zoom, it is as high as the window allows, and scrolls. With keepMounted
  * what it holds stays in the document, hidden, while the dialog is closed.
  */
 export function DialogContent({
@@ -70,7 +72,7 @@ export function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         {...props}
-        className={cn("cn-dialog-content fixed top-1/2 left-1/2 z-50 max-h-[calc(100svh-2rem)] w-full -translate-x-1/2 -translate-y-1/2 overflow-y-auto outline-none", className)}
+        className={cn("cn-dialog-content fixed inset-0 z-50 m-auto h-fit max-h-[calc(100svh-2rem)] w-full overflow-y-auto outline-none", className)}
       >
         {children}
         {showCloseButton !== false && <CloseButton label={closeLabel} className="cn-dialog-close" />}
