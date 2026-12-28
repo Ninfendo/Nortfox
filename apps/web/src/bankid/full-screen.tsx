@@ -26,7 +26,10 @@
 // those, and the code alone stays as it is.
 //
 // The code has its place and its size from the window alone, so it stands
-// still while a phone reads it, also when "Förläng tiden" comes.
+// still while a phone reads it, also when "Förläng tiden" comes. The person
+// opens the layer to scan the code, so it starts at its top, where the code
+// is, in a low window too: the first focus, which goes to "Förläng tiden" in
+// the last 30 seconds, scrolls nothing.
 
 import { Button } from "@nortfox/ui";
 import { useCallback, useLayoutEffect, useRef, type CSSProperties } from "react";
@@ -61,7 +64,7 @@ export function FullScreen({ qrData, secondsLeft, online, onExtend, onClose, onP
   const code = useRef<HTMLButtonElement>(null);
   const extend = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    (extend.current ?? code.current)?.focus();
+    (extend.current ?? code.current)?.focus({ preventScroll: true });
   }, []);
   const keys = useCallback(
     (layer: HTMLDivElement) => {

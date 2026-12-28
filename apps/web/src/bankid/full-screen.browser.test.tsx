@@ -468,6 +468,41 @@ describe("scrolling", () => {
     window.scrollTo(0, 40);
     expect(window.scrollY).toBe(40);
   });
+
+  it.each([
+    ["a click", 320, 256],
+    ["Enter", 546, 260],
+    ["Space", 455, 217],
+  ])("starts at the top in the last 30 seconds too: opened by %s in a window of %i by %i px, it shows the whole code, though Förläng tiden, which stands lower, has the focus", async (by, width, height) => {
+    await openBankId(server);
+    await inTheLastSeconds();
+    await page.viewport(width, height);
+    if (by === "a click") {
+      await openFullScreen();
+    } else {
+      focus(bankId.code().element());
+      await pressKey(by === "Enter" ? "{Enter}" : " ");
+    }
+    await expect.element(bankId.fullExtend()).toHaveFocus();
+    const layer = bankId.fullScreen().element();
+    expect(layer.scrollHeight).toBeGreaterThan(layer.clientHeight);
+    expect(layer.scrollTop).toBe(0);
+    const inSight = (element: Element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return top >= 0 && bottom <= window.innerHeight;
+    };
+    expect(inSight(bankId.fullCode().element())).toBe(true);
+    // Tab takes the person down to what stands there, and a new order up to its code again.
+    await userEvent.keyboard("{Tab}");
+    await expect.element(bankId.close()).toHaveFocus();
+    await expect.poll(() => inSight(bankId.close().element())).toBe(true);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(bankId.fullExtend()).toHaveFocus();
+    await expect.poll(() => inSight(bankId.fullExtend().element())).toBe(true);
+    await pressKey("{Enter}");
+    await expect.element(bankId.fullCode()).toHaveFocus();
+    await expect.poll(() => inSight(bankId.fullCode().element())).toBe(true);
+  });
 });
 
 describe("a press on the white", () => {
