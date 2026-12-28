@@ -74,8 +74,8 @@ function Row({ onDone, onClose, ...props }: Partial<Props> & Pick<Props, "send">
         {...props}
         open={open}
         had={() => HAD}
-        onDone={(answer, had) => {
-          onDone?.(answer, had);
+        onDone={(answer, had, late) => {
+          onDone?.(answer, had, late);
         }}
         onClose={() => {
           setOpen(false);
@@ -220,7 +220,7 @@ describe("the verification dialog", () => {
     await userEvent.keyboard("{Enter}");
     last().resolve(SAVED);
     await expect.element(dialog()).not.toBeInTheDocument();
-    expect(onDone.mock.calls).toEqual([[SAVED, HAD]]);
+    expect(onDone.mock.calls).toEqual([[SAVED, HAD, false]]);
     expect(calls).toHaveLength(1);
     await expect.poll(() => document.activeElement).toBe(after);
     after.remove();
@@ -541,7 +541,8 @@ describe("a dialog that closes while its change runs", () => {
     await userEvent.click(opener());
     await expect.element(password()).toHaveFocus();
     first.resolve(SAVED);
-    await expect.poll(() => onDone.mock.calls).toEqual([[SAVED, HAD]]);
+    // Its answer comes late: an opener that would show a secret of it drops it.
+    await expect.poll(() => onDone.mock.calls).toEqual([[SAVED, HAD, true]]);
     await expect.element(dialog()).toBeVisible();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(calls).toHaveLength(1);

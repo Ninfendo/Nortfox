@@ -79,8 +79,8 @@ export interface VerifyDialogProps<B extends object, T, H = undefined> {
   readonly bankId?: BankIdOperation | undefined;
   /** What the page has of what the answer holds, asked as the change is sent: onDone gets it back, since an answer that comes late may be older than what the page has then (use-change.ts). */
   readonly had?: ((change: B) => H) | undefined;
-  /** The change is made. The dialog has closed, or closed before the answer came. */
-  readonly onDone: (answer: T, had: H) => void;
+  /** The change is made. The dialog has closed, or had closed before the answer came, which is `late` then: an opener drops a secret of a late answer, since the person has gone from it. */
+  readonly onDone: (answer: T, had: H, late: boolean) => void;
   /** Whether the opener shows this refusal itself, on a field of its page. The dialog then closes. */
   readonly onRefused?: ((problem: Problem) => boolean) | undefined;
   /** Closes the dialog. */
@@ -195,10 +195,11 @@ function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFor
     }
     const outcome = await run({ change, password }, again);
     if (outcome.done) {
-      if (!closed()) {
+      const late = closed();
+      if (!late) {
         onClose();
       }
-      onDone(outcome.answer, outcome.had);
+      onDone(outcome.answer, outcome.had, late);
     } else if (outcome.failure?.kind === "refused" && onRefused?.(outcome.failure.problem) === true) {
       onClose();
     }

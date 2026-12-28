@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderHook } from "vitest-browser-react";
+import { render, renderHook } from "vitest-browser-react";
 import { SESSION, fakeClient, refusal } from "../../../test/fake-client.ts";
 import { held } from "../../../test/held.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { ClientContext } from "../../api/client.ts";
 import { SessionProvider } from "../../app/session.tsx";
-import { useChange, type ChangeOptions } from "./use-change.ts";
+import { useChange, useClosed, type ChangeOptions } from "./use-change.ts";
 
 const PASSWORD = "made-up-password-of-elin";
 const SAVED = { saved: true } as const;
@@ -33,9 +33,9 @@ const wrong = () => refusal(422, "verification-failed", "Made-up detail of verif
 const getSession = vi.fn(() => Promise.resolve(SESSION));
 const CLIENT = fakeClient({ getSession });
 
-/** The hook on the write `send`, on a page whose data cache is `cache`; `had` gives what the page has as a change is sent. */
-const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient(), had?: () => H) =>
-  renderHook(() => useChange<I, T, H>(send, had), {
+/** The hook on the write `send`, on a page whose data cache is `cache`; `had` gives what the page has as a change is sent, and `onUnsure` hears of one that the person gave up on and that may be made. */
+const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient(), had?: () => H, onUnsure?: () => void) =>
+  renderHook(() => useChange<I, T, H>(send, had, onUnsure && (() => { onUnsure(); })), {
     wrapper: ({ children }) => createElement(ClientContext, { value: CLIENT }, createElement(SessionProvider, null, createElement(QueryClientProvider, { client: cache }, children))),
   });
 
@@ -545,6 +545,46 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     await expectOneMoreRead(read);
   });
 
+  it("the caller hears of it too, once, as the view closes, or as the change ends without an answer after that", async () => {
+    for (const order of ["the change ends first", "the view closes first"]) {
+      const write = held<typeof SAVED>();
+      const onUnsure = vi.fn();
+      const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), new QueryClient(), undefined, onUnsure);
+      let outcome: Promise<unknown> | undefined;
+      await hook.act(() => {
+        outcome = hook.result.current.run(NAME);
+      });
+      const ends = () => hook.act(async () => {
+        write.answer().reject(dropped());
+        await outcome;
+      });
+      for (const step of order === "the change ends first" ? [ends, hook.unmount] : [hook.unmount, ends]) {
+        // A view that draws itself again has not closed.
+        expect(onUnsure).not.toHaveBeenCalled();
+        await step();
+      }
+      expect(onUnsure).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("the caller hears nothing of a change that was refused or answered, or that was never sent", async () => {
+    for (const settles of [(answer: Answer) => { answer.reject(wrong()); }, (answer: Answer) => { answer.resolve(SAVED); }, undefined]) {
+      const write = held<typeof SAVED>();
+      const onUnsure = vi.fn();
+      const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), new QueryClient(), undefined, onUnsure);
+      if (settles !== undefined) {
+        await hook.act(async () => {
+          const outcome = hook.result.current.run(NAME);
+          await Promise.resolve();
+          settles(write.answer());
+          await outcome;
+        });
+      }
+      await hook.unmount();
+      expect(onUnsure).not.toHaveBeenCalled();
+    }
+  });
+
   it("a try again whose view has closed as its answer comes reads both again after it too, since the answer may be the first try's", async () => {
     holdTimers();
     const write = held<typeof SAVED>();
@@ -565,5 +605,38 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     expect(await second).toEqual({ done: true, answer: SAVED });
     await vi.advanceTimersByTimeAsync(0);
     expect(read()).toEqual(EACH_TWICE);
+  });
+});
+
+describe("whether a view has closed", () => {
+  it("it has from the moment that it leaves the page: an answer that comes right then may hold a secret", async () => {
+    let closed: () => boolean = () => {
+      throw new Error("The view has not shown.");
+    };
+    let hides: () => void = () => undefined;
+    const View = () => {
+      closed = useClosed();
+      return "made-up view";
+    };
+    const Place = () => {
+      const [shows, setShows] = useState(true);
+      hides = () => {
+        setShows(false);
+      };
+      return createElement("div", { id: "place" }, shows && createElement(View));
+    };
+    const { container } = await render(createElement(Place));
+    expect(closed()).toBe(false);
+    /** What the view says of itself as soon as its text has gone, before anything else runs on the page. */
+    const said = new Promise<boolean>((resolve) => {
+      new MutationObserver((_, watcher) => {
+        watcher.disconnect();
+        resolve(closed());
+      }).observe(container, { childList: true, subtree: true });
+    });
+    // As an answer does it, such as one that ends the session: in no press.
+    setTimeout(hides);
+    expect(await said).toBe(true);
+    expect(container.textContent).toBe("");
   });
 });

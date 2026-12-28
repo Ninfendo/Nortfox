@@ -27,7 +27,9 @@
 // settles it, with the same key. A person who gives up on it closes the view
 // instead, and the page then reads the person's data again, so it shows what
 // the server has: at once, and once more after five seconds, since the
-// server may have made the change only then.
+// server may have made the change only then. A change that no answer of the
+// server's shows, such as another authenticator app, tells its caller too,
+// which says it in words.
 //
 // An answer holds the whole person, and may be older than what the page
 // shows. "Försök igen" may get the first try's answer, from before a change
@@ -45,7 +47,7 @@
 // The state is the component's own. No change goes through TanStack Query's
 // mutations, whose cache would keep the password.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, failureAfter, failureOf, type Failure } from "../../api/call.ts";
 import { useOnline } from "../../app/online.ts";
 import { useSession } from "../../app/session.tsx";
@@ -110,10 +112,10 @@ function conflictOf(failure: Failure): string | undefined {
   return failure.kind === "refused" && failure.status === 409 ? failure.problem.code : undefined;
 }
 
-/** Whether the view that calls this has closed since: what it began may end after it. */
+/** Whether the view that calls this has closed since: what it began may end after it. It has as soon as it leaves the page, so an answer that comes right then, which may hold a secret, finds it closed. */
 export function useClosed(): () => boolean {
   const open = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     open.current = true;
     return () => {
       open.current = false;
@@ -122,8 +124,13 @@ export function useClosed(): () => boolean {
   return useCallback(() => !open.current, []);
 }
 
-/** A change of the person's NortFox ID, which `send` sends with its key; `had`, told what goes, gives what the page has of what the answer holds, for a caller that puts the answer there. */
-export function useChange<I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, had?: (input: I) => H): Change<I, T, H> {
+/**
+ * A change of the person's NortFox ID, which `send` sends with its key;
+ * `had`, told what goes, gives what the page has of what the answer holds,
+ * for a caller that puts the answer there; `onUnsure` hears that the person
+ * gave up on the change after a try that got no answer, so it may be made.
+ */
+export function useChange<I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, had?: (input: I) => H, onUnsure?: () => void): Change<I, T, H> {
   const { online, recheck } = useOnline();
   const [busy, setBusy] = useState(false);
   const [waits, setWaits] = useState(false);
@@ -134,9 +141,14 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
   const { readPersonAgain, personNews } = useSession();
   // Whether a try got no answer, and none has come since: the change may be made.
   const unsure = useRef(false);
+  const tellsUnsure = useRef(onUnsure);
+  useLayoutEffect(() => {
+    tellsUnsure.current = onUnsure;
+  });
   const settle = useCallback(() => {
     if (unsure.current) {
       unsure.current = false;
+      tellsUnsure.current?.();
       readPersonAgain();
       setTimeout(readPersonAgain, READ_LATER_MS);
     }
