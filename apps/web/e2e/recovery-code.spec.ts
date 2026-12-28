@@ -4,7 +4,8 @@
 // halves of S5, V1 and O4; docs/design/screens/profile.md, section 2). After
 // the password a dialog shows the new recovery code once, with its words, its
 // two buttons and the box that must be ticked before anything closes it. The
-// code, read from the file that the page makes, then works on the recovery
+// browser's Back takes it all the same, and the section that shows then says
+// that the old code is dead. The code, read from the file that the page makes, then works on the recovery
 // screen in a browser that is signed out, and the one before it does not. A
 // NortFox ID with a personnummer has the card with its reason alone. Each
 // test has a person of its own, at example.org, who gives a wrong password
@@ -16,7 +17,7 @@ import { expect, test } from "./support/fixture.ts";
 import { FOR_THE_CODE_CARD } from "./support/numbers.ts";
 import { roomFor } from "./support/pace.ts";
 import { expectNoAxeViolations } from "./support/pages.ts";
-import { MOBILE, WRONG_PASSWORD, clientOf, key, passwordOf, refusesWrongPassword, signInNewPerson, verifyWith, writesOf } from "./support/personal.ts";
+import { MOBILE, WRONG_PASSWORD, clientOf, key, passwordOf, refusesWrongPassword, signInNewPerson, statusOf, verifyWith, writesOf } from "./support/personal.ts";
 import { meTexts, sideMenu } from "./support/profile.ts";
 import {
   backOf,
@@ -96,6 +97,24 @@ test("nothing closes the dialog before the box is ticked, and it has no close bu
     await showsNoCode(page);
     await expect(makeCodeOf(page)).toBeFocused();
   }
+});
+
+test("the browser's Back takes the dialog with its box clear, and the section that shows then says that the old code no longer works; Forward does not bring the code back (S4)", async ({ page }) => {
+  const someone = await signInNewPerson(page, "Ulla Ro", "ulla.ro");
+  await openSecurity(page);
+  await sideMenu(page).getByRole("link", { name: t("me.sections.about"), exact: true }).click();
+  await expect(page.getByRole("heading", { level: 2, name: t("me.sections.about"), exact: true })).toBeFocused();
+  await sideMenu(page).getByRole("link", { name: t("me.sections.security"), exact: true }).click();
+  await showsSecurity(page);
+  const code = await makeCode(page, someone.password);
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 2, name: t("me.sections.about"), exact: true })).toBeVisible();
+  await expect(codeDialog(page)).toHaveCount(0);
+  await expect(statusOf(page, t("me.security.recovery-unsaved"))).toBeInViewport({ ratio: 1 });
+  await page.goForward();
+  await showsSecurity(page);
+  await showsNoCode(page);
+  expect(await page.content()).not.toContain(code);
 });
 
 /** The recovery screen's answer to the person's address, a recovery code and a new mobile number, as its page shows it. */

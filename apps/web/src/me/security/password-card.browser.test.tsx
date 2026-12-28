@@ -15,14 +15,18 @@ import { page, userEvent } from "vitest/browser";
 import { takeClipboard } from "../../../test/clipboard.ts";
 import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, refusal } from "../../../test/fake-client.ts";
 import { held } from "../../../test/held.ts";
+import { heldByReact } from "../../../test/in-memory.ts";
+import { RING, inWindow, placeAt, placeLow } from "../../../test/in-window.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, button, field, notice } from "../../../test/personal-rows.ts";
 import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderAppInHistory } from "../../../test/render-app.tsx";
 import { NEW_PASSWORD, card, securityServer, showSecurity } from "../../../test/security-cards.ts";
+import { CallFailed } from "../../api/call.ts";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
+import { bringIntoView } from "../shared/in-view.ts";
 
 const { t } = ME_TEXTS.sv;
 
@@ -33,6 +37,7 @@ const WRONG = "Lösenordet stämmer inte.";
 const OLD_MISSING = "Ange ditt nuvarande lösenord.";
 const NEW_MISSING = "Ange ett nytt lösenord.";
 const LENGTH = "Ange ett lösenord på 12 till 1024 tecken.";
+const UNSURE = "Det är inte säkert vilket lösenord som gäller. Behåll båda tills du har loggat in nästa gång.";
 const DETAIL = "Made-up detail of the server.";
 
 const oldField = () => field("Nuvarande lösenord");
@@ -41,6 +46,12 @@ const send = () => button(CARD);
 const retry = () => card(CARD).getByRole("button", { name: t("outside.retry"), exact: true });
 /** What a failure says at the top of the card. What is wrong with a field is an alert too. */
 const said = () => card(CARD).getByRole("alert");
+/** What the card's own status says, under its button. */
+const status = (text: string) => card(CARD).getByRole("status").filter({ hasText: text });
+const toAbout = async () => {
+  await page.getByRole("link", { name: "Om NortFox ID", exact: true }).click();
+  await expect.element(page.getByRole("heading", { level: 2, name: "Om NortFox ID", exact: true })).toHaveFocus();
+};
 const atTop = () => [...card(CARD).element().querySelectorAll("form > [tabindex='-1']")];
 const typed = () => [oldField(), newField()].map((one) => (one.element() as HTMLInputElement).value);
 /** What the page and its fields hold. */
@@ -142,7 +153,6 @@ describe("a new password", () => {
     await expect.element(notice(DONE)).toBeVisible();
     expect(changePassword.mock.calls.map(([body]) => body)).toEqual([{ oldPassword: PASSWORD, newPassword: NEW_PASSWORD }]);
     expect(typed()).toEqual(["", ""]);
-    // React writes what a field holds in its value attribute too.
     expect(onPage()).not.toContain(PASSWORD);
     expect(onPage()).not.toContain(NEW_PASSWORD);
     await expect.element(send()).toHaveFocus();
@@ -165,6 +175,70 @@ describe("a new password", () => {
     await expect.element(notice(DONE)).toBeVisible();
     await expect.element(send()).toHaveFocus();
     expect(changePassword).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { width: 360, height: 640, how: "Enter" },
+    { width: 320, height: 640, how: "a press" },
+    { width: 1280, height: 520, how: "a press" },
+    { width: 1280, height: 800, how: "Enter" },
+  ])("is said in the card, under the button that has the focus, and both stand in the window: $width x $height, with $how", async ({ width, height, how }) => {
+    await page.viewport(width, height);
+    await showSecurity(securityServer().client());
+    await type();
+    placeLow(send().element());
+    if (how === "Enter") {
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await userEvent.click(send());
+    }
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(send()).toHaveFocus();
+    await expect.poll(() => inWindow(send().element(), RING)).toBe(true);
+    expect(inWindow(status(DONE).element())).toBe(true);
+    // Once: the page's own notice says nothing beside it.
+    expect(notice(DONE).elements()).toHaveLength(1);
+  });
+
+  it("a card that says nothing leaves the page where it is as its button, which the window shows, is brought there", async () => {
+    await page.viewport(360, 400);
+    await showSecurity(securityServer().client());
+    const control = send().element();
+    placeAt(control, 100);
+    const at = window.scrollY;
+    expect(at).toBeGreaterThan(0);
+    bringIntoView(control);
+    expect(window.scrollY).toBe(at);
+  });
+
+  it("leaves the page where it is for a person who has gone on to another card while it ran", async () => {
+    const out = held<undefined>();
+    await showSecurity(securityServer().client({ changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await userEvent.keyboard("{Enter}");
+    const other = button("Skapa en ny återställningskod").element() as HTMLElement;
+    other.focus();
+    window.scrollTo(0, 0);
+    expect(inWindow(other)).toBe(false);
+    out.answer().resolve(undefined);
+    await expect.element(status(DONE)).toBeInTheDocument();
+    await expect.element(send()).not.toHaveAttribute("aria-busy");
+    expect(window.scrollY).toBe(0);
+    expect(document.activeElement).toBe(other);
+  });
+
+  it.each([
+    ["types in Nuvarande lösenord again", () => userEvent.fill(oldField(), "a")],
+    ["types in Nytt lösenord again", () => userEvent.fill(newField(), "a")],
+    ["presses Byt lösenord again", () => userEvent.keyboard("{Enter}")],
+  ])("is over once the person %s", async (_, goesOn) => {
+    await showSecurity(securityServer().client());
+    await type();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(send()).toHaveFocus();
+    await goesOn();
+    await expect.element(status(DONE)).not.toBeInTheDocument();
   });
 
   it("neither password can be edited while it runs, and Byt lösenord is busy", async () => {
@@ -269,7 +343,7 @@ describe("a new password", () => {
 });
 
 describe("a try that got no answer", () => {
-  it("says that the password is not changed, and Försök igen sends the same change with its key", async () => {
+  it("says that either password may be the one that counts, and Försök igen sends the same change with its key", async () => {
     const { client } = securityServer();
     const out = held<undefined>();
     const bodies: object[] = [];
@@ -284,7 +358,10 @@ describe("a try that got no answer", () => {
     await type();
     await userEvent.click(send());
     out.answer().reject(refusal(500, "internal-error", DETAIL));
-    await expect.element(said().getByText("Servern svarade inte som väntat. Lösenordet är inte ändrat.", { exact: true })).toBeVisible();
+    await expect.element(said().getByText(`Servern svarade inte som väntat. ${UNSURE}`, { exact: true })).toBeVisible();
+    // The look says it, and the card's status does not say it once more.
+    expect(status(UNSURE).elements()).toEqual([]);
+    expect(card(CARD).element().textContent).not.toContain("inte ändrat");
     // The current password typed anew is no new change: the server may have made this one, and then tells so.
     await userEvent.fill(oldField(), "another-made-up-password");
     await expect.element(retry()).toBeVisible();
@@ -300,19 +377,86 @@ describe("a try that got no answer", () => {
     expect(atTop()).toEqual([]);
   });
 
-  it("another new password after it is another change: the look goes, and it takes a new key, or the server would answer for the first one", async () => {
+  it("that came within no 30 seconds says so in the look alone, and while the same change runs again the card says nothing of what may be", async () => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await userEvent.click(send());
+    out.answer().reject(new CallFailed({ kind: "timeout" }));
+    await expect.element(said().getByText(`Servern svarade inte inom 30 sekunder. ${UNSURE}`, { exact: true })).toBeVisible();
+    expect(status(UNSURE).elements()).toEqual([]);
+    // With the card's button and not "Försök igen", so the look goes as it runs.
+    await userEvent.click(send());
+    await expect.element(retry()).not.toBeInTheDocument();
+    await expect.element(send()).toHaveAttribute("aria-busy", "true");
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    out.answer().resolve(undefined);
+    await expect.element(status(DONE)).toBeVisible();
+    expect(new Set(out.keys).size).toBe(1);
+  });
+
+  it("another new password after it is another change: the look goes, and it takes a new key, or the server would answer for the first one; the card says still that either may count, until an answer tells", async () => {
     const { client, changePassword } = securityServer();
-    changePassword.mockRejectedValueOnce(refusal(500, "internal-error", DETAIL));
+    // The server made the first change, so the current password that the person gives with the next one is wrong.
+    changePassword.mockRejectedValueOnce(refusal(500, "internal-error", DETAIL)).mockRejectedValueOnce(wrong());
     await showSecurity(client());
     await type();
     await userEvent.click(send());
     await expect.element(retry()).toBeVisible();
     await userEvent.fill(newField(), "another-made-up-new-password");
     await expect.element(retry()).not.toBeInTheDocument();
+    await expect.element(status(UNSURE)).toBeVisible();
+    await expect.element(status(UNSURE)).toHaveAttribute("aria-live", "polite");
+    await expect.element(newField()).toHaveFocus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(notice(DONE)).toBeVisible();
-    const [first, second] = keysOf(changePassword);
+    await expect.element(oldField()).toHaveAccessibleDescription(WRONG);
+    await expect.element(status(UNSURE)).toBeVisible();
+    await userEvent.fill(oldField(), NEW_PASSWORD);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status(DONE)).toBeVisible();
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    const [first, second, third] = keysOf(changePassword);
     expect(second).not.toBe(first);
+    expect(third).toBe(second);
+  });
+
+  it("the same change that is then refused was not made: the card does not say any more that either password may count, nor does the next section", async () => {
+    const { client, changePassword } = securityServer();
+    changePassword.mockRejectedValueOnce(dropped()).mockRejectedValueOnce(wrong());
+    await showSecurity(client());
+    await type("another-made-up-password");
+    await userEvent.click(send());
+    await userEvent.click(retry());
+    await expect.element(oldField()).toHaveAccessibleDescription(WRONG);
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    await toAbout();
+    expect(page.getByRole("status").elements().map((one) => one.textContent).join("")).toBe("");
+  });
+
+  it.each<readonly [string, "before" | "after"]>([
+    ["after it", "before"],
+    ["while it runs", "after"],
+  ])("a person who goes to another section %s is told there that either password may count", async (_, order) => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await userEvent.click(send());
+    const fails = () => {
+      out.answer().reject(dropped());
+    };
+    if (order === "before") {
+      fails();
+      await expect.element(retry()).toBeVisible();
+      await toAbout();
+    } else {
+      await toAbout();
+      expect(notice(UNSURE).elements()).toEqual([]);
+      fails();
+    }
+    await expect.element(notice(UNSURE)).toBeVisible();
+    expect(onPage()).not.toContain(NEW_PASSWORD);
   });
 
   it("Försök igen with an emptied field sends nothing, and says so on the field alone", async () => {
@@ -338,16 +482,18 @@ describe("a try that got no answer", () => {
       await showSecurity(client());
       await type();
       await userEvent.click(send());
-      const status = card(CARD).getByRole("status");
-      await expect.element(status).toHaveTextContent("Ändringen pågår redan. Vänta en stund.");
-      await expect.element(status).toHaveAttribute("aria-live", "polite");
+      const waits = status("Ändringen pågår redan. Vänta en stund.");
+      await expect.element(waits).toBeVisible();
+      await expect.element(waits).toHaveAttribute("aria-live", "polite");
+      // It waits for the answer, so nothing is said of what may be.
+      expect(card(CARD).element().textContent).not.toContain(UNSURE);
       await vi.advanceTimersByTimeAsync(1000);
       expect(changePassword).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
     await expect.element(notice(DONE)).toBeVisible();
-    await expect.element(card(CARD).getByRole("status")).toHaveTextContent("");
+    expect(status("Ändringen pågår redan").elements()).toEqual([]);
   });
 });
 
@@ -418,11 +564,22 @@ describe("what the card holds", () => {
     expect([oldField(), newField()].map((one) => one.element().getAttribute("aria-invalid"))).toEqual(["false", "false"]);
   });
 
+  it("goes from the tab's memory too as the browser leaves the page, which nothing draws again while the browser keeps it, and once the password is changed", async () => {
+    await showSecurity(securityServer().client());
+    await type();
+    expect([PASSWORD, NEW_PASSWORD].map((one) => heldByReact(one).length > 0)).toEqual([true, true]);
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    expect([PASSWORD, NEW_PASSWORD].map(heldByReact)).toEqual([[], []]);
+    await type();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.poll(() => [PASSWORD, NEW_PASSWORD].map(heldByReact)).toEqual([[], []]);
+  });
+
   it("goes with the section, and does not come back with it", async () => {
     await showSecurity(securityServer().client());
     await type();
-    await page.getByRole("link", { name: "Om NortFox ID", exact: true }).click();
-    await expect.element(page.getByRole("heading", { level: 2, name: "Om NortFox ID", exact: true })).toHaveFocus();
+    await toAbout();
     expect(onPage()).not.toContain(PASSWORD);
     expect(onPage()).not.toContain(NEW_PASSWORD);
     await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
@@ -430,12 +587,13 @@ describe("what the card holds", () => {
     expect(typed()).toEqual(["", ""]);
   });
 
-  it("stands in no storage and in no history, while it is typed and once the password is changed (plan 2.17)", async () => {
+  it("stands in no storage, in no history and in no attribute, while it is typed and once the password is changed (plan 2.17)", async () => {
     await renderAppInHistory(securityServer().client(), "/me/security");
     await expect.element(card(CARD)).toBeVisible();
     await type();
     for (const password of [PASSWORD, NEW_PASSWORD]) {
       await expectNowhere(password);
+      expect(document.documentElement.outerHTML).not.toContain(password);
     }
     await userEvent.keyboard("{Enter}");
     await expect.element(notice(DONE)).toBeVisible();
@@ -473,7 +631,7 @@ describe("what the card holds", () => {
     expect(onPage()).not.toContain(NEW_PASSWORD);
   });
 
-  it("a call that the network drops says nothing on the card, and what was typed stays for the next try", async () => {
+  it("a call that the network drops as the browser goes offline has no look but the offline bar's: the card's status says that either password may count, also once the browser is online again, and what was typed stays for the next try", async () => {
     const { client, changePassword } = securityServer();
     changePassword.mockImplementationOnce(() => {
       vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -484,11 +642,14 @@ describe("what the card holds", () => {
     await userEvent.click(send());
     await expect.element(send()).toHaveAccessibleDescription("Kräver anslutning");
     expect(atTop()).toEqual([]);
+    await expect.element(status(UNSURE)).toBeVisible();
     expect(typed()).toEqual([PASSWORD, NEW_PASSWORD]);
     goOnline();
     await expect.element(send()).not.toHaveAttribute("aria-disabled");
+    await expect.element(status(UNSURE)).toBeVisible();
     await userEvent.click(send());
     await expect.element(notice(DONE)).toBeVisible();
+    expect(status(UNSURE).elements()).toEqual([]);
     const [first, second] = keysOf(changePassword);
     expect(second).toBe(first);
   });

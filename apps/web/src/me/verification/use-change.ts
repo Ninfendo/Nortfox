@@ -29,7 +29,14 @@
 // the server has: at once, and once more after five seconds, since the
 // server may have made the change only then. A change that no answer of the
 // server's shows, such as another authenticator app, tells its caller too,
-// which says it in words.
+// which says it in words. A view that stays, such as "Byt lösenord", asks
+// `unsure`, which outlives the failure's look and the change's key.
+//
+// An answer settles it, and so does a 422 to the next try with the same key:
+// the server looks for the key's answer before it checks the change, so it
+// would have given that answer if the first try had made it. Not one that
+// says that the key is another request's, and not a 409, a 429 or a 503,
+// which come before the server has looked.
 //
 // An answer holds the whole person, and may be older than what the page
 // shows. "Försök igen" may get the first try's answer, from before a change
@@ -61,6 +68,9 @@ const MOST_RETRIES = 5;
 /** When the page reads the person a second time, after a change that got no answer and that the person gave up on: when a change in use would have gone for the last time. */
 const READ_LATER_MS = MOST_RETRIES * WAIT_MS;
 
+/** The kinds of a try that got no answer. A 401 and a 403 are answers, and made nothing. */
+const UNANSWERED: ReadonlySet<Failure["kind"]> = new Set(["server-failed", "timeout", "offline"]);
+
 /** What a change sends beside its input: the signal that gives up on it, and its idempotency key. */
 export interface ChangeOptions {
   readonly signal: AbortSignal;
@@ -78,6 +88,8 @@ export interface Change<I, T, H = undefined> {
   readonly waits: boolean;
   /** Why the last try gave no answer. */
   readonly failure: Failure | undefined;
+  /** Whether a change of the view's may be made though no answer came, and none has told since: also once its failure has gone, and it has ended. */
+  readonly unsure: boolean;
   /** Whether the browser is online: a change needs it. */
   readonly online: boolean;
   /** Takes the failure away. The change keeps its key. */
@@ -112,6 +124,11 @@ function conflictOf(failure: Failure): string | undefined {
   return failure.kind === "refused" && failure.status === 409 ? failure.problem.code : undefined;
 }
 
+/** Whether a refusal tells that an earlier try with the same key made nothing. */
+function settles(failure: Failure): boolean {
+  return failure.kind === "refused" && failure.status === 422 && failure.problem.code !== "idempotency-key-reused";
+}
+
 /** Whether the view that calls this has closed since: what it began may end after it. It has as soon as it leaves the page, so an answer that comes right then, which may hold a secret, finds it closed. */
 export function useClosed(): () => boolean {
   const open = useRef(false);
@@ -139,15 +156,16 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
   const running = useRef(false);
   const closed = useClosed();
   const { readPersonAgain, personNews } = useSession();
-  // Whether a try got no answer, and none has come since: the change may be made.
-  const unsure = useRef(false);
+  // The keys of the changes that may be made: a try got no answer, and none has told since.
+  const open = useRef(new Set<string>());
+  const [unsure, setUnsure] = useState(false);
   const tellsUnsure = useRef(onUnsure);
   useLayoutEffect(() => {
     tellsUnsure.current = onUnsure;
   });
   const settle = useCallback(() => {
-    if (unsure.current) {
-      unsure.current = false;
+    if (open.current.size > 0) {
+      open.current.clear();
       tellsUnsure.current?.();
       readPersonAgain();
       setTimeout(readPersonAgain, READ_LATER_MS);
@@ -178,7 +196,8 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
         try {
           const answer = await call(({ signal }) => send(input, { signal, idempotencyKey: change.key }));
           kept.current = undefined;
-          unsure.current = false;
+          open.current.clear();
+          setUnsure(false);
           setFailure(undefined);
           if (change.unanswered || news() !== before.news) {
             // In a timer, which comes once the caller has the answer and has put it in the cache: that ends a read which runs.
@@ -191,10 +210,13 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
           const conflict = conflictOf(failed);
           const inUse = conflict === "idempotency-key-in-use";
           const left = MOST_RETRIES - retries;
-          if (failed.kind !== "refused" || inUse) {
-            unsure.current = true;
+          if (UNANSWERED.has(failed.kind) || inUse) {
+            open.current.add(change.key);
             change.unanswered = true;
+          } else if (settles(failed)) {
+            open.current.delete(change.key);
           }
+          setUnsure(open.current.size > 0);
           if (closed()) {
             settle();
             return NOTHING;
@@ -236,5 +258,5 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
     kept.current = undefined;
     setFailure(undefined);
   }, []);
-  return { run, busy, waits, failure, online, clear, reset };
+  return { run, busy, waits, failure, unsure, online, clear, reset };
 }

@@ -10,7 +10,9 @@
 // six digits and drops every other character, as typed or pasted. No secret
 // is checked for spelling: a browser's checker may send the text it checks
 // to a server, so the password, the one-time code and the recovery code say
-// spellcheck="false". An e-mail address's field is a text field with an
+// spellcheck="false". Nor does the page's HTML hold one: React writes what a
+// field holds in its value attribute too, and a secret's field keeps that
+// one empty (`secret`). An e-mail address's field is a text field with an
 // address's keyboard (EmailField), never type="email". A field has a name
 // only when its form gives it one, as the login form does: a browser may
 // save what a field with a name it knows holds, such as a personnummer.
@@ -33,6 +35,8 @@ export interface TextFieldProps {
   readonly autoComplete?: string | undefined;
   readonly inputMode?: "numeric" | "email" | "tel" | undefined;
   readonly maxLength?: number | undefined;
+  /** Whether it holds a secret, which stands in no attribute then, as in a password's field and a code's. */
+  readonly secret?: true | undefined;
   /** False for a secret, which the browser's spell checker must not read, and for an address; the browser's own choice by default. */
   readonly spellCheck?: false | undefined;
   /** "none" for text whose first letter the browser must leave as typed; the browser's own choice by default. */
@@ -51,6 +55,19 @@ export interface TextFieldProps {
   readonly after?: ReactNode;
 }
 
+/**
+ * Keeps what a secret's field holds out of its value attribute, and so out
+ * of the page's HTML. React sets `defaultValue`, which is that attribute, as
+ * it draws the field, and again after each letter. The field is given one of
+ * its own that keeps nothing. Its value is untouched.
+ */
+function keepsNoAttribute(place: HTMLElement | null): void {
+  for (const input of place?.querySelectorAll("input") ?? []) {
+    input.removeAttribute("value");
+    Object.defineProperty(input, "defaultValue", { configurable: true, get: () => "", set: () => undefined });
+  }
+}
+
 export function TextField({
   label,
   name,
@@ -61,6 +78,7 @@ export function TextField({
   autoComplete,
   inputMode,
   maxLength,
+  secret,
   spellCheck,
   autoCapitalize,
   hint,
@@ -77,7 +95,7 @@ export function TextField({
   return (
     <Field data-invalid={error !== undefined}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <div className="relative">
+      <div ref={secret && keepsNoAttribute} className="relative">
         <Input
           ref={inputRef}
           id={id}
@@ -105,7 +123,7 @@ export function TextField({
   );
 }
 
-export type EmailFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "spellCheck" | "autoCapitalize">;
+export type EmailFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "secret" | "spellCheck" | "autoCapitalize">;
 
 /**
  * An e-mail address, as the person types it. With type="email" Chromium
@@ -118,7 +136,7 @@ export function EmailField(props: EmailFieldProps) {
   return <TextField {...props} autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} />;
 }
 
-export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "spellCheck" | "autoCapitalize"> & {
+export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "secret" | "spellCheck" | "autoCapitalize"> & {
   /** current-password where the person gives the password, new-password where they choose one. */
   readonly autoComplete: "current-password" | "new-password";
 };
@@ -131,6 +149,7 @@ export function PasswordField(props: PasswordFieldProps) {
     <TextField
       {...props}
       type={shown ? "text" : "password"}
+      secret
       spellCheck={false}
       className="h-10 pe-10"
       after={
@@ -152,7 +171,7 @@ export function PasswordField(props: PasswordFieldProps) {
   );
 }
 
-export type CodeFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "maxLength" | "spellCheck" | "autoCapitalize">;
+export type CodeFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "maxLength" | "secret" | "spellCheck" | "autoCapitalize">;
 
 /** A one-time code of six digits: one field, every other character dropped, a pasted code taken whole (rules.md, section 3). */
 export function CodeField({ onChange, ...props }: CodeFieldProps) {
@@ -161,6 +180,7 @@ export function CodeField({ onChange, ...props }: CodeFieldProps) {
       {...props}
       autoComplete="one-time-code"
       inputMode="numeric"
+      secret
       spellCheck={false}
       className="h-10 font-num tabular-nums tracking-wider"
       onChange={(value) => {

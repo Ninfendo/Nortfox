@@ -5,11 +5,22 @@
 // own. A word that is wider than the card breaks. A card that shows a secret
 // once also has "Kopiera", and says when its answer got lost, so it cannot
 // be shown again.
+//
+// What a change did, or may have done, shows in its card, right under the
+// button: the section is longer than a window, so the page's own notice at
+// its top (shared/notices.tsx) may be out of sight. Under it, since the
+// button stays where it was pressed then, and the tip that says why it is
+// unavailable stands over it. A person who has gone to another section gets
+// the page's notice there.
 
+import type { AnyTextKey, Message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
-import { CircleAlert } from "lucide-react";
-import { useId, type ReactNode, type RefObject } from "react";
+import { CircleAlert, CircleCheck, Clock } from "lucide-react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { bringIntoView } from "../shared/in-view.ts";
+import { useNotices } from "../shared/notices.tsx";
 import { useMeTexts } from "../texts.ts";
+import { useClosed } from "../verification/use-change.ts";
 
 export interface CardProps {
   readonly title: string;
@@ -30,6 +41,71 @@ export function Card({ title, children }: CardProps) {
 
 /** The classes of a card's button, whose words break too where the card is narrower than they are, as with a large font. */
 export const CARD_BUTTON = "min-h-fit max-w-full self-start py-1 whitespace-normal";
+
+/** What a card says of its change: the words, and whether the change is made, may be made, or waits. */
+export interface Told {
+  readonly words: Message<AnyTextKey>;
+  readonly look: "done" | "unsure" | "waits";
+}
+
+/** Says what a change did, or may have done. */
+export type Tell = (words: Told["words"], look: Told["look"]) => void;
+
+/** What the card that calls this says of its change: `told`, for its CardStatus, and `tell` and `forget`. Once the card has left the page, `tell` says it as the page's notice. */
+export function useTold(): { readonly told: Told | undefined; readonly tell: Tell; readonly forget: () => void } {
+  const { say } = useNotices();
+  const closed = useClosed();
+  const [told, setTold] = useState<Told | undefined>(undefined);
+  const tell = useCallback<Tell>(
+    (words, look) => {
+      if (closed()) {
+        say(words);
+      } else {
+        setTold({ words, look });
+      }
+    },
+    [closed, say],
+  );
+  const forget = useCallback(() => {
+    setTold(undefined);
+  }, []);
+  return { told, tell, forget };
+}
+
+const ICON = "mt-0.5 size-4 shrink-0";
+const LOOKS = {
+  done: { classes: "rounded-lg bg-ok-tint p-3 text-ok-ink", icon: <CircleCheck aria-hidden className={ICON} /> },
+  unsure: { classes: "rounded-lg bg-warning-tint p-3 text-warning-ink", icon: <Clock aria-hidden className={ICON} /> },
+  waits: { classes: "text-sm", icon: undefined },
+} as const satisfies Record<Told["look"], object>;
+
+/**
+ * The status under a card's button. It is on the page before its text, and
+ * says aria-live too, so the text is read, also behind another card's dialog
+ * (shared/notices.tsx). When the focus is in the card as the text comes, the
+ * text and what has the focus show in the window.
+ */
+export function CardStatus({ told }: { readonly told: Told | undefined }) {
+  const texts = useMeTexts();
+  const place = useRef<HTMLDivElement>(null);
+  const key = told?.words.key;
+  useLayoutEffect(() => {
+    if (key !== undefined && place.current?.closest("section")?.contains(document.activeElement) === true) {
+      bringIntoView(document.activeElement);
+    }
+  }, [key]);
+  const { classes, icon } = LOOKS[told?.look ?? "waits"];
+  return (
+    <div ref={place} role="status" aria-live="polite" data-slot="card-status" className="empty:sr-only">
+      {told !== undefined && (
+        <p key={key} className={`flex items-start gap-2 ${classes}`}>
+          {icon}
+          <span className="min-w-0">{texts.text(told.words)}</span>
+        </p>
+      )}
+    </div>
+  );
+}
 
 export interface CopyButtonProps {
   /** The button's whole name, which starts with the word that it shows, such as "Kopiera nyckeln". */
@@ -64,7 +140,7 @@ export interface AnswerLostProps {
 export function AnswerLost({ place, children }: AnswerLostProps) {
   return (
     <div ref={place} role="alert" data-look="refusal" tabIndex={-1} className="flex items-start gap-2 rounded-lg bg-destructive-tint p-3 text-destructive-ink">
-      <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <CircleAlert aria-hidden className={ICON} />
       <span className="min-w-0">{children}</span>
     </div>
   );

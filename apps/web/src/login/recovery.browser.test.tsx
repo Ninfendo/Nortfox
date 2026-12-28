@@ -932,6 +932,9 @@ describe("nothing kept (W5)", () => {
     await codeField().fill(RECOVERY_CODE);
     await page.getByRole("radio", { name: t("recovery.personal-email") }).click();
     await newEmailField().fill(NEW_EMAIL);
+    // Nor in an attribute of its field, while the page shows it.
+    await expect.element(codeField()).toHaveValue(RECOVERY_CODE);
+    expect(document.documentElement.outerHTML).not.toContain(RECOVERY_CODE);
     await page.getByRole("link", { name: t("recovery.back") }).click();
     await expect.element(loginShown()).toBeVisible();
     expect(app.location()).toBe("/login");

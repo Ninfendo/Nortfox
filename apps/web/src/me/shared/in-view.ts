@@ -6,19 +6,22 @@
 // back as a dialog closes, nor where the control has it already and an error
 // comes under it, or the page over it grows. On a phone, or with a large
 // font, it may then be outside the window, or outside the part of a dialog
-// that shows.
+// that shows. What a card of Säkerhet says of its change stands right under
+// its button (security/card.tsx), and shows with the button.
 
 /**
  * Brings a control that has the focus into the window, and leaves the page
  * where it is when the control stands there already. A field brings its form
  * along, with its text, its error and its buttons, or what of that has room:
- * the field with its error goes first, and the field itself before all. The
- * room for the focus ring is the place's own, `scroll-my-2` on what stands in
- * it (profile-layout.tsx, verification/verify-dialog.tsx).
+ * the field with its error goes first, and the field itself before all. A
+ * card's button brings what the card says of its change. The room for the
+ * focus ring is the place's own, `scroll-my-2` on what stands in it
+ * (profile-layout.tsx, verification/verify-dialog.tsx).
  */
 export function bringIntoView(control: Element | null | undefined): void {
   const field = control?.closest("[data-slot=field]");
-  for (const part of [field?.closest("form"), field, control]) {
+  const status = control?.closest("section")?.querySelector("[data-slot=card-status]:not(:empty)");
+  for (const part of [field?.closest("form") ?? status, field, control]) {
     part?.scrollIntoView({ block: "nearest" });
   }
 }

@@ -8,9 +8,11 @@
 // another is chosen, and then asks for the password. Each change ends the
 // person's other sessions: this page stays signed in, also after a new load,
 // and a second browser, which keeps its session until then, shows the login
-// page. Each test has a person of its own, at example.org, who gives a wrong
+// page. The card says that the change is made, in the window with its button,
+// also on a phone. Each test has a person of its own, at example.org, who gives a wrong
 // password fewer than five times. The texts come from the catalogues.
 
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { signInHere } from "./support/pages.ts";
 import { WRONG_PASSWORD, clientOf, passwordOf, refusesWrongPassword, signInNewPerson, statusOf, verification, verifyWith, writesOf } from "./support/personal.ts";
@@ -36,6 +38,14 @@ const { t } = meTexts;
 const SHORT = "elva tecken";
 const NEW = "ett nytt lösenord i webbsviten";
 
+/** The card says it under its button, which has the focus, and both stand whole in the window. */
+async function saysInTheWindow(page: Page, words: string, button: Locator): Promise<void> {
+  await expect(statusOf(page, words)).toBeVisible();
+  await expect(button).toBeFocused();
+  await expect(statusOf(page, words)).toBeInViewport({ ratio: 1 });
+  await expect(button).toBeInViewport({ ratio: 1 });
+}
+
 test("Byt lösenord: a short new password and a wrong current one on their fields; this page stays signed in, and a second context is signed out (S1)", async ({ page, browser }) => {
   const someone = await signInNewPerson(page, "Signe Ek", "signe.ek");
   const elsewhere = await signInElsewhere(browser, someone);
@@ -53,10 +63,9 @@ test("Byt lösenord: a short new password and a wrong current one on their field
   await stillSignedIn(elsewhere);
 
   await changePassword(page, someone.password, NEW);
-  await expect(statusOf(page, t("me.notice.password"))).toBeVisible();
+  await saysInTheWindow(page, t("me.notice.password"), changePasswordOf(page));
   await expect(oldPasswordOf(page)).toHaveValue("");
   await expect(newPasswordOf(page)).toHaveValue("");
-  await expect(changePasswordOf(page)).toBeFocused();
 
   // This page's session is as it was, and the other browser's has ended. The new password signs in there.
   await page.reload();
@@ -70,6 +79,8 @@ test("Tvåstegsverifiering: the person's choice, Spara unavailable until it chan
   const someone = await signInNewPerson(page, "Truls Ek", "truls.ek");
   const elsewhere = await signInElsewhere(browser, someone);
   const client = await clientOf(page);
+  // A phone, where the section's top and this card's button are far apart.
+  await page.setViewportSize({ width: 360, height: 640 });
   await openSecurity(page);
   const save = saveChoiceOf(page);
   const unavailable = async () => {
@@ -89,11 +100,12 @@ test("Tvåstegsverifiering: the person's choice, Spara unavailable until it chan
   await expect(passwordOf(page)).toBeFocused();
   await stillSignedIn(elsewhere);
   await verifyWith(page, someone.password);
-  await expect(statusOf(page, t("me.notice.two-step"))).toBeVisible();
   await expect(verification(page)).toHaveCount(0);
+  await saysInTheWindow(page, t("me.notice.two-step"), save);
   await expect(choiceOf(page, "every_login")).toBeChecked();
-  await expect(save).toBeFocused();
   await unavailable();
+  // Its reason has no tip beside the text, which it would seem to deny.
+  await expect(page.locator("[data-slot=reason-tip]")).toHaveCount(0);
   expect((await client.getMe()).twoStep).toBe("every_login");
 
   // This page's session is as it was, and shows the choice again. The other browser's has ended.

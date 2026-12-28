@@ -16,24 +16,14 @@ import { page, userEvent } from "vitest/browser";
 import { SESSION, NO_METHODS, deferred, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { CODE, PASSWORD, WRONG_CODE, button, field, notice, open, password, personServer, profileOf, row, valueOf, verify } from "../../../test/personal-rows.ts";
+import { RING, inWindow, placeAt, placeLow } from "../../../test/in-window.ts";
 import { renderApp } from "../../../test/render-app.tsx";
 import { tapWithAStillFinger } from "../../../test/still-press.ts";
 
 const PIN = "19900101-2385";
 const WITH_BANKID: Partial<Operations> = { getLoginMethods: () => Promise.resolve({ ...NO_METHODS, bankId: true }) };
-/** The focus ring's 2 px, 2 px from the control (docs/design/rules.md, section 9). */
-const RING = 4;
 
 const dialogs = () => page.getByRole("dialog").elements();
-/** Whether the element stands whole in the window, with room for `around` px over and under it. */
-function inWindow(element: Element | null | undefined, around = 0): boolean {
-  const { top, bottom } = element?.getBoundingClientRect() ?? { top: -Infinity, bottom: Infinity };
-  return top >= around && bottom <= window.innerHeight - around;
-}
-/** Scrolls the page until the element's top stands `top` px from the window's top, or as near as the page can. */
-function placeAt(element: Element, top: number): void {
-  window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - top);
-}
 
 async function shown(client: Operations) {
   await renderApp(client, "/me");
@@ -68,7 +58,7 @@ describe("after a saved change, Ändra has the focus inside the window", () => {
     await shown(personServer().client());
     // As low in the window as the browser leaves it.
     const change = button("Ändra mobilnummer");
-    placeAt(change.element(), height - change.element().getBoundingClientRect().height - RING);
+    placeLow(change.element());
     (change.element() as HTMLElement).focus({ preventScroll: true });
     await userEvent.keyboard("{Enter}");
     await expect.element(field("Mobilnummer")).toHaveFocus();

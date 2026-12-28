@@ -16,8 +16,12 @@
 // page shows the choice over what it showed last (shared/read-place.tsx).
 //
 // A change whose dialog closed while it ran may be saved all the same. The
-// notice says so then too, in whatever section the person has gone to, and
-// the card shows what is saved.
+// card says so then too, or the notice of the section that the person has
+// gone to, and the card shows what is saved.
+//
+// "Spara" has the focus once the dialog has closed, and is unavailable again:
+// nothing is changed since. While the card says that the choice is saved, that
+// reason has no tip, which would seem to deny it.
 
 import type { Me, Session } from "@nortfox/client";
 import { message, type AnyTextKey, type Message } from "@nortfox/i18n";
@@ -27,11 +31,10 @@ import { useClient } from "../../api/client.ts";
 import { useOnline } from "../../app/online.ts";
 import { ME_QUERY_KEY } from "../../app/session.tsx";
 import { useMeCache } from "../shared/me-cache.ts";
-import { useNotices } from "../shared/notices.tsx";
 import type { ShowMeanwhile } from "../shared/read-place.tsx";
 import { useMeTexts } from "../texts.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
-import { CARD_BUTTON, Card } from "./card.tsx";
+import { CARD_BUTTON, Card, CardStatus, useTold } from "./card.tsx";
 
 type TwoStep = NonNullable<Me["twoStep"]>;
 
@@ -53,7 +56,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
   const { t } = texts;
   const client = useClient();
   const { online } = useOnline();
-  const { say } = useNotices();
+  const { told, tell, forget } = useTold();
   const { now, readAgain } = useMeCache();
   const button = useRef<HTMLButtonElement>(null);
   const legendId = useId();
@@ -74,7 +77,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
     }
     void readAgain();
     setChosen(undefined);
-    say(message("me.notice.two-step"));
+    tell(message("me.notice.two-step"), "done");
   };
   return (
     <Card title={t("me.security.two-step-title")}>
@@ -87,6 +90,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
           value={shown ?? null}
           onValueChange={(choice) => {
             setChosen(choice as TwoStep);
+            forget();
           }}
         >
           {CHOICES.map(([choice, words]) => (
@@ -103,12 +107,14 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
         variant="outline"
         className={CARD_BUTTON}
         disabledReason={online ? (shown === twoStep ? t("recovery.not-changed") : undefined) : t("outside.needs-connection")}
+        withoutTip={online && told !== undefined}
         onClick={() => {
           setAsks(true);
         }}
       >
         {t("me.personal.save")}
       </Button>
+      <CardStatus told={told} />
       {shown !== undefined && (
         <VerifyDialog
           session={session}
@@ -118,6 +124,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
             await client.updateTwoStep({ ...change, verification }, options);
             return change.twoStep;
           }}
+          notDone={t("me.security.two-step-unsure")}
           onDone={saved}
           onClose={() => {
             setAsks(false);

@@ -15,7 +15,10 @@
 // dialog while the code is made, or after a try that got no answer, may have
 // no code that works: the card says that, or the notice of the section that
 // they have gone to. An answer that comes that late is dropped before it gets
-// into any state.
+// into any state. And a code that goes from the screen before the person has
+// said that it is saved, with the browser's Back or as the browser leaves the
+// page, may be lost to them: they are told that the old one is dead. Not once
+// there is a personnummer, since no code counts then.
 //
 // One call for a code is on its way at a time. The server may end two in
 // another order than they were sent, and the code on the screen would then
@@ -26,18 +29,16 @@
 import type { RecoveryCode, Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
-import { Clock, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { useClient } from "../../api/client.ts";
 import { useOnline } from "../../app/online.ts";
 import { useMeCache } from "../shared/me-cache.ts";
-import { useNotices } from "../shared/notices.tsx";
 import { useRowFocus } from "../shared/row-focus.ts";
 import type { SecretBox } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
-import { useClosed } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
-import { AnswerLost, CARD_BUTTON, Card } from "./card.tsx";
+import { AnswerLost, CARD_BUTTON, Card, CardStatus, useTold } from "./card.tsx";
 import { CLOSED, RecoveryDialog } from "./recovery-dialog.tsx";
 
 /** The people whose call for a code runs, by user id. The call outlives the card, and so does this. */
@@ -83,41 +84,36 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
   const { t } = useMeTexts();
   const client = useClient();
   const { online } = useOnline();
-  const { say } = useNotices();
   const { readAgain } = useMeCache();
-  const closed = useClosed();
+  const { told, tell, forget } = useTold();
   const runs = useSyncExternalStore(onMaking, () => making.has(session.user.id));
   const { row, first, onFocus, onBlur } = useRowFocus("button, [tabindex]");
   const heading = useRef<HTMLHeadingElement>(null);
   const [asks, setAsks] = useState(false);
   // The new code, while its dialog is open.
   const [made, setMade] = useState<SecretBox<RecoveryCode>>(CLOSED);
-  // What became of a code that the person never saw: it was made, or it may have been.
-  const [unseen, setUnseen] = useState<"made" | "unsure" | undefined>(undefined);
+  // Whether the server has made a code whose answer never came.
+  const [lost, setLost] = useState(false);
   // Whether the server has said that there is a personnummer, before getMe did.
   const [refused, setRefused] = useState(false);
-  // Whether the person has been told what became of the code that they asked for last.
-  const told = useRef(false);
+  const locked = refused || personalIdentityNumber !== undefined;
+  // Whether the person knows what became of the code that they asked for last.
+  const knows = useRef(false);
   const close = useCallback(() => {
     setMade(CLOSED);
   }, []);
   /** The person has gone from a code that the server has made, or may have. */
   const gaveUp = () => {
-    if (told.current) {
-      return;
-    }
-    told.current = true;
-    if (closed()) {
-      say(message("me.security.recovery-unsure"));
-    } else {
-      setUnseen("unsure");
+    if (!knows.current) {
+      knows.current = true;
+      tell(message("me.security.recovery-unsure"), "unsure");
     }
   };
   return (
     <Card title={t("me.security.recovery")}>
       {/* The button and the reason take each other's place, and the one that stands there gets the focus of a dialog that closes. */}
       <div ref={row} onFocus={onFocus} onBlur={onBlur} className="flex flex-col gap-4">
-        {refused || personalIdentityNumber !== undefined ? (
+        {locked ? (
           <p tabIndex={-1} className="flex items-start gap-2 rounded-md bg-muted px-2 py-1">
             <Lock aria-hidden className="mt-0.5 size-4 shrink-0" />
             <span className="min-w-0">{t("me.security.recovery-locked")}</span>
@@ -125,16 +121,7 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
         ) : (
           <>
             <p>{t("me.security.recovery-intro")}</p>
-            {unseen === "made" && <AnswerLost>{t("me.security.recovery-lost")}</AnswerLost>}
-            {/* It says aria-live too, so the text is read as the dialog closes (shared/notices.tsx). */}
-            <div role="status" aria-live="polite" className="empty:sr-only">
-              {unseen === "unsure" && (
-                <p className="flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink">
-                  <Clock aria-hidden className="mt-0.5 size-4 shrink-0" />
-                  <span className="min-w-0">{t("me.security.recovery-unsure")}</span>
-                </p>
-              )}
-            </div>
+            {lost && <AnswerLost>{t("me.security.recovery-lost")}</AnswerLost>}
             <Button
               type="button"
               variant="outline"
@@ -142,13 +129,15 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
               busy={runs && !asks}
               disabledReason={online ? undefined : t("outside.needs-connection")}
               onClick={() => {
-                told.current = false;
-                setUnseen(undefined);
+                knows.current = false;
+                setLost(false);
+                forget();
                 setAsks(true);
               }}
             >
               {t("me.security.recovery-new")}
             </Button>
+            <CardStatus told={told} />
           </>
         )}
       </div>
@@ -167,14 +156,14 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
         }}
         onRefused={({ code }) => {
           if (code === "answer-shown-once") {
-            setUnseen("made");
+            setLost(true);
           } else if (code === "personal-identity-number-set") {
             setRefused(true);
             void readAgain();
           } else {
             return false;
           }
-          told.current = true;
+          knows.current = true;
           return true;
         }}
         onUnsure={gaveUp}
@@ -188,7 +177,17 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
         }}
       />
       {/* It stands outside what a personnummer takes away: one that another tab adds must not close it. */}
-      <RecoveryDialog made={made} heading={heading} onClose={close} finalFocus={first} />
+      <RecoveryDialog
+        made={made}
+        heading={heading}
+        onClose={close}
+        onUnsaved={() => {
+          if (!locked) {
+            tell(message("me.security.recovery-unsaved"), "unsure");
+          }
+        }}
+        finalFocus={first}
+      />
     </Card>
   );
 }

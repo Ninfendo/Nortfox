@@ -18,7 +18,8 @@
 // (issue #148, X6). So do the rows of Personuppgifter once they are open,
 // and its dialogs, where Tab stays; Esc closes each, and focus goes back to
 // what opened it; and so do the cards of Säkerhet, the dialog of its
-// choice, and the new authenticator app's secret. The link to the
+// choice, the new authenticator app's secret, and the dialog of the new
+// recovery code, which Esc closes only once its box is ticked. The link to the
 // operator's site is the last stop of the two sections that have one, and of
 // the login page and the invitation page, also at phone width (issue #245).
 

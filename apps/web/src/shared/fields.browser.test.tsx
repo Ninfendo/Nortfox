@@ -25,6 +25,7 @@ const EMAIL = t("recovery.email");
 const MOBILE = t("recovery.new-mobile");
 const HINT = t("recovery.intro");
 const WRITTEN = t("recovery.email-missing");
+const AGAIN = t("outside.retry");
 
 /** The field that a test shows, with its value kept as a form keeps it, beside a text area that the test copies from. */
 function Kept({ children }: { readonly children: (value: string, onChange: (value: string) => void) => ReactNode }) {
@@ -33,6 +34,24 @@ function Kept({ children }: { readonly children: (value: string, onChange: (valu
     <>
       <textarea aria-label={CLIPBOARD} />
       {children(value, setValue)}
+    </>
+  );
+}
+
+/** The same field, which each press on a button beside it draws again. */
+function DrawnAgain({ children }: { readonly children: (value: string, onChange: (value: string) => void) => ReactNode }) {
+  const [, setDrawn] = useState(0);
+  return (
+    <>
+      <Kept>{children}</Kept>
+      <button
+        type="button"
+        onClick={() => {
+          setDrawn((drawn) => drawn + 1);
+        }}
+      >
+        {AGAIN}
+      </button>
     </>
   );
 }
@@ -154,6 +173,39 @@ describe("the text fields", () => {
     await renderInLanguage("sv", field(WRITTEN));
     await expect.element(input(TEXT)).toHaveAccessibleDescription(WRITTEN);
     await expect.element(page.getByRole("alert")).toHaveTextContent(WRITTEN);
+  });
+});
+
+describe("a secret's field", () => {
+  const SECRET = "417305";
+
+  it.each<readonly [string, string, (value: string, onChange: (value: string) => void) => ReactNode]>([
+    ["a password", PASSWORD, (value, onChange) => <PasswordField label={PASSWORD} autoComplete="new-password" value={value} onChange={onChange} />],
+    ["a one-time code", CODE, (value, onChange) => <CodeField label={CODE} value={value} onChange={onChange} />],
+    ["a text that its form calls a secret", TEXT, (value, onChange) => <TextField label={TEXT} secret value={value} onChange={onChange} />],
+  ])("%s stands in no attribute, so the page's HTML does not hold it: as it is typed, once its field is left, and when the page is drawn again", async (_, label, draws) => {
+    await renderInLanguage("sv", <DrawnAgain>{draws}</DrawnAgain>);
+    await userEvent.click(input(label));
+    for (const digit of SECRET) {
+      await userEvent.keyboard(digit);
+      expect(document.documentElement.outerHTML).not.toMatch(/value="[^"]*4/u);
+    }
+    await userEvent.click(page.getByRole("button", { name: AGAIN, exact: true }));
+    await expect.element(input(label)).toHaveValue(SECRET);
+    expect(input(label).element().getAttribute("value") ?? "").toBe("");
+    expect(document.documentElement.outerHTML).not.toContain(SECRET);
+    // It can be edited, and emptied, as any other.
+    await userEvent.click(input(label));
+    await userEvent.keyboard("{End}{Backspace}");
+    await expect.element(input(label)).toHaveValue(SECRET.slice(0, -1));
+    await userEvent.fill(input(label), "");
+    await expect.element(input(label)).toHaveValue("");
+  });
+
+  it("one that stands on the page with its value from the start has none in its attribute either", async () => {
+    await renderInLanguage("sv", <CodeField label={CODE} value={SECRET} onChange={() => undefined} />);
+    await expect.element(input(CODE)).toHaveValue(SECRET);
+    expect(document.documentElement.outerHTML).not.toContain(SECRET);
   });
 });
 

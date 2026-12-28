@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../../test/fake-client.ts";
 import { held } from "../../../test/held.ts";
-import { goOffline, goOnline } from "../../../test/online.ts";
+import { RING, inWindow, placeLow } from "../../../test/in-window.ts";
+import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, cancel, dialog, notice, password, save, verify } from "../../../test/personal-rows.ts";
 import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { card, securityServer, showSecurity } from "../../../test/security-cards.ts";
@@ -35,6 +36,10 @@ const group = () => page.getByRole("radiogroup", { name: "Fråga efter koden fr�
 const radio = (name: string) => group().getByRole("radio", { name, exact: true });
 /** The choices that the group shows as chosen, by their words. */
 const chosen = () => [...document.querySelectorAll("[role=radio][aria-checked=true]")].map((one) => one.closest("label")?.textContent);
+/** What the card's own status says, under "Spara". */
+const status = (text: string) => card(CARD).getByRole("status").filter({ hasText: text });
+/** The tip over a control, which says why it is unavailable. */
+const tip = () => document.querySelector("[data-slot=reason-tip]")?.textContent;
 /** Why "Spara" is unavailable, or nothing when it is not. */
 const reason = () => {
   const button = [...document.querySelectorAll("#content button")].find((one) => one.textContent === "Spara");
@@ -150,6 +155,62 @@ describe("a changed choice", () => {
     expect(reason()).toBe(UNCHANGED);
     await expect.poll(() => getMe.mock.calls.length).toBe(reads + 1);
     expect(app.location()).toBe("/me/security");
+  });
+
+  it.each([
+    { width: 320, height: 640 },
+    { width: 390, height: 664 },
+    { width: 768, height: 900 },
+    { width: 1280, height: 720 },
+    { width: 1280, height: 800 },
+  ])("once it is saved, the card says so under Spara, which has the focus, both in the window, and no tip says that nothing is changed: $width x $height", async ({ width, height }) => {
+    await page.viewport(width, height);
+    await showSecurity(securityServer().client());
+    await userEvent.click(radio(EVERY_LOGIN));
+    placeLow(save().element());
+    await userEvent.click(save());
+    await verify();
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(save()).toHaveFocus();
+    await expect.poll(() => inWindow(save().element(), RING)).toBe(true);
+    expect(inWindow(status(DONE).element())).toBe(true);
+    expect(notice(DONE).elements()).toHaveLength(1);
+    // Its description says it still, for a screen reader.
+    expect(reason()).toBe(UNCHANGED);
+    expect(tip()).toBeUndefined();
+    // Offline is another reason, and its tip shows.
+    goOffline();
+    await expect.poll(tip).toBe("Kräver anslutning");
+    goOnline();
+    await expect.poll(tip).toBeUndefined();
+  });
+
+  it("what the card says of it is over once the person makes another choice, and the tip then says again that nothing is changed", async () => {
+    await showSecurity(securityServer().client());
+    await asks(EVERY_LOGIN);
+    await verify();
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await userEvent.click(radio(NEW_DEVICE));
+    await expect.element(status(DONE)).not.toBeInTheDocument();
+    await userEvent.click(radio(EVERY_LOGIN));
+    expect(reason()).toBe(UNCHANGED);
+    await userEvent.hover(save());
+    await expect.poll(tip).toBe(UNCHANGED);
+    await userEvent.unhover(save());
+  });
+
+  it("that gets no answer may be saved, so the dialog does not say that it is not; Försök igen settles it", async () => {
+    const { client, updateTwoStep } = securityServer();
+    updateTwoStep.mockRejectedValueOnce(dropped());
+    await showSecurity(client());
+    await asks(EVERY_LOGIN);
+    await verify();
+    await expect.element(dialog().getByRole("alert").getByText("Servern svarade inte som väntat. Det är inte säkert att valet är sparat.", { exact: true })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: t("outside.retry"), exact: true }));
+    await expect.element(status(DONE)).toBeVisible();
+    expect(new Set(updateTwoStep.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey)).size).toBe(1);
   });
 
   it("offers no BankID in a session from a BankID login, and says why (V2's half)", async () => {

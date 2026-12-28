@@ -18,13 +18,15 @@ import { ANOTHER_IN_COMPANY, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_O
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { held } from "../../../test/held.ts";
 import { holdIdleClock } from "../../../test/idle-clock.ts";
-import { watched, watchedLater } from "../../../test/in-memory.ts";
+import { heldByReact, watched, watchedElement, watchedLater } from "../../../test/in-memory.ts";
+import { RING, inWindow, placeLow } from "../../../test/in-window.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, button, cancel, dialog, field, notice, password, verify } from "../../../test/personal-rows.ts";
 import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderAppInHistory } from "../../../test/render-app.tsx";
 import { CODES, card, securityServer, showSecurity } from "../../../test/security-cards.ts";
+import { clickAt, placeIn } from "../../../test/still-press.ts";
 import { renderInLanguage } from "../../../test/texts.tsx";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
@@ -45,6 +47,7 @@ const NOT_SAVED = "Bekräfta att du har sparat koden.";
 const LOCKED = "Ditt NortFox ID har ett personnummer, och då gäller ingen återställningskod.";
 const LOST = "Koden kan inte visas igen. Den har redan ersatt den gamla, så du behöver en ny. Välj Skapa en ny återställningskod.";
 const UNSURE = "Den gamla återställningskoden kan ha slutat gälla. Skapa en ny, så att du har en som gäller.";
+const UNSAVED = "Den gamla återställningskoden gäller inte längre. Har du inte sparat den nya, skapa en till.";
 const PIN = "19900101-2385";
 const DETAIL = "Made-up detail of the server.";
 const CODE = CODES[0];
@@ -59,6 +62,10 @@ const locked = () => card(CARD).getByText(LOCKED, { exact: true });
 const retry = () => page.getByRole("button", { name: t("outside.retry"), exact: true });
 /** What the card says of a code that may have been made. */
 const unsure = () => card(CARD).getByRole("status").filter({ hasText: UNSURE });
+/** What the card says of a code that went before the person had said that it was saved. */
+const unsaved = () => card(CARD).getByRole("status").filter({ hasText: UNSAVED });
+/** What every status of the page says. */
+const allStatuses = () => page.getByRole("status").elements().map((one) => one.textContent).join("");
 /** What the page and its fields hold. */
 const onPage = () => [document.documentElement.outerHTML, ...[...document.querySelectorAll("input")].map(({ value }) => value)].join("\n");
 const leavePage = () => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
@@ -650,6 +657,39 @@ describe("a person who gives up on the code while it is made", () => {
     await closes();
   });
 
+  it("after a try that got no answer, whose next try is refused, the card says nothing: the server would have told that the code was made, so the old one counts", async () => {
+    const server = securityServer();
+    server.createRecoveryCode.mockRejectedValueOnce(dropped()).mockRejectedValueOnce(wrongPassword());
+    await showSecurity(server.client());
+    await asks("another-made-up-password");
+    await userEvent.click(retry());
+    await expect.element(password()).toHaveAccessibleDescription("Lösenordet stämmer inte.");
+    await userEvent.click(cancel());
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(make()).toHaveFocus();
+    await aWhile();
+    expect(allStatuses()).toBe("");
+    expect(card(CARD).getByRole("alert").elements()).toEqual([]);
+  });
+
+  it.each([
+    [360, 640],
+    [1280, 800],
+  ])("what the card says of it stands under Skapa en ny återställningskod, inside a window of %i x %i", async (width, height) => {
+    await page.viewport(width, height);
+    const server = securityServer();
+    server.createRecoveryCode.mockRejectedValueOnce(dropped());
+    await showSecurity(server.client());
+    placeLow(make().element());
+    await asks();
+    await expect.element(dialog().getByRole("alert")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(unsure()).toBeVisible();
+    await expect.poll(() => inWindow(make().element(), RING)).toBe(true);
+    expect(inWindow(unsure().element())).toBe(true);
+  });
+
   it("while a try runs that is then refused, the card says nothing: the old code counts", async () => {
     const out = held<RecoveryCode>();
     await showSecurity(securityServer().client({ createRecoveryCode: (_, options) => out.call(options) }));
@@ -738,13 +778,43 @@ describe("what the page keeps of the code (O1, O3 and O5's halves)", () => {
     }
     leavePage();
     expectGone();
-    // Shown again, the page has the card as it was before.
+    // Shown again, the page has the card as it was before, which says that the old code is dead when the person had not said that the new one was saved.
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(make()).toBeVisible();
+    expect(allStatuses()).toBe(ticked ? "" : UNSAVED);
+    expect(unsaved().elements()).toHaveLength(ticked ? 0 : 1);
     // And a new code's box is clear.
     await asks();
     await shows();
     await expect.element(box()).not.toBeChecked();
+    expect(document.body.textContent).not.toContain(UNSAVED);
+  });
+
+  it("goes with the tab's memory of it as the browser leaves the page while the session cannot be read, with the dialog off the screen", async () => {
+    const server = securityServer(SESSION_IN_COMPANY);
+    await showSecurity(server.client());
+    await asks();
+    await shows();
+    server.getSession.mockImplementation(() => Promise.reject(refusal(500, "internal-error", DETAIL)));
+    anotherTabTells("company");
+    await expect.element(page.getByRole("alert").filter({ hasText: t("app.session-failed") })).toBeVisible();
+    await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    expect(heldByReact(CODE)).not.toEqual([]);
+    leavePage();
+    expect(heldByReact(CODE)).toEqual([]);
+    expectGone();
+  });
+
+  it("the password that verified it has gone from the tab's memory while the code shows", async () => {
+    await showSecurity(securityServer().client());
+    await userEvent.click(make());
+    await expect.poll(() => document.activeElement?.getAttribute("autocomplete")).toBe("current-password");
+    await userEvent.keyboard(PASSWORD);
+    const kept = watchedElement(() => password().element());
+    await clickAt(placeIn(button("Verifiera").element()));
+    await shows();
+    await expect.poll(kept).toBe(false);
+    expect(heldByReact(PASSWORD)).toEqual([]);
   });
 
   it("takes the address of its file with it as the browser leaves the page right after Ladda ner kodfil, in the event itself (S5)", async () => {
@@ -814,16 +884,62 @@ describe("what the page keeps of the code (O1, O3 and O5's halves)", () => {
     expect(await made.alive()).toBe(1);
     leavePage();
     expect(await made.alive()).toBe(0);
+    expect(heldByReact(CODE)).toEqual([]);
   });
 
   it("goes from the box that the card keeps it in as the browser leaves the page, in the event itself: React may keep the box itself for longer", async () => {
     const made: SecretBox<RecoveryCode> = { secret: { code: CODE } };
     const closes = vi.fn();
-    await renderInLanguage("sv", <RecoveryDialog made={made} heading={{ current: null }} onClose={closes} finalFocus={() => null} />);
+    const tells = vi.fn();
+    await renderInLanguage("sv", <RecoveryDialog made={made} heading={{ current: null }} onClose={closes} onUnsaved={tells} finalFocus={() => null} />);
     await expect.element(codeDialog().getByText(CODE, { exact: true })).toBeVisible();
     leavePage();
     expect(made.secret).toEqual({ code: "" });
-    expect(closes).toHaveBeenCalledOnce();
+    expect(closes).toHaveBeenCalled();
+    expect(tells).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["clear", 1280, 800],
+    ["clear", 360, 640],
+    ["cleared again", 1280, 800],
+    ["ticked", 1280, 800],
+  ] as const)("a person who presses the browser's Back with the box %s, in a window of %i x %i, is told in the section that then shows that the old code is dead, unless the box was ticked", async (how, width, height) => {
+    await fromAnotherSection(securityServer().client());
+    await asks();
+    await shows();
+    for (let press = 0; press < { clear: 0, ticked: 1, "cleared again": 2 }[how]; press += 1) {
+      await userEvent.click(box());
+    }
+    await page.viewport(width, height);
+    await goesBack();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    if (how === "ticked") {
+      await aWhile();
+      expect(allStatuses()).toBe("");
+    } else {
+      await expect.element(notice(UNSAVED)).toBeVisible();
+      await expect.poll(() => inWindow(notice(UNSAVED).element())).toBe(true);
+    }
+    expectGone();
+    // Forward does not bring the code back.
+    history.forward();
+    await expect.element(make()).toBeVisible();
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    expectGone();
+  });
+
+  it("a code that goes with its section once the person has a personnummer says nothing: no code counts any more", async () => {
+    const server = securityServer();
+    await fromAnotherSection(server.client());
+    await asks();
+    await shows();
+    server.becomes({ ...server.me(), personalIdentityNumber: PIN });
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(page.getByText(LOCKED, { exact: true })).toBeInTheDocument();
+    await goesBack();
+    await aWhile();
+    expect(allStatuses()).toBe("");
   });
 
   it.each<readonly [string, () => Promise<void>]>([

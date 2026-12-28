@@ -11,15 +11,19 @@
 // (shared/secret-views.ts), never in a cache, an address or storage. It goes
 // when the dialog closes, with the card, and when the browser leaves the
 // page, whether or not the box is ticked: the browser may keep the page as
-// it stands. The dialog leaves the screen, and comes back with its code,
-// while the session cannot be read after another tab's news
-// (shared/over-page.ts), and a file of the app that fails reloads the page
-// only once it has closed (app/chunk-reload.tsx): a reload would not bring
-// the code back.
+// it stands. The browser's Back takes the dialog with its section too. When
+// it goes before the box is ticked, the card is told, since the person may
+// have no code that works. What the dialog holds gets the box, not the code
+// as a text: React keeps what it got last for longer.
+//
+// The dialog leaves the screen, and comes back with its code, while the
+// session cannot be read after another tab's news (shared/over-page.ts), and
+// a file of the app that fails reloads the page only once it has closed
+// (app/chunk-reload.tsx): a reload would not bring the code back.
 
 import type { RecoveryCode } from "@nortfox/client";
 import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Field, FieldError } from "@nortfox/ui";
-import { useCallback, useId, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { bringsFocusIntoView, focusWrong } from "../shared/in-view.ts";
@@ -45,18 +49,33 @@ export interface RecoveryDialogProps {
   readonly heading: RefObject<HTMLHeadingElement | null>;
   /** Takes the code from the card, which closes the dialog. */
   readonly onClose: () => void;
+  /** The code has gone from the page with the box clear, so the person may have no code. */
+  readonly onUnsaved: () => void;
   /** What takes the focus once the dialog has closed. */
   readonly finalFocus: () => HTMLElement | null;
 }
 
-export function RecoveryDialog({ made, heading, onClose, finalFocus }: RecoveryDialogProps) {
+export function RecoveryDialog({ made, heading, onClose, onUnsaved, finalFocus }: RecoveryDialogProps) {
   const [tick, setTick] = useState<Tick>("clear");
+  const open = made !== CLOSED;
+  // What a code that goes now tells the card.
+  const goes = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    goes.current = open && tick !== "ticked" ? onUnsaved : undefined;
+  });
   const drop = useCallback(() => {
+    goes.current?.();
     made.secret = NONE;
     setTick("clear");
     onClose();
   }, [made, onClose]);
-  const open = made !== CLOSED;
+  // The dialog goes with its section, once the card says that it has left the page (useTold).
+  useEffect(
+    () => () => {
+      goes.current?.();
+    },
+    [],
+  );
   useSecretView(open ? drop : undefined);
   useHoldsReload(open);
   // The code and its box are in the state here and in the card, so the dialog need not stay in the document while the page is covered.
@@ -80,14 +99,14 @@ export function RecoveryDialog({ made, heading, onClose, finalFocus }: RecoveryD
         className="w-[440px] max-w-[calc(100%-2rem)]"
       >
         {/* The key takes the code, and the address of its file, from the document as the dialog closes, not when it has faded. */}
-        <CodeOnce key={open ? "open" : "closed"} code={made.secret.code} heading={heading} tick={tick} onTick={setTick} onClose={drop} />
+        <CodeOnce key={open ? "open" : "closed"} made={made} heading={heading} tick={tick} onTick={setTick} onClose={drop} />
       </DialogContent>
     </Dialog>
   );
 }
 
 interface CodeOnceProps {
-  readonly code: string;
+  readonly made: SecretBox<RecoveryCode>;
   readonly heading: RefObject<HTMLHeadingElement | null>;
   readonly tick: Tick;
   readonly onTick: (tick: Tick) => void;
@@ -95,11 +114,12 @@ interface CodeOnceProps {
 }
 
 /** What the dialog holds: the code, how to save it, and the box that says that it is saved. */
-function CodeOnce({ code, heading, tick, onTick, onClose }: CodeOnceProps) {
+function CodeOnce({ made, heading, tick, onTick, onClose }: CodeOnceProps) {
   const { t } = useMeTexts();
   const box = useRef<HTMLElement>(null);
   const errorId = useId();
   const missing = tick === "missing";
+  const { code } = made.secret;
   /** "Tillbaka" and "Fortsätt", which both need the box. */
   const leave = () => {
     if (tick === "ticked") {

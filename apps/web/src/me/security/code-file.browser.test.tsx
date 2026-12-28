@@ -52,6 +52,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -73,8 +74,13 @@ describe("Ladda ner kodfil", () => {
   it("revokes the file's address in the next task, once the browser has the link, and no link and no address stay on the page (S5)", async () => {
     await renderInLanguage("sv", <CodeFileButton code={CODE} />);
     expect(document.querySelectorAll("a")).toHaveLength(0);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    // The press does both before it returns.
     press();
-    await expect.poll(did).toContain("pressed");
+    expect(did()).toEqual(["made", "pressed"]);
+    // The timers that are due at once, and none that waits longer: the next task has come.
+    vi.advanceTimersByTime(0);
+    vi.useRealTimers();
     await expect.poll(did).toEqual(["made", "pressed", "revoked"]);
     expect(steps[2]).toEqual({ step: "revoked", url: made()[0]?.url });
     await expect.poll(() => document.querySelectorAll("a").length).toBe(0);

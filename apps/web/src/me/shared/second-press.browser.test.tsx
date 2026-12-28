@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { page, userEvent } from "vitest/browser";
 import { SESSION, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
+import { watchedElement } from "../../../test/in-memory.ts";
 import { button, cancel, dialog, field, open, password, personServer, row, save, valueOf } from "../../../test/personal-rows.ts";
 import { renderApp } from "../../../test/render-app.tsx";
 import { clickAt, doubleClickAt, holdKey, placeIn, tapAt, tapWithAStillFinger, type Place } from "../../../test/still-press.ts";
@@ -132,6 +133,22 @@ describe("a double press on Ändra", () => {
     await expect.element(field("Mobilnummer")).toHaveFocus();
   });
 
+  it("does so also when nothing keeps the first tap's button any more: the page holds it weakly", async () => {
+    const { client } = personServer(SESSION, { mobile: MOBILE });
+    await shown(client(), { width: 360, height: 740 });
+    const place = placeIn(inTheMiddle("Ändra mobilnummer"), 0.75);
+    const kept = watchedElement(() => button("Ändra mobilnummer").element());
+    const at = Date.now();
+    await tapAt(place, at);
+    await expect.element(field("Mobilnummer")).toHaveFocus();
+    await expect.poll(kept).toBe(false);
+    // Its event tells of a time right after the first one's.
+    await tapAt(place, at + 350);
+    await aWhile();
+    expect(dialogs()).toEqual([]);
+    await expect.element(field("Mobilnummer")).toHaveFocus();
+  });
+
   // Each row is a case of its own, since each waits for what must not come.
   it.each(
     [
@@ -224,6 +241,21 @@ describe("a double press on what closes a row or a dialog", () => {
     await expect.element(dialog()).toBeVisible();
     await expect.element(password()).toHaveAccessibleDescription("Lösenordet stämmer inte.");
   });
+});
+
+it("a dialog that closes at a press on its button leaves the tab's memory with what was typed in it, before the person presses anything more", async () => {
+  await shown(personServer(SESSION, { mobile: MOBILE }).client(), { width: 1280, height: 800 });
+  await open("Ändra mobilnummer");
+  await userEvent.fill(field("Mobilnummer"), OTHER_MOBILE);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(focused).toBe("Lösenord");
+  await userEvent.keyboard("made-up-password-of-elin");
+  const kept = watchedElement(() => password().element());
+  expect(await kept()).toBe(true);
+  await clickAt(placeIn(button("Verifiera").element()));
+  await expect.poll(dialogs).toEqual([]);
+  await expect.poll(() => valueOf("Mobilnummer")).toBe(OTHER_MOBILE);
+  await expect.poll(kept).toBe(false);
 });
 
 describe("a press that is no second half", () => {

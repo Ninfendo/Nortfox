@@ -15,6 +15,13 @@
 // current password does not: it is the proof alone, and after a try that got
 // no answer the same key brings the true one.
 //
+// A try that got no answer may have changed the password all the same. So the
+// card never says that it did not, but that either password may be the one
+// that counts: in the failure's look, and in the card's status where there is
+// none, as while the browser is offline or once the person types another new
+// password. It says so until an answer tells, and a person who goes to
+// another section is told there.
+//
 // The two passwords live in this card's state. They go once the password is
 // changed, with the card, and when the browser leaves the page, which it may
 // keep as it stands (shared/secret-views.ts). While a field holds one, a
@@ -37,19 +44,21 @@ import { PasswordField } from "../../shared/fields.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
 import { focusWrong } from "../shared/in-view.ts";
 import { useMeCache } from "../shared/me-cache.ts";
-import { useNotices } from "../shared/notices.tsx";
 import { useSecretView } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange } from "../verification/use-change.ts";
-import { CARD_BUTTON, Card } from "./card.tsx";
+import { CARD_BUTTON, Card, CardStatus, useTold, type Told } from "./card.tsx";
 
 /** One thing for each password, by the name that changePassword gives it. */
 type OfEach<T> = Readonly<Record<"oldPassword" | "newPassword", T>>;
 
 const NONE: OfEach<string> = { oldPassword: "", newPassword: "" };
 const ALL_THERE: OfEach<boolean> = { oldPassword: false, newPassword: false };
+
+const WAITS: Told = { words: message("me.refusal.idempotency-key-in-use"), look: "waits" };
+const UNSURE: Told = { words: message("me.security.password-unsure"), look: "unsure" };
 
 export interface PasswordCardProps {
   /** The person's e-mail address, as getMe gives it. */
@@ -60,7 +69,7 @@ export function PasswordCard({ email }: PasswordCardProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
-  const { say } = useNotices();
+  const { told, tell, forget } = useTold();
   const { readAgain } = useMeCache();
   const form = useRef<HTMLFormElement>(null);
   const oldField = useRef<HTMLInputElement>(null);
@@ -69,14 +78,20 @@ export function PasswordCard({ email }: PasswordCardProps) {
   const [passwords, setPasswords] = useState(NONE);
   // Which fields were empty as the person sent the form last.
   const [missing, setMissing] = useState(ALL_THERE);
-  const { run, busy, waits, failure, online, clear, reset } = useChange((typed: OfEach<string>, options) => client.changePassword(typed, options));
+  const { run, busy, waits, failure, unsure, online, clear, reset } = useChange((typed: OfEach<string>, options) => client.changePassword(typed, options), undefined, () => {
+    tell(UNSURE.words, UNSURE.look);
+  });
   const empty = useCallback(() => {
-    setPasswords(NONE);
+    // Another object, so React writes the card anew each time (closeAll).
+    setPasswords({ ...NONE });
     setMissing(ALL_THERE);
     reset();
   }, [reset]);
   useSecretView(empty);
   useHoldsReload(passwords.oldPassword !== "" || passwords.newPassword !== "");
+
+  // The look of a failure with "Försök igen" says it too.
+  const saysUnsure = unsure && !busy && failure?.kind !== "server-failed" && failure?.kind !== "timeout";
 
   const problem = failure?.kind === "refused" ? failure.problem : undefined;
   const ofOld = problem && fieldText(problem, "/oldPassword");
@@ -88,12 +103,19 @@ export function PasswordCard({ email }: PasswordCardProps) {
     }
   }, [failure]);
 
+  /** Takes what the person types in one of the fields: what the card said of the change before is over. */
+  const types = (typed: Partial<OfEach<string>>) => {
+    setPasswords((before) => ({ ...before, ...typed }));
+    forget();
+  };
+
   const submit = async (again: boolean) => {
     const lacks = { oldPassword: passwords.oldPassword === "", newPassword: passwords.newPassword === "" };
     const first = lacks.oldPassword ? oldField : lacks.newPassword ? newField : undefined;
     // What is missing shows before its field gets the focus.
     flushSync(() => {
       setMissing(lacks);
+      forget();
       if (first !== undefined) {
         clear();
       }
@@ -105,7 +127,7 @@ export function PasswordCard({ email }: PasswordCardProps) {
     const { done } = await run(passwords, again);
     if (done) {
       setPasswords(NONE);
-      say(message("me.notice.password"));
+      tell(message("me.notice.password"), "done");
       void readAgain();
       if (!goneFrom(form.current)) {
         button.current?.focus();
@@ -124,7 +146,7 @@ export function PasswordCard({ email }: PasswordCardProps) {
           void submit(false);
         }}
       >
-        <ChangeFailure failure={wrong === undefined ? failure : undefined} notDone={t("reset.not-changed")} busy={busy} onRetry={() => void submit(true)} />
+        <ChangeFailure failure={wrong === undefined ? failure : undefined} notDone={t("me.security.password-unsure")} busy={busy} onRetry={() => void submit(true)} />
         <input type="text" autoComplete="username" readOnly hidden value={email} />
         <PasswordField
           label={t("me.security.old-password")}
@@ -133,7 +155,7 @@ export function PasswordCard({ email }: PasswordCardProps) {
           value={passwords.oldPassword}
           readOnly={busy}
           onChange={(oldPassword) => {
-            setPasswords((typed) => ({ ...typed, oldPassword }));
+            types({ oldPassword });
           }}
           error={missing.oldPassword ? t("me.security.old-password-missing") : ofOld && texts.text(ofOld)}
         />
@@ -144,20 +166,17 @@ export function PasswordCard({ email }: PasswordCardProps) {
           value={passwords.newPassword}
           readOnly={busy}
           onChange={(newPassword) => {
-            setPasswords((typed) => ({ ...typed, newPassword }));
+            types({ newPassword });
             reset();
           }}
           hint={t("invitation.password-hint")}
           error={missing.newPassword ? t("reset.password-missing") : ofNew && texts.text(ofNew)}
         />
         <p className="text-sm text-muted-foreground">{t("me.security.password-ends")}</p>
-        {/* It says aria-live too, so the text is read behind another card's dialog (shared/notices.tsx). */}
-        <p role="status" aria-live="polite" className="text-sm empty:sr-only">
-          {waits && t("me.refusal.idempotency-key-in-use")}
-        </p>
         <Button ref={button} type="submit" className={CARD_BUTTON} busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")}>
           {t("me.security.password")}
         </Button>
+        <CardStatus told={waits ? WAITS : saysUnsure ? UNSURE : told} />
       </form>
     </Card>
   );

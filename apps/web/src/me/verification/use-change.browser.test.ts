@@ -8,6 +8,7 @@ import { SESSION, fakeClient, refusal } from "../../../test/fake-client.ts";
 import { held } from "../../../test/held.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
+import { CallFailed } from "../../api/call.ts";
 import { ClientContext } from "../../api/client.ts";
 import { SessionProvider } from "../../app/session.tsx";
 import { useChange, useClosed, type ChangeOptions } from "./use-change.ts";
@@ -396,6 +397,8 @@ describe("a change that may be made though no answer came (issue #148)", () => {
   it.each([
     ["the server failed", refusal(500, "internal-error", "Made-up.")],
     ["the network dropped it", dropped()],
+    ["the network dropped it as the browser went offline", new CallFailed({ kind: "offline" })],
+    ["none came within 30 seconds", new CallFailed({ kind: "timeout" })],
   ])("when the person gives up on it, by closing its view, getMe and the session are read again at once, and once more after five seconds, since the server may be done with it only then: %s", async (_, failure) => {
     holdTimers();
     const { run, unmount } = await changeOf(failure);
@@ -408,14 +411,78 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     await expectOneMoreRead(read);
   });
 
-  it("a refusal of the next try settles nothing: the first may be made still", async () => {
+  it.each([
+    [429, "too-many-attempts"],
+    [503, "server-busy"],
+    [422, "idempotency-key-reused"],
+  ])("a %i %s to the next try settles nothing: the first may be made still", async (status, code) => {
     holdTimers();
-    const { run, unmount } = await changeOf(dropped(), refusal(429, "too-many-attempts", "Made-up."));
+    const { run, unmount, result } = await changeOf(dropped(), refusal(status, code, "Made-up."));
     const read = readsAgain();
     await run(NAME);
     await run(NAME, true);
+    expect(result.current.unsure).toBe(true);
     await unmount();
     expect(read()).toEqual(EACH_ONCE);
+  });
+
+  it("a 422 to the next try tells that the first one made nothing: the server looks for the key's answer before it checks. So nothing is read again, and the caller hears nothing", async () => {
+    const left = [dropped(), wrong()];
+    const onUnsure = vi.fn();
+    const hook = await hookOf<Named, unknown>(() => Promise.reject(left.shift() ?? new Error("One try too many.")), new QueryClient(), undefined, onUnsure);
+    const read = readsAgain();
+    const run = () => hook.act(async () => {
+      await hook.result.current.run(NAME, true);
+    });
+    await run();
+    expect(hook.result.current.unsure).toBe(true);
+    await run();
+    expect(hook.result.current.unsure).toBe(false);
+    await hook.unmount();
+    await aWhile();
+    expect(onUnsure).not.toHaveBeenCalled();
+    expect(read()).toEqual(NOTHING_READ);
+  });
+
+  it.each<readonly [string, (hook: Awaited<ReturnType<typeof changeOf<Named>>>) => Promise<unknown>]>([
+    ["another value", ({ run }) => run({ ...NAME, name: "Elin Kilvant" })],
+    ["a reset", ({ run, act, result }) => act(() => {
+      result.current.reset();
+    }).then(() => run(NAME))],
+  ])("a 422 to a change with a key of its own, after %s, tells nothing of the one before it", async (_, another) => {
+    holdTimers();
+    const hook = await changeOf(dropped(), wrong());
+    const read = readsAgain();
+    await hook.run(NAME);
+    await another(hook);
+    expect(new Set(hook.keys()).size).toBe(2);
+    expect(hook.result.current).toMatchObject({ unsure: true, failure: { problem: { code: "verification-failed" } } });
+    await hook.unmount();
+    expect(read()).toEqual(EACH_ONCE);
+  });
+
+  it("the view knows of it, from the try that got no answer until an answer has come, also when the failure's look has gone", async () => {
+    const { run, act, result } = await changeOf(wrong(), dropped(), SAVED);
+    await run(NAME);
+    expect(result.current.unsure).toBe(false);
+    await run(NAME);
+    expect(result.current.unsure).toBe(true);
+    await act(() => {
+      result.current.reset();
+    });
+    expect(result.current).toMatchObject({ unsure: true, failure: undefined });
+    await run(NAME);
+    expect(result.current.unsure).toBe(false);
+  });
+
+  it.each([401, 403])("a %i made nothing", async (status) => {
+    const { run, unmount, result } = await changeOf(refusal(status, status === 401 ? "authentication-required" : "permission-missing", "Made-up."));
+    const read = readsAgain();
+    await run(NAME);
+    expect(result.current.unsure).toBe(false);
+    await unmount();
+    await aWhile();
+    expect(read()).toEqual(NOTHING_READ);
   });
 
   it("nothing is read again after a refusal alone, after an answer to the first try or to another change's, or when nothing was sent", async () => {
@@ -576,7 +643,10 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     }
   });
 
-  it("the caller hears of it as the view closes, and not once more when a try again that ran then is refused", async () => {
+  it.each([
+    [422, "verification-failed"],
+    [429, "too-many-attempts"],
+  ])("the caller hears of it as the view closes, and not once more when a try again that ran then is refused: %i %s", async (status, code) => {
     const write = held<typeof SAVED>();
     const onUnsure = vi.fn();
     const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), new QueryClient(), undefined, onUnsure);
@@ -593,7 +663,7 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     await sends();
     await hook.unmount();
     expect(onUnsure).toHaveBeenCalledTimes(1);
-    await ends(wrong());
+    await ends(refusal(status, code, "Made-up."));
     expect(onUnsure).toHaveBeenCalledTimes(1);
   });
 

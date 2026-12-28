@@ -13,7 +13,10 @@
 // A secret that an answer brings is gone from the page's memory by then too.
 // React keeps the state from before a change until it draws the view's place
 // again, and on a page that the browser keeps nothing does. So the state
-// holds the answer in a box, and the view's close empties the box.
+// holds the answer in a box, and the view's close empties the box. What the
+// person has typed is a text, which no box empties. So closeAll closes twice:
+// React keeps two copies of a form that stays on the page, such as "Byt
+// lösenord", and writes one of them at a time.
 
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
@@ -30,13 +33,15 @@ interface View {
 
 const views = new Set<View>();
 
-/** Closes every open view that holds a secret, and takes what they show from the page before it returns. */
+/** Closes every open view that holds a secret, and takes what they show from the page, and from both of React's copies of it, before it returns. A view that stays on the page is told twice. */
 export function closeAll(): void {
-  flushSync(() => {
-    for (const { close } of [...views]) {
-      close();
-    }
-  });
+  for (let copy = 0; copy < 2; copy += 1) {
+    flushSync(() => {
+      for (const { close } of [...views]) {
+        close();
+      }
+    });
+  }
 }
 
 // The browser leaves the page: this file loads with the pages of /me, and listens from then on.

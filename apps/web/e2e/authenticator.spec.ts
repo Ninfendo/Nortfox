@@ -110,9 +110,10 @@ test("a computed code confirms the new app: this page stays signed in, a second 
   const confirming = await freshCode(newApp);
   await appCodeOf(page).fill(confirming.code);
   await confirmAppOf(page).click();
-  await expect(statusOf(page, t("me.notice.app"))).toBeVisible();
   await showsNoSecret(page);
   await expect(changeAppOf(page)).toBeFocused();
+  // The card says it under the button, in the window.
+  await expect(statusOf(page, t("me.notice.app"))).toBeInViewport({ ratio: 1 });
 
   // This page's session is as it was, and the other browser's has ended.
   await page.reload();

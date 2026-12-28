@@ -25,7 +25,9 @@
 // "Byt autentiseringsapp" starts again with a new key and a new verification.
 // A confirmation that got no answer may be made all the same. Its "Försök
 // igen" settles it, and a person who leaves the view instead is told to keep
-// both apps: which of them counts shows at the next sign-in.
+// both apps: which of them counts shows at the next sign-in. The card says
+// that, and that the new app counts, under "Byt autentiseringsapp", until the
+// next press on it.
 //
 // The server knows one waiting secret, so the card has one call on its way at
 // a time: after a view that closed while its call ran, "Byt
@@ -45,14 +47,13 @@ import { QrCode } from "../../shared/qr-code.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
 import { focusWrong } from "../shared/in-view.ts";
 import { useMeCache } from "../shared/me-cache.ts";
-import { useNotices } from "../shared/notices.tsx";
 import { useSecretView, type SecretBox } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange, useClosed, type ChangeOptions } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
-import { AnswerLost, CARD_BUTTON, Card, CopyButton } from "./card.tsx";
+import { AnswerLost, CARD_BUTTON, Card, CardStatus, CopyButton, useTold, type Tell } from "./card.tsx";
 
 /** What the box holds once the view of the secret has closed. */
 const NONE: TotpEnrolment = { otpauthUri: "" };
@@ -74,6 +75,7 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
   // Whether the server has made a secret whose answer never came.
   const [lost, setLost] = useState(false);
   const [runs, setRuns] = useState(false);
+  const { told, tell, forget } = useTold();
   /** Says that a call of the card's runs, until it ends. */
   const tracked = async <T,>(sends: () => Promise<T>): Promise<T> => {
     setRuns(true);
@@ -101,6 +103,7 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
             disabledReason={online ? undefined : t("outside.needs-connection")}
             onClick={() => {
               setLost(false);
+              forget();
               setAsks(true);
             }}
           >
@@ -108,8 +111,9 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
           </Button>
         </>
       ) : (
-        <NewApp made={made} heading={heading} send={(body, options) => tracked(() => client.confirmTotp(body, options))} onClose={close} toButton={() => button.current?.focus()} />
+        <NewApp made={made} heading={heading} send={(body, options) => tracked(() => client.confirmTotp(body, options))} onClose={close} toButton={() => button.current?.focus()} tell={tell} />
       )}
+      <CardStatus told={told} />
       {/* It stands beside what the answer replaces, so it can give the focus to the secret's heading. */}
       <VerifyDialog
         session={session}
@@ -148,13 +152,14 @@ interface NewAppProps {
   readonly onClose: () => void;
   /** Gives the focus to the button that stands there once the view has closed. */
   readonly toButton: () => void;
+  /** Says in the card what the change did, or may have done. */
+  readonly tell: Tell;
 }
 
 /** The new app's secret, with the code that confirms it. */
-function NewApp({ made, heading, send, onClose, toButton }: NewAppProps) {
+function NewApp({ made, heading, send, onClose, toButton, tell }: NewAppProps) {
   const texts = useMeTexts();
   const { t } = texts;
-  const { say } = useNotices();
   const { readAgain } = useMeCache();
   const view = useRef<HTMLDivElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -162,7 +167,7 @@ function NewApp({ made, heading, send, onClose, toButton }: NewAppProps) {
   const [code, setCode] = useState("");
   const [short, setShort] = useState(false);
   const { run, busy, waits, failure, online, clear } = useChange(send, undefined, () => {
-    say(message("me.security.app-unsure"));
+    tell(message("me.security.app-unsure"), "unsure");
   });
   const closed = useClosed();
   const drop = useCallback(() => {
@@ -203,7 +208,7 @@ function NewApp({ made, heading, send, onClose, toButton }: NewAppProps) {
           toButton();
         }
       }
-      say(message("me.notice.app"));
+      tell(message("me.notice.app"), "done");
       void readAgain();
     }
   };

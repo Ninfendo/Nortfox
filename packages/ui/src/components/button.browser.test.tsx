@@ -131,6 +131,24 @@ describe("Button", () => {
     await expect.element(page.getByRole("button", { name: LABEL })).toHaveAccessibleDescription(`${HINT} ${REASON}`);
   });
 
+  it("without its tooltip, where a text beside it says something else of it, has its reason as the description alone, and shows the tooltip once it may, though the focus has not moved", async () => {
+    const drawn = (withoutTip: boolean) => (
+      <Button disabledReason={REASON} withoutTip={withoutTip}>
+        {LABEL}
+      </Button>
+    );
+    const shown = await render(drawn(true));
+    const button = page.getByRole("button", { name: LABEL });
+    await userEvent.tab();
+    await expect.element(button).toHaveFocus();
+    await button.hover();
+    await expect.element(button).toHaveAccessibleDescription(REASON);
+    expect(tip()).toBeNull();
+    await shown.rerender(drawn(false));
+    await expect.poll(() => tip()?.textContent).toBe(REASON);
+    await userEvent.unhover(button);
+  });
+
   it("leaves the Tab order when plainly disabled, and keeps a description that the caller gives", async () => {
     await render(
       <>

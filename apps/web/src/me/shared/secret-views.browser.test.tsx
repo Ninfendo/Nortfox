@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
+import { page, userEvent } from "vitest/browser";
+import { heldByReact } from "../../../test/in-memory.ts";
 import { closeAll, useSecretView } from "./secret-views.ts";
 
 const FIRST = "MADE-UP-SECRET-ONE";
@@ -20,6 +22,24 @@ function View({ secret, onClose }: { readonly secret: string; readonly onClose?:
         },
   );
   return <p data-testid="view">{shown}</p>;
+}
+
+/** A made-up form that stays on the page when it closes, as "Byt lösenord" does: its close empties the field. */
+function Form() {
+  const [typed, setTyped] = useState({ text: "" });
+  useSecretView(
+    useCallback(() => {
+      setTyped({ text: "" });
+    }, []),
+  );
+  return (
+    <input
+      value={typed.text}
+      onChange={(event) => {
+        setTyped({ text: event.target.value });
+      }}
+    />
+  );
 }
 
 /** What the page's document holds. */
@@ -74,6 +94,15 @@ describe("the open views that hold a secret", () => {
     // At once, in the event itself: the browser keeps the page as it then stands.
     expect(html()).not.toContain(FIRST);
     expect(html()).not.toContain(SECOND);
+  });
+
+  it("pagehide takes what was typed in a form that stays from both of React's copies of it, since nothing draws the page again while the browser keeps it", async () => {
+    await render(<Form />);
+    await userEvent.fill(page.getByRole("textbox"), FIRST);
+    expect(heldByReact(FIRST)).not.toEqual([]);
+    leave();
+    expect(heldByReact(FIRST)).toEqual([]);
+    await expect.element(page.getByRole("textbox")).toHaveValue("");
   });
 
   it("closeAll closes every view", async () => {

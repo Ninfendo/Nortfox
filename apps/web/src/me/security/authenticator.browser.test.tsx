@@ -18,7 +18,8 @@ import { takeClipboard } from "../../../test/clipboard.ts";
 import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { held } from "../../../test/held.ts";
-import { watched, watchedLater } from "../../../test/in-memory.ts";
+import { heldByReact, watched, watchedLater } from "../../../test/in-memory.ts";
+import { RING, inWindow, placeLow } from "../../../test/in-window.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { CODE, PASSWORD, WRONG_CODE, button, cancel, dialog, field, notice, password, verify } from "../../../test/personal-rows.ts";
@@ -50,6 +51,8 @@ const qrCode = () => page.getByRole("img", { name: "QR-kod för autentiseringsap
 const code = () => field("Kod");
 const confirm = () => button("Bekräfta");
 const copy = () => button("Kopiera nyckeln");
+/** What the card's own status says, under its button. */
+const status = (text: string) => card(CARD).getByRole("status").filter({ hasText: text });
 /** What a failure of the confirmation says, over the field. */
 const atTop = () => [...card(CARD).element().querySelectorAll("form > [tabindex='-1']")].map((one) => one.textContent);
 const retry = () => page.getByRole("button", { name: t("outside.retry"), exact: true });
@@ -324,6 +327,30 @@ describe("the code of the new app", () => {
     expect(app.location()).toBe("/me/security");
   });
 
+  it.each([
+    { width: 320, height: 640 },
+    { width: 360, height: 640 },
+    { width: 1280, height: 800 },
+    { width: 1920, height: 950 },
+  ])("once it has confirmed the app, the card says so under Byt autentiseringsapp, which has the focus, and both stand in the window: $width x $height", async ({ width, height }) => {
+    await page.viewport(width, height);
+    await showSecurity(securityServer().client());
+    await asks();
+    await shows();
+    await userEvent.fill(code(), CODE);
+    placeLow(confirm().element());
+    await userEvent.click(confirm());
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(change()).toHaveFocus();
+    await expect.poll(() => inWindow(change().element(), RING)).toBe(true);
+    expect(inWindow(status(DONE).element())).toBe(true);
+    expect(notice(DONE).elements()).toHaveLength(1);
+    // It is over at the next press.
+    await userEvent.click(change());
+    await expect.element(password()).toHaveFocus();
+    expect(card(CARD).element().textContent).not.toContain(DONE);
+  });
+
   it("takes a pasted code whole, without what stands between its digits, as another app copies it (X4's half)", async () => {
     await showSecurity(securityServer().client());
     await asks();
@@ -438,10 +465,10 @@ describe("the code of the new app", () => {
     await asks();
     await shows();
     await confirms();
-    const status = card(CARD).getByRole("status");
-    await expect.element(status).toHaveTextContent("Ändringen pågår redan. Vänta en stund.");
+    const waits = status("Ändringen pågår redan. Vänta en stund.");
+    await expect.element(waits).toBeVisible();
     // A screen reader reads it also behind another card's dialog.
-    await expect.element(status).toHaveAttribute("aria-live", "polite");
+    await expect.element(waits).toHaveAttribute("aria-live", "polite");
     await expect.element(notice(DONE)).toBeVisible();
     expect(new Set(keysOf(confirmTotp)).size).toBe(1);
     expect(confirmTotp).toHaveBeenCalledTimes(2);
@@ -590,8 +617,47 @@ describe("Avbryt on the secret", () => {
       expect(notice(UNSURE).elements()).toEqual([]);
       out.answer().reject(dropped());
     }
-    await expect.element(notice(UNSURE)).toBeVisible();
+    await expect.element(status(UNSURE)).toBeVisible();
     await expect.element(change()).toHaveFocus();
+    await expect.poll(() => inWindow(change().element(), RING)).toBe(true);
+    expect(inWindow(status(UNSURE).element())).toBe(true);
+    expect(notice(UNSURE).elements()).toHaveLength(1);
+  });
+
+  it.each([
+    [360, 640],
+    [1280, 800],
+  ])("the card says it under Byt autentiseringsapp, inside a window of %i x %i, and the next press takes it away", async (width, height) => {
+    await page.viewport(width, height);
+    await showSecurity(securityServer().client({ confirmTotp: () => Promise.reject(dropped()) }));
+    await asks();
+    await shows();
+    await confirms();
+    await expect.element(retry()).toBeVisible();
+    placeLow(cancel().element());
+    await userEvent.click(cancel());
+    await expect.element(status(UNSURE)).toBeVisible();
+    await expect.element(change()).toHaveFocus();
+    await expect.poll(() => inWindow(change().element(), RING)).toBe(true);
+    expect(inWindow(status(UNSURE).element())).toBe(true);
+    await userEvent.click(change());
+    await expect.element(password()).toHaveFocus();
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
+  });
+
+  it("after a code that got no answer, whose next try is refused, says nothing: the server would have told that the first one was made, so the old app counts", async () => {
+    const { client, confirmTotp } = securityServer();
+    confirmTotp.mockRejectedValueOnce(dropped()).mockRejectedValueOnce(wrongCode());
+    await showSecurity(client());
+    await asks();
+    await shows();
+    await confirms();
+    await userEvent.click(retry());
+    await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
+    await userEvent.click(cancel());
+    await expect.element(change()).toHaveFocus();
+    await aWhile();
+    expect(page.getByRole("status").elements().map((one) => one.textContent).join("")).toBe("");
   });
 
   it("so does another section, for a person who leaves after a code that got no answer", async () => {
@@ -782,9 +848,11 @@ describe("what the page keeps of the secret (O1, O3 and O5's halves)", () => {
     await showSecurity(securityServer().client({ enrolTotp: made.call }));
     await asks();
     await shows();
+    await userEvent.fill(code(), CODE);
     expect(await made.alive()).toBe(1);
     leavePage();
     expect(await made.alive()).toBe(0);
+    expect([URI, KEYS[0], GROUPED_KEY, CODE].map(heldByReact)).toEqual([[], [], [], []]);
   });
 
   it.each<readonly [string, () => Promise<void>]>([

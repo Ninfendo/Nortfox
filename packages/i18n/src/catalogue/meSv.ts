@@ -126,19 +126,23 @@ export const meSv = {
 
   // Säkerhet, a card for each block. "Byt lösenord", the first card's
   // heading and its button, is established. Provisional: the name of its
-  // first field, what that field says when it is empty, and the line about
-  // the other sessions. "Nytt lösenord" and its hint are the reset page's
+  // first field, what that field says when it is empty, the line about the
+  // other sessions, and what the card says after a try that got no answer,
+  // since either password may be the one that counts. "Nytt lösenord" and its hint are the reset page's
   // and the invitation page's.
   "me.security.password": "Byt lösenord",
   "me.security.old-password": "Nuvarande lösenord",
   "me.security.old-password-missing": "Ange ditt nuvarande lösenord.",
   "me.security.password-ends": "Dina andra inloggningar avslutas när du byter lösenord.",
+  "me.security.password-unsure": "Det är inte säkert vilket lösenord som gäller. Behåll båda tills du har loggat in nästa gång.",
   // "Tvåstegsverifiering" is established. Provisional: the name of its
-  // choice, the line about the other sessions, and the two choices, which
-  // Kontoaktivitet names too.
+  // choice, the line about the other sessions, what its dialog says after a
+  // try that got no answer, and the two choices, which Kontoaktivitet names
+  // too.
   "me.security.two-step-title": "Tvåstegsverifiering",
   "me.security.two-step-legend": "Fråga efter koden från appen",
   "me.security.two-step-ends": "Dina andra inloggningar avslutas när du sparar.",
+  "me.security.two-step-unsure": "Det är inte säkert att valet är sparat.",
   "me.security.two-step.new_device_90_days": "På nya enheter och var 90:e dag på en känd enhet",
   "me.security.two-step.every_login": "Vid varje inloggning",
   // "Autentiseringsapp" is a block of NortFox's own, and all its words are
@@ -164,8 +168,9 @@ export const meSv = {
   // card's text, the line that the code shows only now, the whole name of
   // its "Kopiera", the file's name and its first line, what the box says
   // when it is not ticked, and why a NortFox ID with a personnummer has no
-  // code. The last two say what a lost answer left: the code was made for
-  // certain, or it may have been. "Återställningskod", "Tillbaka" and
+  // code. The last three say that the person may have no code that works:
+  // after a lost answer the code was made for certain, or may have been, and
+  // a code that showed went before the box was ticked. "Återställningskod", "Tillbaka" and
   // "Fortsätt" are the recovery screen's.
   "me.security.recovery": "Återställning",
   "me.security.recovery-intro": "Med en återställningskod kan du byta personlig e-post eller mobilnummer utan att vara inloggad. En ny kod ersätter den gamla.",
@@ -183,6 +188,7 @@ export const meSv = {
   "me.security.recovery-locked": "Ditt NortFox ID har ett personnummer, och då gäller ingen återställningskod.",
   "me.security.recovery-lost": "Koden kan inte visas igen. Den har redan ersatt den gamla, så du behöver en ny. Välj Skapa en ny återställningskod.",
   "me.security.recovery-unsure": "Den gamla återställningskoden kan ha slutat gälla. Skapa en ny, så att du har en som gäller.",
+  "me.security.recovery-unsaved": "Den gamla återställningskoden gäller inte längre. Har du inte sparat den nya, skapa en till.",
 
   // Kontoaktivitet: the heading over the list, the line under it, and the
   // form of an event's line with the one thing that it is about are

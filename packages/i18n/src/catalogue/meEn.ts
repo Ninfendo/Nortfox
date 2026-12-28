@@ -96,9 +96,11 @@ export const meEn = {
   "me.security.old-password": "Current password",
   "me.security.old-password-missing": "Enter your current password.",
   "me.security.password-ends": "You are signed out everywhere else when you change the password.",
+  "me.security.password-unsure": "It is not certain which password is in use. Keep both until you have signed in once more.",
   "me.security.two-step-title": "Two-step verification",
   "me.security.two-step-legend": "Ask for the code from the app",
   "me.security.two-step-ends": "You are signed out everywhere else when you save.",
+  "me.security.two-step-unsure": "It is not certain that the choice is saved.",
   "me.security.two-step.new_device_90_days": "On new devices, and every 90 days on a known device",
   "me.security.two-step.every_login": "At every sign-in",
   "me.security.app": "Authenticator app",
@@ -128,6 +130,7 @@ export const meEn = {
   "me.security.recovery-locked": "Your NortFox ID has a personal identity number, so it has no recovery code.",
   "me.security.recovery-lost": "The code cannot be shown again. It has already replaced the old one, so you need a new one. Choose Create a new recovery code.",
   "me.security.recovery-unsure": "The old recovery code may have stopped working. Create a new one, so that you have one that works.",
+  "me.security.recovery-unsaved": "The old recovery code no longer works. If you have not saved the new one, create another.",
 
   // Account activity.
   "me.activity.title": "Latest activity on your account",
