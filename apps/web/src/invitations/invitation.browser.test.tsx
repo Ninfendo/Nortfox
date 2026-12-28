@@ -1525,6 +1525,29 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     expect(linkGone().elements()).toEqual([]);
   });
 
+  it("Försök igen of a failed sign-in that then signs in says no longer that nobody is signed in, while the invitation is accepted (#232)", async () => {
+    const answer = deferred<InvitationAcceptance>();
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>(() => answer.promise);
+    const loginWithPassword = vi.fn<Operations["loginWithPassword"]>().mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."));
+    const { client, browser } = invitationClient({ acceptInvitation, loginWithPassword });
+    loginWithPassword.mockImplementation(() => {
+      browser.session = NORA;
+      return Promise.resolve({ outcome: "signed-in" });
+    });
+    await renderApp(client, address);
+    await existingWay().click();
+    await signInHere();
+    await expect.element(page.getByText(t("outside.server-failed"))).toBeVisible();
+    await retryButton().click();
+    await expect.poll(() => acceptInvitation.mock.calls.length).toBe(1);
+    await expect.poll(() => page.getByRole("alert").elements()).toEqual([]);
+    await expect.element(signInButton()).toHaveAttribute("aria-busy", "true");
+    await expect.element(signInButton()).toHaveFocus();
+    answer.resolve(accepted());
+    await expect.element(joined()).toBeVisible();
+    expect(loginWithPassword).toHaveBeenCalledTimes(2);
+  });
+
   it("shows already-member on the form, with the server's text", async () => {
     await renderApp(invitationClient({ acceptInvitation: () => Promise.reject(refusal(422, "already-member", "Made-up detail of already-member.")) }).client, address);
     await existingWay().click();

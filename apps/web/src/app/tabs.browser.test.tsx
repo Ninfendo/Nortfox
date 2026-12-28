@@ -548,7 +548,7 @@ describe("the other tabs", () => {
     const other = anotherTab();
     other.post({ news: "company" });
     await expect.poll(() => getSession.mock.calls.length).toBe(2);
-    api?.userChanged(ENGLISH);
+    api?.languageChanged(ENGLISH);
     await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, user: ENGLISH } });
     // The server read the session after the other tab's choice of B, and before the change of the language.
     held[0]?.resolve(SESSION_IN_B);
@@ -563,7 +563,7 @@ describe("the other tabs", () => {
     const { getSession } = await renderTab(answer);
     window.dispatchEvent(new Event("focus"));
     await expect.poll(() => getSession.mock.calls.length).toBe(2);
-    api?.userChanged(ENGLISH);
+    api?.languageChanged(ENGLISH);
     await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, user: ENGLISH } });
     // The server read the person before the change of the language was saved.
     held[0]?.resolve(SESSION_IN_COMPANY);
@@ -582,7 +582,7 @@ describe("the other tabs", () => {
     const { getSession } = await renderTab(answer, () => chosen.promise);
     choose?.(COMPANY_B.id);
     await pause();
-    api?.userChanged(ENGLISH);
+    api?.languageChanged(ENGLISH);
     // The server read the person for the choice before the change of the language was saved.
     chosen.resolve(SESSION_IN_B);
     await expect.poll(() => getSession.mock.calls.length).toBe(2);
@@ -593,7 +593,7 @@ describe("the other tabs", () => {
   it("keeps the person as the tab has them when a choice's answer holds them as they were, and reads the session once more; a failure of that read keeps the page", async () => {
     const { answer, held } = heldReads(SESSION_IN_COMPANY);
     const { getSession } = await renderTab(answer, () => Promise.resolve(SESSION_IN_B));
-    api?.userChanged(ENGLISH);
+    api?.languageChanged(ENGLISH);
     // The choice starts after the change: its key's first answer, from before the change, comes again (D18).
     choose?.(COMPANY_B.id);
     await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_B, user: ENGLISH } });
@@ -633,7 +633,7 @@ describe("the other tabs", () => {
     await expect.poll(shownStatus).toBe("signed-out");
     const signedIn = api?.signedIn();
     await expect.poll(() => getSession.mock.calls.length).toBe(2);
-    api?.userChanged(ENGLISH);
+    api?.languageChanged(ENGLISH);
     held[0]?.resolve(SESSION_IN_COMPANY);
     await signedIn;
     await expect.poll(() => getSession.mock.calls.length).toBe(3);
@@ -686,7 +686,7 @@ describe("the other tabs", () => {
     // So what the page keeps with the session stays.
     expect(api?.state).toBe(before);
     // A change of the person's own data keeps it: updateMe answers none.
-    api?.userChanged(ENGLISH);
+    api?.languageChanged(ENGLISH);
     await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, user: ENGLISH } });
     expect(api?.idleTimeout).toBe(60);
     api?.loggedOut();

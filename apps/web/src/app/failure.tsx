@@ -20,8 +20,10 @@ import type { Ref } from "react";
 import { useOnline } from "./online.ts";
 import { useTexts } from "./texts.tsx";
 
+/** The words of a button break onto more lines where the look is narrower than they are, as with a large font in a narrow window. */
+const BREAKS = "min-h-fit max-w-full py-1 whitespace-normal";
 /** An outline button on the destructive tint: no fill of its own in dark, so its text keeps 4.5:1 over the tint. */
-const ON_TINT = "dark:bg-transparent dark:hover:bg-input/50";
+const ON_TINT = `${BREAKS} dark:bg-transparent dark:hover:bg-input/50`;
 
 export interface ServerFailedProps {
   /** What did not happen. */
@@ -50,7 +52,7 @@ export function ServerFailed({ text, errorId, onRetry, busy = false, disabledRea
         <span>{text}</span>
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant={inForm ? "outline" : "default"} className={inForm ? ON_TINT : undefined} busy={busy} disabledReason={reason} onClick={onRetry}>
+        <Button type="button" variant={inForm ? "outline" : "default"} className={inForm ? ON_TINT : BREAKS} busy={busy} disabledReason={reason} onClick={onRetry}>
           {t("outside.retry")}
         </Button>
         {errorId !== undefined && (

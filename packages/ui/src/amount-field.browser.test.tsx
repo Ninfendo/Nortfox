@@ -14,13 +14,15 @@
 // what it was made on, though the line under it or its own width changes. A
 // click on a digit of the shown amount puts the caret there, and the
 // currency's code stays in its place while a person types.
-// The copies go through the browser's own clipboard.
+// The copies go through the browser's own clipboard, which another file's
+// test must not write meanwhile (test/clipboard.ts).
 
 import { sv, translator, type NumberForm } from "@nortfox/i18n";
 import { useState } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { takeClipboard } from "../test/clipboard.ts";
 import { withFonts, withLook } from "../test/look.ts";
 import { AmountField, type AmountFieldError } from "./amount-field.tsx";
 import { NumberFormProvider } from "./amount.tsx";
@@ -797,6 +799,7 @@ describe("AmountField", () => {
   });
 
   it("copies -1234,50 from the shown amount and from the input in space-comma, with the gap only as CSS, and pastes as the same amount (F3)", async () => {
+    await takeClipboard();
     await render(<Form form="space-comma" start={-123450n} />);
     await copy(shown() ?? document.body);
     const outside = await pasted();
@@ -814,6 +817,7 @@ describe("AmountField", () => {
   });
 
   it("copies -1,234.50 from the shown amount in comma-point, and reads it back when it is pasted (F3)", async () => {
+    await takeClipboard();
     await render(<Form form="comma-point" start={-123450n} />);
     await copy(shown() ?? document.body);
     const { plain, html } = await pasted();

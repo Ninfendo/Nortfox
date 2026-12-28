@@ -15,7 +15,9 @@
 // Hantera NortFox ID, outside the frame, takes the Tab stops in the issue's
 // order, on each of its sections, with that ring, which the page's top bar
 // never covers, and a section that the keys choose gives its heading focus
-// (issue #148, X6). The link to the operator's site is the last stop of the
+// (issue #148, X6). So do the rows of Personuppgifter once they are open,
+// and its dialogs, where Tab stays; Esc closes each, and focus goes back to
+// what opened it. The link to the operator's site is the last stop of the
 // two sections that have one, and of the login page and the invitation page,
 // also at phone width (issue #245).
 
@@ -28,6 +30,7 @@ import { motionEnded } from "./support/motion.ts";
 import { noticeLink } from "./support/operator.ts";
 import { roomFor } from "./support/pace.ts";
 import { signIn, world } from "./support/people.ts";
+import { MOBILE, addPinOf, changeOf, fieldOf, offerBankId, passwordOf, pinDialog, pinOf, saveOf, showsPersonal, verification } from "./support/personal.ts";
 import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu, wholeSideMenu, type ProfileSection } from "./support/profile.ts";
 import { gotoAppearance, panel, setting, signInStylist } from "./support/switcher.ts";
 
@@ -340,7 +343,8 @@ test("puts focus in the switcher's search, moves with Down, closes with Esc back
  * What covers the control that has focus, or its ring, and where: the
  * control itself at its middle and just inside each of its sides, and its
  * ring, 2 px from the edge and 2 px wide, by a part of the page that stays
- * in place while the page scrolls, as a top bar that sticks does.
+ * in place while the control scrolls, as a top bar that sticks does. What
+ * stands in the same dialog or bar as the control moves with it.
  */
 async function covered(page: Page): Promise<string[]> {
   return page.evaluate(() => {
@@ -356,7 +360,7 @@ async function covered(page: Page): Promise<string[]> {
       { side: "left", at: document.elementFromPoint(left - out, y) },
       { side: "right", at: document.elementFromPoint(right + out, y) },
     ];
-    const stays = (element: Element | null): boolean => element !== null && (["sticky", "fixed"].includes(getComputedStyle(element).position) || stays(element.parentElement));
+    const stays = (element: Element | null): boolean => element?.contains(focus) === false && (["sticky", "fixed"].includes(getComputedStyle(element).position) || stays(element.parentElement));
     const middle = document.elementFromPoint(x, y);
     return [
       ...(focus.contains(middle) ? [] : [`the control is under ${middle?.outerHTML.slice(0, 80) ?? "nothing: it is outside the window"}`]),
@@ -380,14 +384,25 @@ async function tabStops(page: Page, key: "Tab" | "Shift+Tab"): Promise<{ readonl
   return { stops: walked.seen, wrong: [...walked.weak, ...wrong] };
 }
 
+/** Notes the control that has focus and each one that Tab then reaches in `place`, which Tab leaves or goes round in. Gives them as tabStops does. */
+async function stopsIn(page: Page, place: Locator): Promise<{ readonly stops: string[]; readonly wrong: string[] }> {
+  const walked = newWalk();
+  const wrong: string[] = [];
+  while ((await place.locator(":focus").count()) === 1 && (await note(page, walked))) {
+    wrong.push(...(await covered(page)).map((where) => `${String(walked.seen.at(-1))}: ${where}`));
+    await page.keyboard.press("Tab");
+  }
+  return { stops: walked.seen, wrong: [...walked.weak, ...wrong] };
+}
+
 /** The sections' names, in the side menu's order. */
 const names = PROFILE_SECTIONS.map(({ name }) => name);
 
 /** The Tab stops of the profile page's top bar. */
 const bar = [`a ${t("outside.skip")}`, `a ${meTexts.t("me.page.back-to-picker")}`, `button ${meTexts.t("me.page.logout")}`];
 
-/** The Tab stops of a section: the link that it ends with, whose whole name also says that it opens in a new tab, or none. */
-const stopsOf = ({ link }: ProfileSection): unknown[] => (link === undefined ? [] : [expect.stringMatching(startOf(`a ${link}`))]);
+/** The Tab stops of a section: its buttons, and the link that it ends with, whose whole name also says that it opens in a new tab. */
+const stopsOf = ({ buttons = [], link }: ProfileSection): unknown[] => [...buttons.map((name) => `button ${name}`), ...(link === undefined ? [] : [expect.stringMatching(startOf(`a ${link}`))])];
 
 test("each profile page with the keyboard alone, in the issue's order, with a ring that the top bar never covers (X6)", async ({ page }) => {
   // A window so low that the page scrolls under the keys.
@@ -397,7 +412,7 @@ test("each profile page with the keyboard alone, in the issue's order, with a ri
     await page.goto(section.path);
     await showsSection(page, section);
     await wholeSideMenu(page);
-    // The top bar, the side menu, and the link of a section that has one: no other control stands in a section yet.
+    // The top bar, the side menu, and the section's own buttons and link.
     const down = await tabStops(page, "Tab");
     expect(down.stops, section.path).toEqual([...bar, ...names.map((name) => `a ${name}`), ...stopsOf(section)]);
     expect(down.wrong, section.path).toEqual([]);
@@ -412,6 +427,59 @@ test("each profile page with the keyboard alone, in the issue's order, with a ri
     expect(up.stops, section.path).toEqual(down.stops.toReversed());
     expect(up.wrong, section.path).toEqual([]);
   }
+});
+
+test("the rows and the dialogs of Personuppgifter with the keyboard alone, in the issue's order and focus moves, with that ring (X6)", async ({ page }) => {
+  // A window so low that the page scrolls under the keys, and a dialog on its own.
+  await page.setViewportSize({ width: 1280, height: 240 });
+  await signIn(page, "owner");
+  await offerBankId(page);
+  await page.goto("/me");
+  await showsPersonal(page);
+  const p = meTexts.t;
+  const [name, email, mobile] = [p("me.personal.name"), p("me.personal.email"), p("me.personal.mobile")];
+  const [cancel, save] = [`button ${p("me.verify.cancel")}`, `button ${p("me.personal.save")}`];
+  const secret = [`input ${t("login.password")}`, `button ${t("login.show-password")}`];
+
+  // Enter on "Ändra" opens a row on its first field, Tab goes through it, and Esc closes it, with focus back on "Ändra".
+  for (const { row, fields } of [
+    { row: name, fields: [t("invitation.first-name"), t("invitation.last-name")] },
+    { row: email, fields: [email] },
+    { row: mobile, fields: [mobile] },
+  ]) {
+    const [first = ""] = fields;
+    await changeOf(page, row).focus();
+    await page.keyboard.press("Enter");
+    await expect(fieldOf(page, row, first)).toBeFocused();
+    expect(await stopsIn(page, page.getByRole("form")), row).toEqual({ stops: [...fields.map((field) => `input ${field}`), cancel, save], wrong: [] });
+    await fieldOf(page, row, first).focus();
+    await page.keyboard.press("Escape");
+    await expect(changeOf(page, row)).toBeFocused();
+  }
+
+  // Enter in the field opens the verification dialog on "Lösenord". Tab goes round in it, and Esc closes it alone, with focus on "Spara".
+  await page.keyboard.press("Enter");
+  await expect(fieldOf(page, mobile, mobile)).toBeFocused();
+  await page.keyboard.type(MOBILE);
+  await page.keyboard.press("Enter");
+  await expect(passwordOf(page)).toBeFocused();
+  expect(await stopsIn(page, verification(page))).toEqual({ stops: [...secret, cancel, `button ${t("recovery.verify")}`], wrong: [] });
+  await expect(passwordOf(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(verification(page)).toHaveCount(0);
+  await expect(saveOf(page, mobile)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(changeOf(page, mobile)).toBeFocused();
+
+  // "Lägg till personnummer" has its own field first, and focus goes back to its button.
+  await addPinOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(pinOf(page)).toBeFocused();
+  expect(await stopsIn(page, pinDialog(page))).toEqual({ stops: [`input ${p("me.personal.pin")}`, ...secret, cancel, `button ${p("me.personal.pin-save")}`], wrong: [] });
+  await expect(pinOf(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(pinDialog(page)).toHaveCount(0);
+  await expect(addPinOf(page)).toBeFocused();
 });
 
 test("a section that the keys choose on the profile page gives its heading focus, from the side menu and from Avsnitt (X6)", async ({ page }) => {
@@ -440,8 +508,13 @@ test("a section that the keys choose on the profile page gives its heading focus
   await page.goto("/me");
   const select = sectionSelect(page);
   await expect(select).toBeVisible();
+  const [personal] = PROFILE_SECTIONS;
+  if (personal === undefined) {
+    throw new Error("Hantera NortFox ID has no section.");
+  }
+  await showsSection(page, personal);
   const narrow = await tabStops(page, "Tab");
-  expect(narrow.stops).toEqual([...bar, `button ${names[0] ?? ""}`]);
+  expect(narrow.stops).toEqual([...bar, `button ${personal.name}`, ...stopsOf(personal)]);
   expect(narrow.wrong).toEqual([]);
   await select.focus();
   await page.keyboard.press("Enter");

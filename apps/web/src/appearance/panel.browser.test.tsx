@@ -28,7 +28,7 @@ import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded, textContrast } from "../../test/contrast.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
-import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, NO_METHODS, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
@@ -901,7 +901,7 @@ describe("the side panel", () => {
   });
 
   it("closes when the person leaves the frame for Hantera NortFox ID, and does not come back with the frame", async () => {
-    await renderApp(movingServer({ getOperatorLinks: () => Promise.resolve(NO_LINKS) }).client, "/");
+    await renderApp(movingServer({ getOperatorLinks: () => Promise.resolve(NO_LINKS), getLoginMethods: () => Promise.resolve(NO_METHODS) }).client, "/");
     await openPanel();
     await chooseInUserMenu(t("user-menu.nortfox-id"));
     await expect.element(page.getByRole("heading", { level: 1, name: "Hantera ditt NortFox ID" })).toBeVisible();
