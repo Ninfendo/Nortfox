@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { allHeard, anotherBankIdTab, holdAnswerWait } from "../../test/bankid-tabs.ts";
 import { nonceOfOrder } from "../../test/bankid.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
-import { NONCE_CHANNEL, giveNonce, hearNonce, nonceIn, type NoncePurpose } from "./nonce-tabs.ts";
+import { NONCE_CHANNEL, giveNonce, hearNonce, nonceIn, remindOrders, type NoncePurpose } from "./nonce-tabs.ts";
 
 const NONCE = nonceOfOrder(1);
 
@@ -19,14 +19,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A tab, or a part of this one, that hears the nonces of `purpose` until the test ends, or until `stop`. */
+/** A tab, or a part of this one, that hears the nonces of `purpose` and its reminders until the test ends, or until `stop`. */
 function hears(purpose: NoncePurpose) {
   const taken: string[] = [];
-  const stop = hearNonce(purpose, (nonce) => {
-    taken.push(nonce);
-  });
+  const reminded = vi.fn();
+  const stop = hearNonce(
+    purpose,
+    (nonce) => {
+      taken.push(nonce);
+    },
+    reminded,
+  );
   onTestFinished(stop);
-  return { taken, stop };
+  return { taken, reminded, stop };
 }
 
 describe("the nonce in an address", () => {
@@ -139,15 +144,42 @@ describe("a nonce that a tab gives", () => {
   });
 });
 
+describe("a tab that waits for the one that took its nonce", () => {
+  it("reminds each order of its purpose once a second, with no nonce, and hears no answer, until it stops", async () => {
+    const other = anotherBankIdTab();
+    const login = hears("login");
+    const verification = hears("verification");
+    const from = performance.now();
+    const stop = remindOrders("login");
+    onTestFinished(stop);
+    await allHeard();
+    expect(login.reminded).not.toHaveBeenCalled();
+    await expect.poll(() => login.reminded.mock.calls.length, { timeout: 10_000 }).toBe(2);
+    expect(performance.now() - from).toBeGreaterThan(1_900);
+    stop();
+    await allHeard();
+    const reminders = login.reminded.mock.calls.length;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 1_300);
+    });
+    await allHeard();
+    expect(login.reminded).toHaveBeenCalledTimes(reminders);
+    expect(login.taken).toEqual([]);
+    expect(verification.reminded).not.toHaveBeenCalled();
+    expect(other.heard.filter((data) => typeof data === "object")).toEqual(Array.from({ length: reminders }, () => ({ purpose: "login", waits: true })));
+  });
+});
+
 describe("a part that waits for a nonce", () => {
   it("takes only a message that holds a nonce in the server's form and its own purpose, and answers no other", async () => {
     const other = anotherBankIdTab();
     const login = hears("login");
-    for (const message of [{ nonce: NONCE }, { purpose: "login" }, { purpose: "login", nonce: "" }, { purpose: "login", nonce: 7 }, { purpose: "login", nonce: `${NONCE}0` }, { purpose: "verification", nonce: NONCE }, { purpose: "company", nonce: NONCE }, { taken: NONCE }, { news: "signed-in" }, NONCE, null]) {
+    for (const message of [{ nonce: NONCE }, { purpose: "login" }, { purpose: "login", nonce: "" }, { purpose: "login", nonce: 7 }, { purpose: "login", nonce: `${NONCE}0` }, { purpose: "verification", nonce: NONCE }, { purpose: "company", nonce: NONCE }, { purpose: "verification", waits: true }, { waits: true }, { taken: NONCE }, { news: "signed-in" }, NONCE, null]) {
       other.say(message);
     }
     await allHeard();
     expect(login.taken).toEqual([]);
+    expect(login.reminded).not.toHaveBeenCalled();
     expect(other.heard.filter((data) => typeof data === "object")).toEqual([]);
     other.say({ purpose: "login", nonce: NONCE });
     await expect.poll(() => other.heard).toContainEqual({ taken: NONCE });

@@ -9,7 +9,8 @@
 // this device.
 //
 // - The first order starts as the view opens. The page collects a second
-//   after each answer, so never twice at once.
+//   after each answer, and at once for a nonce (below), but never twice at
+//   once.
 // - The code of an order for another device shows for 5 minutes, counted on
 //   the clock and not by the page's waits, which a browser slows in a tab
 //   that no one sees. "Förläng tiden" cancels the order, starts a new one and
@@ -47,7 +48,14 @@
 //   done, in the tab that it opens, and the page gets it from there
 //   (nonce-tabs.ts), from when the order has its id until it has ended. It
 //   goes with every collect from then on, since the server says nothing of
-//   who has signed before it has it. A new order starts without one.
+//   who has signed before it has it. A new order starts without one. The page
+//   asks as the nonce comes, or as the collect that runs then has ended, and
+//   not at the end of its own second: when the app opened another tab, this
+//   one is hidden, and a browser holds a hidden tab's waits back, by up to a
+//   minute. For the same reason the new tab reminds this one each second for
+//   as long as the person waits there, and a wait that is over by then ends.
+//   A reminder ends no other wait, so the page asks no more often for it, and
+//   the time that a 429 or a 503 asked for ends for neither.
 // - "Avbryt" cancels the order at the server, one whose start still runs too,
 //   once that has answered; how the cancel ends shows nowhere. A page that
 //   goes cancels nothing: the server does so at the browser's next start.
@@ -201,8 +209,8 @@ interface Order {
   cancelled: boolean;
   /** Whether the server has said that it works no more, so there is nothing to cancel. */
   over: boolean;
-  /** For how long NortFox's own failures in a row have gone on, from when the first of them left, without the time that the page slept; none before one. */
-  failingFor?: number | undefined;
+  /** NortFox's own failures in a row: for how long they have gone on, from when the first of them left, without the time that the page slept, and when the last of them came, on the page's clock; none before one. */
+  failing?: { readonly ms: number; readonly at: number } | undefined;
   /** How many times in a row its start has found BankID down. */
   down: number;
 }
@@ -255,6 +263,8 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
   let displayEnds: number | undefined;
   let ask = 0;
   let tick = 0;
+  // The page's wait for the next call, while it runs: when it is over, on the clock above, and whether the server asked for it.
+  let waits: { readonly ends: number; readonly asked: boolean } | undefined;
   // When the page last went out of the person's sight, or came back into it, on the clock above.
   let turned = Number.NEGATIVE_INFINITY;
   // How many collects may still go though the time of the code has run out.
@@ -316,15 +326,34 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
     tick = orderWait.start(look, left % SECOND || SECOND);
   };
 
-  const askLater = (order: Order, ms = ASKS_AFTER_MS) => {
+  /** Has the order's next call go a second from now, or after the `asked` milliseconds that the server asked for. */
+  const askLater = (order: Order, asked?: number) => {
     if (!rests() || late > 0) {
+      const ms = asked ?? ASKS_AFTER_MS;
+      waits = { ends: clock() + ms, asked: asked !== undefined };
       ask = orderWait.start(() => {
         next(order);
       }, ms);
     }
   };
+  /** Asks again after a collect that left with the nonce `sent`, or with none: at once when the order's nonce has come since then, and else a second later. */
+  const askAgain = (order: Order, sent: string | undefined) => {
+    if (order.nonce === sent) {
+      askLater(order);
+    } else {
+      next(order);
+    }
+  };
+  /** Ends the page's wait, if one runs, when it is over already, though the browser has held it back, or when the order's nonce `hasCome` now and the wait is the page's own. */
+  const hurry = (order: Order, hasCome: boolean) => {
+    if (waits !== undefined && (waits.ends <= clock() || (hasCome && !waits.asked))) {
+      orderWait.stop(ask);
+      next(order);
+    }
+  };
   /** The order's next call: its start, until it has an id, and then a collect. */
   const next = (order: Order) => {
+    waits = undefined;
     // The page may not have looked at the time yet, as when the computer wakes and this wait ends before the one for the next second.
     if (displayEnds !== undefined && displayEnds <= clock()) {
       timeOut();
@@ -345,10 +374,10 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
     if (isLate) {
       late -= 1;
     }
-    const { id } = order;
+    const { id, nonce } = order;
     const left = clock();
     const fails = (error: unknown) => {
-      failed(order, failureOf(error), left, isLate);
+      failed(order, failureOf(error), nonce, left, isLate);
     };
     if (id === undefined) {
       order.starting = true;
@@ -356,8 +385,8 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
         started(order, answer);
       }, fails);
     } else {
-      given.use.collect(id, order.nonce === undefined ? {} : { nonce: order.nonce }).then((answer) => {
-        collected(order, id, answer, isLate);
+      given.use.collect(id, nonce === undefined ? {} : { nonce }).then((answer) => {
+        collected(order, id, answer, nonce, isLate);
       }, fails);
     }
   };
@@ -390,9 +419,16 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
       show({ ...pending(), qrData, warning: undefined });
       displayEnds ??= clock() + DISPLAY_MS;
     } else {
-      hears = hearNonce(given.use.purpose, (nonce) => {
-        order.nonce = nonce;
-      });
+      hears = hearNonce(
+        given.use.purpose,
+        (nonce) => {
+          order.nonce = nonce;
+          hurry(order, true);
+        },
+        () => {
+          hurry(order, false);
+        },
+      );
       show({ ...pending(), autoStartToken, warning: undefined });
     }
     look();
@@ -410,7 +446,8 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
     await given.use.complete(orderId);
     end({ why: "used" });
   };
-  const collected = (order: Order, orderId: string, { status, hintCode, qrData }: BankIdLoginStatus, isLate: boolean) => {
+  /** A collect of the order, which left with the nonce `sent` or with none, has its answer. */
+  const collected = (order: Order, orderId: string, { status, hintCode, qrData }: BankIdLoginStatus, sent: string | undefined, isLate: boolean) => {
     if (status === "complete") {
       // A person quicker than the server's two seconds between its asks has signed before the page saw the scan: the last hint code, or none, would ask for one.
       const before = pending();
@@ -421,7 +458,7 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
     if (order !== current) {
       return;
     }
-    order.failingFor = undefined;
+    order.failing = undefined;
     if (status === "password-step") {
       stopAsking();
       stopTime();
@@ -456,13 +493,13 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
     }
     show({ ...before, qrData: qrData ?? before.qrData, hintCode: hintCode ?? before.hintCode, scanned, secondsLeft: scanned ? undefined : before.secondsLeft, warning: undefined });
     look();
-    askLater(order);
+    askAgain(order, sent);
   };
 
   /** Whether the person may have been in the BankID app on this device while a call of the order ran that left at `left`: the page was hidden for a part of it, or all through it. */
   const wasAway = (order: Order, left: number) => order.kind === "this-device" && (turned >= left || document.visibilityState === "hidden");
-  /** A call of the order, which left at `left`, failed. */
-  const failed = (order: Order, failure: Failure, left: number, isLate: boolean) => {
+  /** A call of the order, which left at `left` with the nonce `sent` or with none, failed. */
+  const failed = (order: Order, failure: Failure, sent: string | undefined, left: number, isLate: boolean) => {
     order.starting = false;
     if (order !== current) {
       return;
@@ -475,16 +512,16 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
       }
       return;
     }
-    const waits = asksToWait(failure) ? Math.max((failure.retryAfterSeconds ?? 0) * SECOND, ASKS_AFTER_MS) : ASKS_AFTER_MS;
+    const asked = asksToWait(failure) ? Math.max((failure.retryAfterSeconds ?? 0) * SECOND, ASKS_AFTER_MS) : undefined;
     if (rests()) {
-      askLater(order, waits);
+      askLater(order, asked);
       return;
     }
     const took = clock() - left;
-    // From the end of the failure before to this call's start is the page's own wait, however long the page slept in it.
-    const failingFor = (order.failingFor === undefined ? 0 : order.failingFor + ASKS_AFTER_MS) + took;
+    // From the end of the failure before to this call's start is the page's own wait: a second, however long the page slept in it, or less when the nonce came.
+    const failingFor = (order.failing === undefined ? 0 : order.failing.ms + Math.min(left - order.failing.at, ASKS_AFTER_MS)) + took;
     const { down } = order;
-    order.failingFor = undefined;
+    order.failing = undefined;
     order.down = 0;
     if (failure.kind === "offline") {
       given.onOffline();
@@ -498,16 +535,16 @@ function openOrders(first: Given, tell: (shown: Shown) => void) {
       if (order.down === DOWN_LIMIT) {
         end({ why: "call", failure });
       } else {
-        askLater(order, waits);
+        askLater(order, asked);
       }
     } else if (order.id !== undefined && (sleptThrough(failure, took) || wasAway(order, left))) {
-      askLater(order);
+      askAgain(order, sent);
     } else if (order.id === undefined || failure.kind === "timeout" || failingFor >= FAILS_FOR_MS) {
       // A call that timed out has taken the 30 seconds by itself.
       end({ why: "call", failure });
     } else {
-      order.failingFor = failingFor;
-      askLater(order);
+      order.failing = { ms: failingFor, at: clock() };
+      askAgain(order, sent);
     }
   };
 

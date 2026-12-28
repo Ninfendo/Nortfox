@@ -21,6 +21,12 @@
 // sees, answers when it runs again. The page that gave the nonce does not
 // wait for it longer than a second, and the order has its nonce then too.
 //
+// A hidden tab that does run gets the channel's messages at once, but its own
+// waits end late, by up to a minute. So the tab that shows that the sign-in
+// goes on in another one (other-tab.tsx) reminds that one each second, and an
+// order whose wait for its next question is over asks then. The reminder
+// holds no nonce, so it gives none to an order that is not its own.
+//
 // The login page reads this at each address, so it is in the web app's first
 // file, and the order's own file imports it from there.
 
@@ -34,6 +40,9 @@ export const NONCE_CHANNEL = "nortfox:bankid";
 
 /** How long a tab waits for another one to say that it has taken a nonce. */
 const ANSWER_WITHIN_MS = 1_000;
+
+/** How often a tab reminds the one that has its nonce. */
+const REMINDS_EVERY_MS = 1_000;
 
 /** The page's wait for that answer. A test replaces it. */
 export const answerWait: { start: (end: () => void, ms: number) => number; stop: (wait: number) => void } = {
@@ -74,13 +83,30 @@ export function giveNonce(purpose: NoncePurpose, nonce: string): Promise<boolean
   });
 }
 
-/** Hears the nonces of a purpose, from this tab and the others, and says that each is taken, until the function that it gives back is called. */
-export function hearNonce(purpose: NoncePurpose, take: (nonce: string) => void): () => void {
+/** Hears the nonces of a purpose, from this tab and the others, and says that each is taken, and hears the reminders of a tab that waits for this one, until the function that it gives back is called. */
+export function hearNonce(purpose: NoncePurpose, take: (nonce: string) => void, reminded: () => void): () => void {
   const { tell, close } = openEnd(NONCE_CHANNEL, (message) => {
-    if ("nonce" in message && isNonce(message.nonce) && "purpose" in message && message.purpose === purpose) {
+    if (!("purpose" in message) || message.purpose !== purpose) {
+      return;
+    }
+    if ("nonce" in message && isNonce(message.nonce)) {
       take(message.nonce);
       tell({ taken: message.nonce });
+    } else if ("waits" in message) {
+      reminded();
     }
   });
   return close;
+}
+
+/** Reminds the orders of a purpose, in whichever tab, that the person waits for them here, each second until the function that it gives back is called. */
+export function remindOrders(purpose: NoncePurpose): () => void {
+  const { tell, close } = openEnd(NONCE_CHANNEL, () => undefined);
+  const reminder = window.setInterval(() => {
+    tell({ purpose, waits: true });
+  }, REMINDS_EVERY_MS);
+  return () => {
+    window.clearInterval(reminder);
+    close();
+  };
 }

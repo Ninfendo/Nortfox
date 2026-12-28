@@ -736,14 +736,27 @@ describe("the nonce of an order for this device", () => {
     return tab.heard.some((data) => JSON.stringify(data) === JSON.stringify({ taken: nonceOfOrder(number) }));
   }
 
-  it("goes with every collect from when it comes until the order ends, one after a failure or a wait too, and the page asks no sooner for it", async () => {
+  /** The new tab, where the person waits, reminds the page of its order. */
+  async function remind(purpose = "login"): Promise<void> {
+    anotherBankIdTab().say({ purpose, waits: true });
+    await allHeard();
+    await settle();
+  }
+
+  it("goes with a collect as it comes, and with every one from then on until the order ends, one after a failure or a wait too", async () => {
     const order = await keep({ kind: "this-device" });
     await clock.pass(SECOND);
     server.newCalls();
+    clock.to(START + 1.4 * SECOND);
     expect(await give(1)).toBe(true);
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+    // A second after that answer, and not after the one before it.
+    await clock.pass(SECOND - 1);
     expect(server.newCalls()).toEqual([]);
-    await clock.pass(2 * SECOND);
-    expect(server.newCalls()).toEqual([withNonce(1), withNonce(1)]);
+    await clock.pass(1);
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+    await clock.pass(SECOND);
+    expect(server.newCalls()).toEqual([withNonce(1)]);
     server.collect = () => Promise.reject(SERVER_FAILED());
     await clock.pass(SECOND);
     server.collect = () => Promise.reject(BUSY(3));
@@ -756,6 +769,128 @@ describe("the nonce of an order for this device", () => {
     expect(server.newCalls()).toEqual([withNonce(1)]);
     expect(order.signedIn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(order.shown)).not.toContain(nonceOfOrder(1));
+  });
+
+  it.each<readonly [string, (under: ReturnType<typeof deferred<BankIdLoginStatus>>) => void]>([
+    ["has its answer", (under) => { under.resolve(pending("userSign")); }],
+    ["has failed", (under) => { under.reject(dropped()); }],
+    [
+      "has failed in a hidden page, whose calls a phone may drop",
+      (under) => {
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        under.reject(dropped());
+      },
+    ],
+  ])("goes as soon as a collect that was under way as it came %s, and never beside it; the page then waits its second again", async (_how, ends) => {
+    await keep({ kind: "this-device" });
+    const under = deferred<BankIdLoginStatus>();
+    server.collect = () => under.promise;
+    await clock.pass(SECOND);
+    server.newCalls();
+    expect(await give(1)).toBe(true);
+    expect(await give(1)).toBe(true);
+    expect(server.newCalls()).toEqual([]);
+    server.collect = (answer) => Promise.resolve(answer);
+    ends(under);
+    await settle();
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+    await clock.pass(SECOND - 1);
+    expect(server.newCalls()).toEqual([]);
+    await clock.pass(1);
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+  });
+
+  it.each([
+    ["a 429 that asks for 5 seconds", () => TOO_MANY(5), 5],
+    ["a 503 that asks for 5 seconds", () => BUSY(5), 5],
+    ["a 429 that asks for a second", () => TOO_MANY(1), 1],
+    ["a 503 that gives no time", () => BUSY(), 1],
+  ])("waits out the time after %s", async (_what, refused, seconds) => {
+    await keep({ kind: "this-device" });
+    server.collect = () => Promise.reject(refused());
+    await clock.pass(SECOND);
+    server.newCalls();
+    expect(await give(1)).toBe(true);
+    await clock.pass(seconds * SECOND - 1);
+    expect(server.newCalls()).toEqual([]);
+    await clock.pass(1);
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+  });
+
+  it("goes at once when it comes to a page whose wait is over already, as in a tab that no one sees, whose waits the browser holds back", async () => {
+    await keep({ kind: "this-device" });
+    server.collect = () => Promise.reject(BUSY(5));
+    await clock.pass(SECOND);
+    server.newCalls();
+    clock.holdBackTo(START + 6 * SECOND);
+    expect(await give(1)).toBe(true);
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+  });
+
+  it("takes no time from the 30 seconds of the server's failures, though the page asks sooner for it", async () => {
+    const order = await keep({ kind: "this-device" });
+    server.collect = () => Promise.reject(SERVER_FAILED());
+    await clock.pass(SECOND);
+    expect(await give(1)).toBe(true);
+    await settle();
+    expect(server.collects(1)).toBe(2);
+    await clock.pass(29 * SECOND);
+    expect(order.state().phase).toBe("pending");
+    await clock.pass(SECOND);
+    expect(order.ended().end.why).toBe("call");
+  });
+
+  it("goes with a collect at a reminder of the new tab's once the page's own wait is over, and at none before that, so the page never asks more often than by itself", async () => {
+    await keep({ kind: "this-device" });
+    expect(await give(1)).toBe(true);
+    server.newCalls();
+    await remind();
+    expect(server.newCalls()).toEqual([]);
+    clock.holdBackTo(START + SECOND - 1);
+    await remind();
+    expect(server.newCalls()).toEqual([]);
+    clock.holdBackTo(START + 40 * SECOND);
+    await remind("verification");
+    expect(server.newCalls()).toEqual([]);
+    const under = deferred<BankIdLoginStatus>();
+    server.collect = () => under.promise;
+    await remind();
+    await remind();
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+    server.collect = () => Promise.reject(BUSY(5));
+    under.resolve(pending());
+    await settle();
+    await remind();
+    expect(server.newCalls()).toEqual([]);
+    await clock.pass(SECOND);
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+    // The time that a refusal asked for holds here too.
+    clock.holdBackTo(START + 45 * SECOND);
+    await remind();
+    expect(server.newCalls()).toEqual([]);
+    clock.holdBackTo(START + 46 * SECOND);
+    await remind();
+    expect(server.newCalls()).toEqual([withNonce(1)]);
+  });
+
+  it("asks nothing at a reminder when no order waits for the server's answer: one that has ended, and one while the browser is offline", async () => {
+    const order = await keep({ kind: "this-device" });
+    goOffline();
+    await expect.poll(order.online).toBe(false);
+    await clock.pass(SECOND);
+    server.newCalls();
+    clock.holdBackTo(START + 40 * SECOND);
+    await remind();
+    expect(server.newCalls()).toEqual([]);
+    goOnline();
+    await settle();
+    expect(server.newCalls()).toEqual(["collect 1"]);
+    server.collect = () => Promise.resolve(failed("userCancel"));
+    await clock.pass(SECOND);
+    server.newCalls();
+    clock.holdBackTo(START + 80 * SECOND);
+    await remind();
+    expect(server.newCalls()).toEqual([]);
   });
 
   it("goes with the next collect when it comes while one is under way, and once the browser is online when it comes before", async () => {
@@ -783,10 +918,10 @@ describe("the nonce of an order for this device", () => {
     server.collect = (answer) => Promise.resolve(answer);
     await order.retry();
     await clock.pass(SECOND);
-    expect(server.newCalls()).toEqual(["start this-device returnPath=/login", withNonce(1), "start this-device returnPath=/login", "collect 2"]);
+    expect(server.newCalls()).toEqual(["start this-device returnPath=/login", withNonce(1), withNonce(1), "start this-device returnPath=/login", "collect 2"]);
     expect(await give(2)).toBe(true);
     await clock.pass(SECOND);
-    expect(server.newCalls()).toEqual([withNonce(2)]);
+    expect(server.newCalls()).toEqual([withNonce(2), withNonce(2)]);
   });
 
   it("is refused with the login's failure when it is not the order's, and the page asks no more", async () => {

@@ -18,10 +18,10 @@ import { withBankIdTexts } from "@nortfox/i18n/bankid";
 import { StrictMode, type ReactNode } from "react";
 import { BrowserRouter, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { allHeard, anotherBankIdTab, holdAnswerWait } from "../../test/bankid-tabs.ts";
-import { bankId, loginClient, openBankId, pressCancel, pressRetry, pressVerify, secondClickPassed } from "../../test/bankid-view.ts";
+import { bankId, holdEnter, loginClient, openBankId, pressCancel, pressRetry, pressVerify, secondClickPassed } from "../../test/bankid-view.ts";
 import { bankIdServer, nonceOfOrder, type BankIdServer } from "../../test/bankid.ts";
 import { onAPhone } from "../../test/device.ts";
 import { SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
@@ -74,10 +74,16 @@ const identifier = () => page.getByLabelText(t("login.identifier"));
 const alert = () => page.getByRole("alert");
 const companies = () => page.getByRole("heading", { name: t("companies.title") });
 
-/** The browser comes back to the page at its own address with the nonce in the fragment, as when the BankID app opens the address of a tab that is there. */
-async function comeBack(): Promise<void> {
-  location.hash = RETURNED;
+/** The browser comes back to `app` at its own address with a nonce in the fragment, as when the BankID app opens the address of a tab that is there. Ends once the page has taken it out, both of the browser's address and of its own, which follows when React shows the router's move. */
+async function comeBack(app: { readonly address: () => string }, returned = RETURNED): Promise<void> {
+  location.hash = returned;
   await expect.poll(() => location.hash).toBe("");
+  await expect.poll(app.address).not.toContain("#");
+}
+
+/** Both tabs, or `count` of them, show the company picker, whose file each loads first. */
+async function atCompanies(count = 2): Promise<void> {
+  await expect.poll(() => companies().elements(), { timeout: 10_000 }).toHaveLength(count);
 }
 
 /** A browser whose session comes with the order's complete collect. */
@@ -108,13 +114,15 @@ describe("a new tab that the BankID app opens", () => {
     const second = await renderAppInHistory(loginClient(server, browser.methods), `/login${RETURNED}`);
     await expect.element(elsewhere()).toHaveFocus();
     expect(location.hash).toBe("");
-    expect(second.address()).toBe("/login");
+    await expect.poll(second.address).toBe("/login");
     expect(alert().elements()).toEqual([]);
+    // As the nonce came, and then each second.
+    expect(server.newCalls()).toEqual([WITH_NONCE]);
     await clock.pass(2 * SECOND);
     expect(server.newCalls()).toEqual([WITH_NONCE, WITH_NONCE]);
     browser.complete();
     await clock.pass(SECOND);
-    await expect.poll(() => companies().elements()).toHaveLength(2);
+    await atCompanies();
     expect([first.location(), second.location()]).toEqual(["/companies", "/companies"]);
   });
 
@@ -123,7 +131,7 @@ describe("a new tab that the BankID app opens", () => {
     const app = await renderAppInHistory(loginClient(server), `/login${RETURNED}`);
     await expect.poll(() => other.heard).toEqual([GIVEN]);
     expect(location.hash).toBe("");
-    expect(app.address()).toBe("/login");
+    await expect.poll(app.address).toBe("/login");
     await expect.poll(() => document.querySelector("[data-slot=page-loading] [data-slot=loading]"), { timeout: SKELETON_AFTER_MS + 2_000 }).not.toBeNull();
     expect(submit().elements()).toEqual([]);
     expect(wait.running()).toEqual([1_000]);
@@ -132,6 +140,21 @@ describe("a new tab that the BankID app opens", () => {
     expect(wait.running()).toEqual([]);
     expect(app.location()).toBe("/login");
     expect(alert().elements()).toEqual([]);
+  });
+
+  it("goes on when the browser holds the first tab's waits back, as it does in a tab that no one sees: the new one, which the person looks at, reminds it each second", async () => {
+    onAPhone();
+    const browser = browserOf();
+    await openBankId(server, { methods: browser.methods });
+    server.newCalls();
+    await renderAppInHistory(loginClient(server, browser.methods), `/login${RETURNED}`);
+    await expect.element(elsewhere()).toBeVisible();
+    // The server had asked BankID a moment before, so it does not know of the signature yet.
+    expect(server.newCalls()).toEqual([WITH_NONCE]);
+    browser.complete();
+    clock.holdBackTo(Date.now() + 30 * SECOND);
+    await atCompanies();
+    expect(server.newCalls()).toEqual([WITH_NONCE]);
   });
 
   /** The first tab with an order for this device, and the new one that the app has opened, whose nonce the first has. */
@@ -179,7 +202,7 @@ describe("a new tab that the BankID app opens", () => {
     };
     await bankId.password().fill("elins lösenord i testet");
     await pressVerify();
-    await expect.poll(() => companies().elements()).toHaveLength(2);
+    await atCompanies();
     expect(tabs.places()).toEqual(["/companies", "/companies"]);
   });
 
@@ -223,6 +246,44 @@ describe("a new tab that the BankID app opens", () => {
     expect(elsewhere().elements()).toEqual([]);
   });
 
+  it("reminds the first tab for as long as it says so, and no longer", async () => {
+    const other = anotherBankIdTab();
+    const reminders = () => other.heard.filter((data) => JSON.stringify(data) === JSON.stringify({ purpose: "login", waits: true })).length;
+    await renderAppInHistory(loginClient(server), `/login${RETURNED}`);
+    await expect.poll(() => other.heard).toEqual([GIVEN]);
+    other.say(TAKEN);
+    await expect.element(elsewhere()).toBeVisible();
+    await expect.poll(reminders, { timeout: 10_000 }).toBeGreaterThan(0);
+    await hereInstead().click();
+    await expect.element(submit()).toBeVisible();
+    await allHeard();
+    const before = reminders();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 1_300);
+    });
+    await allHeard();
+    expect(reminders()).toBe(before);
+    expect(JSON.stringify(other.heard.slice(1))).not.toContain(NONCE);
+  });
+
+  it("takes one press of Enter that is held down on Logga in här i stället: the form that it gives is not sent, and says nothing of its empty fields", async () => {
+    const other = anotherBankIdTab();
+    await renderAppInHistory(loginClient(server), `/login${RETURNED}`);
+    await expect.poll(() => other.heard).toEqual([GIVEN]);
+    other.say(TAKEN);
+    await expect.element(elsewhere()).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(hereInstead()).toHaveFocus();
+    await holdEnter();
+    await expect.element(identifier()).toHaveFocus();
+    expect(document.querySelectorAll("[aria-invalid=true]")).toHaveLength(0);
+    expect(page.getByText(t("login.identifier-missing")).elements()).toEqual([]);
+    expect(server.calls).toEqual([]);
+    // A press of its own sends the form, which then says what is missing.
+    await userEvent.keyboard("{Enter}");
+    await expect.element(identifier()).toHaveAttribute("aria-invalid", "true");
+  });
+
   it("does not say so any more once the person has been signed in, as when they then log out in another tab", async () => {
     let session: Session | undefined;
     const other = anotherBankIdTab();
@@ -250,7 +311,7 @@ describe("a new tab that the BankID app opens", () => {
     await expect.poll(() => other.heard).toEqual([GIVEN]);
     other.say(TAKEN);
     await expect.element(elsewhere()).toHaveFocus();
-    expect(app.address()).toBe("/login?x=%C3%A5");
+    await expect.poll(app.address).toBe("/login?x=%C3%A5");
     expect(alert().elements()).toEqual([]);
   });
 
@@ -289,10 +350,11 @@ describe("a new tab that the BankID app opens", () => {
     await renderAppInHistory(loginClient(server, browser.methods), `/login${RETURNED}`);
     await expect.element(alert()).toHaveFocus();
     expect(alert().element().textContent).toBe(FAILED);
+    expect(server.newCalls()).toEqual([WITH_NONCE]);
     browser.complete();
     await clock.pass(SECOND);
     expect(server.newCalls()).toEqual([WITH_NONCE]);
-    await expect.poll(() => companies().elements()).toHaveLength(2);
+    await atCompanies();
     expect(alert().elements()).toEqual([]);
   });
 
@@ -327,12 +389,14 @@ describe("the tab that started the order, when the BankID app comes back to it",
     const before = [bankId.heading().element(), bankId.app().element(), bankId.status()];
     server.newCalls();
     replaces.mockClear();
-    await comeBack();
+    await comeBack(app);
     await allHeard();
     await allHeard();
     expect(wait.running()).toEqual([]);
     expect(app.address()).toBe("/login?error=sign-in-failed");
     expect(replaces.mock.calls.map(([, , url]) => url)).toEqual(["/login?error=sign-in-failed"]);
+    // As the nonce came, and then each second.
+    expect(server.newCalls()).toEqual([WITH_NONCE]);
     await clock.pass(2 * SECOND);
     expect(server.newCalls()).toEqual([WITH_NONCE, WITH_NONCE]);
     expect([bankId.heading().element(), bankId.app().element(), bankId.status()]).toEqual(before);
@@ -346,12 +410,12 @@ describe("the tab that started the order, when the BankID app comes back to it",
 
   it("gives the login form, and says nothing of another tab, to a person who goes back to a page before it and then to the login page again, where the order is gone", async () => {
     onAPhone();
-    await renderAppInHistory(loginClient(server), "/login/forgot");
+    const app = await renderAppInHistory(loginClient(server), "/login/forgot");
     const toLogin = page.getByRole("link", { name: t("forgot.back") });
     await toLogin.click();
     await bankId.opens().click();
     await expect.element(bankId.app()).toBeVisible();
-    await comeBack();
+    await comeBack(app);
     await allHeard();
     await allHeard();
     await clock.pass(SECOND);
@@ -368,25 +432,23 @@ describe("the tab that started the order, when the BankID app comes back to it",
     expect(elsewhere().elements()).toEqual([]);
   });
 
-  it("signs the person in with the collect that has it", async () => {
+  it("signs the person in as the nonce comes, with the collect that has it", async () => {
     onAPhone();
     const browser = browserOf();
     const app = await openBankId(server, { methods: browser.methods, render: renderAppInHistory });
     browser.complete();
     await clock.pass(3 * SECOND);
     await expect.element(bankId.app()).toBeVisible();
-    await comeBack();
-    await allHeard();
-    await clock.pass(SECOND);
-    await expect.element(companies()).toBeVisible();
+    await comeBack(app);
+    await atCompanies(1);
     expect(app.address()).toBe("/companies");
   });
 
   it("copies the error's id alone with Kopiera fel-ID, when NortFox fails after the return", async () => {
     onAPhone();
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-    await openBankId(server, { render: renderAppInHistory });
-    await comeBack();
+    const app = await openBankId(server, { render: renderAppInHistory });
+    await comeBack(app);
     await allHeard();
     server.collect = () => Promise.reject(refusal(500, "internal-error", "Made-up detail of internal-error.", { errorId: ERROR_ID }));
     server.newCalls();
@@ -403,7 +465,7 @@ describe("a page that is up already, and holds no order that waits for the nonce
     const app = await renderAppInHistory(loginClient(server), "/login");
     await expect.element(identifier()).toHaveFocus();
     const form = identifier().element();
-    await comeBack();
+    await comeBack(app);
     await expect.poll(wait.running).toEqual([1_000]);
     expect(identifier().element()).toBe(form);
     wait.pass();
@@ -416,7 +478,7 @@ describe("a page that is up already, and holds no order that waits for the nonce
     const other = anotherBankIdTab();
     const app = await renderAppInHistory(loginClient(server), "/login?error=oidc-account-not-linked");
     await expect.element(alert()).toHaveFocus();
-    await comeBack();
+    await comeBack(app);
     await expect.poll(() => other.heard).toEqual([GIVEN]);
     await expect.element(submit()).toBeVisible();
     other.say(TAKEN);
@@ -435,7 +497,7 @@ describe("a page that is up already, and holds no order that waits for the nonce
     await expect.poll(() => other.heard).toEqual([GIVEN]);
     other.say(TAKEN);
     await expect.element(elsewhere()).toBeVisible();
-    await comeBack();
+    await comeBack(app);
     await expect.poll(wait.running).toEqual([1_000]);
     wait.pass();
     await expect.element(alert()).toHaveFocus();
@@ -447,11 +509,11 @@ describe("a page that is up already, and holds no order that waits for the nonce
   it("keeps the view of an order of its own that has ended when another tab takes the nonce, and gives the form at Avbryt", async () => {
     onAPhone();
     const other = anotherBankIdTab();
-    await openBankId(server, { render: renderAppInHistory });
+    const app = await openBankId(server, { render: renderAppInHistory });
     server.collect = () => Promise.resolve({ status: "failed", hintCode: "userCancel" });
     await clock.pass(SECOND);
     await expect.element(alert()).toHaveFocus();
-    await comeBack();
+    await comeBack(app);
     await expect.poll(() => other.heard).toEqual([GIVEN]);
     other.say(TAKEN);
     await expect.poll(wait.running).toEqual([]);
@@ -469,7 +531,7 @@ describe("a page that is up already, and holds no order that waits for the nonce
     server.collect = () => Promise.resolve({ status: "failed", hintCode: "userCancel" });
     await clock.pass(SECOND);
     await expect.element(alert()).toHaveFocus();
-    await comeBack();
+    await comeBack(app);
     await expect.poll(wait.running).toEqual([1_000]);
     wait.pass();
     await expect.poll(app.address).toBe("/login?error=sign-in-failed");
@@ -489,7 +551,7 @@ describe("a page that is up already, and holds no order that waits for the nonce
     await pressCancel();
     await identifier().fill("elin@example.com");
     const form = identifier().element();
-    await comeBack();
+    await comeBack(app);
     await expect.poll(wait.running).toEqual([1_000]);
     wait.pass();
     await expect.poll(app.address).toBe("/login?error=sign-in-failed");
@@ -503,7 +565,7 @@ describe("a page that is up already, and holds no order that waits for the nonce
     const getSession = vi.fn<() => Promise<Session>>(() => Promise.reject(SIGNED_OUT()));
     const app = await renderAppInHistory(loginClient(server, { getSession }), "/login");
     await expect.element(submit()).toBeVisible();
-    await comeBack();
+    await comeBack(app);
     await expect.poll(wait.running).toEqual([1_000]);
     getSession.mockImplementation(() => Promise.resolve(SESSION));
     const tab = new BroadcastChannel(TAB_CHANNEL);
@@ -614,11 +676,10 @@ describe("the reader", () => {
 
   it("gives each nonce that comes to one page", async () => {
     const other = anotherBankIdTab();
-    await renderAppInHistory(loginClient(server), "/login");
+    const app = await renderAppInHistory(loginClient(server), "/login");
     await expect.element(submit()).toBeVisible();
     for (const number of [1, 2, 2]) {
-      location.hash = `#nonce=${nonceOfOrder(number)}`;
-      await expect.poll(() => location.hash).toBe("");
+      await comeBack(app, `#nonce=${nonceOfOrder(number)}`);
     }
     await expect.poll(() => other.heard).toEqual([1, 2, 2].map((number) => ({ purpose: "login", nonce: nonceOfOrder(number) })));
   });

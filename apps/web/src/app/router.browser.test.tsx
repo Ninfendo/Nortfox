@@ -174,10 +174,10 @@ describe("an address with the nonce that the BankID app comes back with (issue #
     const other = anotherBankIdTab();
     const app = await renderAppInHistory(client(), `/login#nonce=${nonceOfOrder(1)}`);
     await expect.poll(() => other.heard).toEqual([{ purpose: "login", nonce: nonceOfOrder(1) }]);
-    expect(app.address()).toBe("/login");
     expect(window.location.href).not.toContain("nonce");
+    await expect.poll(app.address).toBe("/login");
     other.say({ taken: nonceOfOrder(1) });
-    await expect.poll(() => app.address()).toBe(after);
+    await expect.poll(app.address, { timeout: 10_000 }).toBe(after);
     await expect.poll(() => document.querySelector("h1, form")).not.toBeNull();
     expect(page.getByRole("alert").elements()).toEqual([]);
     expect(wait.running()).toEqual([]);

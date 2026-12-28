@@ -335,7 +335,8 @@ describe("a double-click on Logga in här i stället", () => {
     for (const count of [0, 1, 2, 3, 4]) {
       const methods: LoginMethods = { ...WITH_BANKID, oidcProviders: PROVIDERS.slice(0, count) };
       const { shown } = await renderApp(loginClient(server, { getLoginMethods: () => Promise.resolve(methods) }), `/login#nonce=${nonceOfOrder(count)}`);
-      await expect.poll(() => first.heard).toHaveLength(count + 1);
+      // Among the reminders of the pages before.
+      await expect.poll(() => first.heard).toContainEqual({ purpose: "login", nonce: nonceOfOrder(count) });
       first.say({ taken: nonceOfOrder(count) });
       const button = page.getByRole("button", { name: t("login.here-instead") });
       await expect.element(button).toBeVisible();
