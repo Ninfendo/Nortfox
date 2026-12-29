@@ -28,7 +28,7 @@ const WORDS = {
   sv: {
     menu: "Avsnitt",
     title: "Hantera NortFox ID",
-    names: ["Personuppgifter", "Kontoaktivitet", "Data och integritet", "Avtal och villkor", "Om NortFox ID"],
+    names: ["Personuppgifter", "Säkerhet", "Kontoaktivitet", "Data och integritet", "Avtal och villkor", "Om NortFox ID"],
     newTab: "öppnas i en ny flik",
     privacy: [
       "Data och integritet",
@@ -41,7 +41,7 @@ const WORDS = {
   en: {
     menu: "Section",
     title: "Manage NortFox ID",
-    names: ["Personal information", "Account activity", "Data and privacy", "Terms and conditions", "About NortFox ID"],
+    names: ["Personal information", "Security", "Account activity", "Data and privacy", "Terms and conditions", "About NortFox ID"],
     newTab: "opens in a new tab",
     privacy: [
       "Data and privacy",
@@ -53,8 +53,8 @@ const WORDS = {
   },
 } as const;
 
-const PATHS = ["/me", "/me/activity", "/me/privacy", "/me/terms", "/me/about"] as const;
-const [PERSONAL, ACTIVITY, PRIVACY, TERMS, ABOUT] = WORDS.sv.names;
+const PATHS = ["/me", "/me/security", "/me/activity", "/me/privacy", "/me/terms", "/me/about"] as const;
+const [PERSONAL, SECURITY, ACTIVITY, PRIVACY, TERMS, ABOUT] = WORDS.sv.names;
 const FAILED = "Servern svarade inte som väntat. Avsnittet kunde inte visas.";
 
 /** Two addresses under /me that show a section only when it is set: the path, its name, and its link's words and address. */
@@ -157,17 +157,17 @@ describe("the sections of the operator's links", () => {
     expect(app.location()).toBe("/me");
     expect(history.length).toBe(length);
     expect(document.title).toBe(`${PERSONAL} | ${WORDS.sv.title}`);
-    expect(names()).toEqual([PERSONAL, ACTIVITY, ABOUT]);
+    expect(names()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
     expect(current()).toEqual([["page", PERSONAL]]);
     expect(getOperatorLinks).toHaveBeenCalledTimes(1);
     await page.viewport(360, 740);
     await expect.element(select()).toHaveTextContent(PERSONAL);
-    expect(await options()).toEqual([PERSONAL, ACTIVITY, ABOUT]);
+    expect(await options()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
   });
 
   it.each([
-    ["the notice", { privacyNotice: BOTH_LINKS.privacyNotice }, [PERSONAL, ACTIVITY, PRIVACY, ABOUT], "/me/privacy", PRIVACY, "/me/terms"],
-    ["the terms", { terms: BOTH_LINKS.terms }, [PERSONAL, ACTIVITY, TERMS, ABOUT], "/me/terms", TERMS, "/me/privacy"],
+    ["the notice", { privacyNotice: BOTH_LINKS.privacyNotice }, [PERSONAL, SECURITY, ACTIVITY, PRIVACY, ABOUT], "/me/privacy", PRIVACY, "/me/terms"],
+    ["the terms", { terms: BOTH_LINKS.terms }, [PERSONAL, SECURITY, ACTIVITY, TERMS, ABOUT], "/me/terms", TERMS, "/me/privacy"],
   ] as const)("with %s alone set, only its section shows, and the other's address goes to /me", async (_which, links, listed, path, name, other) => {
     const own = await renderApp(clientWith(answers(links)), path);
     await expect.poll(names).toEqual(listed);
@@ -198,7 +198,7 @@ describe("the sections of the operator's links", () => {
 describe("while there is no answer", () => {
   /** What a visit straight to the section shows, whatever the answer does: the section as the current one, with its heading and title. */
   async function expectCurrent(path: (typeof PATHS)[number], name: string) {
-    const listed = [PERSONAL, ACTIVITY, name, ABOUT];
+    const listed = [PERSONAL, SECURITY, ACTIVITY, name, ABOUT];
     expect(document.title).toBe(`${name} | ${WORDS.sv.title}`);
     await page.viewport(767, 800);
     await expect.element(select()).toHaveTextContent(name);
@@ -246,7 +246,7 @@ describe("while there is no answer", () => {
     const option = page.getByRole("option", { name: ABOUT, exact: true });
     await expect.element(option).toHaveFocus();
     const listed = () => page.getByRole("option").elements().map((one) => one.textContent);
-    expect(listed()).toEqual([PERSONAL, ACTIVITY, ABOUT]);
+    expect(listed()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
     answer.resolve(BOTH_LINKS);
     await expect.poll(listed).toEqual(WORDS.sv.names);
     await expect.element(option).toHaveFocus();
@@ -286,7 +286,7 @@ describe("while there is no answer", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(heading(2, t("me.personal.title"))).toHaveFocus();
     expect(app.location()).toBe("/me");
-    expect(names()).toEqual([PERSONAL, ACTIVITY, ABOUT]);
+    expect(names()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
     expect(getOperatorLinks).toHaveBeenCalledTimes(2);
   });
 
@@ -302,7 +302,7 @@ describe("while there is no answer", () => {
     await choose(ABOUT);
     await shows(ABOUT);
     await expect.poll(() => getOperatorLinks.mock.calls.length).toBe(2);
-    expect(names()).toEqual([PERSONAL, ACTIVITY, ABOUT]);
+    expect(names()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
     getOperatorLinks.mockImplementation(answers(BOTH_LINKS));
     await choose(ACTIVITY);
     await shows(ACTIVITY);
@@ -337,7 +337,7 @@ describe("while there is no answer", () => {
     await expect.poll(() => document.querySelector("#content [role=status]")?.textContent).toBe("Kräver anslutning");
     expect(page.getByRole("alert").elements()).toEqual([]);
     await expect.element(heading(2, name)).toBeVisible();
-    expect(names()).toEqual([PERSONAL, ACTIVITY, name, ABOUT]);
+    expect(names()).toEqual([PERSONAL, SECURITY, ACTIVITY, name, ABOUT]);
     getOperatorLinks.mockImplementation(answers(BOTH_LINKS));
     goOnline();
     await expect.element(operatorLink(words)).toBeVisible();

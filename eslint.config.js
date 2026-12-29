@@ -2595,18 +2595,24 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  * - logoSrc: a JSX src that is not written as it stands, in any case, which
  *   only packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
  * - operatorHref: an <a>'s JSX href that is not written as it stands, in any
- *   case, which only two modules give: apps/web/src/shared/operator-link.tsx,
- *   once it has read the address as https (issue #245), and
+ *   case, which only three modules give: apps/web/src/shared/operator-link.tsx,
+ *   once it has read the address as https (issue #245),
  *   apps/web/src/bankid/app-link.tsx, whose address opens the BankID app with
- *   the order's token (issue #153). An href of anything else than an <a>,
- *   such as an SVG image, which loads with no click, stays in always.
+ *   the order's token (issue #153), and code-file.tsx below. An href of
+ *   anything else than an <a>, such as an SVG image, which loads with no
+ *   click, stays in always.
+ * - codeFile: a file made in the page's own memory, by any spelling of
+ *   URL.createObjectURL, and the browser's download, by an attribute, a
+ *   property or a name in any case, which only
+ *   apps/web/src/me/security/code-file.tsx uses, for the recovery code's file
+ *   (issue #148).
  * - bankidApp: the opening of the BankID app with no press of its own on the
  *   link: app-link.tsx's own way out, opening, by any spelling, which only
  *   that file uses, and an import(), an export * or a require() of it, whose
  *   namespace holds opening and gives it with no name written. Another file
  *   shows its AppLink, which opens the app once for an order, and the order
  *   starts at the person's press. No other module drops it,
- *   operator-link.tsx neither.
+ *   operator-link.tsx and code-file.tsx neither.
  *
  * The tests that a run runs are left to the four guards (RUN_TESTS). A
  * path to another part of the repository is refused everywhere, by
@@ -2724,6 +2730,13 @@ const WAY_TO_SERVER = {
   ],
   logoSrc: ['JSXAttribute[name.name=/^src$/i][value.type="JSXExpressionContainer"]'],
   operatorHref: [`JSXOpeningElement[name.name="a"] > ${HREF_OF_A_VALUE}`],
+  codeFile: [
+    ...nameAnywhere('"createObjectURL"'),
+    "JSXAttribute[name.name=/^download$/i]",
+    "Identifier[name=/^download$/i]",
+    "Literal[value=/^download$/i]",
+    "TemplateElement[value.cooked=/^download$/i]",
+  ],
   bankidApp: [...nameAnywhere('"opening"'), { module: "apps/web/src/bankid/app-link.tsx" }],
 };
 
@@ -2746,7 +2759,9 @@ const WAY_MESSAGES = {
   link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
   logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
   operatorHref:
-    "Only apps/web/src/shared/operator-link.tsx and apps/web/src/bankid/app-link.tsx give a link an href that is not written as it stands: the first an address that the operator has set, read as https, which opens in a new tab (issue #245), the second the address that opens the BankID app (issue #153).",
+    "Only apps/web/src/shared/operator-link.tsx, apps/web/src/bankid/app-link.tsx and apps/web/src/me/security/code-file.tsx give a link an href that is not written as it stands: the first an address that the operator has set, read as https, which opens in a new tab (issue #245), the second the address that opens the BankID app (issue #153), the third the recovery code's file, made in the page (issue #148).",
+  codeFile:
+    "Only apps/web/src/me/security/code-file.tsx makes a file in the page and hands it to the browser's download: the recovery code's file, which goes nowhere over the network (issue #148).",
   bankidApp: "Only apps/web/src/bankid/app-link.tsx opens the BankID app, once for each order that the person's press started (issue #153): show its AppLink.",
 };
 
@@ -2957,6 +2972,7 @@ export default defineConfig(
   { files: ["packages/ui/src/theme/apply.ts"], rules: { "nortfox/no-way-to-server": wayToServer("link") } },
   { files: ["packages/ui/src/brands/logo.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("logoSrc") } },
   { files: ["apps/web/src/shared/operator-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref") } },
+  { files: ["apps/web/src/me/security/code-file.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "codeFile") } },
   { files: ["apps/web/src/bankid/app-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "bankidApp") } },
   {
     files: ["scripts/**"],

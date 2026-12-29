@@ -11,8 +11,9 @@ const DETAIL = "Made-up detail of the server.";
 /** The problem of a refusal, with a detail that no page may show. */
 const problemOf = (status: number, code: string, extra: Partial<Problem> = {}): Problem => ({ type: "about:blank", title: "Made up", status, detail: DETAIL, code, ...extra });
 
-/** A 400 with a problem at each of the fields. */
+/** A 400 with a problem at each of the fields, and one with the problem `code` at one field. */
 const invalid = (...pointers: readonly string[]) => problemOf(400, "invalid-request", { errors: pointers.map((pointer) => ({ code: "bad-format", detail: DETAIL, pointer })) });
+const invalidAs = (code: string, pointer: string) => problemOf(400, "invalid-request", { errors: [{ code, detail: DETAIL, pointer }] });
 
 /** The text in both languages, or undefined for none. */
 const inBoth = (text: ReturnType<typeof refusalText>) => (text === undefined ? undefined : [ME_TEXTS.sv.text(text), ME_TEXTS.en.text(text)]);
@@ -51,7 +52,20 @@ describe("the text of a refused change", () => {
   });
 
   it.each([
+    ["too-short", "Ange ett lösenord på 12 till 1024 tecken.", "Enter a password of 12 to 1024 characters."],
+    ["too-long", "Ange ett lösenord på 12 till 1024 tecken.", "Enter a password of 12 to 1024 characters."],
+    // Half a character, or more than 30 combining marks in a row: its length says nothing of what is wrong.
+    ["invalid-value", "Lösenordet har tecken som inte går att använda. Ange ett annat.", "The password has characters that cannot be used. Enter another one."],
+  ])("of a 400 at /newPassword is the page's own, by what is wrong: %s", (code, swedish, english) => {
+    const problem = invalidAs(code, "/newPassword");
+    expect(inBoth(refusalText(problem))).toEqual([swedish, english]);
+    expect(inBoth(fieldText(problem, "/newPassword"))).toEqual([swedish, english]);
+    expect(fieldText(problem, "/oldPassword")).toBeUndefined();
+  });
+
+  it.each([
     ["/verification", "Lösenordet stämmer inte.", "The password is not right."],
+    ["/oldPassword", "Lösenordet stämmer inte.", "The password is not right."],
     ["/password", "Lösenordet stämmer inte.", "The password is not right."],
     ["/code", "Koden stämmer inte.", "The code is not right."],
   ])("of a verification that failed at %s says what is wrong there", (pointer, swedish, english) => {

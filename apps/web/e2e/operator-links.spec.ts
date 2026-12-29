@@ -190,6 +190,7 @@ test("the profile page has both sections in their places, in Swedish and in Engl
       await expect(page.getByRole("main").getByText(text, { exact: true })).toBeVisible();
       await expect(page.getByRole("navigation", { name: texts.t("me.page.section") }).getByRole("link")).toHaveText([
         texts.t("me.sections.personal"),
+        texts.t("me.sections.security"),
         texts.t("me.sections.activity"),
         texts.t("me.sections.privacy"),
         texts.t("me.sections.terms"),
@@ -212,10 +213,10 @@ test("the profile page has both sections in their places, in Swedish and in Engl
 test("with neither address set, or the terms alone, no page shows what is not set (issue #245)", async ({ page }) => {
   const invitation = new URL(await invite(await ownerClient(), world().alfa, "Olle Berg", newAddress("olle.berg"))).pathname;
   const { t: me } = meTexts;
-  const [personal, activity, terms, about] = [me("me.sections.personal"), me("me.sections.activity"), me("me.sections.terms"), me("me.sections.about")];
+  const [personal, security, activity, terms, about] = [me("me.sections.personal"), me("me.sections.security"), me("me.sections.activity"), me("me.sections.terms"), me("me.sections.about")];
   const installs = [
-    { links: {}, menu: [personal, activity, about], gone: ["/me/privacy", "/me/terms"] },
-    { links: { terms: TERMS }, menu: [personal, activity, terms, about], gone: ["/me/privacy"] },
+    { links: {}, menu: [personal, security, activity, about], gone: ["/me/privacy", "/me/terms"] },
+    { links: { terms: TERMS }, menu: [personal, security, activity, terms, about], gone: ["/me/privacy"] },
   ];
   for (const { links } of installs) {
     await installHas(page, links);

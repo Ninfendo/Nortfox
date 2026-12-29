@@ -24,9 +24,9 @@
 // server gave BankID the address to come back to.
 //
 // This is the only module that opens the BankID app, and beside
-// shared/operator-link.tsx the only one that gives a link an address that is
-// not written as it stands (eslint.config.js). The address stays in memory,
-// as the link's.
+// shared/operator-link.tsx and me/security/code-file.tsx the only one that
+// gives a link an address that is not written as it stands
+// (eslint.config.js). The address stays in memory, as the link's.
 
 import { useLayoutEffect, useRef } from "react";
 import { ownPress } from "../shared/second-click.ts";

@@ -18,22 +18,36 @@ export const meTexts = withMeTexts(translator("sv", sv));
 
 const { t } = meTexts;
 
-/** A section: its address, its name in the side menu, its heading, a text that it shows once it has read what it shows, the names of its buttons in the order of the page, as it opens, and the words of the link that it ends with, if it has one. */
+/** A section: its address, its name in the side menu, its heading, a text that it shows once it has read what it shows, its Tab stops in the order of the page, as it opens and as keyboard.spec.ts names them, and the words of the link that it ends with, if it has one. */
 export interface ProfileSection {
   readonly path: string;
   readonly name: string;
   readonly heading: string;
   readonly read: string;
-  readonly buttons?: readonly string[];
+  readonly stops?: readonly string[];
   readonly link?: string;
 }
 
-/** The buttons of Personuppgifter in Swedish: "Ändra" of each row that can be changed, by its whole name, and Språk's Select, which shows its value. */
-const PERSONAL = [t("me.personal.name"), t("me.personal.email"), t("me.personal.mobile")].map((row) => t("me.personal.change-row", { row: row.toLowerCase() }));
+/** The Tab stops of Personuppgifter in Swedish: "Ändra" of each row that can be changed, by its whole name, and Språk's Select, which shows its value. */
+const PERSONAL = [...[t("me.personal.name"), t("me.personal.email"), t("me.personal.mobile")].map((row) => t("me.personal.change-row", { row: row.toLowerCase() })), t("language.sv")].map((name) => `button ${name}`);
+
+/** Those of Säkerhet: the two passwords, each with its toggle, and "Byt lösenord"; then the choice of the owner, who has never changed it, as one stop, and "Spara", which keeps its place while it is unavailable; and then "Byt autentiseringsapp" and "Skapa en ny återställningskod". */
+const SECURITY = [
+  `input ${t("me.security.old-password")}`,
+  `button ${t("login.show-password")}`,
+  `input ${t("reset.new-password")}`,
+  `button ${t("login.show-password")}`,
+  `button ${t("me.security.password")}`,
+  `span ${t("me.security.two-step-legend")}${t("me.security.two-step.new_device_90_days").slice(0, 40)}`,
+  `button ${t("me.personal.save")}`,
+  `button ${t("me.security.app-change")}`,
+  `button ${t("me.security.recovery-new")}`,
+];
 
 /** The sections that are built, in the side menu's order. The compose test sets both addresses of the operator, so the two sections that show them are there (issue #245). */
 export const PROFILE_SECTIONS: readonly ProfileSection[] = [
-  { path: "/me", name: t("me.sections.personal"), heading: t("me.personal.title"), read: t("me.personal.settings"), buttons: [...PERSONAL, t("language.sv")] },
+  { path: "/me", name: t("me.sections.personal"), heading: t("me.personal.title"), read: t("me.personal.settings"), stops: PERSONAL },
+  { path: "/me/security", name: t("me.sections.security"), heading: t("me.sections.security"), read: t("me.security.two-step-ends"), stops: SECURITY },
   { path: "/me/activity", name: t("me.sections.activity"), heading: t("me.sections.activity"), read: t("me.activity.sign-in.succeeded") },
   { path: "/me/privacy", name: t("me.sections.privacy"), heading: t("me.sections.privacy"), read: t("me.privacy.intro"), link: t("me.privacy.read") },
   { path: "/me/terms", name: t("me.sections.terms"), heading: t("me.sections.terms"), read: t("me.terms.intro"), link: t("me.terms.read") },

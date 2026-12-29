@@ -43,14 +43,14 @@
 import type { Profile, Session } from "@nortfox/client";
 import type { AnyTextKey, Message } from "@nortfox/i18n";
 import { Button, cn } from "@nortfox/ui";
-import { useLayoutEffect, useRef, useState, type ComponentProps, type FocusEvent, type ReactNode, type RefObject } from "react";
+import { useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { useClient } from "../../api/client.ts";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
 import { useOnline } from "../../app/online.ts";
 import { TextField, type TextFieldProps } from "../../shared/fields.tsx";
-import { goneFrom } from "../shared/gone-from.ts";
 import { focusWrong } from "../shared/in-view.ts";
+import { useRowFocus } from "../shared/row-focus.ts";
 import { useMeTexts } from "../texts.ts";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { VerifyDialog, type BankIdOperation } from "../verification/verify-dialog.tsx";
@@ -330,34 +330,4 @@ export function RowForm({ label, onSend, onClose, children }: RowFormProps) {
 /** The first field of the row that says that something is wrong with it. */
 function wrongField(row: RefObject<HTMLElement | null>): HTMLElement | null | undefined {
   return row.current?.querySelector<HTMLElement>("[aria-invalid=true]");
-}
-
-/** The focus of a row whose value and controls take each other's place; `takers` is the selector of what in it can take the focus. */
-export function useRowFocus(takers: string) {
-  const row = useRef<HTMLDivElement>(null);
-  // Whether the person has opened or closed the row, and whether the focus came last to the row. A control that goes tells no blur, and one keeps its focus while the window has none (app/gives-focus.tsx).
-  const moves = useRef(false);
-  const inside = useRef(false);
-  /** What stands first in the row: for one that opens, its first field while it is open, else "Ändra". */
-  const first = () => row.current?.querySelector<HTMLElement>(takers) ?? null;
-  useLayoutEffect(() => {
-    if (moves.current || (inside.current && document.activeElement === document.body)) {
-      moves.current = false;
-      first()?.focus();
-    }
-  });
-  return {
-    row,
-    first,
-    /** The row opens or closes, and the focus goes to what comes, but not from another place of the page, where the person has gone meanwhile (shared/gone-from.ts). */
-    moveFocus: () => {
-      moves.current = !goneFrom(row.current);
-    },
-    onFocus: () => {
-      inside.current = true;
-    },
-    onBlur: (event: FocusEvent<HTMLElement>) => {
-      inside.current = event.target === document.activeElement;
-    },
-  };
 }

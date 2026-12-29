@@ -13,15 +13,16 @@
 // half. And Hantera NortFox ID's sections, outside the frame (issue #148,
 // X5): at 320 and 360 px none scrolls sideways, and "Avsnitt", the Select
 // that takes the side menu's place up to 767 px, reaches each of them. So
-// it is with the rows of Personuppgifter open, and with its dialogs, which
-// keep within the window.
+// it is with what a section opens, the rows of Personuppgifter among it, and
+// with its dialogs, which keep within the window.
 
 import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
 import { startOf } from "./support/frame.ts";
+import { OPENED } from "./support/openings.ts";
 import { noticeLink } from "./support/operator.ts";
 import { signIn, world } from "./support/people.ts";
-import { OPENINGS, offerBankId } from "./support/personal.ts";
+import { offerBankId } from "./support/personal.ts";
 import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu } from "./support/profile.ts";
 import { sidewaysScrollers } from "./support/sideways.ts";
 import { gotoAppearance, openPanel, panel, signInStylist } from "./support/switcher.ts";
@@ -129,29 +130,31 @@ test("no profile page scrolls sideways at 320 and 360 px, and every section is r
   expect(await sidewaysScrollers(page)).toEqual(["the document"]);
 });
 
-test("no open row and no dialog of Personuppgifter scrolls sideways at 320 and 360 px (X5)", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 740 });
-  await signIn(page, "owner");
-  await offerBankId(page);
-  for (const width of [320, 360]) {
-    await page.setViewportSize({ width, height: 740 });
-    for (const { what, open, dialog } of OPENINGS) {
-      const at = `${what} at ${String(width)} px`;
-      await page.goto("/me");
-      await open(page);
-      expect(await sidewaysScrollers(page), at).toEqual([]);
-      // A dialog stands over the page, where one that is too wide makes nothing scroll: so its own place is read too.
-      if (dialog !== undefined) {
-        const place = await dialog(page).evaluate((element) => {
-          const { left, right } = element.getBoundingClientRect();
-          return { left, right };
-        });
-        expect(place.left, at).toBeGreaterThanOrEqual(0);
-        expect(place.right, at).toBeLessThanOrEqual(width);
+for (const { section, openings } of OPENED) {
+  test(`nothing that ${section} opens scrolls sideways at 320 and 360 px (X5)`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    await signIn(page, "owner");
+    await offerBankId(page);
+    for (const width of [320, 360]) {
+      await page.setViewportSize({ width, height: 740 });
+      for (const { what, path, open, dialog } of openings) {
+        const at = `${what} at ${String(width)} px`;
+        await page.goto(path);
+        await open(page);
+        expect(await sidewaysScrollers(page), at).toEqual([]);
+        // A dialog stands over the page, where one that is too wide makes nothing scroll: so its own place is read too.
+        if (dialog !== undefined) {
+          const place = await dialog(page).evaluate((element) => {
+            const { left, right } = element.getBoundingClientRect();
+            return { left, right };
+          });
+          expect(place.left, at).toBeGreaterThanOrEqual(0);
+          expect(place.right, at).toBeLessThanOrEqual(width);
+        }
       }
     }
-  }
-});
+  });
+}
 
 test("the profile page has Avsnitt at 767 px and the side menu at 768 px (X5)", async ({ page }) => {
   await page.setViewportSize({ width: 767, height: 800 });
