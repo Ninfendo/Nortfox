@@ -57,11 +57,9 @@ export interface Search {
  * What the person typed, and the query: the same text, once the person has
  * paused for 200 ms, or at once when `flush` ends the pause, as a key that
  * moves to a row or chooses one does. Each key starts the wait again, from
- * the key's own event, and the wait ends with the page. `onQuery` runs
- * just before a new query takes the lists' rows away, while the page still
- * shows them.
+ * the key's own event, and the wait ends with the page.
  */
-export function useSearch(onQuery?: () => void): Search {
+export function useSearch(): Search {
   const [typed, setText] = useState("");
   const [query, setQuery] = useState("");
   const wait = useRef<number | undefined>(undefined);
@@ -70,27 +68,20 @@ export function useSearch(onQuery?: () => void): Search {
       searchWait.stop(wait.current);
     }
   }, []);
-  const settle = useCallback(
-    (text: string) => {
-      onQuery?.();
-      setQuery(text);
-    },
-    [onQuery],
-  );
   const setTyped = useCallback(
     (text: string) => {
       setText(text);
       stop();
       wait.current = searchWait.start(() => {
-        settle(text);
+        setQuery(text);
       }, SEARCH_PAUSE_MS);
     },
-    [stop, settle],
+    [stop],
   );
   const flush = useCallback(() => {
     stop();
-    settle(typed);
-  }, [stop, settle, typed]);
+    setQuery(typed);
+  }, [stop, typed]);
   useEffect(() => stop, [stop]);
   return { typed, setTyped, query, flush };
 }
