@@ -11,7 +11,8 @@
 //    and its br copy is served to a browser that takes br. A hashed file
 //    that does not exist gets 404 with no-cache, never the page.
 // 3. The token pages' paths answer the page: /invitations/<token>,
-//    /password-reset/<token> and /oauth/authorize.
+//    /password-reset/<token> and /oauth/authorize, and so does the link
+//    page's, /me/oidc/<provider>/callback (issue #148, L5).
 // 4. A brand logo that the folder lacks, and any other name under
 //    /brand-logos/, get 404, never the page, and not with a logo's SVG
 //    type, which goes only with a file that is there. The made-up logo
@@ -20,7 +21,9 @@
 //    keeps frame-ancestors 'none'.
 // 5. A POST form in UTF-8 to an OIDC sign-in's callback, as Apple sends it,
 //    gets the server's answer, not Caddy's 405 or the page: a 303 to the GET
-//    callback at the install's origin, with only the code and the state.
+//    callback at the install's origin, with only the code and the state. So
+//    does the one to Apple's link callback, whose 303 goes to the link page
+//    (issue #148, L5).
 //
 // The token, the code and the state are made up. It prints a line for each
 // check that passed, and stops at the first that fails.
@@ -116,13 +119,13 @@ async function theAssets(page: string): Promise<void> {
 }
 
 async function theTokenPages(): Promise<void> {
-  for (const path of ["/invitations/made-up-token", "/password-reset/made-up-token", "/oauth/authorize"]) {
+  for (const path of ["/invitations/made-up-token", "/password-reset/made-up-token", "/oauth/authorize", "/me/oidc/google/callback"]) {
     const answer = await fetch(`${ORIGIN}${path}`);
     const page = await answer.text();
     check(answer.status === 200 && mediaTypeOf(answer) === "text/html" && page.includes("<title>NortFox</title>"), `${path} answers ${String(answer.status)}, not the web app's page.`);
     check(answer.headers.get("cache-control") === "no-cache", `${path} carries Cache-Control ${String(answer.headers.get("cache-control"))}, not no-cache.`);
   }
-  passed("the token pages' paths answer the web app's page.");
+  passed("the token pages' paths and the link page's answer the web app's page.");
 }
 
 async function theLogos(): Promise<void> {
@@ -139,27 +142,29 @@ async function theLogos(): Promise<void> {
   passed("the made-up logo is served as it is, in UTF-8, no-cache, with the logo path's own CSP.");
 }
 
-async function appleReturn(): Promise<void> {
+/** Posts a form as Apple does to the server's `path`, and checks that the 303 goes to `page` with only the code and the state. */
+async function appleReturn(what: string, path: string, page: string): Promise<void> {
   const code = `made-up-code-${String(Date.now())}`;
   const state = `made-up-state-${String(Date.now())}`;
-  const answer = await fetch(`${ORIGIN}/v1/auth/oidc/apple/callback`, {
+  const answer = await fetch(`${ORIGIN}${path}`, {
     method: "POST",
     redirect: "manual",
     headers: { "content-type": "application/x-www-form-urlencoded; charset=UTF-8" },
     body: new URLSearchParams({ code, state, user: '{"name":{"firstName":"Made","lastName":"Up"}}' }).toString(),
   });
   await answer.body?.cancel();
-  check(answer.status === 303, `a POST form to the OIDC callback answers ${String(answer.status)}, not the server's 303.`);
-  const wanted = `${ORIGIN}/v1/auth/oidc/apple/callback?${new URLSearchParams({ code, state }).toString()}`;
-  check(answer.headers.get("location") === wanted, `the POST form's 303 goes to ${String(answer.headers.get("location"))}, not ${wanted}.`);
-  passed("a POST form to an OIDC callback, as Apple sends it, gets the server's 303 to the GET callback with only the code and the state.");
+  check(answer.status === 303, `a POST form to ${path} answers ${String(answer.status)}, not the server's 303.`);
+  const wanted = `${ORIGIN}${page}?${new URLSearchParams({ code, state }).toString()}`;
+  check(answer.headers.get("location") === wanted, `the 303 of a POST form to ${path} goes to ${String(answer.headers.get("location"))}, not ${wanted}.`);
+  passed(`a POST form to ${what}, as Apple sends it, gets the server's 303 to ${page} with only the code and the state.`);
 }
 
 async function main(): Promise<void> {
   await theAssets(await thePage());
   await theTokenPages();
   await theLogos();
-  await appleReturn();
+  await appleReturn("an OIDC sign-in's callback", "/v1/auth/oidc/apple/callback", "/v1/auth/oidc/apple/callback");
+  await appleReturn("Apple's link callback", "/v1/me/oidc/apple/callback", "/me/oidc/apple/callback");
 }
 
 // A failure sets the exit code and lets the process end by itself, as in mcp-login.ts.
