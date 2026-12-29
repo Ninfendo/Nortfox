@@ -772,31 +772,87 @@ describe("a choice in the theme switcher", () => {
     expect(server.getMyAppearance).toHaveBeenCalledTimes(3);
   });
 
-  it("keeps what another window saved when the save's own read, which began before the window came back, fails while the return's read of the session runs (#253)", async () => {
+  it.each([
+    ["the save's own read on Hantera NortFox ID", "answers"],
+    ["the save's own read on Hantera NortFox ID", "fails"],
+    ["an earlier return's read on Mitt utseende", "answers"],
+    ["an earlier return's read on Mitt utseende", "fails"],
+  ] as const)("keeps what another window saved when %s, which began before the window came back, fails while the return's read of the session runs, which then %s (#253)", async (of, then) => {
     const wait = holdSaveWait();
     const server = serverWithSlowReads();
     await pageFor(server);
     await option("Läge", "Mörkt").click();
-    await LEAVES["opens Hantera NortFox ID"]();
-    // A return marks the values old, and nothing reads them there but the save.
-    window.dispatchEvent(new Event("focus"));
-    await pause();
     const read = deferred<MyAppearance>();
-    server.getMyAppearance.mockImplementationOnce(() => read.promise);
+    if (of.startsWith("the save's own")) {
+      await LEAVES["opens Hantera NortFox ID"]();
+      // A return marks the values old, and nothing reads them there but the save.
+      window.dispatchEvent(new Event("focus"));
+      await pause();
+      server.getMyAppearance.mockImplementationOnce(() => read.promise);
+    } else {
+      server.getMyAppearance.mockImplementationOnce(() => read.promise);
+      window.dispatchEvent(new Event("focus"));
+      await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+      await pause();
+    }
     wait.end();
     await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    // The save waits for that read now, before the next return.
+    await pause();
     server.otherSavesVega();
     const session = deferred<Session>();
     server.getSession.mockImplementationOnce(() => session.promise);
     const reads = server.getSession.mock.calls.length;
     window.dispatchEvent(new Event("focus"));
     await expect.poll(() => server.getSession.mock.calls.length).toBe(reads + 1);
-    read.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    const failure = refusal(500, "internal-error", t("problem.internal-error"));
+    read.reject(failure);
     await pause();
     expect(server.sent()).toEqual([]);
-    session.resolve(SESSION_IN_COMPANY);
+    if (then === "fails") {
+      session.reject(failure);
+    } else {
+      session.resolve(SESSION_IN_COMPANY);
+    }
     await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
     expect(server.getMyAppearance).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows what another window saved when the window's return reads the session twice, and only the second of the two fails, while the values' read runs that the first one started (#253)", async () => {
+    const server = serverWithSlowReads();
+    await pageFor(server);
+    server.otherSavesVega();
+    server.slow(true);
+    const second = deferred<Session>();
+    server.getSession.mockImplementationOnce(() => Promise.resolve(SESSION_IN_COMPANY)).mockImplementationOnce(() => second.promise);
+    const reads = server.getSession.mock.calls.length;
+    // A browser tells of a tab's return by both.
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => [server.getSession.mock.calls.length, server.running.length]).toEqual([reads + 2, 1]);
+    second.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await pause();
+    server.answer();
+    await expect.element(option("Stil", "Vega")).toBeChecked();
+    // The read that ran was made again, once: its answer is from after the return.
+    expect(server.running).toHaveLength(2);
+  });
+
+  it("keeps what another window saved while the save's own read ran for a company that the person has just picked, once they have left its frame, and the window's return cannot read the session (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReads();
+    await pageFor(server);
+    server.slow(true);
+    await option("Läge", "Mörkt").click();
+    await LEAVES["picks another company"]();
+    await expect.poll(() => server.running.length).toBe(1);
+    // The first read of that company's cache goes with its frame, so the save's own is the first there.
+    await LEAVES["opens Hantera NortFox ID"]();
+    wait.end();
+    await expect.poll(() => server.running.length).toBe(2);
+    await server.comeBackAfterVega("fails");
+    server.answer();
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
   });
 
   it("tries the save at once while the browser is offline, also when the last read of the values failed (#253)", async () => {

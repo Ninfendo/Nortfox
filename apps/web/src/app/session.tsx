@@ -23,7 +23,7 @@
 // company, it then reads the person's appearance again, which another tab
 // may have saved (D33, READ_AGAIN_WITH_SESSION). When the tab's return
 // cannot read the session, it only counts the appearance as old, so a save
-// reads it first. The tab hears
+// reads it first, and makes a read of it that runs again. The tab hears
 // them from its start, while its first read runs and while the failed look
 // shows too. No news is lost, and no answer older than the tab's own change
 // of the session is taken: neither a read's nor a choice's that answers
@@ -254,8 +254,8 @@ export const READ_AGAIN_WITH_SESSION = { readAgainWithSession: true } as const;
  * answer count as fresh. With no session, whose read has failed, it only
  * marks them old: who needs them next reads them first. A read that the page
  * itself waits for goes on then, since nothing would make another. But one
- * of the person's values over some that the page has is dropped then too: a
- * save goes over them, and reads them first when they are marked.
+ * of the person's values over some that the page has is made again: a save
+ * goes over what it brings, so that is to be from after the tab's return.
  *
  * The server takes the permissions anew at each choice of a company, the
  * company that the page shows too (select-company.ts). After such a choice,
@@ -264,17 +264,20 @@ export const READ_AGAIN_WITH_SESSION = { readAgainWithSession: true } as const;
  * the new answer comes.
  */
 function readAgainWithSession(shown: Shown | undefined, session?: Session, chosen?: boolean): void {
-  if (session && shown?.key !== keyOf(session)) {
+  if (!shown || (session && shown.key !== keyOf(session))) {
     return;
   }
+  const { cache } = shown;
   const again = ({ meta }: Query) => meta === READ_AGAIN_WITH_SESSION;
-  void shown?.cache.cancelQueries({
-    predicate: (query) => again(query) && !(!session && query.isActive() && (query.queryKey !== APPEARANCE_QUERY_KEY || query.state.data === undefined)),
-  });
+  void cache.cancelQueries({ predicate: again, type: session ? "all" : "inactive" });
   if (chosen) {
-    void shown?.cache.resetQueries({ queryKey: ME_QUERY_KEY });
+    void cache.resetQueries({ queryKey: ME_QUERY_KEY });
   }
-  void shown?.cache.invalidateQueries({ predicate: again, refetchType: session ? "active" : "none" });
+  void cache.invalidateQueries({ predicate: again, refetchType: session ? "active" : "none" });
+  if (!session) {
+    // Only what the page waits for still runs. TanStack Query lets a first read, with no values behind it, go on.
+    void cache.refetchQueries({ queryKey: APPEARANCE_QUERY_KEY, fetchStatus: "fetching" });
+  }
 }
 
 /**
@@ -441,8 +444,9 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         leaves.current -= at.leaves;
       }
       takeFromMe();
-      // The tab's return, whose news this read did not bring.
+      // The tab's return, whose news this read did not bring. The session is a new object, as after each read: a save tells by it that a read of the values from before says nothing of them now.
       if (next === undefined && why !== "kept") {
+        taken.current = { ...taken.current };
         readAgainWithSession(shown.current);
       }
       readAgain();
@@ -645,9 +649,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       return;
     }
     unshown.current = false;
-    const ends = waiting.current;
-    waiting.current = [];
-    for (const end of ends) {
+    for (const end of waiting.current.splice(0)) {
       end();
     }
   }, [readsDone]);

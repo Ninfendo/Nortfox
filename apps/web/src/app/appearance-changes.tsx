@@ -21,8 +21,9 @@
 // own query, and asks again. The frame may have gone meanwhile, and its read
 // with it, or another company's cache may have come. When that read fails,
 // or the browser is offline, the save goes over the values that the tab has.
-// But when the tab has read the session anew since that read began, the
-// failure says nothing of the values now, and the save reads them once more.
+// But when the tab has read the session since that read began, or has tried
+// to, as at its return, the failure says nothing of the values now, and the
+// save reads them once more.
 // Nothing is sent when the session turns out to be another person's.
 // A tab that closes, reloads or leaves has no time to wait: what waits then
 // is sent at once, over the values that the tab has, and the browser sends
