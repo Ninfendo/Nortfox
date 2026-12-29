@@ -395,7 +395,15 @@ export const sv = {
   "problem.not-last-in-series": "Bara den sista verifikationen i sin serie kan tas bort.",
   "problem.reversing-voucher-exists": "En annan verifikation återför den här verifikationen.",
   "problem.reversing-other-module": "En återförande verifikation måste ha samma referenstyp som verifikationen som den återför.",
-  "problem.account-has-rows": "Kontot har rader, så det kan inte tas bort.",
+  // The established system's sentence is the one with "verifikation". Its
+  // words for two vouchers or more have not been seen, so "verifikationer" is
+  // provisional, as is the sentence about several accounts, of which there
+  // are always two or more. The same holds for account-used below.
+  "problem.account-has-rows": {
+    one: "Konto {number} är kopplat till {count} verifikation och kan inte raderas.",
+    other: "Konto {number} är kopplat till {count} verifikationer och kan inte raderas.",
+  },
+  "problem.account-has-rows.several": "{accounts} konton är kopplade till verifikationer och kan inte raderas.",
   "problem.series-code-invalid": "En seriekod är 1 till 10 siffror och versaler A till Ö.",
   "problem.series-code-duplicate": "Räkenskapsåret har redan en verifikationsserie med den här koden.",
   "problem.series-code-changed": "En verifikationsserie behåller sin kod.",
@@ -404,6 +412,11 @@ export const sv = {
   "problem.last-system-administrator": "Ett företag behöver minst en aktiv systemadministratör.",
   "problem.view-permission-missing": "En rättighet att göra något kräver gruppens rättighet att se.",
   "problem.not-in-program": "Programmet har inte den rättigheten.",
+  "problem.account-used": {
+    one: "Konto {number} är kopplat till {count} verifikation och kan inte inaktiveras.",
+    other: "Konto {number} är kopplat till {count} verifikationer och kan inte inaktiveras.",
+  },
+  "problem.account-used.several": "{accounts} konton är kopplade till verifikationer och kan inte inaktiveras.",
   "problem.identity-has-memberships": "En identitet tas inte bort så länge den är aktiv eller inaktiv användare i ett företag, och en borttagen identitet blir ingen användare.",
   "problem.period-outside-fiscal-year": "Perioden ligger inte inom sitt räkenskapsår.",
   "problem.fiscal-year-strands-rows": "De nya datumen skulle lämna perioder eller verifikationer utanför räkenskapsåret.",
