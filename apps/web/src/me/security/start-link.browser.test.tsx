@@ -95,6 +95,8 @@ const press = (name: string) => userEvent.click(row(name));
 const said = () => document.querySelector("output")?.dataset["said"];
 const busyRows = () => [...document.querySelectorAll("[aria-busy=true]")].map((one) => one.textContent);
 const aWhile = () => new Promise((resolve) => setTimeout(resolve, 100));
+/** React has drawn what changed: two frames of the browser's, which no made-up clock moves. */
+const drawn = () => new Promise<unknown>((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
 beforeEach(() => {
   went = [];
@@ -272,19 +274,20 @@ describe("while a start runs, and while the browser leaves", () => {
     expect(new Set(start.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey)).size).toBe(2);
   });
 
-  it("the row is free again once a call's time has gone, for a person who stopped the browser on its way", async () => {
+  it("the row is free again once a call's time has gone, and not before, for a person who stopped the browser on its way", async () => {
     await shown(() => Promise.resolve({ location: LOCATION }));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     (row(FIRST).element() as HTMLElement).click();
-    await vi.waitFor(() => {
-      expect(went).toHaveLength(1);
-      expect(busyRows()).toEqual([FIRST]);
-    });
+    // expect.poll waits by the real clock. vi.waitFor would move the made-up one at each look, past the moment that is looked at here.
+    await expect.poll(() => went).toHaveLength(1);
+    await drawn();
+    expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS - 1);
+    await drawn();
     expect(busyRows()).toEqual([FIRST]);
     await vi.advanceTimersByTimeAsync(1);
-    vi.useRealTimers();
     await expect.poll(busyRows).toEqual([]);
+    vi.useRealTimers();
     await press(FIRST);
     await expect.poll(() => went).toHaveLength(2);
   });
