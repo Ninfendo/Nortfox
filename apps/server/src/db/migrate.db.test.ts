@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { urlOf } from "../../test/cluster.ts";
 import { emptyDatabase, failureOf, inTransaction, type TestDatabase } from "../../test/database.ts";
 import { addIdentity, anonymously, later, tokenHash } from "../../test/identities.ts";
-import { ACCOUNT_COLUMNS, addCompany, addFiscalYear, someUser, type Account } from "../../test/ledger.ts";
+import { ACCOUNT_COLUMNS, FISCAL_YEAR_COLUMNS, addCompany, addFiscalYear, someUser, type Account } from "../../test/ledger.ts";
 import { MIGRATIONS_FOLDER, checksum, migrate, migrateFromEnvironment, readMigrations, type Migration } from "./migrate.ts";
 import { tableGuardProblems } from "./table-guard.ts";
 
@@ -196,19 +196,21 @@ $path$;
     return { owner, app, company, migrations, add };
   }
 
-  it("applies 0027 to a database of 0026 that holds accounts: each keeps its fields, its modified time and its history, and gets the new fields' defaults", async () => {
+  it("applies 0027 to a database of 0026 that holds a year with accounts: each keeps its fields, its modified time and its history, the accounts get the new fields' defaults, and the year names no template", async () => {
     const { owner, app, company, migrations, add } = await upTo0026();
     await add(1930, "Företagskonto");
     await add(6110, "Ärenden");
     const read = async (): Promise<unknown[][]> =>
       inTransaction(app, { company }, async () => [
         (await app.query("SELECT id, company_id, fiscal_year_id, number, description, active, modified_at::text FROM ledger.accounts ORDER BY number")).rows,
+        (await app.query(`SELECT ${FISCAL_YEAR_COLUMNS} FROM ledger.fiscal_years`)).rows,
         (await app.query("SELECT * FROM audit.history ORDER BY id")).rows,
       ]);
     const before = await read();
-    expect(before[0]).toHaveLength(2);
+    expect(before.map((rows) => rows.length)).toEqual([2, 1, expect.any(Number)]);
     expect(await migrate(owner, migrations)).toContain("0027_accounts.sql");
     expect(await read()).toEqual(before);
+    expect((await inTransaction(app, { company }, () => app.query("SELECT account_chart_id FROM ledger.fiscal_years"))).rows).toEqual([{ account_chart_id: null }]);
     const accounts = await inTransaction(app, { company }, async () =>
       (await app.query<Account>(`SELECT ${ACCOUNT_COLUMNS} FROM ledger.accounts ORDER BY ledger.name_order(description) COLLATE "C"`)).rows,
     );

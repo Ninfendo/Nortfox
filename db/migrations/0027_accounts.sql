@@ -1,13 +1,14 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
 -- The chart of accounts (slice 3a; the issue of slice 3a holds the terms).
--- See db/README.md, the sections Accounts, Chart templates, Refusals and The
--- schema access.
+-- See db/README.md, the sections Fiscal years and periods, Accounts, Chart
+-- templates, Refusals and The schema access.
 --
 -- 0003 made an account a number, a name and whether it is active. This
 -- migration gives it the rest of its fields, and refuses to deactivate an
 -- account that a voucher of its fiscal year holds a row on. It adds the
--- install's VAT codes and its chart templates.
+-- install's VAT codes and its chart templates, and fills a new year's chart
+-- from a template.
 --
 -- An account belongs to one fiscal year, so each rule here is about the
 -- account's own year: a voucher of another year locks nothing.
@@ -405,3 +406,87 @@ BEGIN
   RETURN NEW;
 END
 $rules$;
+
+-- A year's template --------------------------------------------------------------------------
+--
+-- account_chart_id: the template that the year's accounts were filled from,
+-- or none for a year that got them in another way. Only the INSERT that makes
+-- the year gives it. No update changes it, clears it or gives it to a year
+-- that has none: the year would then name a template that its accounts did
+-- not come from. While a year names a template, account_chart_type is the
+-- template's name, whatever a write says, so the two never differ.
+ALTER TABLE ledger.fiscal_years
+  ADD COLUMN account_chart_id uuid CONSTRAINT fiscal_years_account_chart REFERENCES access.account_charts (id);
+
+-- The new column gets no statistics either (0001).
+SELECT meta.hide_statistics('ledger.fiscal_years');
+
+-- An id that names no template keeps the name it came with, or the empty one,
+-- so that the foreign key refuses the year (23503) and not the name's NOT NULL.
+CREATE FUNCTION ledger.fiscal_years_account_chart() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $chart$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.account_chart_id IS DISTINCT FROM OLD.account_chart_id THEN
+    PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'account_chart_id', 'operation', 'update'));
+  END IF;
+  IF NEW.account_chart_id IS NOT NULL THEN
+    NEW.account_chart_type := COALESCE((SELECT c.name FROM access.account_charts AS c WHERE c.id = NEW.account_chart_id), NEW.account_chart_type, '');
+  END IF;
+  RETURN NEW;
+END
+$chart$;
+CREATE TRIGGER fiscal_years_account_chart BEFORE INSERT OR UPDATE ON ledger.fiscal_years
+  FOR EACH ROW EXECUTE FUNCTION ledger.fiscal_years_account_chart();
+
+-- The form of the income tax return that a company with this number gives, or
+-- none when the number does not tell. The number's digits alone count. A
+-- personal identity number has a month in its third and fourth digits, so its
+-- third digit is 0 or 1, which no organisation number's is. That is read
+-- first, since a personal identity number may start with any digit.
+CREATE FUNCTION ledger.income_tax_form(organization_number text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT CASE
+      WHEN substr(d.digits, 3, 1) IN ('0', '1') THEN 'NE'
+      WHEN substr(d.digits, 1, 1) IN ('5', '7') THEN 'INK2'
+      WHEN substr(d.digits, 1, 1) = '8' THEN 'INK3'
+      WHEN substr(d.digits, 1, 1) = '9' THEN 'INK4'
+    END
+  FROM (SELECT regexp_replace(income_tax_form.organization_number, '[^0-9]', '', 'g') AS digits) AS d;
+END;
+
+-- The year's accounts come with the year: every account of its template, in
+-- the same statement, so either both are made or neither is, and no year is
+-- filled twice. The app has no other way to fill a year from a template.
+-- Nobody else sees the year before it is committed, so the fill takes no lock
+-- and no turn (0002), and the behandlingshistorik gets each account from the
+-- accounts' own trigger.
+--
+-- An account keeps the VAT code and the SRU code that the template gives it.
+-- Without a VAT code it gets the default of its number, when the template's
+-- numbers follow the BAS chart's. Without an SRU code it gets the one in the
+-- template's set for the company's form of return. Every account starts with
+-- Debet proposed, as the accounts of the established system's own charts do
+-- where that was seen (the issue, check point 19).
+CREATE FUNCTION ledger.fiscal_years_make_accounts() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $made$
+BEGIN
+  INSERT INTO ledger.accounts (company_id, fiscal_year_id, number, description, active, vat_code, sru, default_side)
+  SELECT NEW.company_id, NEW.id, a.number, a.description, a.active, COALESCE(a.vat_code, v.vat_code), COALESCE(a.sru, s.sru), 'debit'
+  FROM access.account_charts AS c
+  JOIN access.account_chart_accounts AS a ON a.chart_id = c.id
+  LEFT JOIN access.vat_code_defaults AS v ON v.number = a.number AND c.numbering = 'bas'
+  LEFT JOIN access.account_chart_srus AS s ON s.chart_id = a.chart_id AND s.number = a.number
+    AND s.form = (SELECT ledger.income_tax_form(k.organization_number) FROM ledger.companies AS k WHERE k.company_id = NEW.company_id)
+  WHERE c.id = NEW.account_chart_id
+  ORDER BY a.number;
+  RETURN NULL;
+END
+$made$;
+CREATE TRIGGER fiscal_years_make_accounts AFTER INSERT ON ledger.fiscal_years
+  FOR EACH ROW WHEN (NEW.account_chart_id IS NOT NULL) EXECUTE FUNCTION ledger.fiscal_years_make_accounts();

@@ -168,17 +168,22 @@ export interface NewFiscalYear {
   readonly from: string;
   readonly to: string;
   readonly method?: "ACCRUAL" | "CASH";
+  /** The chart name that the caller sends. A year that is filled from a template gets the template's. */
   readonly chart?: string;
+  /** The template to fill the year from, by its id (test/account-charts.ts). A year without one gets no account. */
+  readonly chartId?: string;
   readonly isDefault?: boolean;
 }
 
 /** Adds a fiscal year to `company` as `client`, and gives its row. */
 export async function addFiscalYear(client: Client, company: string, year: NewFiscalYear, who: Actor = someUser()): Promise<FiscalYear> {
   return inTransaction(client, { company, ...who }, async () => {
+    // The template's column is named only when there is one, so a test can add a year to a database that is older than the column.
+    const [column, value, params] = year.chartId === undefined ? ["", "", []] : [", account_chart_id", ", $7", [year.chartId]];
     const found = await client.query<FiscalYear>(
-      `INSERT INTO ledger.fiscal_years (company_id, from_date, to_date, accounting_method, account_chart_type, is_default)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${FISCAL_YEAR_COLUMNS}`,
-      [company, year.from, year.to, year.method ?? "ACCRUAL", year.chart ?? "Bas 2026", year.isDefault ?? false],
+      `INSERT INTO ledger.fiscal_years (company_id, from_date, to_date, accounting_method, account_chart_type, is_default${column})
+       VALUES ($1, $2, $3, $4, $5, $6${value}) RETURNING ${FISCAL_YEAR_COLUMNS}`,
+      [company, year.from, year.to, year.method ?? "ACCRUAL", year.chart ?? "Bas 2026", year.isDefault ?? false, ...params],
     );
     const [row] = found.rows;
     if (row === undefined) {
