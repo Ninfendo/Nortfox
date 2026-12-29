@@ -177,6 +177,12 @@ describe("the values of a refusal's message", () => {
     expect(reports).toHaveLength(1);
   });
 
+  it("names the value that the operation refused, also when the body holds another in a field of the same name", () => {
+    const refusal = invalid(fieldIssue("outer-space", "/rows/0/name", { value: " Bank" }));
+    const body = new Map([["Name", { kind: "value", value: "Kassa" }]] as const);
+    expect(refusalAnswer(refusal, NAMING, () => undefined, body)).toEqual(compatibleError(CATALOGUE.badCharacters, { value: " Bank" }));
+  });
+
   it("names a value that is no JSON scalar as the body sent it: a number by its own text, a list and an object by their kind", () => {
     const rows: CompatibleRoute = { ...NAMING, fieldProblems: { "/name": { field: "Name", entry: CATALOGUE.badCharacters } } };
     const refusal = invalid(fieldIssue("type", "/name", { expected: "string" }));
