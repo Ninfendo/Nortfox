@@ -43,7 +43,11 @@
 // tab leaves it behind, as a new frame leaves the old one's. The tab's
 // move out of the session, at a logout, at the end of the session or to
 // the failed look, drops every kept choice, and an answer that a logout or
-// an end dropped moves none.
+// an end dropped moves none. The picker's page drops more (companies-page.tsx):
+// each kept choice of a company that the person leaves, or that its lists no
+// longer hold after the server refused it, and the failure of a choice whose
+// place a leave from the same row takes. None of them comes back with a
+// search or a move.
 
 import type { Session } from "@nortfox/client";
 import type { Translator } from "@nortfox/i18n";
@@ -63,7 +67,7 @@ export interface Choice {
   /** Where in its list the person made the choice, such as a row by its key: the row that runs, and where the picker shows its failure while the row is there. */
   readonly at?: string | undefined;
   readonly running: boolean;
-  /** Why it failed, also while it is tried again. */
+  /** Why it failed, also while it is tried again; none once the failure of another action has taken its place. */
   readonly failure?: Failure | undefined;
 }
 
@@ -83,6 +87,14 @@ export interface Chooser {
   readonly choose: (companyId: string, list?: ChoiceList, at?: string) => boolean;
 }
 
+/** The chooser of a list whose rows do more than choose: it tells the tab what became of a kept choice. */
+export interface ChoiceKeeper extends Chooser {
+  /** Another action of the person's takes the place of `choice`'s failure, also of one that is still to come: `choice` stays, with no failure. */
+  readonly replace: () => void;
+  /** The person is not in the company any more: the tab keeps no choice of it, of any kind of list. */
+  readonly forget: (companyId: string) => void;
+}
+
 /** The kinds of list that choose a company: the switcher's, in the frame, and the picker's page. */
 export type ChooserName = "switcher" | "picker";
 
@@ -91,6 +103,8 @@ const NAMES: readonly ChooserName[] = ["switcher", "picker"];
 /** The choice of a kind of list that started last, as the tab keeps it. */
 interface Kept {
   readonly choice: Choice;
+  /** Whether another action has taken the place of its failure (ChoiceKeeper.replace). */
+  readonly replaced: boolean;
   /** Its call with its key, which "Försök igen" sends again. */
   readonly keyed: KeyedWrite<Session>;
   /** Its place among the tab's choices: a later choice has a higher number. */
@@ -117,14 +131,17 @@ interface TabChoices {
   readonly moved: (number: number, session: Session) => void;
   /** A list of the kind has mounted, as `owner`: the first one after a move takes the carried choice of its kind over, and leaves the other kind's behind. Gives what ends the mount. */
   readonly mounted: (name: ChooserName, owner: object) => () => void;
+  /** Takes the failure of the choice that the mount `owner` shows away. */
+  readonly replace: (owner: object) => void;
+  readonly forget: (companyId: string) => void;
 }
 
 const NONE: KeptChoices = { switcher: undefined, picker: undefined };
 
 const ChoicesContext = createContext<TabChoices | undefined>(undefined);
 
-/** Each kind of list's kept choice that `which` names, through `update`; the same object when it names none. */
-function eachKept(kept: KeptChoices, which: (one: Kept) => boolean, update: (one: Kept, name: ChooserName) => Kept): KeptChoices {
+/** Each kind of list's kept choice that `which` names, through `update`, which gives none to drop it; the same object when it names none. */
+function eachKept(kept: KeptChoices, which: (one: Kept) => boolean, update: (one: Kept, name: ChooserName) => Kept | undefined): KeptChoices {
   let next = kept;
   for (const name of NAMES) {
     const one = kept[name];
@@ -203,7 +220,30 @@ export function ChoicesProvider({ children }: { readonly children: ReactNode }) 
       setLists((was) => was - 1);
     };
   }, []);
-  const value = useMemo(() => ({ kept, next, keep, change, moved, mounted }), [kept, next, keep, change, moved, mounted]);
+  const replace = useCallback((owner: object) => {
+    setKept((was) =>
+      eachKept(
+        was,
+        (one) => one.owner === owner,
+        (one) => ({ ...one, replaced: true, choice: { ...one.choice, failure: undefined } }),
+      ),
+    );
+  }, []);
+  const forget = useCallback((companyId: string) => {
+    // A new object each time, also when no choice goes: React may hold an update that changes nothing in its queue, and
+    // then loses what a move changes while it renders (above).
+    setKept((was) => ({
+      ...eachKept(
+        was,
+        (one) => one.choice.companyId === companyId,
+        () => undefined,
+      ),
+    }));
+  }, []);
+  const value = useMemo(
+    () => ({ kept, next, keep, change, moved, mounted, replace, forget }),
+    [kept, next, keep, change, moved, mounted, replace, forget],
+  );
   return <ChoicesContext value={value}>{children}</ChoicesContext>;
 }
 
@@ -216,14 +256,14 @@ export function ChoicesProvider({ children }: { readonly children: ReactNode }) 
  * `choice` is the choice that started last in this mount of the list, or the
  * one the tab carried to it, and its failure.
  */
-export function useChoose(name: ChooserName, onChosen: (session: Session) => void): Chooser {
+export function useChoose(name: ChooserName, onChosen: (session: Session) => void): ChoiceKeeper {
   const client = useClient();
   const { choosing } = useSession();
   const tab = useContext(ChoicesContext);
   if (tab === undefined) {
     throw new Error("useChoose needs a ChoicesProvider.");
   }
-  const { next, keep, change, moved, mounted } = tab;
+  const { next, keep, change, moved, mounted, replace: replaceOf, forget } = tab;
   const kept = tab.kept[name];
   // This mount of the list.
   const [owner] = useState(() => ({}));
@@ -240,6 +280,9 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
       writes.current.set(kept.choice.companyId, kept.keyed);
     }
   }, [kept, owner]);
+  const replace = useCallback(() => {
+    replaceOf(owner);
+  }, [replaceOf, owner]);
   const choose = useCallback(
     (companyId: string, list?: ChoiceList, at?: string): boolean => {
       if (lists.current.has(list) || companies.current.has(companyId)) {
@@ -254,7 +297,7 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
       keep(name, (was) => {
         // The same choice again, as "Försök igen" makes it: its failure stays while it runs.
         const failure = was?.owner === owner && was.choice.companyId === companyId && was.choice.at === at ? was.choice.failure : undefined;
-        return { choice: { companyId, at, running: true, failure }, keyed: write, number, owner, moves: [], carried: false };
+        return { choice: { companyId, at, running: true, failure }, replaced: false, keyed: write, number, owner, moves: [], carried: false };
       });
       const started = choosing(sent !== undefined);
       const end = () => {
@@ -276,7 +319,10 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
         },
         (error: unknown) => {
           end();
-          change(name, number, (was) => ({ ...was, choice: { ...was.choice, running: false, failure: failureAfter(was.choice.failure, failureOf(error)) } }));
+          change(name, number, (was) => ({
+            ...was,
+            choice: { ...was.choice, running: false, failure: was.replaced ? undefined : failureAfter(was.choice.failure, failureOf(error)) },
+          }));
           started.done();
         },
       );
@@ -284,5 +330,5 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
     },
     [client, onChosen, choosing, next, keep, change, moved, name, owner],
   );
-  return { choice: shown, choose };
+  return { choice: shown, choose, replace, forget };
 }

@@ -13,13 +13,16 @@
 // still chooses the company, and moves the person nowhere: they stay on the
 // page that they went to. What went wrong with a row's action shows under
 // the row the person used alone, though the company may stand in both
-// lists, and it is the failure of the last action the person took there.
+// lists, and it is the failure of the last action the person took there: a
+// leave from the row where a choice's failure stands takes its place, so no
+// search and no move brings that failure back.
 // The page that a move to an earlier choice's company brings shows the
 // later choice's failure too (choose.tsx). The move changes Senaste, so the
 // row that the person used may have gone: the failure of a choice then shows
 // under the company's row in the other list, or above the lists when the
 // page shows no row of the company (picker.tsx), and its "Försök igen" sends
-// the same choice from there. A second choice while
+// the same choice from there. It goes with a company that the person leaves
+// (choose.tsx). A second choice while
 // one runs starts nothing and hides no failure, and so does a second leave;
 // a choice and a leave may run at once, each failure under its own row.
 // While one runs, its row, or the row's menu button, is busy with a
@@ -129,7 +132,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     },
     [go, chose],
   );
-  const { choice, choose } = useChoose("picker", onChosen);
+  const { choice, choose, replace, forget } = useChoose("picker", onChosen);
   const [left, setLeft] = useState<readonly LeftCompany[]>([]);
   // The row whose leave the person chose last, where focus goes once that leave has taken it away.
   const leftFrom = useRef<PickerRow | undefined>(undefined);
@@ -138,9 +141,10 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     (company: CompanySummary) => {
       const from = leftFrom.current;
       setLeft((was) => [...was, { company, from }]);
+      forget(company.id);
       void cache.invalidateQueries({ queryKey: ["companies"] });
     },
-    [cache],
+    [cache, forget],
   );
   const { departure, leave } = useLeave(onLeft);
   // The row the person left from: a company can stand in both lists, and the failure of an action shows under its row alone.
@@ -171,11 +175,28 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
       }}
     />
   );
-  const used: UsedRow | undefined = choice?.at === undefined ? undefined : { key: choice.at, companyId: choice.companyId, picks, failure: chooseFailure };
-  const startLeave = (row: PickerRow) => {
+  const used: UsedRow | undefined =
+    choice?.at === undefined
+      ? undefined
+      : {
+          key: choice.at,
+          companyId: choice.companyId,
+          picks,
+          failure: chooseFailure,
+          onGone:
+            choice.failure?.kind === "refused" && choice.failure.problem.code === "company-not-available"
+              ? () => {
+                  forget(choice.companyId);
+                }
+              : undefined,
+        };
+  const startLeave = (row: PickerRow, choseHere: boolean) => {
     if (leave(row.choice.company, row.key)) {
       leftFrom.current = row;
       setActed((was) => ({ ...was, leave: row.key, last: "leave" }));
+      if (choseHere) {
+        replace();
+      }
     }
   };
   const partsOf = (row: PickerRow, choseHere: boolean): RowParts => {
@@ -189,7 +210,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
           running={departed?.running === true}
           tabIndex={tabIndex}
           onLeave={() => {
-            startLeave(row);
+            startLeave(row, choseHere);
           }}
         />
       ),
@@ -204,7 +225,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
                 failedText={t("companies.leave-failed")}
                 refusalText={(code) => refusalTextOf(code, texts)}
                 onRetry={() => {
-                  startLeave(row);
+                  startLeave(row, choseHere);
                 }}
               />
             ),
