@@ -50,6 +50,7 @@ import { swedishTexts } from "../../test/swedish-texts.ts";
 import { openPanel, option, panel } from "../../test/switcher.ts";
 import { isNews } from "../../test/tab-news.ts";
 import { chooseInUserMenu, openUserMenu, userMenuButton } from "../../test/user-menu.ts";
+import { wordsPast } from "../../test/words-past.ts";
 import { CALL_TIMEOUT_MS, call, type CountedCall, type CountedStep } from "../api/call.ts";
 import { STAYS_MS } from "./idle-dialog.tsx";
 import { HOLDS_MS, IdleWarning, idleDialogFile } from "./idle.tsx";
@@ -1115,7 +1116,8 @@ describe("Fortsätt calls getSession only", () => {
    * covers nothing of the button, its ring or the offline text, and nothing
    * of it is outside the window. The dialog shows the whole button and its
    * ring, also when it scrolls. It holds all it shows between its sides, so
-   * it never scrolls sideways. The bar's icon shows where it has its room.
+   * it never scrolls sideways, and the words of "Fortsätt" stand inside it.
+   * The bar's icon shows where it has its room.
    * `fits` is whether the window has the room for the reason, where the test
    * knows it.
    */
@@ -1135,16 +1137,13 @@ describe("Fortsätt calls getSession only", () => {
       const room = over.top - button.bottom;
       const under = Math.abs(room - 6) < 0.5 || (room > 0 && room < 6 && Math.abs(height - over.bottom) < 0.5);
       const box = dialog(texts).element();
-      const label = document.createRange();
-      label.selectNodeContents(continueButton(texts).element());
-      const written = label.getBoundingClientRect();
       return {
         fits: ringed.bottom + over.height <= height,
         stands: under ? "under" : over.bottom < button.top ? "over" : `${String(room)} px under`,
         covers: [...(meets(words.element().getBoundingClientRect()) ? ["the text"] : []), ...(meets(ringed) ? ["the button or its ring"] : []), ...(over.bottom > height + 0.5 ? ["the window's edge"] : [])],
         cut: cutSides(continueButton(texts).element()),
         sideways: box.scrollWidth - box.clientWidth,
-        labelInside: written.left >= button.left && written.right <= button.right,
+        wordsPast: wordsPast(box),
         icon: iconShows(box.querySelector("[data-look=offline]")),
       };
     };
@@ -1157,7 +1156,7 @@ describe("Fortsätt calls getSession only", () => {
       covers: [],
       cut: [],
       sideways: 0,
-      labelInside: true,
+      wordsPast: [],
       icon: iconRoom(),
     });
   }
@@ -1245,7 +1244,7 @@ describe("Fortsätt calls getSession only", () => {
   });
 
   it.each(LOOKS.flatMap((look) => (["sv", "en"] as const).map((language) => ({ ...look, language }))))(
-    "keeps Fortsätt, which has focus, in the part of the dialog that shows when it fails, with nothing past the dialog's sides: $style in $body, $language (#257)",
+    "keeps Fortsätt, which has focus, in the part of the dialog that shows when it fails, with nothing past the dialog's sides and every button's words inside it: $style in $body, $language (#257)",
     async ({ style, body, language }) => {
       const texts = LANGUAGES[language];
       onTestFinished(() => setDefaultFontSize(16));
@@ -1255,6 +1254,8 @@ describe("Fortsätt calls getSession only", () => {
       await expect.element(continueButton(texts)).toHaveFocus();
       for (const [width, height, font] of [
         [320, 740, 32],
+        // The width that a scrollbar of 15 px leaves, as the dialog has in Chrome on Windows. The test's browser hides its own.
+        [305, 740, 32],
         [320, 256, 32],
         [320, 256, 16],
       ] as const) {
@@ -1269,7 +1270,7 @@ describe("Fortsätt calls getSession only", () => {
           await expect.poll(() => box.querySelector(look)).not.toBeNull();
           await settle();
           const where = `${String(status)} in ${String(width)} x ${String(height)} px, a font of ${String(font)} px`;
-          expect({ where, focused: document.activeElement === continueButton(texts).element(), cut: cutSides(continueButton(texts).element()), sideways: box.scrollWidth - box.clientWidth }).toEqual({ where, focused: true, cut: [], sideways: 0 });
+          expect({ where, focused: document.activeElement === continueButton(texts).element(), cut: cutSides(continueButton(texts).element()), sideways: box.scrollWidth - box.clientWidth, wordsPast: wordsPast(box) }).toEqual({ where, focused: true, cut: [], sideways: 0, wordsPast: [] });
           if (status === 500) {
             expect(iconShows(box.querySelector("[role=alert]")), where).toBe(iconRoom());
           }

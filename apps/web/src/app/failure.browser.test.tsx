@@ -18,6 +18,7 @@ import { NO_LINKS, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, fakeClie
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
+import { wordsPast } from "../../test/words-past.ts";
 
 const { t } = translator("sv", sv);
 
@@ -66,7 +67,7 @@ describe("the server-failed look", () => {
     expect(found.filter(([, ratio]) => ratio < 4.5)).toEqual([]);
   });
 
-  it("has no icon in a window under 12 rem wide, and breaks a word that is longer than its line (#257)", async () => {
+  it("has no icon in a window under 12 rem wide, and breaks a word that is longer than its line, with each button's words inside it (#257)", async () => {
     onTestFinished(async () => {
       await setDefaultFontSize(16);
       await page.viewport(414, 896);
@@ -75,7 +76,7 @@ describe("the server-failed look", () => {
     const look = page.getByRole("alert").filter({ hasText: t("frame.me-failed") });
     await expect.element(look).toBeVisible();
     const box = look.element();
-    const inside = () => ({ icon: (box.querySelector("svg")?.getClientRects().length ?? 0) > 0, sideways: box.scrollWidth - box.clientWidth });
+    const inside = () => ({ icon: (box.querySelector("svg")?.getClientRects().length ?? 0) > 0, sideways: box.scrollWidth - box.clientWidth, wordsPast: wordsPast(box) });
     for (const [width, font, icon] of [
       [320, 16, true],
       [320, 24, true],
@@ -84,7 +85,7 @@ describe("the server-failed look", () => {
     ] as const) {
       await setDefaultFontSize(font);
       await page.viewport(width, 740);
-      await expect.poll(() => ({ width: document.documentElement.clientWidth, ...inside() }), { message: `${String(width)} px, a font of ${String(font)} px` }).toEqual({ width, icon, sideways: 0 });
+      await expect.poll(() => ({ width: document.documentElement.clientWidth, ...inside() }), { message: `${String(width)} px, a font of ${String(font)} px` }).toEqual({ width, icon, sideways: 0, wordsPast: [] });
     }
   });
 });

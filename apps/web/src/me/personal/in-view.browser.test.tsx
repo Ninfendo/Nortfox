@@ -174,12 +174,11 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
   });
 
   it.each([
-    { how: "higher than the window", more: undefined },
+    { how: "higher than the window", more: -20 },
     { how: "higher than the dialog alone", more: 10 },
     { how: "lower than the dialog", more: 200 },
   ])("why the server gave no answer, over the fields, from its start: a look that is $how", async ({ more }) => {
-    // Lower than the look, which has no icon in a window this narrow (offline-bar.tsx).
-    await page.viewport(360, 400);
+    await page.viewport(360, 500);
     await setDefaultFontSize(32);
     const { client, updateMe } = personServer();
     updateMe.mockImplementation(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
@@ -197,17 +196,15 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
       await expect.poll(() => document.activeElement).toBe(look());
     };
     await fails();
-    if (more !== undefined) {
-      // The look is as high as the font makes it, and the window is now as high as the row says.
-      const high = look()?.getBoundingClientRect().height ?? 0;
-      await userEvent.keyboard("{Escape}");
-      await expect.poll(dialogs).toEqual([]);
-      await page.viewport(360, Math.ceil(high) + more);
-      await fails();
-    }
+    // The look is as high as the font makes it, and the window is now as high as the row says.
+    const high = look()?.getBoundingClientRect().height ?? 0;
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(dialogs).toEqual([]);
+    await page.viewport(360, Math.ceil(high) + more);
+    await fails();
     const box = dialogs()[0] ?? document.body;
     const { top, height } = look()?.getBoundingClientRect() ?? { top: -Infinity, height: 0 };
-    expect([height > window.innerHeight, height > box.clientHeight]).toEqual([more === undefined, more !== 200]);
+    expect([height > window.innerHeight, height > box.clientHeight]).toEqual([more < 0, more < 200]);
     expect(top).toBeGreaterThanOrEqual(box.getBoundingClientRect().top);
     expect(top).toBeLessThan(box.getBoundingClientRect().bottom - 100);
     expect(inDialog(look())).toBe(more === 200);

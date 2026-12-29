@@ -14,8 +14,9 @@
 // in dark would bring its text, the destructive ink, below 4.5:1 over the
 // tint, so the look's outline buttons have none there, but on hover. In a
 // window under 12 rem wide, as a phone's is with a font of twice the size,
-// the icon goes, so the words have the room, and a word longer than its line
-// breaks, as in the offline bar (offline-bar.tsx).
+// the icon goes and the padding is small, so the words have the room, a
+// button's inside the button, and a word longer than its line breaks, as in
+// the offline bar (offline-bar.tsx).
 
 import { Button } from "@nortfox/ui";
 import { ServerOff } from "lucide-react";
@@ -50,7 +51,7 @@ export function ServerFailed({ text, errorId, onRetry, busy = false, disabledRea
   const { online } = useOnline();
   const reason = disabledReason ?? (online ? undefined : t("outside.needs-connection"));
   return (
-    <div ref={ref} role="alert" tabIndex={-1} className="flex flex-col gap-3 rounded-lg bg-destructive-tint p-4 text-destructive-ink">
+    <div ref={ref} role="alert" tabIndex={-1} className="flex flex-col gap-3 rounded-lg bg-destructive-tint p-4 text-destructive-ink tiny:p-1">
       <p className="flex items-start gap-2 wrap-anywhere">
         <ServerOff aria-hidden className={LOOK_ICON} />
         <span>{text}</span>

@@ -22,7 +22,7 @@ Plan slice 2d builds the frame as this file describes it. The financial year swi
 |---|---|---|
 | Sidebar | 256 px, 56 px collapsed; under 768 px a sheet over the page | `--sidebar`, `--sidebar-foreground`, `--sidebar-border`, `--sidebar-accent` (hover), `--nav-active-bg` / `--nav-active-fg` (current item) |
 | Top bar | 52 px | `--background`, bottom border `--border` |
-| Content | fills, scrolls on its own | `--background`; page padding 24 px, 16 px under 768 px |
+| Content | fills, scrolls on its own | `--background`; page padding 24 px; 16 px under 768 px, and in a wider window too where a large font in the browser leaves as little room, under 960 px with a font of 32 px |
 
 Sidebar secondary text (org. number, e-mail) is `--sidebar-foreground` mixed 80 % over `--sidebar`, which holds 4.5:1 in every menu colour, glass too.
 

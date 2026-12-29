@@ -236,13 +236,13 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
         <TopBar title={title} place={place} toggleRef={toggle} />
         <div role="status">
           {!online && (
-            <p data-look="offline" className="flex items-start gap-2 bg-warning-tint px-6 py-2 text-sm text-warning-ink max-[768px]:px-4">
+            <p data-look="offline" className="flex items-start gap-2 bg-warning-tint px-6 py-2 text-sm text-warning-ink slim:px-4">
               <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
               <span>{t("frame.offline")}</span>
             </p>
           )}
         </div>
-        <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-[768px]:p-4">
+        <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none slim:p-4">
           <LanguageLooks language={language} place="frame" />
           <LogoutFailure logout={logout} />
           {meFailure.failure !== undefined && (

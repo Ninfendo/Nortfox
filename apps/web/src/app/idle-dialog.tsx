@@ -16,7 +16,9 @@
 // hides, as it does on any button. The reason stands under "Fortsätt" where
 // the window has the room, since the bar stands right above it.
 // With a large font in a narrow window the dialog's column gets narrower
-// than the button's words and padding, and the words go over the padding.
+// than the button's words and padding, and the words go over the padding. In
+// a window under 12 rem wide every style gives the dialog the padding of the
+// smallest, so the words stay inside the button also beside a scrollbar.
 // The dialog is as high as the window there, as in a low window, and
 // scrolls, so while the reason shows it leaves the reason its room under the
 // button (the variant cramped, styles.css). Neither that room nor
@@ -202,7 +204,7 @@ export function IdleDialog({ left, onKeep }: IdleDialogProps) {
           return button.current;
         }}
         finalFocus={control === null ? undefined : () => isOpen(control) || control}
-        className="w-[420px] max-w-[calc(100%-2rem)] grid-cols-1 transition-none"
+        className="w-[420px] max-w-[calc(100%-2rem)] grid-cols-1 transition-none tiny:p-4"
         onPointerDown={touched}
         onPointerUp={touched}
         onClick={(event) => {

@@ -35,6 +35,7 @@ import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
 import { closePanel, lockedSetting, openPanel, option, panel, setting } from "../../test/switcher.ts";
 import { chooseInUserMenu, openUserMenu, userMenuButton } from "../../test/user-menu.ts";
+import { wordsPast } from "../../test/words-past.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 
 const texts = translator("sv", sv);
@@ -1028,6 +1029,33 @@ describe("the page Mitt utseende", () => {
       expect(outside).toEqual([]);
     } finally {
       await setDefaultFontSize(16);
+    }
+  });
+
+  it.each<Pick<AppearanceValues, "style" | "body">>([
+    { style: "nova", body: "jetbrains-mono" },
+    { style: "luma", body: "jetbrains-mono" },
+    { style: "maia", body: "geist-mono" },
+    { style: "sera", body: "inter" },
+    { style: "sera", body: "jetbrains-mono" },
+  ])("scrolls sideways nowhere, and keeps each button's words inside it, where the browser's scrollbar takes 15 px of the content, from 768 to 780 px with a default font of 32 px, in $style with $body (#252)", async (look) => {
+    onTestFinished(() => setDefaultFontSize(16));
+    await setDefaultFontSize(32);
+    await page.viewport(768, 800);
+    await renderApp(appearanceServer(ownAppearance(look)).client, PAGE);
+    await expect.element(setting("Läge")).toBeVisible();
+    await expect.poll(() => document.documentElement.classList.contains(`style-${look.style}`), { timeout: 10_000 }).toBe(true);
+    // The page's layout asks for its fonts, and then they load.
+    document.body.getBoundingClientRect();
+    await document.fonts.ready;
+    const content = document.querySelector<HTMLElement>("#content") ?? document.body;
+    // The test's browser hides its scrollbars, and a border takes the same room.
+    content.style.borderRight = "15px solid";
+    for (const width of [768, 770, 773, 780]) {
+      await page.viewport(width, 800);
+      await expect.poll(() => document.documentElement.clientWidth).toBe(width);
+      await motionEnded();
+      expect({ width, room: content.offsetWidth - content.clientWidth, sideways: content.scrollWidth - content.clientWidth, wordsPast: wordsPast(content) }).toEqual({ width, room: 15, sideways: 0, wordsPast: [] });
     }
   });
 
