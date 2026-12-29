@@ -395,6 +395,7 @@ describe("the problem codes", () => {
       "view-permission-missing",
       "not-in-program",
       "identity-has-memberships",
+      "account-used",
       "period-outside-fiscal-year",
       "fiscal-year-strands-rows",
     ];
