@@ -11,6 +11,11 @@
 // no spec calls a real provider: the one address of a provider here is at
 // example.org, and a page that the spec serves itself stands there. The page
 // must load again after offerProviders, since it has read both answers.
+//
+// The link page needs the login methods alone (offerMethods; L4 and its
+// halves of X5 to X7). Its address here holds a made-up code and a
+// well-formed state of nobody's, and its linkOidc reaches the server, which
+// has no such provider.
 
 import type { LoginMethods, Me, OidcLink } from "@nortfox/client";
 import { expect, type Locator, type Page } from "@playwright/test";
@@ -37,12 +42,17 @@ export const PROVIDER_ORIGIN = "https://provider.example.org";
 export const LINK_STATE = "made-up-state-of-the-link";
 export const LINK_ADDRESS = `${PROVIDER_ORIGIN}/authorize?client_id=made-up&state=${LINK_STATE}`;
 
+/** The link page of the made-up brand, and its address as the provider sends the browser back to it, with values of nobody's. */
+export const LINK_PAGE = "/me/oidc/google/callback";
+export const BACK_CODE = "made-up-code-of-the-provider";
+export const BACK_STATE = `nff_${"made-up-state-of-the-link-page".padEnd(43, "-")}`;
+export const BACK = `${LINK_PAGE}?${new URLSearchParams({ code: BACK_CODE, state: BACK_STATE }).toString()}`;
+
 /** The person's linked accounts, as the spec answers getMe with them, by the provider's id. */
 export type Links = Map<string, OidcLink>;
 
-/** Answers the login methods and getMe with the made-up providers and account, from the page's next load. Every other call reaches the server. */
-export async function offerProviders(page: Page): Promise<Links> {
-  const links: Links = new Map([["testbolaget", { provider: "testbolaget", name: OWN, kind: "oidc", accountLabel: LABEL, linkedAt: "2026-12-01T09:30:00.000Z" }]]);
+/** Answers the login methods with the made-up providers, from the page's next load. Every other call reaches the server. */
+export async function offerMethods(page: Page): Promise<void> {
   await page.route(
     ({ pathname }) => pathname === "/v1/auth/methods",
     async (route) => {
@@ -50,6 +60,12 @@ export async function offerProviders(page: Page): Promise<Links> {
       await route.fulfill({ response, json: { ...((await response.json()) as LoginMethods), oidcProviders: PROVIDERS, logos: ["google"] } satisfies LoginMethods });
     },
   );
+}
+
+/** Answers the login methods and getMe with the made-up providers and account, from the page's next load. Every other call reaches the server. */
+export async function offerProviders(page: Page): Promise<Links> {
+  const links: Links = new Map([["testbolaget", { provider: "testbolaget", name: OWN, kind: "oidc", accountLabel: LABEL, linkedAt: "2026-12-01T09:30:00.000Z" }]]);
+  await offerMethods(page);
   await page.route(
     ({ pathname }) => pathname === "/v1/me",
     async (route) => {
@@ -91,6 +107,15 @@ export const linkRowOf = (page: Page, name: string): Locator => linksCard(page).
 /** The row's button, by its whole name, such as "Koppla Google". */
 export const linkOf = (page: Page, name: string): Locator => linksCard(page).getByRole("button", { name: t("me.security.link-named", { name }), exact: true });
 export const unlinkOf = (page: Page, name: string): Locator => linksCard(page).getByRole("button", { name: t("me.security.unlink-named", { name }), exact: true });
+
+/** The link page's heading, which has the focus as the page opens. */
+export const linkHeading = (page: Page): Locator => page.getByRole("heading", { level: 1, name: t("me.link.title", { name: BRAND }), exact: true });
+
+/** The link page's fields and buttons, and those of its end. */
+export const linkPasswordOf = (page: Page): Locator => page.getByRole("main").getByLabel(t("login.password"), { exact: true });
+export const linkCancelOf = (page: Page): Locator => page.getByRole("main").getByRole("button", { name: t("me.verify.cancel"), exact: true });
+export const linkSendOf = (page: Page): Locator => page.getByRole("main").getByRole("button", { name: t("me.security.link"), exact: true });
+export const startAgainOf = (page: Page): Locator => page.getByRole("main").getByRole("button", { name: t("me.link.again"), exact: true });
 
 /** Säkerhet once more, with the made-up providers and account. */
 async function withProviders(page: Page): Promise<void> {

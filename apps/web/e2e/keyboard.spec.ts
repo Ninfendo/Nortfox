@@ -20,7 +20,7 @@
 // what opened it; and so do the cards of Säkerhet, the dialog of its
 // choice, the new authenticator app's secret, and the dialog of the new
 // recovery code, which Esc closes only once its box is ticked, and the rows
-// of Kopplade konton, with a made-up provider. The link to the
+// of Kopplade konton and the link page, with a made-up provider. The link to the
 // operator's site is the last stop of the two sections that have one, and of
 // the login page and the invitation page, also at phone width (issue #245).
 
@@ -29,7 +29,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { startOf, userMenuButton } from "./support/frame.ts";
 import { invite, newAddress, ownerClient } from "./support/invite.ts";
-import { BRAND, OWN, answerLinks, linkOf, offerProviders, unlinkOf } from "./support/linked-accounts.ts";
+import { BACK, BRAND, OWN, answerLinks, linkCancelOf, linkHeading, linkOf, linkPasswordOf, linksCard, offerMethods, offerProviders, startAgainOf, unlinkOf } from "./support/linked-accounts.ts";
 import { motionEnded } from "./support/motion.ts";
 import { noticeLink } from "./support/operator.ts";
 import { roomFor } from "./support/pace.ts";
@@ -643,6 +643,47 @@ test("the rows of Kopplade konton with the keyboard alone, in the issue's order 
   await expect(statusOf(page, p("me.notice.unlinked", { name: OWN }))).toBeVisible();
   await expect(verification(page)).toHaveCount(0);
   await expect(linkOf(page, OWN)).toBeFocused();
+});
+
+test("the link page with the keyboard alone, in the issue's order and focus moves, with that ring (X6)", async ({ page }) => {
+  // A window so low that the page scrolls under the keys.
+  await page.setViewportSize({ width: 1280, height: 240 });
+  await signIn(page, "owner");
+  await offerMethods(page);
+  const p = meTexts.t;
+
+  // The heading has the focus as the page opens, and "Lösenord" is the next stop. From the top: the skip link, the person's own logout, and the form.
+  await page.goto(BACK);
+  await expect(linkHeading(page)).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(linkPasswordOf(page)).toBeFocused();
+  await page.getByRole("link", { name: t("outside.skip"), exact: true }).focus();
+  const stops = [`a ${t("outside.skip")}`, `button ${t("session.logout")}`, `input ${t("login.password")}`, `button ${t("login.show-password")}`, `button ${p("me.verify.cancel")}`, `button ${p("me.security.link")}`];
+  expect(await stopsIn(page, page.locator("body"))).toEqual({ stops, wrong: [] });
+
+  // Enter in the empty field says what is missing, and keeps the focus there. With a password it sends the link, which the server refuses, since it has no such provider: that text takes the focus.
+  await linkPasswordOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(linkPasswordOf(page)).toHaveAccessibleDescription(p("me.verify.password-missing"));
+  await expect(linkPasswordOf(page)).toBeFocused();
+  await page.keyboard.type("a made-up password of nobody's");
+  await page.keyboard.press("Enter");
+  const refusal = page.getByRole("alert").filter({ hasText: p("me.refusal.oidc-not-configured") });
+  await expect(refusal).toBeFocused();
+
+  // "Börja om" is the one stop after it, and leads to the card's heading.
+  await page.keyboard.press("Tab");
+  expect(await stopsIn(page, page.getByRole("main"))).toEqual({ stops: [`button ${p("me.link.again")}`], wrong: [] });
+  await startAgainOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(linksCard(page).getByRole("heading", { level: 3, name: p("me.security.links"), exact: true })).toBeFocused();
+
+  // "Avbryt" leads to the section's heading.
+  await page.goto(BACK);
+  await expect(linkHeading(page)).toBeFocused();
+  await linkCancelOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 2, name: p("me.sections.security"), exact: true })).toBeFocused();
 });
 
 test("a section that the keys choose on the profile page gives its heading focus, from the side menu and from Avsnitt (X6)", async ({ page }) => {
