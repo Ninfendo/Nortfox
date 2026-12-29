@@ -298,6 +298,24 @@ describe("the workbook of a spreadsheet", () => {
       expect(relation(attributes), attributes).toBe(words);
     }
   });
+
+  it("shows no name that the file itself gives its sheet, but a plain path", () => {
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
+    const damagedSheet = (target: string): string => {
+      const entries = entriesOf(partsOf(ROWS)).map((entry) => {
+        if (entry.name === SHEET) {
+          // The reader takes a name byte by byte, and the ZIP file here has it in UTF-8.
+          return { name: Buffer.from(`xl/${target}`, "latin1").toString(), data: "no sheet" };
+        }
+        return entry.name === WORKBOOK_RELATIONS ? { ...entry, data: relationsXml(`<Relationship Id="rId1" Type="${type}" Target="${target}"/>`) } : entry;
+      });
+      return refusal(zipOf(entries));
+    };
+    expect(damagedSheet("worksheets/Sheet-1_b.xml")).toBe(`${DAMAGED}xl/worksheets/Sheet-1_b.xml is not whole XML.`);
+    for (const target of ["worksheets/\u00C2\u009B2J.xml", "worksheets/a\nb.xml", "worksheets/a b.xml", `worksheets/${"a".repeat(101)}.xml`]) {
+      expect(damagedSheet(target), JSON.stringify(target)).toBe(`${DAMAGED}its workbook names no sheet of the file.`);
+    }
+  });
 });
 
 describe("the sheet of a spreadsheet", () => {

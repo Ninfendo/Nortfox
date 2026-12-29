@@ -352,6 +352,9 @@ const WORKBOOK = "xl/workbook.xml";
 const RELATIONS = "xl/_rels/workbook.xml.rels";
 const SHARED_STRINGS = "xl/sharedStrings.xml";
 
+/** The part of a sheet, as the file names it. A refusal shows it, so it is a plain path (chart-file.ts). */
+const SHEET_NAME = /^[A-Za-z0-9_./-]{1,100}$/;
+
 /** The attributes of each element with this path. */
 function elementsAt(name: string, xml: string, path: string): ReadonlyMap<string, string>[] {
   const found: ReadonlyMap<string, string>[] = [];
@@ -374,7 +377,7 @@ function sheetName(workbook: string, relations: string): string {
   const id = [...sheet].find(([key]) => key.endsWith(":id"))?.[1];
   const [relation, ...others] = elementsAt(RELATIONS, relations, "/Relationships/Relationship").filter((each) => each.get("Id") === id);
   const target = relation?.get("Target") ?? "";
-  if (others.length > 0 || relation?.get("Type")?.endsWith("/worksheet") !== true || relation.get("TargetMode") === "External") {
+  if (others.length > 0 || relation?.get("Type")?.endsWith("/worksheet") !== true || relation.get("TargetMode") === "External" || !SHEET_NAME.test(target)) {
     noSheet();
   }
   return target.startsWith("/") ? target.slice(1) : `xl/${target}`;
