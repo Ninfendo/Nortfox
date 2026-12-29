@@ -10,16 +10,16 @@
 // parts together, like main.ts. It exits with 1 when it refuses or fails,
 // also when another template has the name.
 
-import { readFileSync } from "node:fs";
 import { readArguments } from "./account-chart-arguments.ts";
 import { errorReport } from "./api/report.ts";
+import { readChartFile } from "./chart-file.ts";
 import { configFromEnvironment } from "./db/connect.ts";
 import { createDatabase, type Database } from "./db/database.ts";
 import { failureReport, loadAccountChart, loadReport } from "./load-account-chart.ts";
 
 let database: Database | undefined;
 try {
-  const order = readArguments(process.argv.slice(2), (path) => readFileSync(path));
+  const order = readArguments(process.argv.slice(2), readChartFile);
   database = createDatabase(configFromEnvironment(process.env), {
     max: 1,
     onConnectionError: (error) => {

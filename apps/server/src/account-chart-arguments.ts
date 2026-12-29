@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
 import { ChartSource } from "./account-chart-format.ts";
 import { ChartFileRefusal, checkFileSize } from "./chart-file.ts";
-import { inWords } from "./words.ts";
+import { firstInWords, inWords } from "./words.ts";
 
 /** The numbers of the accounts that start active, from the file of --active-numbers. */
 export interface ActiveNumbers {
@@ -96,14 +96,19 @@ function readActiveNumbers(file: Buffer): ActiveNumbers {
     const written = line.trim();
     if (NUMBER.test(written)) {
       const number = Number(written);
-      lines.set(number, [...(lines.get(number) ?? []), index + 1]);
+      const at = lines.get(number);
+      if (at === undefined) {
+        lines.set(number, [index + 1]);
+      } else {
+        at.push(index + 1);
+      }
     } else if (written !== "") {
       problems.push(`Line ${String(index + 1)} of the file of ${ACTIVE_NUMBERS} is no account number, 1 to 9999 alone on its line.`);
     }
   }
   for (const [number, at] of lines) {
     if (at.length > 1) {
-      problems.push(`Account ${String(number)} stands more than once in the file of ${ACTIVE_NUMBERS}: lines ${inWords(at)}.`);
+      problems.push(`Account ${String(number)} stands more than once in the file of ${ACTIVE_NUMBERS}: lines ${firstInWords(at)}.`);
     }
   }
   if (lines.size === 0 && problems.length === 0) {

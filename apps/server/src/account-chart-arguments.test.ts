@@ -152,6 +152,17 @@ describe("the file of the numbers that start active", () => {
     ]);
   });
 
+  it("is refused in a short line, and at once, when a number stands on very many lines", () => {
+    expect(activeProblemsOf("1930\n".repeat(10))).toEqual(["Account 1930 stands more than once in the file of --active-numbers: lines 1, 2, 3, 4, 5, 6, 7, 8, 9 and 10."]);
+    const from = performance.now();
+    expect(activeProblemsOf(`${"1930\n".repeat(400_000)}${"2222\n".repeat(12)}`)).toEqual([
+      "Account 1930 stands more than once in the file of --active-numbers: lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 399990 more.",
+      "Account 2222 stands more than once in the file of --active-numbers: lines 400001, 400002, 400003, 400004, 400005, 400006, 400007, 400008, 400009, 400010 and 2 more.",
+    ]);
+    // A reader that copied the lines of a number for each new one would need minutes.
+    expect(performance.now() - from).toBeLessThan(10_000);
+  }, 30_000);
+
   it("is refused when it holds no number, since every account would then start inactive", () => {
     for (const text of ["", "\r\n \n", "\u{FEFF}"]) {
       expect(activeProblemsOf(text), JSON.stringify(text)).toEqual(["The file of --active-numbers holds no account number."]);

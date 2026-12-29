@@ -260,23 +260,39 @@ describe("the accounts of a chart template", () => {
     }
   });
 
+  it("are at most as many as there are numbers, and more are not looked at one by one", () => {
+    const text = JSON.stringify(changed({ accounts: 0 }));
+    const withAccounts = (accounts: string): readonly string[] => problemsOf(text.replace('"accounts":0', `"accounts":[${accounts}]`));
+    const each = Array.from({ length: 9999 }, (_, index) => JSON.stringify({ number: index + 1, description: "Kassa", active: true }));
+    expect(withAccounts(each.join(","))).toEqual([]);
+    const words = ["The field /accounts holds more than 9999 accounts, and there are no more numbers."];
+    expect(withAccounts([...each, each[0]].join(","))).toEqual(words);
+    const from = performance.now();
+    expect(withAccounts(`${"{},".repeat(1_600_000)}{}`)).toEqual(words);
+    expect(performance.now() - from).toBeLessThan(10_000);
+  }, 30_000);
+
   it("have each number once, and the refusal names every place of it", () => {
     const account = (number: number, description: string): Record<string, unknown> => ({ number, description, active: true });
     expect(problemsOf(changed({ accounts: [account(1930, "Bank"), account(1940, "Bank"), account(1930, "Bank"), account(1940, "Kassa"), account(1930, "Bank")] }))).toEqual([
-      "Account 1930 stands more than once: /accounts/0, /accounts/2, /accounts/4.",
-      "Account 1940 stands more than once: /accounts/1, /accounts/3.",
+      "Account 1930 stands more than once: /accounts/0, /accounts/2 and /accounts/4.",
+      "Account 1940 stands more than once: /accounts/1 and /accounts/3.",
     ]);
+    // The first ten places, and the count of the rest.
+    const first = Array.from({ length: 10 }, (_, index) => `/accounts/${String(index)}`).join(", ");
+    expect(problemsOf(changed({ accounts: Array.from({ length: 9999 }, () => account(1930, "Bank")) }))).toEqual([`Account 1930 stands more than once: ${first} and 9989 more.`]);
   });
 });
 
 describe("the sets of SRU codes of a chart template", () => {
   it("are of the four forms, and name accounts of the file by their numbers", () => {
     expect(problemsOf(changed({ sruSets: { INK2: { "1930": 7281, "1931": 7281 } } }))).toEqual(["The field /sruSets/INK2/1931 names no account of the file."]);
-    expect(problemsOf(changed({ sruSets: { INK5: { "1930": 7281 } } }))).toEqual(["The field /sruSets/INK5 is not part of the template format."]);
+    expect(problemsOf(changed({ sruSets: { INK2: {}, INK5: { "1930": 7281 } } }))).toEqual(["The field /sruSets/?, key 2 of its object, is not part of the template format."]);
     for (const number of ["01930", "1930.0", "1e3", "+1930", "0", "10000", "constructor"]) {
       const [problem, ...more] = problemsOf(changed({ sruSets: { INK2: { [number]: 7281 } } }));
       expect(more).toEqual([]);
-      expect(problem, number).toMatch(/^The field \/sruSets\/INK2\/\S+ is not the number of an account\.$/u);
+      // One that holds a letter could be a text of the file, and is not shown.
+      expect(problem, number).toBe(`The field /sruSets/INK2/${/[a-z]/.test(number) ? "?" : number} is not the number of an account.`);
     }
     expect(problemsOf(changed({ sruSets: { INK2: { "1930": 0 } } }))).toEqual(["The field /sruSets/INK2/1930 must be at least 1."]);
     expect(problemsOf(changed({ sruSets: { INK2: [7281] } }))).toEqual(["The field /sruSets/INK2 must be an object."]);
@@ -284,18 +300,31 @@ describe("the sets of SRU codes of a chart template", () => {
 });
 
 describe("a key of a chart template", () => {
-  it("is refused when the format does not have it", () => {
-    expect(problemsOf(changed({ license: "MIT" }))).toEqual(["The field /license is not part of the template format."]);
-    expect(problemsOf(withAccount({ defaultSide: "debit" }))).toEqual(["The field /accounts/0/defaultSide (account 1930) is not part of the template format."]);
-    expect(problemsOf(JSON.stringify(changed({})).replace('"name"', '"__proto__":{"name":"x"},"name"'))).toEqual(["The field /__proto__ is not part of the template format."]);
+  it("is refused when the format does not have it, by its place among the keys of its object", () => {
+    expect(problemsOf(changed({ license: "MIT" }))).toEqual(["The field /?, key 10 of its object, is not part of the template format."]);
+    expect(problemsOf(withAccount({ defaultSide: "debit", side: "debit" }))).toEqual([
+      "The field /accounts/0/? (account 1930), key 4 of its object, is not part of the template format.",
+      "The field /accounts/0/? (account 1930), key 5 of its object, is not part of the template format.",
+    ]);
+    expect(problemsOf(JSON.stringify(changed({})).replace('"name"', '"__proto__":{"name":"x"},"name"'))).toEqual(["The field /?, key 2 of its object, is not part of the template format."]);
+    // A key of the format in another object than its own is shown, and needs no place.
+    expect(problemsOf(changed({ number: 1930 }))).toEqual(["The field /number is not part of the template format."]);
+    // JSON.parse puts a key that is a number first, whatever its place in the file. So no place is given then.
+    expect(problemsOf(changed({ license: "MIT", "1930": 1 }))).toEqual(["The field /1930 is not part of the template format.", "The field /? is not part of the template format."]);
   });
 
-  it("shows as a question mark when it is more than a short word, so no text of the file is printed", () => {
-    for (const key of ["Bankkontot Eken", `x${ESCAPE}[2J`, "", "a".repeat(41), "å"]) {
-      expect(problemsOf(changed({ [key]: 1 })), key).toEqual(["The field /? is not part of the template format."]);
-      const codes = { [key]: 7281 };
-      expect(problemsOf(changed({ sruSets: { INK2: codes } })), key).toEqual(["The field /sruSets/INK2/? is not the number of an account."]);
+  it("shows as a question mark when it is no key of the format and no number, so no text of the file is printed", () => {
+    for (const key of ["Bankkontot Eken", "Verktyg", "Verktyg-1", `x${ESCAPE}[2J`, "", "a".repeat(41), "å"]) {
+      expect(problemsOf(changed({ [key]: 1 })), key).toEqual(["The field /?, key 10 of its object, is not part of the template format."]);
+      expect(problemsOf(changed({ accounts: [{ [key]: 1111 }] })).at(-1), key).toBe("The field /accounts/0/?, key 1 of its object, is not part of the template format.");
+      expect(problemsOf(changed({ sruSets: { INK2: { [key]: 7281 } } })), key).toEqual(["The field /sruSets/INK2/? is not the number of an account."]);
     }
+    expect(problemsOf(changed({ ["1".repeat(41)]: 1 }))).toEqual(["The field /? is not part of the template format."]);
+    expect(problemsOf(changed({ sruSets: { INK2: { "1930.5": 7281, "19,30": 7281, "+1930": 7281 } } }))).toEqual([
+      "The field /sruSets/INK2/1930.5 is not the number of an account.",
+      "The field /sruSets/INK2/19,30 is not the number of an account.",
+      "The field /sruSets/INK2/+1930 is not the number of an account.",
+    ]);
   });
 
   it("is refused when it stands twice in one object, since only one of its values would count", () => {
@@ -304,7 +333,20 @@ describe("a key of a chart template", () => {
     expect(problemsOf(text.replace('"1930":5102', '"1930":5102,"1930":5103'))).toEqual(["The field /sruSets/NE/1930 stands more than once."]);
     // The same key, written with an escape the second time.
     expect(problemsOf(text.replace('"description"', '"description":"Kassa","d\\u0065scription"'))).toEqual(["The field /accounts/0/description stands more than once."]);
+    // In another account than the first, by that one's place.
+    const accounts = '[{"number":1930,"description":"Bank","active":true},{"number":1940,"active":true,"description":"Kassa","active":true}]';
+    expect(problemsOf(text.replace(/"accounts":\[.*?\]/, `"accounts":${accounts}`))).toEqual(["The field /accounts/1/active stands more than once."]);
+    expect(problemsOf(text.replace('"numbering"', '"Verktyg":1,"Verktyg":2,"numbering"'))).toEqual(["The field /? stands more than once."]);
   });
+
+  it("is not looked for deeper than the format goes, where the file is refused all the same", () => {
+    const text = JSON.stringify(changed({ accounts: 0 }));
+    const deep = `${'{"a":'.repeat(50_000)}{${'"b":1,'.repeat(200_000)}"b":1}${"}".repeat(50_000)}`;
+    const from = performance.now();
+    expect(problemsOf(text.replace('"accounts":0', `"accounts":${deep}`))).toEqual(["The field /accounts must be an array."]);
+    expect(performance.now() - from).toBeLessThan(10_000);
+    expect(problemsOf(text.replace('"accounts":0', '"accounts":[{"number":{"a":1,"a":2},"description":"Kassa","active":true}]'))).toEqual(["The field /accounts/0/number must be a number."]);
+  }, 30_000);
 
   it("is told from a text, also one that looks like a key", () => {
     const publisher = 'A "publisher": {"a":1,"a":2} \\" [,]';

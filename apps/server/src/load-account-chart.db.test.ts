@@ -241,7 +241,7 @@ describe("the command that loads a chart template", () => {
       { row: 2, cells: { A: 11, B: "Hyllor" } },
       { row: 3, cells: { A: "1110", B: "Verktyg", C: "1111", D: "Verktyg i\nboden" } },
       { row: 4, cells: { A: "1110", B: "Verktyg", C: "1120#", D: "Stegar" } },
-      { row: 5, cells: { A: "1120#", B: "Stegar", C: "3331", D: "Skylt vid ån" } },
+      { row: 5, cells: { A: "1120", B: "Stegar", C: "3331", D: "Skylt vid ån" } },
       { row: 6, cells: { C: "3331", D: "Skylt vid bron" } },
       { row: 7, cells: { C: "3331", D: "Skylt vid kvarnen" } },
       { row: 8, cells: { A: "3330 #", B: "Neonskyltar" } },
@@ -253,8 +253,12 @@ describe("the command that loads a chart template", () => {
       "1 row of an account group is left out: 2.",
       "1 name has one space in place of a line break: account 1111 (row 3).",
       "2 accounts stand more than once with one name, and each is one account: 1110 (rows 3 and 4) and 1120 (rows 4 and 5).",
+      "1 account has the # for K2 in one place and not in another, and is marked: 1120 (with it in C4, without it in A5).",
       "--use-row chose row 6 for account 3331. Rows 5 and 7 are left out.",
     ]);
+    expect(await told([...rows.slice(0, 4), { row: 5, cells: { A: "1120", B: "Stegar", C: "1120", D: "Stegar" } }, { row: 6, cells: { A: "1110#", B: "Verktyg" } }])).toContain(
+      "2 accounts have the # for K2 in one place and not in another, and are marked: 1110 (with it in A6, without it in A3 and A4) and 1120 (with it in C4, without it in A5 and C5).",
+    );
   });
 
   it("stores a spreadsheet as it was shown, with the choices of the load", async () => {
@@ -390,6 +394,9 @@ describe("the command that loads a chart template", () => {
     expect(await problemsOf(() => runTemplate(someChart({ accounts: [{ number: 1930, description: "Bankkontot Eken", active: true, vatCode: "MP9" }] })))).toMatchObject([
       expect.stringContaining("The field /accounts/0/vatCode (account 1930) must be one of: "),
     ]);
+    // A spreadsheet with a password is no ZIP file, and is not taken for a template.
+    const locked = { "locked.xlsx": Buffer.from("d0cf11e0a1b11ae1", "hex") };
+    expect(await problemsOf(() => run(["locked.xlsx", ...args], locked))).toEqual(["The file is a spreadsheet with a password, or in the old .xls form. Save it as .xlsx, without a password."]);
     expect(await stored("Påhittad plan, vägrad")).toBeUndefined();
   });
 

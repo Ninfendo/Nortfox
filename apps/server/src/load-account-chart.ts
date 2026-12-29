@@ -27,10 +27,10 @@ import { argumentOf, type ChartOrder } from "./account-chart-arguments.ts";
 import { ChartSource, TAX_FORMS, faultsOf, readChartTemplate, type AccountChart, type ChartAccount, type TaxForm } from "./account-chart-format.ts";
 import { readChartRows, type SpreadsheetChart } from "./account-chart-spreadsheet.ts";
 import { errorReport } from "./api/report.ts";
-import { ChartFileRefusal } from "./chart-file.ts";
+import { ChartFileRefusal, MOST_PROBLEMS } from "./chart-file.ts";
 import { commit, rollBack, type Database, type Queryable } from "./db/database.ts";
 import { readRefusal } from "./db/refusals.ts";
-import { isZip, readSpreadsheet } from "./spreadsheet.ts";
+import { isSpreadsheet, readSpreadsheet } from "./spreadsheet.ts";
 import { counted, inWords } from "./words.ts";
 
 /** The role that the command runs as: the owner, as the migrate step does. */
@@ -70,7 +70,7 @@ export interface LoadOutcome {
 /** The template that the order gives, for an install whose VAT codes are `vatCodes`. */
 function templateOf(order: ChartOrder, vatCodes: readonly string[]): Pick<LoadOutcome, "template" | "sheet"> {
   const { file, useRows, activeNumbers } = order;
-  const { chart, sheet } = isZip(file) ? fromSpreadsheet(order) : { chart: fromTemplate(order, vatCodes), sheet: undefined };
+  const { chart, sheet } = isSpreadsheet(file) ? fromSpreadsheet(order) : { chart: fromTemplate(order, vatCodes), sheet: undefined };
   const choices = [
     ...[...useRows].sort(([one], [other]) => one - other).map(([number, row]) => `--use-row ${String(number)}=${String(row)}`),
     ...(activeNumbers === undefined ? [] : [`--active-numbers sha256:${activeNumbers.sha256}`]),
@@ -268,7 +268,7 @@ const ENDS: Readonly<Record<LoadOutcome["result"], (name: string) => string>> = 
 };
 
 /** How the rows of a spreadsheet were read: the number of every row that was changed or left out. */
-function sheetReport({ head, groups, joined, repeated, chosen }: SpreadsheetChart): string[] {
+function sheetReport({ head, groups, joined, repeated, markedInPart, chosen }: SpreadsheetChart): string[] {
   return [
     ...(head.length === 0 ? [] : [`${counted(head.length, "row above the first account group is", "rows above the first account group are")} left out: ${inWords(head)}.`]),
     `${counted(groups.length, "row of an account group is", "rows of account groups are")} left out: ${inWords(groups)}.`,
@@ -280,6 +280,12 @@ function sheetReport({ head, groups, joined, repeated, chosen }: SpreadsheetChar
       : [
           `${counted(repeated.length, "account stands more than once with one name, and is one account", "accounts stand more than once with one name, and each is one account")}: ` +
             `${inWords(repeated.map(({ number, rows }) => `${String(number)} (${rows.length === 1 ? "row" : "rows"} ${inWords(rows)})`))}.`,
+        ]),
+    ...(markedInPart.length === 0
+      ? []
+      : [
+          `${counted(markedInPart.length, "account has the # for K2 in one place and not in another, and is marked", "accounts have the # for K2 in one place and not in another, and are marked")}: ` +
+            `${inWords(markedInPart.map(({ number, withMark, without }) => `${String(number)} (with it in ${inWords(withMark)}, without it in ${inWords(without)})`))}.`,
         ]),
     ...chosen.map(({ number, row, leftOut }) => `--use-row chose row ${String(row)} for account ${String(number)}. ${leftOut.length === 1 ? "Row" : "Rows"} ${inWords(leftOut)} ${leftOut.length === 1 ? "is" : "are"} left out.`),
   ];
@@ -307,8 +313,6 @@ export function loadReport({ result, template, sheet, activeChosen, differences 
   ];
 }
 
-/** The most problems that the command prints. A file of another kind may have tens of thousands. */
-const MOST_PROBLEMS = 100;
 
 /** What the command prints of an error: each problem of a refusal, or the server's report of any other. */
 export function failureReport(error: unknown): string[] {

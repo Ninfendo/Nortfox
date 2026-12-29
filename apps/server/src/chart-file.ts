@@ -5,8 +5,13 @@
 // format, spreadsheet.ts for a spreadsheet): how large a file they take, and
 // how they refuse one.
 
+import { closeSync, openSync, readSync } from "node:fs";
+
 /** The most bytes of a file that the command reads: 5 MB. A chart of a thousand accounts is far below 1 MB. */
 export const MOST_FILE_BYTES = 5_000_000;
+
+/** The most problems that the command prints. A file of another kind may have tens of thousands. */
+export const MOST_PROBLEMS = 100;
 
 /**
  * A file, or an argument of the command, that is refused, with everything that
@@ -16,12 +21,30 @@ export const MOST_FILE_BYTES = 5_000_000;
  * terminal show something else.
  */
 export class ChartFileRefusal extends Error {
+  /** All of them. The message has the first MOST_PROBLEMS: a wrong file may have a million, and nothing prints more. */
   readonly problems: readonly string[];
 
   constructor(problems: readonly string[]) {
-    super(problems.join("\n"));
+    super(problems.slice(0, MOST_PROBLEMS).join("\n"));
     this.name = "ChartFileRefusal";
     this.problems = problems;
+  }
+}
+
+/** Reads a file of the disk, and of a larger one than the command takes only one byte more than that: enough for checkFileSize to refuse it, and never a wrong file of gigabytes in memory. */
+export function readChartFile(path: string): Buffer {
+  const file = openSync(path, "r");
+  try {
+    const bytes = Buffer.alloc(MOST_FILE_BYTES + 1);
+    let length = 0;
+    let read: number;
+    do {
+      read = readSync(file, bytes, length, bytes.length - length, null);
+      length += read;
+    } while (read > 0 && length < bytes.length);
+    return bytes.subarray(0, length);
+  } finally {
+    closeSync(file);
   }
 }
 

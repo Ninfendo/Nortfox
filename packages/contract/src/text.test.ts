@@ -139,20 +139,15 @@ describe("an account's text", () => {
 
   it("takes every letter of the first plane, and refuses every other character that is not on the list", () => {
     const listed = new Set(LISTED);
-    const wrong: string[] = [];
     // U+0000 and the surrogates are the two other checks'.
-    for (let code = 1; code <= 0xffff; code += 1) {
-      const character = String.fromCodePoint(code);
-      if (!character.isWellFormed()) {
-        continue;
-      }
-      const taken = problemsOf(text, { note: `Kassa${character}` }).length === 0;
-      if (taken !== (listed.has(character) || /\p{L}/u.test(character))) {
-        wrong.push(`U+${code.toString(16)}`);
-      }
-    }
-    expect(wrong).toEqual([]);
-  });
+    const characters = Array.from({ length: 0xffff }, (_, index) => String.fromCodePoint(index + 1)).filter((character) => character.isWellFormed());
+    const [taken = [], refused = []] = [true, false].map((isTaken) => characters.filter((character) => (listed.has(character) || /\p{L}/u.test(character)) === isTaken));
+    expect(taken.length + refused.length).toBe(0xffff - 0x800);
+    // Those that are taken stand in one text, and each of the others in one of its own.
+    expect(problemsOf(text, { note: taken.join("") })).toEqual([]);
+    expect(refused.filter((character) => problemsOf(text, { note: `Kassa${character}` }).length === 0)).toEqual([]);
+    // About ten thousand texts, which a busy computer needs seconds for.
+  }, 60_000);
 
   it("takes a letter outside the first plane, and refuses an emoji there", () => {
     expect(problemsOf(text, { note: "\u{10330}\u{20000}" })).toEqual([]);

@@ -12,10 +12,11 @@
 // give cells, rows and account numbers, and never a name (chart-file.ts).
 
 import { accountDescription } from "@nortfox/contract";
+import type { z } from "zod";
 import { faultsOf, type ChartAccount } from "./account-chart-format.ts";
 import { ChartFileRefusal } from "./chart-file.ts";
 import type { SheetRow } from "./spreadsheet.ts";
-import { inWords } from "./words.ts";
+import { MOST_NAMED, firstInWords } from "./words.ts";
 
 /** The accounts of a spreadsheet, and what the operator is told about how its rows were read. */
 export interface SpreadsheetChart {
@@ -29,6 +30,8 @@ export interface SpreadsheetChart {
   readonly joined: readonly { readonly number: number; readonly row: number }[];
   /** The numbers that stand more than once with one name, each of them one account here, with their rows. */
   readonly repeated: readonly { readonly number: number; readonly rows: readonly number[] }[];
+  /** The accounts that have the mark for K2 in one place and not in another, each with the cells of both. Such an account has the mark. */
+  readonly markedInPart: readonly { readonly number: number; readonly withMark: readonly string[]; readonly without: readonly string[] }[];
   /** The numbers whose row the operator chose, with the rows that are left out. */
   readonly chosen: readonly { readonly number: number; readonly row: number; readonly leftOut: readonly number[] }[];
 }
@@ -39,6 +42,8 @@ type Cells = SheetRow["cells"];
 /** An account where it stands in the sheet. */
 interface Place {
   readonly row: number;
+  /** The cell of its number. */
+  readonly cell: string;
   readonly number: number;
   readonly notForK2: boolean;
   readonly description: string;
@@ -52,20 +57,23 @@ const PAIRS = [
   ["C", "D"],
 ] as const;
 
-/** An account: four digits with no zero first, which a number cell would lose, and a # when it is not for K2. */
+/** An account: four digits with no zero first, which a number cell would lose, and a # when it is not for K2. White space around it is no part of it. */
 const ACCOUNT = /^([1-9][0-9]{3})(\s*#)?$/u;
 const GROUP = /^[0-9]{2}$/u;
 
 const DESCRIPTION = accountDescription();
 
-/** The cells of a row that hold something. A text of only white space is nothing. */
-function filled(cells: Cells): Cells {
-  return new Map([...cells].filter(([, value]) => String(value).trim() !== ""));
-}
-
-/** A cell as the number of a group or of an account, without the white space around it. */
-function written(cells: Cells, column: string): string {
-  return String(cells.get(column) ?? "").trim();
+/** `look`, which is done once for each text: many cells of a file may share one long text. */
+function onceEach<T>(look: (text: string) => T): (text: string) => T {
+  const seen = new Map<string, { readonly answer: T }>();
+  return (text) => {
+    let known = seen.get(text);
+    if (known === undefined) {
+      known = { answer: look(text) };
+      seen.set(text, known);
+    }
+    return known.answer;
+  };
 }
 
 /** A name with one space in place of each run of white space that holds a line break. Its other spaces stay as they are. */
@@ -73,15 +81,55 @@ function onOneLine(name: string): string {
   return name.replace(/\s+/gu, (space) => (/[\r\n]/u.test(space) ? " " : space));
 }
 
+/** An account's name as the chart has it, or what is wrong with it. */
+interface ReadName {
+  readonly description: string;
+  readonly error: z.ZodError | undefined;
+}
+
+function readName(name: string): ReadName {
+  const description = onOneLine(name);
+  return { description, error: DESCRIPTION.safeParse(description).error };
+}
+
+/** The questions that the reader asks of a cell's text, each asked once for each text. */
+function looks() {
+  return {
+    /** Whether the text is nothing: only white space. */
+    isBlank: onceEach((text) => text.trim() === ""),
+    /** An account's digits and its mark, with the whole of it first; nothing when it is no account. */
+    account: onceEach((text): readonly (string | undefined)[] => ACCOUNT.exec(text.trim()) ?? []),
+    name: onceEach(readName),
+  };
+}
+
+type Looks = ReturnType<typeof looks>;
+
+/** A row, with the cells of it that hold something. */
+interface FilledRow {
+  readonly number: number;
+  readonly cells: Cells;
+  /** Whether it is the row of an account group: two digits in A. */
+  readonly isGroup: boolean;
+}
+
+function filled({ number, cells }: SheetRow, { isBlank }: Looks): FilledRow {
+  return {
+    number,
+    cells: new Map([...cells].filter(([, value]) => typeof value === "number" || !isBlank(value))),
+    isGroup: GROUP.test(String(cells.get("A") ?? "").trim()),
+  };
+}
+
 /** The account in two cells of a row, or what is wrong with them; nothing when both are empty. */
-function placeIn(row: number, cells: Cells, [numberColumn, nameColumn]: (typeof PAIRS)[number]): (Place | string)[] {
+function placeIn(row: number, cells: Cells, [numberColumn, nameColumn]: (typeof PAIRS)[number], look: Looks): (Place | string)[] {
   const numberCell = `${numberColumn}${String(row)}`;
   const nameCell = `${nameColumn}${String(row)}`;
-  const name = cells.get(nameColumn);
-  if (!cells.has(numberColumn)) {
+  const [value, name] = [cells.get(numberColumn), cells.get(nameColumn)];
+  if (value === undefined) {
     return name === undefined ? [] : [`Cell ${nameCell} holds something, and cell ${numberCell} no account.`];
   }
-  const [, digits, mark] = ACCOUNT.exec(written(cells, numberColumn)) ?? [];
+  const [, digits, mark] = look.account(String(value));
   if (digits === undefined) {
     return [`Cell ${numberCell} is no account: four digits, with or without a # after them.`];
   }
@@ -91,17 +139,16 @@ function placeIn(row: number, cells: Cells, [numberColumn, nameColumn]: (typeof 
   if (typeof name === "number") {
     return [`Cell ${nameCell} is a number, and no name.`];
   }
-  const description = onOneLine(name);
-  const checked = DESCRIPTION.safeParse(description);
-  if (!checked.success) {
-    return faultsOf(checked.error, () => `Cell ${nameCell} (account ${digits})`);
+  const { description, error } = look.name(name);
+  if (error !== undefined) {
+    return faultsOf(error, () => `Cell ${nameCell} (account ${digits})`);
   }
-  return [{ row, number: Number(digits), notForK2: mark !== undefined, description, joined: description !== name }];
+  return [{ row, cell: numberCell, number: Number(digits), notForK2: mark !== undefined, description, joined: description !== name }];
 }
 
-/** "row 7", "the rows 7 and 8", "the rows 7, 8 and 9". */
+/** "row 7", "the rows 7 and 8", "the rows 7, 8 and 9", and no more than the first ten. */
 function rowsInWords(rows: readonly number[]): string {
-  return `${rows.length === 1 ? "row" : "the rows"} ${inWords(rows)}`;
+  return `${rows.length === 1 ? "row" : "the rows"} ${firstInWords(rows)}`;
 }
 
 /** The rows of these places, each once. */
@@ -127,7 +174,8 @@ function conflictOf(number: number, places: readonly Place[], chosen: number | u
     return `Account ${String(number)} has different names within ${rowsInWords(rows)}, so no --use-row can choose. Correct it in the file.`;
   }
   if (chosen === undefined) {
-    return `Account ${String(number)} has different names in ${rowsInWords(rows)}. Say which row counts: ${choices.map((row) => `${option}${String(row)}`).join(" or ")}.`;
+    const ways = choices.map((row) => `${option}${String(row)}`);
+    return `Account ${String(number)} has different names in ${rowsInWords(rows)}. Say which row counts${ways.length > MOST_NAMED ? `, as in ${String(ways[0])}` : `: ${ways.join(" or ")}`}.`;
   }
   if (!rows.includes(chosen)) {
     return `${option}${String(chosen)}: row ${String(chosen)} does not hold account ${String(number)}, which stands in ${rowsInWords(rows)}.`;
@@ -141,19 +189,18 @@ function refuseAny(problems: readonly string[]): void {
   }
 }
 
-/** Whether a row is that of an account group: two digits in A. */
-function isGroup({ cells }: SheetRow): boolean {
-  return GROUP.test(written(cells, "A"));
-}
-
 /** The accounts of a row from the first group on, and what is wrong with it. */
-function readRow(row: SheetRow): (Place | string)[] {
-  const { number, cells } = row;
+function readRow({ number, cells, isGroup }: FilledRow, look: Looks): (Place | string)[] {
   const others = (columns: ReadonlySet<string>, words: string): string[] => [...cells.keys()].filter((column) => !columns.has(column)).map((column) => `Cell ${column}${String(number)} ${words}`);
-  if (isGroup(row)) {
+  if (isGroup) {
     return others(new Set(PAIRS[0]), "holds something, and its row is an account group.");
   }
-  return [...others(new Set(PAIRS.flat()), "is outside the chart's columns, A to D."), ...PAIRS.flatMap((pair) => placeIn(number, cells, pair))];
+  return [...others(new Set(PAIRS.flat()), "is outside the chart's columns, A to D."), ...PAIRS.flatMap((pair) => placeIn(number, cells, pair, look))];
+}
+
+/** The cells of these places that have the mark for K2, or that have it not. */
+function cellsOf(places: readonly Place[], marked: boolean): readonly string[] {
+  return places.filter(({ notForK2 }) => notForK2 === marked).map(({ cell }) => cell);
 }
 
 /**
@@ -162,13 +209,14 @@ function readRow(row: SheetRow): (Place | string)[] {
  * number that stands in several rows with different names (--use-row).
  */
 export function readChartRows(sheet: readonly SheetRow[], useRows: ReadonlyMap<number, number>): SpreadsheetChart {
-  const rows = sheet.map(({ number, cells }) => ({ number, cells: filled(cells) })).filter(({ cells }) => cells.size > 0);
-  const first = rows.findIndex(isGroup);
+  const look = looks();
+  const rows = sheet.map((row) => filled(row, look)).filter(({ cells }) => cells.size > 0);
+  const first = rows.findIndex(({ isGroup }) => isGroup);
   if (first === -1) {
     throw new ChartFileRefusal(["The sheet has no account group, a row with two digits in column A. So it is not laid out as the publisher's chart."]);
   }
   const body = rows.slice(first);
-  const read = body.flatMap(readRow);
+  const read = body.flatMap((row) => readRow(row, look));
   // The places of a number are compared only when every row is right: one of them may be in a row that is refused.
   refuseAny(read.filter((found) => typeof found === "string"));
   const byNumber = Map.groupBy(
@@ -188,9 +236,12 @@ export function readChartRows(sheet: readonly SheetRow[], useRows: ReadonlyMap<n
   return {
     accounts: kept.flatMap(({ number, places }) => places.slice(0, 1).map(({ description }) => ({ number, description, active: true, sru: null, vatCode: null, notForK2: places.some(({ notForK2 }) => notForK2) }))),
     head: rows.slice(0, first).map(({ number }) => number),
-    groups: body.filter(isGroup).map(({ number }) => number),
+    groups: body.filter(({ isGroup }) => isGroup).map(({ number }) => number),
     joined: kept.flatMap(({ places }) => places.filter(({ joined }) => joined).map(({ number, row }) => ({ number, row }))),
     repeated: kept.filter(({ places, chosen }) => places.length > 1 && chosen === undefined).map(({ number, places }) => ({ number, rows: rowsOf(places) })),
+    markedInPart: kept
+      .map(({ number, places }) => ({ number, withMark: cellsOf(places, true), without: cellsOf(places, false) }))
+      .filter(({ withMark, without }) => withMark.length > 0 && without.length > 0),
     chosen: numbers.flatMap(({ number, places, chosen }) => (chosen === undefined ? [] : [{ number, row: chosen, leftOut: rowsOf(places).filter((row) => row !== chosen) }])),
   };
 }

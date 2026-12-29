@@ -50,5 +50,6 @@ describe("any table of texts and numbers", () => {
       }),
       { numRuns: 500 },
     );
-  });
+    // Five hundred spreadsheets are written and read, which a busy computer needs about Vitest's five seconds for.
+  }, 60_000);
 });

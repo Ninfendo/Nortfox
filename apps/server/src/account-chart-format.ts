@@ -18,6 +18,7 @@ import { z } from "zod";
 import { fieldWords } from "./api/problem.ts";
 import { parseJsonBytes } from "./api/v1.ts";
 import { ChartFileRefusal, checkFileSize } from "./chart-file.ts";
+import { firstInWords } from "./words.ts";
 
 /** The format's name and version, the value of a template's `format`. */
 export const TEMPLATE_FORMAT = "nortfox-account-chart/1";
@@ -26,6 +27,9 @@ export const TEMPLATE_FORMAT = "nortfox-account-chart/1";
 export const TAX_FORMS = ["INK2", "INK3", "INK4", "NE"] as const;
 
 export type TaxForm = (typeof TAX_FORMS)[number];
+
+/** The largest number of an account, and so the most accounts of a chart. */
+const NUMBER_MAX = 9999;
 
 /** The largest whole number of PostgreSQL's integer, and the largest SRU code. */
 const SRU_MAX = 2_147_483_647;
@@ -107,7 +111,7 @@ function templateFile(vatCodes: readonly string[]) {
     accounts: z
       .array(
         z.strictObject({
-          number: z.int().min(1).max(9999),
+          number: z.int().min(1).max(NUMBER_MAX),
           description: accountDescription(),
           active: z.boolean(),
           sru: sru.optional(),
@@ -120,12 +124,30 @@ function templateFile(vatCodes: readonly string[]) {
   });
 }
 
-/** A key that may be shown: a short word, as the format's own keys are. Any other may be a text that stands in the wrong place. */
-const SHORT_WORD = /^[A-Za-z0-9_-]{1,40}$/;
+/** The format's own keys. */
+const KEYS: ReadonlySet<string> = new Set(["format", "accounts", "sruSets", ...Object.keys(ChartSource.shape), "number", "description", "active", "sru", "vatCode", "notForK2", ...TAX_FORMS]);
 
-/** A pointer into the file, with a question mark for each key that is more than a short word. */
+/** A key of digits, with the signs of a number that is written wrong. */
+const DIGITS = /^[0-9.,+-]{1,40}$/;
+
+/** Whether a key may be shown: one of the format's own, or one of digits. Any other may be an account's name that stands where a key belongs. */
+function isShown(key: PropertyKey): boolean {
+  return typeof key === "number" || KEYS.has(String(key)) || DIGITS.test(String(key));
+}
+
+/** A pointer into the file, with a question mark for each key that is not shown. */
 function pointerOf(path: readonly PropertyKey[]): string {
-  return jsonPointer(path.map((segment) => (typeof segment === "number" || SHORT_WORD.test(String(segment)) ? segment : "?")));
+  return jsonPointer(path.map((segment) => (isShown(segment) ? segment : "?")));
+}
+
+/** Says which key of an object each key is that is not shown, so the operator finds it. None is said when a key there is a number: JSON.parse puts those first, and not where they stand. */
+function placesOfKeys(object: unknown): (key: string) => string {
+  const keys = Object.keys(Object(object) as object);
+  const places = new Map(keys.some((key) => /^[0-9]+$/.test(key)) ? [] : keys.map((key, index) => [key, index + 1]));
+  return (key) => {
+    const place = isShown(key) ? undefined : places.get(key);
+    return place === undefined ? "" : `, key ${String(place)} of its object,`;
+  };
 }
 
 /** Where a fault is, as the sentence about it starts. */
@@ -134,7 +156,8 @@ type Place = (path: readonly PropertyKey[]) => string;
 /** What an issue of zod says, in sentences that start with its place: in words of the command's own where the API's do not fit a file, else in the API's. */
 function sentencesOf(issue: z.core.$ZodIssue, place: Place): string[] {
   if (issue.code === "unrecognized_keys") {
-    return issue.keys.map((key) => `${place([...issue.path, key])} is not part of the template format.`);
+    const placeOfKey = placesOfKeys(issue.input);
+    return issue.keys.map((key) => `${place([...issue.path, key])}${placeOfKey(key)} is not part of the template format.`);
   }
   if (issue.code === "invalid_key") {
     return [`${place(issue.path)} is not the number of an account.`];
@@ -148,28 +171,34 @@ export function faultsOf(error: z.ZodError, place: Place): string[] {
   return [...new Set(error.issues.flatMap((issue) => sentencesOf(issue, place)))];
 }
 
-/** The keys that stand more than once in one object of `text`, which is JSON: JSON.parse keeps the last value of each and says nothing. */
+/** How deep the format goes: an account's field, and an account's code in a set. */
+const DEPTH = 3;
+
+/** The keys that stand more than once in one object of `text`, which is JSON: JSON.parse keeps the last value of each and says nothing. What stands deeper than the format goes is refused as a whole, so no key is looked for there. */
 function repeatedKeys(text: string): string[] {
   const found: string[] = [];
-  // Where the reader is: a key or an index in each object and array that it is inside, and the keys that each of them has had.
+  // Where the reader is: a key or an index in each object and array that it is inside, and the keys that each of them has had, as deep as they are looked for.
   const path: (string | number)[] = [];
-  const keys: Set<string>[] = [];
+  const keys: (Set<string> | undefined)[] = [];
   let read = "";
   for (const [token] of text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]:,]/g)) {
     const at = path.at(-1);
     if (token === "{" || token === "[") {
       path.push(0);
-      keys.push(new Set());
+      keys.push(path.length <= DEPTH ? new Set() : undefined);
     } else if (token === "}" || token === "]") {
       path.pop();
       keys.pop();
     } else if (token === ":") {
-      const key = JSON.parse(read) as string;
-      path[path.length - 1] = key;
-      if (keys.at(-1)?.has(key) === true) {
-        found.push(`The field ${pointerOf(path)} stands more than once.`);
+      const had = keys.at(-1);
+      if (had !== undefined) {
+        const key = JSON.parse(read) as string;
+        path[path.length - 1] = key;
+        if (had.has(key)) {
+          found.push(`The field ${pointerOf(path)} stands more than once.`);
+        }
+        had.add(key);
       }
-      keys.at(-1)?.add(key);
     } else if (token !== ",") {
       read = token;
     } else if (typeof at === "number") {
@@ -184,7 +213,7 @@ function repeatedNumbers(accounts: readonly { readonly number: number }[]): stri
   const places = Map.groupBy(accounts.keys(), (index) => accounts[index]?.number);
   return [...places]
     .filter(([, indexes]) => indexes.length > 1)
-    .map(([number, indexes]) => `Account ${String(number)} stands more than once: ${indexes.map((index) => `/accounts/${String(index)}`).join(", ")}.`);
+    .map(([number, indexes]) => `Account ${String(number)} stands more than once: ${firstInWords(indexes.map((index) => `/accounts/${String(index)}`))}.`);
 }
 
 /** Throws when there is a problem. */
@@ -206,6 +235,10 @@ export function readChartTemplate(file: Uint8Array, vatCodes: readonly string[])
   }
   if (!z.looseObject({ format: z.literal(TEMPLATE_FORMAT) }).safeParse(value).success) {
     throw new ChartFileRefusal([`The file is not a chart template: its format is not "${TEMPLATE_FORMAT}".`]);
+  }
+  // Counted before the accounts are looked at one by one: a file of 5 MB has room for a million wrong ones.
+  if (accountsIn(value).length > NUMBER_MAX) {
+    throw new ChartFileRefusal([`The field /accounts holds more than ${String(NUMBER_MAX)} accounts, and there are no more numbers.`]);
   }
   refuseAny(repeatedKeys(new TextDecoder().decode(file)));
   const parsed = templateFile(vatCodes).safeParse(value, { reportInput: true });
@@ -233,9 +266,13 @@ export function readChartTemplate(file: Uint8Array, vatCodes: readonly string[])
 const ACCOUNTS = z.looseObject({ accounts: z.array(z.unknown()) });
 const NUMBERED = z.looseObject({ number: z.int() });
 
+function accountsIn(template: unknown): readonly unknown[] {
+  return ACCOUNTS.safeParse(template).data?.accounts ?? [];
+}
+
 /** The places of a template: the field's pointer, and the number of its account, but for the number's own field. */
 function placeIn(template: unknown): Place {
-  const accounts = ACCOUNTS.safeParse(template).data?.accounts ?? [];
+  const accounts = accountsIn(template);
   return (path) => {
     const [list, index, field] = path;
     const account = list === "accounts" && typeof index === "number" && field !== undefined && field !== "number" ? NUMBERED.safeParse(accounts[index]).data : undefined;

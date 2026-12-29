@@ -122,6 +122,7 @@ const MAIN = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
 const RELATIONS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 /** The names of the parts that a reader reads. */
+export const ROOT_RELATIONS = "_rels/.rels";
 export const WORKBOOK = "xl/workbook.xml";
 export const WORKBOOK_RELATIONS = "xl/_rels/workbook.xml.rels";
 export const SHARED_STRINGS = "xl/sharedStrings.xml";
@@ -133,9 +134,24 @@ export function workbookXml(relations: readonly string[] = ["rId1"]): string {
   return `${PROLOG}<workbook ${MAIN} xmlns:r="${RELATIONS}"><bookViews><workbookView/></bookViews><sheets>${sheets}</sheets></workbook>`;
 }
 
-/** The relations of a workbook: the sheet's, unless the test gives others. */
-export function relationsXml(relations = `<Relationship Id="rId1" Type="${RELATIONS}/worksheet" Target="worksheets/sheet1.xml"/>`): string {
-  return `${PROLOG}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="${RELATIONS}/styles" Target="styles.xml"/>${relations}</Relationships>`;
+/** A relation of this type to this part. */
+export function relationXml(id: string, type: string, target: string): string {
+  return `<Relationship Id="${id}" Type="${RELATIONS}/${type}" Target="${target}"/>`;
+}
+
+/** A part of relations. */
+function relationsPart(relations: string): string {
+  return `${PROLOG}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relations}</Relationships>`;
+}
+
+/** The relations of the file itself, which name its workbook. */
+export function rootRelationsXml(workbook = relationXml("rId1", "officeDocument", WORKBOOK)): string {
+  return relationsPart(`<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>${workbook}`);
+}
+
+/** The relations of a workbook: the one to its sheet and the one to the list of shared texts, unless the test gives others. */
+export function relationsXml(sheet = relationXml("rId1", "worksheet", "worksheets/sheet1.xml"), texts = relationXml("rId2", "sharedStrings", "sharedStrings.xml")): string {
+  return relationsPart(`${relationXml("rId9", "styles", "styles.xml")}${sheet}${texts}`);
 }
 
 /** The list of shared texts, from the inside of each. */
@@ -143,9 +159,9 @@ export function stringsXml(texts: readonly string[]): string {
   return `${PROLOG}<sst ${MAIN} count="${String(texts.length)}" uniqueCount="${String(texts.length)}">${texts.map((text) => `<si>${text}</si>`).join("")}</sst>`;
 }
 
-/** A sheet, from the inside of its sheetData. */
-export function sheetXml(rows: string): string {
-  return `${PROLOG}<worksheet ${MAIN}><sheetPr/><dimension ref="A1:D9"/><cols><col min="1" max="1" width="9"/></cols><sheetData>${rows}</sheetData><pageMargins left="0.7"/></worksheet>`;
+/** A sheet, from the inside of its sheetData and of its cols. */
+export function sheetXml(rows: string, columns = '<col min="1" max="1" width="9"/>'): string {
+  return `${PROLOG}<worksheet ${MAIN}><sheetPr/><dimension ref="A1:D9"/><cols>${columns}</cols><sheetData>${rows}</sheetData><pageMargins left="0.7"/></worksheet>`;
 }
 
 /** The parts of a spreadsheet with these rows, by their names, which a test may replace before it packs them. */
@@ -171,8 +187,9 @@ export function partsOf(rows: readonly Row[], writing: Writing = {}): Map<string
     .join("");
   return new Map([
     ["[Content_Types].xml", `${PROLOG}<Types/>`],
+    [ROOT_RELATIONS, rootRelationsXml()],
     [WORKBOOK, workbookXml()],
-    [WORKBOOK_RELATIONS, relationsXml()],
+    [WORKBOOK_RELATIONS, writing.inline === true ? relationsXml(undefined, "") : relationsXml()],
     ...(writing.inline === true ? [] : [[SHARED_STRINGS, stringsXml(texts)] as const]),
     [SHEET, sheetXml(sheet)],
   ]);

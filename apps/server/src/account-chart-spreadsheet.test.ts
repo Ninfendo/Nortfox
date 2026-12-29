@@ -215,8 +215,25 @@ describe("a number that stands twice in the publisher's spreadsheet", () => {
     expect(chart.chosen).toEqual([]);
   });
 
-  it("is not for K2 when one of its places has the mark", () => {
-    expect(chartWith([{ row: 7, cells: { A: "1110", B: "Verktyg", C: "1110#", D: "Verktyg" } }]).accounts).toEqual([account(1110, "Verktyg", true)]);
+  it("is not for K2 when one of its places has the mark, and the report can name the cells that differ", () => {
+    const chart = chartWith([
+      { row: 7, cells: { A: "1110", B: "Verktyg", C: "1110#", D: "Verktyg" } },
+      { row: 8, cells: { A: "1120 #", B: "Stegar", C: "1130#", D: "Hinkar" } },
+      { row: 9, cells: { A: "1120", B: "Stegar", C: "1130#", D: "Hinkar" } },
+      { row: 10, cells: { A: "1140", B: "Hyllor", C: "1120", D: "Stegar" } },
+      { row: 11, cells: { A: "1140", B: "Hyllor" } },
+    ]);
+    expect(chart.accounts).toEqual([account(1110, "Verktyg", true), account(1120, "Stegar", true), account(1130, "Hinkar", true), account(1140, "Hyllor")]);
+    expect(chart.markedInPart).toEqual([
+      { number: 1110, withMark: ["C7"], without: ["A7"] },
+      { number: 1120, withMark: ["A8"], without: ["A9", "C10"] },
+    ]);
+    // Only the places that count are compared: the operator chose the row.
+    const chosen: readonly Row[] = [
+      { row: 7, cells: { A: "1110", B: "Verktyg" } },
+      { row: 8, cells: { A: "1110#", B: "Stegar" } },
+    ];
+    expect(chartWith(chosen, [[1110, 7]])).toMatchObject({ accounts: [account(1110, "Verktyg")], markedInPart: [] });
   });
 
   const TWICE: readonly Row[] = [
@@ -249,6 +266,15 @@ describe("a number that stands twice in the publisher's spreadsheet", () => {
     expect(second.accounts).toEqual([account(1111, "Verktyg på taket", true)]);
     expect(second.chosen).toEqual([{ number: 1111, row: 8, leftOut: [7] }]);
     expect(second.repeated).toEqual([]);
+  });
+
+  it("is refused with the first ten of its rows and the count of the rest, when it stands in more", () => {
+    const rows = (count: number): Row[] => Array.from({ length: count }, (_, index) => ({ row: 7 + index, cells: { A: "1110", B: index === 0 ? "Verktyg" : "Stegar" } }));
+    const first = "7, 8, 9, 10, 11, 12, 13, 14, 15";
+    const choices = Array.from({ length: 10 }, (_, index) => `--use-row 1110=${String(7 + index)}`).join(" or ");
+    expect(refused(rows(10))).toEqual([`Account 1110 has different names in the rows ${first} and 16. Say which row counts: ${choices}.`]);
+    expect(refused(rows(12))).toEqual([`Account 1110 has different names in the rows ${first}, 16 and 2 more. Say which row counts, as in --use-row 1110=7.`]);
+    expect(refused(rows(12), [[1110, 6]])).toEqual([`--use-row 1110=6: row 6 does not hold account 1110, which stands in the rows ${first}, 16 and 2 more.`]);
   });
 
   it("is still refused when the operator names a row that does not hold it", () => {
@@ -284,6 +310,27 @@ describe("a spreadsheet with a row that is refused", () => {
     ];
     expect(refused(rows, [[1110, 7]])).toEqual(["Cell B8 (account 1110) holds characters that are not allowed."]);
   });
+});
+
+describe("a spreadsheet whose cells share one long text", () => {
+  it("has the text looked at once, and not once for each cell", () => {
+    const long = "a".repeat(32_767);
+    const spaces = " ".repeat(32_767);
+    const names: readonly Row[] = Array.from({ length: 8_000 }, (_, index) => ({ row: 7 + index, cells: { A: 1000 + index, B: long, C: 1000 + index, D: long } }));
+    const columns = ["E", "F", "G", "H", "I", "J", "K", "L"];
+    const blank: readonly Row[] = Array.from({ length: 19_990 }, (_, index) => ({ row: 7 + index, cells: Object.fromEntries(columns.map((column) => [column, spaces])) }));
+    for (const [rows, problems] of [
+      [names, 16_000],
+      [blank, 1],
+    ] as const) {
+      const sheet = readSpreadsheet(spreadsheetOf([group(6), ...rows]));
+      const from = performance.now();
+      expect(problemsOf(() => readChartRows(sheet, new Map()))).toHaveLength(problems);
+      // Once for each cell, the names would need half a minute on an idle computer.
+      expect(performance.now() - from).toBeLessThan(10_000);
+    }
+    expect(refused([{ row: 7, cells: { A: "1110", B: long } }])).toEqual(["Cell B7 (account 1110) must be at most 200 characters long."]);
+  }, 120_000);
 });
 
 describe("a spreadsheet that is no chart", () => {
