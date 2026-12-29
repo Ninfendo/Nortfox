@@ -22,7 +22,8 @@
 // password. It says so until an answer tells, and a person who goes to
 // another section is told there. So is one who has gone there before the
 // change is made, or refused: this card has no dialog, whose closing would
-// be giving up on it.
+// be giving up on it. When they have left /me, this card says it at the next
+// visit (card.tsx).
 //
 // The next card, when the person comes back, knows nothing of that change's
 // key, so no refusal that it gets settles it. It says still that either
@@ -71,7 +72,6 @@ import { ToggledPasswordField } from "../../shared/fields.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
 import { focusWrong } from "../shared/in-view.ts";
 import { useMeCache } from "../shared/me-cache.ts";
-import { useNotices } from "../shared/notices.tsx";
 import { useSecretView } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure, saysNotDone } from "../verification/change-failure.tsx";
@@ -87,6 +87,7 @@ const NONE: OfEach<string> = { oldPassword: "", newPassword: "" };
 const NEITHER: OfEach<boolean> = { oldPassword: false, newPassword: false };
 
 const UNSURE: Told = { words: message("me.security.password-unsure"), look: "unsure" };
+const NOT_CHANGED: Told = { words: message("reset.not-changed"), look: "refused" };
 
 /** The cards that have gone with a change that may be made, each by its own reference to its sign-in (personKey, app/session.tsx). */
 const doubting = notes<readonly WeakRef<object>[]>();
@@ -108,8 +109,7 @@ export function PasswordCard({ session, email }: PasswordCardProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
-  const { told, tell, forget, justTold } = useTold();
-  const { say } = useNotices();
+  const { told, tell, forget, justTold } = useTold("password");
   const closed = useClosed();
   const { readAgain } = useMeCache();
   const form = useRef<HTMLFormElement>(null);
@@ -140,7 +140,7 @@ export function PasswordCard({ session, email }: PasswordCardProps) {
   const { run, busy, waits, failure, unsure, online, clear, reset } = useChange((typed: OfEach<string>, options) => client.changePassword(typed, options), undefined, () => {
     // A person who is back on Säkerhet already has another card, which says it.
     if (!noted(true).shows) {
-      say(UNSURE.words);
+      tell(UNSURE);
     }
   });
   const empty = useCallback(() => {
@@ -197,13 +197,13 @@ export function PasswordCard({ session, email }: PasswordCardProps) {
         empty();
       }
       doubting.note(person, undefined);
-      tell(message("me.notice.password"), "done");
+      tell({ words: message("me.notice.password"), look: "done" });
       void readAgain();
       if (!goneFrom(form.current)) {
         button.current?.focus();
       }
     } else if (outcome.notMade === true) {
-      say(noted(false).others ? UNSURE.words : message("reset.not-changed"));
+      tell(noted(false).others ? UNSURE : NOT_CHANGED);
     }
   };
 

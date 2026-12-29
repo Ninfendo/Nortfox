@@ -23,9 +23,9 @@ import { RING, inWindow, placeLow } from "../../../test/in-window.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { CODE, PASSWORD, WRONG_CODE, button, cancel, dialog, field, notice, password, verify } from "../../../test/personal-rows.ts";
-import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
+import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderAppInHistory } from "../../../test/render-app.tsx";
-import { GROUPED_KEY, KEYS, card, securityServer, showSecurity, uriOf } from "../../../test/security-cards.ts";
+import { GROUPED_KEY, KEYS, card, comesBack, leavesProfile, securityServer, showSecurity, uriOf } from "../../../test/security-cards.ts";
 import { textsToTranslate } from "../../../test/translation.ts";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
@@ -817,6 +817,110 @@ describe("Avbryt on the secret", () => {
     await expect.element(page.getByRole("heading", { level: 2, name: "Om NortFox ID", exact: true })).toHaveFocus();
     await expect.element(notice(UNSURE)).toBeVisible();
     expectGone();
+  });
+});
+
+describe("a person who has left Hantera NortFox ID while a code is checked", () => {
+  /** A code is on its way as the person leaves. */
+  async function leaves(client: Partial<Operations> = {}) {
+    const out = held<undefined>();
+    const app = await showSecurity(securityServer().client({ ...BESIDE_THE_PROFILE, confirmTotp: (_code, options) => out.call(options), ...client }));
+    await asks();
+    await shows();
+    await confirms(WRONG_CODE);
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await leavesProfile();
+    return { ...app, out };
+  }
+
+  it.each([
+    ["is wrong", wrongCode],
+    ["meets too many tries", () => refusal(429, "too-many-attempts", DETAIL)],
+    ["finds a busy server", () => refusal(503, "server-busy", DETAIL)],
+  ])("that %s reads in the card that the old app still counts, once they are back, until they go to another section", async (_, refused) => {
+    const { out } = await leaves();
+    out.answer().reject(refused());
+    await aWhile();
+    expect(document.body.textContent).not.toContain(NOT_MADE);
+    await comesBack();
+    await expect.element(status(NOT_MADE)).toBeVisible();
+    expect(allStatuses()).toBe(NOT_MADE);
+    expect(onPage()).not.toContain(DETAIL);
+    await toAbout();
+    await toSecurity();
+    expect(allStatuses()).toBe("");
+  });
+
+  it("reads it no more after the next press on Byt autentiseringsapp", async () => {
+    const { out } = await leaves();
+    out.answer().reject(wrongCode());
+    await comesBack();
+    await expect.element(status(NOT_MADE)).toBeVisible();
+    await userEvent.click(change());
+    await expect.element(password()).toHaveFocus();
+    expect(allStatuses()).toBe("");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(allStatuses()).toBe("");
+  });
+
+  it("reads it in the card also when they are back before the answer comes", async () => {
+    const { out } = await leaves();
+    await comesBack();
+    expect(allStatuses()).toBe("");
+    out.answer().reject(wrongCode());
+    await expect.element(status(NOT_MADE)).toBeVisible();
+    expect(allStatuses()).toBe(NOT_MADE);
+  });
+
+  it("which is right, reads that the new app counts", async () => {
+    const { out } = await leaves();
+    out.answer().resolve(undefined);
+    await comesBack();
+    await expect.element(status(DONE)).toBeVisible();
+    expect(allStatuses()).toBe(DONE);
+  });
+
+  it("and has then signed in again, or is another person, reads nothing of it", async () => {
+    const { out, shown } = await leaves();
+    out.answer().reject(wrongCode());
+    await aWhile();
+    await shown.unmount();
+    for (const session of [ANOTHER_IN_COMPANY, SESSION]) {
+      const again = await showSecurity(securityServer(session).client());
+      await aWhile();
+      expect(allStatuses(), session.user.name).toBe("");
+      await again.shown.unmount();
+    }
+  });
+
+  it.each([
+    ["there", false],
+    ["gone too", true],
+  ])("and sent another code before the first was refused, reads that it is uncertain once the second got no answer, with the card %s", async (_, gone) => {
+    const [first, second] = [deferred<undefined>(), deferred<undefined>()];
+    const server = securityServer();
+    server.confirmTotp.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await showSecurity(server.client(BESIDE_THE_PROFILE));
+    for (const sent of [1, 2]) {
+      await asks();
+      await shows();
+      await confirms(WRONG_CODE);
+      await expect.poll(() => server.confirmTotp.mock.calls.length).toBe(sent);
+      await leavesProfile();
+      if (sent === 1 || !gone) {
+        await comesBack();
+      }
+    }
+    first.reject(wrongCode());
+    await aWhile();
+    second.reject(dropped());
+    await aWhile();
+    if (gone) {
+      await comesBack();
+    }
+    await expect.element(status(UNSURE)).toBeVisible();
+    expect(allStatuses()).toBe(UNSURE);
   });
 });
 

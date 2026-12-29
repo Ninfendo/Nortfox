@@ -10,7 +10,11 @@
 // six digits and drops every other character, as typed or pasted. No secret
 // is checked for spelling: a browser's checker may send the text it checks
 // to a server, so the password, the one-time code and the recovery code say
-// spellcheck="false". Nor does the page's HTML hold one: React writes what a
+// spellcheck="false". Nor may a phone's keyboard put a word that it knows in
+// the place of what is typed in such a field, or in an address's, so both say
+// autocorrect="off". A password says autocapitalize="none" too: while it
+// shows, its field is a text field, which an iPhone begins with a capital.
+// Nor does the page's HTML hold a secret: React writes what a
 // field holds in its value attribute too, and a secret's field keeps that
 // one empty (`secret`). Such a field is emptied as it goes from the page:
 // React keeps the last text field that had the focus until the focus moves,
@@ -49,7 +53,7 @@ export interface TextFieldProps {
   readonly maxLength?: number | undefined;
   /** Whether it holds a secret, which stands in no attribute then, as in a password's field and a code's. */
   readonly secret?: true | undefined;
-  /** False for a secret, which the browser's spell checker must not read, and for an address; the browser's own choice by default. */
+  /** False for a secret, which the browser's spell checker must not read, and for an address, neither of which a phone's keyboard may correct; the browser's own choice by default. */
   readonly spellCheck?: false | undefined;
   /** "none" for text whose first letter the browser must leave as typed; the browser's own choice by default. */
   readonly autoCapitalize?: "none" | undefined;
@@ -142,6 +146,7 @@ export function TextField({
           inputMode={inputMode}
           maxLength={maxLength}
           spellCheck={spellCheck}
+          autoCorrect={spellCheck === false ? "off" : undefined}
           autoCapitalize={autoCapitalize}
           value={value}
           readOnly={readOnly}
@@ -201,6 +206,7 @@ export function ToggledPasswordField({ shown, onShown, hides, autoComplete, ...p
       autoComplete={hides ? autoComplete : "off"}
       secret
       spellCheck={false}
+      autoCapitalize="none"
       className="h-10 pe-10"
       after={
         <Button

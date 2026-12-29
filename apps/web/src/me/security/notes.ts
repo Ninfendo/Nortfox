@@ -7,7 +7,8 @@
 // another section, leave /me or be signed out before the page knows. So it is
 // kept by the person's user id, in the page's memory alone and with nothing of
 // a secret, until the page is loaded anew. Another person who signs in in the
-// tab hears nothing of it.
+// tab hears nothing of it. What a change did that the person had left /me too
+// early to hear is kept in the same way, by its card (card.tsx).
 
 import { useSyncExternalStore } from "react";
 

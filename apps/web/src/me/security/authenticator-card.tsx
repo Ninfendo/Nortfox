@@ -36,7 +36,8 @@
 // app counts, until the next press on it. The second half of an Enter that is
 // pressed twice, in "Kod" or on "Avbryt", falls on that button, and is no such
 // press. A person may go to another section while a code is checked, and take
-// it for right: when it is refused, that section says that the old app counts.
+// it for right: when it is refused, that section says that the old app counts,
+// and so does this card at the next visit when they have left /me (card.tsx).
 //
 // The server knows one waiting secret, so the card has one call on its way at
 // a time: after a view that closed while its call ran, "Byt
@@ -70,6 +71,7 @@ import { notes, useNoted } from "./notes.ts";
 const NONE: TotpEnrolment = { otpauthUri: "" };
 
 const UNSURE: Told = { words: message("me.security.app-unsure"), look: "unsure" };
+const NOT_MADE: Told = { words: message("me.security.app-not-made"), look: "refused" };
 
 /** Whose new app may count though no answer has said so. */
 const doubting = notes<true>();
@@ -91,7 +93,7 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
   // Whether the server has made a secret whose answer never came.
   const [lost, setLost] = useState(false);
   const [runs, setRuns] = useState(false);
-  const { told, tell, forget, justTold } = useTold();
+  const { told, tell, forget, justTold } = useTold("app");
   const closed = useClosed();
   const person = session.user.id;
   const doubts = useNoted(doubting, person) === true;
@@ -99,15 +101,15 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
   const ended = (how: Ended) => {
     if (how === "made") {
       doubting.note(person, undefined);
-      tell(message("me.notice.app"), "done");
+      tell({ words: message("me.notice.app"), look: "done" });
     } else if (how === "refused") {
       // Avbryt is giving up on the code, and another section is not.
       if (closed()) {
-        tell(doubting.of(person) === true ? UNSURE.words : message("me.security.app-not-made"), "unsure");
+        tell(doubting.of(person) === true ? UNSURE : NOT_MADE);
       }
     } else if (!doubting.note(person, true) || !closed()) {
       // A person who is back on Säkerhet already has another card, which says it.
-      tell(UNSURE.words, UNSURE.look);
+      tell(UNSURE);
     }
   };
   /** Says that a call of the card's runs, until it ends. */
@@ -151,7 +153,8 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
       ) : (
         <NewApp made={made} heading={heading} send={(body, options) => tracked(() => client.confirmTotp(body, options))} onClose={close} toButton={() => button.current?.focus()} doubts={doubts} onEnded={ended} />
       )}
-      <CardStatus told={told ?? (doubts && !asks && made === undefined ? UNSURE : undefined)} />
+      {/* A doubt goes before all else: an earlier card's refused code tells nothing of a later one. The view and the dialog say it themselves. */}
+      <CardStatus told={!doubts ? told : asks || made !== undefined ? undefined : UNSURE} />
       {/* It stands beside what the answer replaces, so it can give the focus to the secret's heading. */}
       <VerifyDialog
         session={session}

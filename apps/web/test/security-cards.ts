@@ -3,8 +3,8 @@
 // What the tests of Säkerhet's cards share (issue #148, S1 to S6): the
 // made-up server of one person (personal-rows.ts), which also takes a new
 // password and a new two-step choice, and makes a new authenticator secret
-// and a new recovery code, another one each time, as the real one does; and
-// each card by its heading.
+// and a new recovery code, another one each time, as the real one does; each
+// card by its heading; and the way out of Hantera NortFox ID and back.
 // The people, the passwords and the secrets are made up.
 
 import type { Me, Operations, Session } from "@nortfox/client";
@@ -65,4 +65,18 @@ export async function showSecurity(client: Operations) {
   const app = await renderApp(client, "/me/security");
   await expect.element(card("Byt lösenord")).toBeVisible();
   return app;
+}
+
+/** Leaves Hantera NortFox ID by the link at the top of its page, which leads a person with no company to the company picker. The client needs BESIDE_THE_PROFILE. */
+export async function leavesProfile() {
+  await page.getByRole("link", { name: "Tillbaka till Välj företag", exact: true }).click();
+  await expect.element(page.getByRole("heading", { level: 1, name: "Välj företag", exact: true })).toBeVisible();
+  expect(card("Byt lösenord").elements()).toEqual([]);
+}
+
+/** Comes back to Säkerhet from there, in the same load of the page. */
+export async function comesBack() {
+  await page.getByRole("link", { name: "Hantera NortFox ID", exact: true }).click();
+  await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
+  await expect.element(card("Byt lösenord")).toBeVisible();
 }

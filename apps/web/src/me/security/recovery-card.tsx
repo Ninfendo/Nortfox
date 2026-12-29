@@ -86,7 +86,7 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
   const client = useClient();
   const { online } = useOnline();
   const { readAgain } = useMeCache();
-  const { tell, justTold } = useTold();
+  const { tell, justTold } = useTold("recovery");
   const closed = useClosed();
   const person = session.user.id;
   const runs = useNoted(making, person) === true;
@@ -115,7 +115,7 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
     if (lacking.note(person, now) && closed()) {
       return;
     }
-    tell(SAYS[now].words, SAYS[now].look);
+    tell(SAYS[now]);
   };
   return (
     <Card title={t("me.security.recovery")}>

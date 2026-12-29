@@ -17,7 +17,8 @@
 //
 // A change whose dialog closed while it ran may be saved all the same. The
 // card says so then too, or the notice of the section that the person has
-// gone to, and the card shows what is saved.
+// gone to, or the card at the next visit when they have left /me, and the card
+// shows what is saved.
 //
 // So may a change that got no answer and that the person gave up on. The card
 // says that it is uncertain while the choice that was sent shows, and that the
@@ -68,7 +69,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
   const { t } = texts;
   const client = useClient();
   const { online } = useOnline();
-  const { told, tell, forget } = useTold();
+  const { told, tell, forget } = useTold("two-step");
   const closed = useClosed();
   const { now, readAgain } = useMeCache();
   const button = useRef<HTMLButtonElement>(null);
@@ -85,7 +86,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
     if (lost !== undefined && lost === shown && lost === twoStep) {
       setLost(undefined);
       setChosen(undefined);
-      tell(SAVED.words, SAVED.look);
+      tell(SAVED);
     }
   }, [lost, shown, twoStep, tell]);
   /** The change is made, and the server has this choice. */
@@ -102,7 +103,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
     void readAgain();
     setLost(undefined);
     setChosen(undefined);
-    tell(SAVED.words, SAVED.look);
+    tell(SAVED);
   };
   return (
     <Card title={t("me.security.two-step-title")}>
@@ -154,7 +155,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
           onDone={saved}
           onUnsure={() => {
             if (closed()) {
-              tell(UNSURE.words, UNSURE.look);
+              tell(UNSURE);
             } else {
               // What the card showed as the dialog was open last, so what was sent, whatever the person has chosen since.
               setLost(shown);

@@ -5,7 +5,10 @@
 // once). The old code stopped working as this one was made, so the person
 // must say that they have saved it before the dialog closes: until the box is
 // ticked, Esc and a press outside do nothing, and "Tillbaka" and "Fortsätt"
-// say at the box what is missing. The dialog has no close button.
+// say at the box what is missing. That text stands over the box, not under its
+// words as a field's error does: with a large font those are higher than the
+// window, and the box and its error must both show. The dialog has no close
+// button.
 //
 // The code lives in its card's state alone, in a box that the close empties
 // (shared/secret-views.ts), never in a cache, an address or storage. It goes
@@ -153,6 +156,7 @@ function CodeOnce({ made, heading, tick, onTick, onClose }: CodeOnceProps) {
         <CodeFileButton code={code} />
       </div>
       <Field data-invalid={missing}>
+        <FieldError id={errorId}>{missing && t("me.security.recovery-not-saved")}</FieldError>
         <label className="flex items-start gap-3">
           <Checkbox
             ref={box}
@@ -167,7 +171,6 @@ function CodeOnce({ made, heading, tick, onTick, onClose }: CodeOnceProps) {
           />
           <span className="min-w-0">{t("me.security.recovery-saved")}</span>
         </label>
-        <FieldError id={errorId}>{missing && t("me.security.recovery-not-saved")}</FieldError>
       </Field>
       {/* Under one another on a narrow window, in the order that Tab takes them. */}
       <DialogFooter className="flex-col">

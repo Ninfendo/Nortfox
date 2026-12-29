@@ -11,19 +11,24 @@
 // its top (shared/notices.tsx) may be out of sight. Under it, since the
 // button stays where it was pressed then, and the tip that says why it is
 // unavailable stands over it. A person who has gone to another section gets
-// the page's notice there. Many people press a button, or Enter, twice. When
-// the first half of such a press has brought the text, the second falls on
-// the card's button right after it, and must not take the text away.
+// the page's notice there. One who has left /me, which leaves nothing on the
+// page to say it, gets it in the card at the next visit to Säkerhet: a code or
+// a password that was refused would else be taken for right. Many people press
+// a button, or Enter, twice. When the first half of such a press has brought
+// the text, the second falls on the card's button right after it, and must not
+// take the text away.
 
 import { message, type AnyTextKey, type Message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { CircleAlert, CircleCheck, Clock } from "lucide-react";
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useSession } from "../../app/session.tsx";
 import { bringIntoView } from "../shared/in-view.ts";
 import { useNotices } from "../shared/notices.tsx";
 import { APART_MS } from "../shared/second-press.ts";
 import { useMeTexts } from "../texts.ts";
 import { useClosed } from "../verification/use-change.ts";
+import { notes, useNoted } from "./notes.ts";
 
 export interface CardProps {
   readonly title: string;
@@ -45,40 +50,66 @@ export function Card({ title, children }: CardProps) {
 /** The classes of a card's button, whose words break too where the card is narrower than they are, as with a large font. */
 export const CARD_BUTTON = "min-h-fit max-w-full self-start py-1 whitespace-normal";
 
-/** What a card says of its change: the words, and whether the change is made, may be made, or waits. */
+/** What a card says of its change: the words, and whether the change is made, was refused, may be made, or waits. */
 export interface Told {
   readonly words: Message<AnyTextKey>;
-  readonly look: "done" | "unsure" | "waits";
+  readonly look: "done" | "refused" | "unsure" | "waits";
 }
 
 /** While the server works on an earlier try of a card's change. */
 export const WAITS: Told = { words: message("me.refusal.idempotency-key-in-use"), look: "waits" };
 
-/** Says what a change did, or may have done. */
-export type Tell = (words: Told["words"], look: Told["look"]) => void;
+/** What a person had left /me too early to hear, and the sign-in that the change was sent in (personKey, app/session.tsx). */
+interface Unheard {
+  readonly told: Told;
+  readonly signIn: WeakRef<object>;
+}
+
+/** By the card: the sign-in tells whose it is. */
+const unheard = notes<Unheard>();
+
+export interface Tells {
+  /** What the card says, for its CardStatus. */
+  readonly told: Told | undefined;
+  /** Says what a change did, or may have done. */
+  readonly tell: (what: Told) => void;
+  readonly forget: () => void;
+  /** Whether the text came so short a time ago that a press now is the second half of a double one. */
+  readonly justTold: () => boolean;
+}
 
 /**
- * What the card that calls this says of its change: `told`, for its
- * CardStatus, and `tell` and `forget`. Once the card has left the page,
- * `tell` says it as the page's notice. `justTold` says whether the text came
- * so short a time ago that a press now is the second half of a double one.
+ * What the card that calls this says of the person's change. Once the card
+ * has left the page, `tell` says it as the page's notice, and once the person
+ * has left /me the next such card says it, which may be on the page already.
+ * That one takes it over, so it goes as any other text of the card's. Not
+ * what is uncertain: the card notes that itself, for as long as it is so. Nor
+ * after a new sign-in, which may have shown it, or come after another change.
  */
-export function useTold(): { readonly told: Told | undefined; readonly tell: Tell; readonly forget: () => void; readonly justTold: () => boolean } {
+export function useTold(card: "password" | "two-step" | "app" | "recovery"): Tells {
   const { say } = useNotices();
+  const { personKey } = useSession();
+  const [signIn] = useState(personKey);
   const closed = useClosed();
   const [told, setTold] = useState<Told | undefined>(undefined);
   const toldAt = useRef(-Infinity);
-  const tell = useCallback<Tell>(
-    (words, look) => {
-      if (closed()) {
-        say(words);
-      } else {
-        setTold({ words, look });
+  const tell = useCallback(
+    (what: Told) => {
+      if (!closed()) {
+        setTold(what);
         toldAt.current = performance.now();
       }
+      const lost = closed() && !say(what.words) && what.look !== "unsure";
+      unheard.note(card, lost ? { told: what, signIn: new WeakRef(signIn) } : undefined);
     },
-    [closed, say],
+    [closed, say, card, signIn],
   );
+  const left = useNoted(unheard, card);
+  useLayoutEffect(() => {
+    if (left?.signIn.deref() === signIn) {
+      tell(left.told);
+    }
+  }, [left, signIn, tell]);
   const forget = useCallback(() => {
     setTold(undefined);
   }, []);
@@ -87,9 +118,11 @@ export function useTold(): { readonly told: Told | undefined; readonly tell: Tel
 }
 
 const ICON = "mt-0.5 size-4 shrink-0";
+const WARNING = "rounded-lg bg-warning-tint p-3 text-warning-ink";
 const LOOKS = {
   done: { classes: "rounded-lg bg-ok-tint p-3 text-ok-ink", icon: <CircleCheck aria-hidden className={ICON} /> },
-  unsure: { classes: "rounded-lg bg-warning-tint p-3 text-warning-ink", icon: <Clock aria-hidden className={ICON} /> },
+  refused: { classes: WARNING, icon: <CircleAlert aria-hidden className={ICON} /> },
+  unsure: { classes: WARNING, icon: <Clock aria-hidden className={ICON} /> },
   waits: { classes: "text-sm", icon: undefined },
 } as const satisfies Record<Told["look"], object>;
 

@@ -530,17 +530,25 @@ describe("the code's dialog", () => {
   });
 
   it.each([
-    [320, 16],
-    [320, 32],
-    [360, 32],
-    [768, 32],
-  ])("fits in the window at %i px with a browser font of %i px, and nothing scrolls sideways (X5's half)", async (width, font) => {
-    await page.viewport(width, 800);
+    [320, 800, 16],
+    [320, 256, 16],
+    [320, 360, 32],
+    [320, 568, 28],
+    [320, 568, 32],
+    [320, 800, 32],
+    [360, 800, 32],
+    [640, 360, 32],
+    [768, 800, 32],
+    [1280, 400, 32],
+  ])("fits in a window of %i x %i with a browser font of %i px, nothing scrolls sideways, and what is missing shows with its box (X5's half)", async (width, height, font) => {
+    await page.viewport(width, height);
     await setDefaultFontSize(font);
     await showSecurity(securityServer().client());
     await asks();
     await shows();
-    await userEvent.click(goOn());
+    // As with the keyboard, whose Tab brings the button into the dialog's part that shows.
+    focus(goOn());
+    await userEvent.keyboard("{Enter}");
     await expect.element(box()).toHaveFocus();
     const place = codeDialog().element();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
@@ -553,13 +561,11 @@ describe("the code's dialog", () => {
       expect(left, one.textContent).toBeGreaterThanOrEqual(around.left);
       expect(right, one.textContent).toBeLessThanOrEqual(around.right);
     }
-    // What is missing shows with its box, inside the part of the dialog that shows.
-    const said = codeDialog().getByText(NOT_SAVED, { exact: true }).element().getBoundingClientRect();
-    const tick = box().element().getBoundingClientRect();
-    expect(tick.top).toBeGreaterThanOrEqual(around.top);
-    expect(tick.bottom).toBeLessThanOrEqual(around.bottom);
-    if (font === 16) {
-      expect(said.bottom).toBeLessThanOrEqual(around.bottom);
+    // Inside the part of the dialog that shows, also where the box's own text is higher than that.
+    for (const one of [codeDialog().getByText(NOT_SAVED, { exact: true }), box()]) {
+      const { top, bottom } = one.element().getBoundingClientRect();
+      expect(top).toBeGreaterThanOrEqual(around.top);
+      expect(bottom).toBeLessThanOrEqual(around.bottom);
     }
   });
 });

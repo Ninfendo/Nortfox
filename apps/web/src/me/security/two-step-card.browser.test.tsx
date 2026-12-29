@@ -16,9 +16,10 @@ import { held } from "../../../test/held.ts";
 import { RING, inWindow, placeLow } from "../../../test/in-window.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, cancel, dialog, notice, password, save, verify } from "../../../test/personal-rows.ts";
-import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
+import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderAppInHistory } from "../../../test/render-app.tsx";
-import { card, securityServer, showSecurity } from "../../../test/security-cards.ts";
+import { card, comesBack, leavesProfile, securityServer, showSecurity } from "../../../test/security-cards.ts";
+import { forgetNotes } from "./notes.ts";
 
 const { t } = ME_TEXTS.sv;
 
@@ -67,6 +68,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  forgetNotes();
   vi.restoreAllMocks();
   window.dispatchEvent(new Event("online"));
   document.documentElement.lang = "sv";
@@ -502,6 +504,54 @@ describe("a person who gives up on a choice whose answer is lost", () => {
     await expect.element(notice(UNSURE)).toBeVisible();
     expect(allStatuses()).toBe(UNSURE);
     await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
+    await expect.poll(chosen).toEqual([EVERY_LOGIN]);
+    expect(allStatuses()).toBe("");
+  });
+});
+
+describe("a person who has left Hantera NortFox ID while the choice is saved", () => {
+  /** The choice is on its way as the person leaves. The server saves it, whatever becomes of the answer. */
+  async function leaves() {
+    const server = securityServer();
+    const answer = deferred<undefined>();
+    server.updateTwoStep.mockImplementationOnce(async () => {
+      try {
+        await answer.promise;
+      } finally {
+        server.becomes({ ...server.me(), ...asEveryLogin });
+      }
+    });
+    await showSecurity(server.client(BESIDE_THE_PROFILE));
+    await asks(EVERY_LOGIN);
+    await verify();
+    await expect.poll(() => server.updateTwoStep.mock.calls.length).toBe(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await leavesProfile();
+    return answer;
+  }
+
+  it.each(["before", "after"] as const)("reads in the card that it is, once they are back: the answer comes %s that", async (order) => {
+    const answer = await leaves();
+    if (order === "before") {
+      answer.resolve(undefined);
+      await aWhile();
+    }
+    await comesBack();
+    if (order === "after") {
+      expect(allStatuses()).toBe("");
+      answer.resolve(undefined);
+    }
+    await expect.element(status(DONE)).toBeVisible();
+    expect(allStatuses()).toBe(DONE);
+    await expect.poll(chosen).toEqual([EVERY_LOGIN]);
+  });
+
+  it("reads nothing of an answer that never came: the card shows what is saved", async () => {
+    const answer = await leaves();
+    answer.reject(dropped());
+    await aWhile();
+    await comesBack();
     await expect.poll(chosen).toEqual([EVERY_LOGIN]);
     expect(allStatuses()).toBe("");
   });

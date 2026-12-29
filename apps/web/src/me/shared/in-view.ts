@@ -16,7 +16,8 @@
  * Brings a control that has the focus into the window, and leaves the page
  * where it is when the control stands there already. A field brings its form
  * along, with its text, its error and its buttons, or what of that has room:
- * the field with its error goes first, and the field itself before all. A
+ * the field with its error goes first, then the error alone, since a box's
+ * own words may be higher than the window, and the field itself before all. A
  * card's button brings what the card says of its change. The room for the
  * focus ring is the place's own, `scroll-my-2` on what stands in it
  * (profile-layout.tsx, verification/verify-dialog.tsx).
@@ -24,7 +25,7 @@
 export function bringIntoView(control: Element | null | undefined): void {
   const field = control?.closest("[data-slot=field]");
   const status = control?.closest("section")?.querySelector("[data-slot=card-status]:not(:empty)");
-  for (const part of [field?.closest("form") ?? status, field]) {
+  for (const part of [field?.closest("form") ?? status, field, field?.querySelector("[data-slot=field-error]")]) {
     part?.scrollIntoView({ block: "nearest" });
   }
   control?.scrollIntoView({ block: control.clientHeight > window.innerHeight ? "start" : "nearest" });

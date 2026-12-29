@@ -21,9 +21,9 @@ import { RING, inWindow, placeAt, placeLow } from "../../../test/in-window.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, button, field, notice } from "../../../test/personal-rows.ts";
-import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
+import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderAppInHistory } from "../../../test/render-app.tsx";
-import { NEW_PASSWORD, card, securityServer, showSecurity } from "../../../test/security-cards.ts";
+import { NEW_PASSWORD, card, comesBack, leavesProfile, securityServer, showSecurity } from "../../../test/security-cards.ts";
 import { CallFailed } from "../../api/call.ts";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
@@ -767,6 +767,76 @@ describe("a person who has gone on while it runs", () => {
     await expect.element(notice(DONE)).toBeVisible();
     await expect.poll(() => getMe.mock.calls.length).toBeGreaterThan(reads);
     await expect.element(page.getByRole("heading", { level: 2, name: t("me.personal.title"), exact: true })).toHaveFocus();
+  });
+});
+
+describe("a person who has left Hantera NortFox ID while it runs", () => {
+  async function leaves() {
+    const out = held<undefined>();
+    const app = await showSecurity(securityServer().client({ ...BESIDE_THE_PROFILE, changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await userEvent.click(send());
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await leavesProfile();
+    return { ...app, out };
+  }
+
+  it.each([
+    ["the current password is wrong", wrong],
+    ["too many tries have been made", () => refusal(429, "too-many-attempts", DETAIL)],
+    ["the server is busy", () => refusal(503, "server-busy", DETAIL)],
+  ])("reads in the card that the password is not changed, once they are back, until they go to another section, as %s", async (_, refused) => {
+    const { out } = await leaves();
+    out.answer().reject(refused());
+    await aWhile();
+    expect(document.body.textContent).not.toContain(NOT_CHANGED);
+    await comesBack();
+    await expect.element(status(NOT_CHANGED)).toBeVisible();
+    expect(allStatuses()).toBe(NOT_CHANGED);
+    expect(onPage()).not.toContain(DETAIL);
+    await toAbout();
+    await toSecurity();
+    expect(allStatuses()).toBe("");
+  });
+
+  it("reads it until a new password is typed, whatever comes in Nuvarande lösenord", async () => {
+    const { out } = await leaves();
+    out.answer().reject(wrong());
+    await comesBack();
+    await userEvent.fill(oldField(), PASSWORD);
+    await expect.element(status(NOT_CHANGED)).toBeVisible();
+    await userEvent.fill(newField(), NEW_PASSWORD);
+    await expect.poll(allStatuses).toBe("");
+  });
+
+  it("reads it in the card also when they are back before the answer comes", async () => {
+    const { out } = await leaves();
+    await comesBack();
+    expect(allStatuses()).toBe("");
+    out.answer().reject(wrong());
+    await expect.element(status(NOT_CHANGED)).toBeVisible();
+    expect(allStatuses()).toBe(NOT_CHANGED);
+  });
+
+  it("reads that the password is changed when it is", async () => {
+    const { out } = await leaves();
+    out.answer().resolve(undefined);
+    await comesBack();
+    await expect.element(status(DONE)).toBeVisible();
+    expect(allStatuses()).toBe(DONE);
+  });
+
+  it("and has then signed in again, or is another person, reads nothing of it", async () => {
+    const { out, shown } = await leaves();
+    out.answer().reject(wrong());
+    await aWhile();
+    await shown.unmount();
+    for (const session of [ANOTHER_IN_COMPANY, SESSION]) {
+      const again = await showSecurity(securityServer(session).client());
+      await aWhile();
+      expect(allStatuses(), session.user.name).toBe("");
+      await again.shown.unmount();
+    }
   });
 });
 

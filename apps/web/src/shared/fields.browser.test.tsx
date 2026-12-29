@@ -125,6 +125,33 @@ describe("the password field", () => {
   });
 });
 
+describe("a phone's keyboard", () => {
+  /** What the field tells it, which else begins the text with a capital, and puts words that it knows in the place of others. */
+  const told = (label: string) => ["autocapitalize", "autocorrect"].map((name) => input(label).element().getAttribute(name));
+
+  it.each(["current-password", "new-password"] as const)("leaves a password as it is typed, also while the field shows it: %s", async (autoComplete) => {
+    await renderInLanguage("sv", <PasswordField label={PASSWORD} autoComplete={autoComplete} value={TYPED} onChange={() => undefined} />);
+    expect(told(PASSWORD)).toEqual(["none", "off"]);
+    await page.getByRole("button", { name: t("login.show-password"), exact: true }).click();
+    await expect.element(input(PASSWORD)).toHaveAttribute("type", "text");
+    expect(told(PASSWORD)).toEqual(["none", "off"]);
+  });
+
+  it("leaves an address and a secret as they are typed, and helps with any other text", async () => {
+    await renderInLanguage(
+      "sv",
+      <>
+        <EmailField label={EMAIL} value="" onChange={() => undefined} />
+        <TextField label={CODE} secret spellCheck={false} value="" onChange={() => undefined} />
+        <TextField label={TEXT} value="" onChange={() => undefined} />
+      </>,
+    );
+    expect(told(EMAIL)).toEqual(["none", "off"]);
+    expect(told(CODE)).toEqual([null, "off"]);
+    expect(told(TEXT)).toEqual([null, null]);
+  });
+});
+
 describe("the code field", () => {
   const show = () => renderInLanguage("sv", <Kept>{(value, onChange) => <CodeField label={CODE} value={value} onChange={onChange} />}</Kept>);
 
