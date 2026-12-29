@@ -247,6 +247,22 @@ describe("the company picker's page", () => {
     await expect.element(logout).toHaveFocus();
   });
 
+  it("gives the focus to the search field also when the row that had it goes while the person is in another window", async () => {
+    const { client } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    const recentRow = page.getByRole("region", { name: t("companies.recent") }).getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) });
+    await expect.element(recentRow).toBeVisible();
+    const wait = holdSearchWait();
+    await search().fill("Lambda");
+    await userEvent.tab();
+    await expect.element(recentRow).toHaveFocus();
+    // The window loses the focus: the browser tells the row so, and the row stays the document's active element.
+    recentRow.element().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    wait.end();
+    await expect.poll(() => recentRow.elements()).toEqual([]);
+    await expect.element(search()).toHaveFocus();
+  });
+
   it("moves no focus when a new query takes away a row that the person has moved on from, and nothing has the focus", async () => {
     const { client } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
     await renderApp(client, "/companies");
