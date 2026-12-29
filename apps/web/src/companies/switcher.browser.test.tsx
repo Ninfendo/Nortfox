@@ -9,8 +9,9 @@
 // search it shows "Senaste" and up to 12 rows of "Alla företag", with the
 // count line when there are more; with one, the matches, up to 12. The current company has a check, and the count line shows only
 // while there are more rows than it shows. Up and Down move, and the active
-// row stays in view, and stays the same row when Senaste comes after Alla
-// företag; Enter switches. During the search's pause Up, Down and
+// row stays in view, and stays the same row, still in view, when Senaste
+// comes after Alla företag; Enter switches, but to no row once the active
+// one has gone. During the search's pause Up, Down and
 // Enter send the search at once and reach no row of the last query. Esc
 // closes and gives focus back to the switcher, and "Alla företag" at its
 // foot opens the picker's page. An opening reads the lists again, with the
@@ -305,6 +306,76 @@ describe("the company switcher", () => {
       await userEvent.keyboard("{ArrowUp}");
       await expect.poll(inView).toBe(true);
     }
+  });
+
+  it.each(
+    [
+      [320, 568],
+      [1280, 800],
+    ].flatMap(([width = 0, height = 0]) => [1, 2, 3].map((count) => [width, height, count] as const)),
+  )("keeps the active row in view at %i x %i px when %i rows of Senaste come after Alla företag and move it down (#215)", async (width, height, count) => {
+    await page.viewport(width, height);
+    const recent = deferred<RecentCompanies>();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, ...madeUpCompanies(13)].slice(0, input?.limit ?? 100), 14)),
+      listRecentCompanies: () => recent.promise,
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await openWhole();
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(12);
+    const list = page.getByRole("listbox").element();
+    const inView = (row: Element | null) => {
+      const box = row?.getBoundingClientRect();
+      const shown = list.getBoundingClientRect();
+      return box !== undefined && box.top >= shown.top - 1 && box.bottom <= shown.bottom + 1;
+    };
+    // Down to the last row that shows whole, so the list has not scrolled.
+    const whole = page.getByRole("option").elements().filter(inView);
+    expect(whole.length).toBeGreaterThan(1);
+    expect(whole.length).toBeLessThan(12);
+    await userEvent.keyboard("{ArrowDown}".repeat(whole.length));
+    const active = () => document.getElementById(search().element().getAttribute("aria-activedescendant") ?? "");
+    await expect.poll(active).toBe(whole.at(-1));
+    expect(list.scrollTop).toBe(0);
+    recent.resolve({ companies: madeUpCompanies(count, 50).map((company) => choiceOf(company)) });
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(12 + count);
+    await expect.poll(() => inView(active())).toBe(true);
+    // The rows moved down, and the list scrolled after the row, which is still the active one.
+    expect(active()).toBe(whole.at(-1));
+    expect(list.scrollTop).toBeGreaterThan(0);
+  });
+
+  it("has no active row, and Enter switches to none, once a new read of Alla företag has taken the active row away (#215)", async () => {
+    const onChosen = vi.fn();
+    const { listCompanies, selectCompany } = await renderSwitcher([COMPANY, COMPANY_B], [], onChosen);
+    await open();
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    // The next opening shows the rows it has while it reads them again.
+    const again = deferred<ReturnType<typeof companiesPage>>();
+    listCompanies.mockImplementationOnce(() => again.promise);
+    await open();
+    await expect.poll(() => listCompanies.mock.calls.length).toBe(2);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", option(COMPANY_B.name).element().id);
+    // The person has lost B meanwhile.
+    again.resolve(companiesPage([COMPANY]));
+    await expect.poll(() => option(COMPANY_B.name).elements().length).toBe(0);
+    await expect.element(option(COMPANY.name)).toBeVisible();
+    await expect.element(search()).not.toHaveAttribute("aria-activedescendant");
+    expect(page.getByRole("option", { selected: true }).elements()).toEqual([]);
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(selectCompany).not.toHaveBeenCalled();
+    expect(onChosen).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("dialog")).toBeVisible();
   });
 
   it.each(["{ArrowDown}", "{ArrowUp}"])("switches to no row of the last query with %s and Enter while the search pauses: the search goes at once", async (key) => {

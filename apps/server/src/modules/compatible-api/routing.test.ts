@@ -9,7 +9,10 @@
 // methods with no route: HEAD gets the 400 with no body. No answer has an
 // Allow or a CORS header. A path id that is not an integer gets the bare 400
 // with 2004968, and one past PostgreSQL's integer the route's answer for an
-// id that names nothing, without asking the operation. An error in a route
+// id that names nothing, without asking the operation. A route may name the
+// most characters that its path number takes, as an account's four, and the
+// answer for a longer one, after every check of the request (issue #294, The
+// answers 7); a negative number then names nothing. An error in a route
 // is answered 500 with 1000003, never with problem details, and reported
 // with an error id. No path under /3 gets the app's problem 404, and a body
 // past 1 MiB gets 413 with no body, never /v1's problem 413.
@@ -17,6 +20,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { bearer, testResolver, tokenPrincipalOf } from "../../../test/api.ts";
 import { FAILING_NUMBER, KNOWN_NUMBER, compatibleTestApp, type NumberedLog } from "../../../test/compatible.ts";
+import { cardStore } from "../../../test/compatible-cards.ts";
 import { BODY_LIMIT } from "../../api/v1.ts";
 import type { ServerApp } from "../../app.ts";
 
@@ -184,6 +188,85 @@ describe("the compatible routing", () => {
     it("reads an out-of-range id's token, scope and format before it answers", async () => {
       expect((await read(app.hono.request("/3/testthings/2147483648"))).text).toContain('"Code":2000311');
       expect((await read(app.hono.request("/3/testthings/2147483648", { headers: bearer("profile") }))).text).toContain('"code":2000663');
+    });
+  });
+
+  describe("a path number of at most four characters", () => {
+    const cards = cardStore();
+    let shop: ServerApp;
+
+    beforeAll(async () => {
+      cards.cards.set(999, { number: 999, name: "Kassa", active: true, vatCode: null, rule: "allowed", size: null });
+      shop = compatibleTestApp(
+        {
+          resolve: testResolver({
+            writer: await tokenPrincipalOf(COMPANY, { scopes: ["bookkeeping"] }),
+            profile: await tokenPrincipalOf(COMPANY, { scopes: ["profile"] }),
+          }),
+          report: (error, errorId) => reports.push({ error, errorId }),
+        },
+        undefined,
+        undefined,
+        cards,
+      );
+    });
+
+    /** A change of the card `number` that changes nothing: its answer's status and text. */
+    async function change(number: string, token: string | null = "writer", body = '{"TestCard":{}}'): Promise<string> {
+      const headers = { "content-type": "application/json", ...(token === null ? {} : bearer(token)) };
+      const answer = await read(shop.hono.request(`/3/testcards/${number}`, { method: "PUT", headers, body }));
+      expect(answer).toMatchObject({ type: "application/json", cache: "no-store" });
+      return `${String(answer.status)} ${answer.text}`;
+    }
+
+    const TOO_LONG = String.raw`400 {"ErrorInformation":{"error":1,"message":"Kontot m\u00e5ste vara numeriskt och mellan ett till fyra tecken l\u00e5ngt.","code":2001452}}`;
+    const NO_CARD = '404 {"ErrorInformation":{"Error":1,"Message":"Kan inte hitta kontot.","Code":2000423}}';
+
+    it.each(["99999", "01930", "00000", "-1234", "-0001", "2147483648", "-2147483649", "9".repeat(1000)])(
+      "answers %s with the route's answer for a longer one, counted on the text as sent, sign and zeros included, without asking the operation",
+      async (number) => {
+        const [asked, reported] = [cards.inputs.length, reports.length];
+        expect(await change(number)).toBe(TOO_LONG);
+        expect([cards.inputs.length, reports.length]).toEqual([asked, reported]);
+      },
+    );
+
+    it.each(["-1", "-999", "-01"])("answers the negative number %s with the route's answer for an id that names nothing, without asking the operation, which takes digits alone", async (number) => {
+      const [asked, reported] = [cards.inputs.length, reports.length];
+      expect(await change(number)).toBe(NO_CARD);
+      expect([cards.inputs.length, reports.length]).toEqual([asked, reported]);
+    });
+
+    it("passes 0, and a number that no card has, to the operation, whose own refusal has the same row", async () => {
+      for (const number of ["0", "0000", "-0", "9999"]) {
+        const asked = cards.inputs.length;
+        expect(await change(number), number).toBe(NO_CARD);
+        expect(cards.inputs.length, number).toBe(asked + 1);
+      }
+    });
+
+    it("answers 0999 with card 999", async () => {
+      const answer = await change("0999");
+      expect(answer).toMatch(/^200 /);
+      expect(answer).toBe(await change("999"));
+      expect(answer).toContain('"Name":"Kassa","Number":999,');
+    });
+
+    it("gives every other problem of the request before it", async () => {
+      expect(await change("99999", null)).toMatch(/^403 .*"Code":2000311/);
+      expect(await change("99999", "profile")).toContain('"code":2000663');
+      expect(await change("99999?foo=bar")).toContain('"code":2000588');
+      expect(await change("99999", "writer", "{")).toContain('"code":2002115');
+      expect(await change("99999", "writer", '{"TestCard":{"Colour":"red"}}')).toContain('"code":2001399');
+      expect(await change("99999", "writer", '{"TestCard":{"Number":1}}')).toContain('"code":2000342');
+      expect(await change("99999", "writer", '{"TestCard":{"Number":99999}}')).toBe(TOO_LONG);
+      expect(await change("-1", "writer", "{")).toContain('"code":2002115');
+    });
+
+    it("still answers a number that is no integer with the bare 2004968, and leaves a route that names no length as it was", async () => {
+      expect(await change("12a45")).toMatch(/^400 \{"error":1,.*"code":2004968\}$/);
+      expect((await get("/3/testthings/-2147483648")).text).toBe(NOT_FOUND);
+      expect(log.asked.at(-1)).toBe("-2147483648");
     });
   });
 

@@ -8,6 +8,11 @@
 // another name. A name sent twice counts with its last value, and only that
 // value is read. The query is read as a form is (URLSearchParams): + and %20
 // are a space.
+//
+// A route may also have names of its own, each a whole number, as the
+// account list's search by SRU code (issue #294, Compatible endpoints). They
+// are known names like the shared ones, and their values are read after
+// every shared name's.
 
 import { CATALOGUE, type CatalogueEntry } from "../errors/catalogue.ts";
 
@@ -26,6 +31,8 @@ export interface QueryRules {
   readonly filters?: readonly string[];
   /** The fields that sortby takes, on a route that reads it. */
   readonly sortFields?: readonly string[];
+  /** The route's own names, each a whole number, in the order their values are checked. */
+  readonly integers?: readonly string[];
 }
 
 /** A request's query: each name, in its exact case, with the last value sent for it. */
@@ -42,6 +49,6 @@ export function unknownName(query: ReadonlyMap<string, string>, rules: QueryRule
   if (rules.others === "ignore") {
     return undefined;
   }
-  const known: readonly string[] = rules.names;
-  return [...query.keys()].every((name) => known.includes(name)) ? undefined : CATALOGUE.unknownParameter;
+  const known = new Set<string>([...rules.names, ...(rules.integers ?? [])]);
+  return [...query.keys()].every((name) => known.has(name)) ? undefined : CATALOGUE.unknownParameter;
 }

@@ -4,7 +4,11 @@
 // request.ts): first its names, then the values of the shared names that
 // the route reads, in this order: limit, page, offset, filter, sortby,
 // sortorder, lastmodified, financialyeardate, financialyear (query/year.ts).
-// The first problem is the answer. A name that the
+// The names of the route's own come after them, each a whole number by the
+// rules of limit, page and offset: any other value gets 2002585 with the
+// value as sent, and one past PostgreSQL's bigint 2001357. Every other whole
+// number passes, also a negative one, and the route's mapper says what the
+// operation gets for it. The first problem is the answer. A name that the
 // route ignores is not read, whatever its value.
 
 import { LIMIT } from "@nortfox/contract";
@@ -12,7 +16,7 @@ import { fails, passes, type Step } from "../step.ts";
 import { readFilter } from "./filter.ts";
 import { readLastModified } from "./last-modified.ts";
 import { queryOf, unknownName, type QueryRules, type SharedName } from "./names.ts";
-import { readLimit, readOffset, readPage } from "./paging.ts";
+import { readInteger, readLimit, readOffset, readPage } from "./paging.ts";
 import { readSortBy, readSortOrder, type SortOrder } from "./sorting.ts";
 import { readYearAsked, type YearAsked } from "./year.ts";
 
@@ -31,12 +35,31 @@ export interface QueryValues {
   readonly modifiedSince: Date | undefined;
   /** The fiscal year that financialyeardate or financialyear names, whose existence a later step checks. */
   readonly year: YearAsked | undefined;
+  /** The whole number of each of the route's own names that was sent, or undefined when none was. */
+  readonly integers: ReadonlyMap<string, bigint> | undefined;
 }
 
 /** The value of `name` that `read` reads, or undefined when the route does not read the name or the query does not hold it. */
 function valueOf<T>(query: ReadonlyMap<string, string>, rules: QueryRules, name: SharedName, read: (value: string) => Step<T>): Step<T | undefined> {
   const value = rules.names.includes(name) ? query.get(name) : undefined;
   return value === undefined ? passes(undefined) : read(value);
+}
+
+/** The whole numbers of the route's own names `names`, or undefined when the query holds none of them. */
+function readIntegers(query: ReadonlyMap<string, string>, names: readonly string[]): Step<ReadonlyMap<string, bigint> | undefined> {
+  const integers = new Map<string, bigint>();
+  for (const name of names) {
+    const value = query.get(name);
+    if (value === undefined) {
+      continue;
+    }
+    const read = readInteger(value);
+    if (!read.ok) {
+      return read;
+    }
+    integers.set(name, read.value);
+  }
+  return passes(integers.size === 0 ? undefined : integers);
 }
 
 /** The query's values, or the answer of its first problem. */
@@ -78,6 +101,10 @@ export function readQuery(url: URL, rules: QueryRules): Step<QueryValues> {
   if (!year.ok) {
     return year;
   }
+  const integers = readIntegers(query, rules.integers ?? []);
+  if (!integers.ok) {
+    return integers;
+  }
   return passes({
     limit: limit.value ?? LIMIT.default,
     page: page.value,
@@ -87,5 +114,6 @@ export function readQuery(url: URL, rules: QueryRules): Step<QueryValues> {
     sortOrder: sortOrder.value,
     modifiedSince: modifiedSince.value,
     year: year.value,
+    integers: integers.value,
   });
 }
