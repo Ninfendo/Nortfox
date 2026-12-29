@@ -28,6 +28,11 @@ const BY_CODE = new Map<string, Text>([
   ["email-taken", message("me.refusal.email-taken")],
   ["personal-identity-number-taken", message("me.refusal.personal-identity-number-taken")],
   ["personal-identity-number-set", message("me.refusal.personal-identity-number-set")],
+  ["oidc-not-configured", message("me.refusal.oidc-not-configured")],
+  ["oidc-link-not-found", message("me.refusal.oidc-link-not-found")],
+  ["oidc-link-failed", message("me.refusal.oidc-link-failed")],
+  ["oidc-account-taken", message("me.refusal.oidc-account-taken")],
+  ["oidc-provider-linked", message("me.refusal.oidc-provider-linked")],
 ]);
 
 /** By the field that a verification-failed points at: for a password in a change's verification, the whole verification. */

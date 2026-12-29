@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// What the tests of Säkerhet's cards share (issue #148, S1 to S6): the
+// What the tests of Säkerhet's cards share (issue #148, S1 to S8): the
 // made-up server of one person (personal-rows.ts), which also takes a new
-// password and a new two-step choice, and makes a new authenticator secret
-// and a new recovery code, another one each time, as the real one does; each
-// card by its heading; and the way out of Hantera NortFox ID and back.
-// The people, the passwords and the secrets are made up.
+// password and a new two-step choice, makes a new authenticator secret and a
+// new recovery code, another one each time, as the real one does, and links
+// and unlinks the person's accounts at made-up providers; each card by its
+// heading; and the way out of Hantera NortFox ID and back. The people, the
+// passwords, the secrets, the providers' accounts and the address that a
+// link starts at are made up: no test calls a real provider.
 
-import type { Me, Operations, Session } from "@nortfox/client";
+import type { LoginMethods, Me, OidcLink, Operations, Session } from "@nortfox/client";
 import { expect, vi } from "vitest";
 import { page } from "vitest/browser";
-import { SESSION } from "./fake-client.ts";
+import { SESSION, refusal } from "./fake-client.ts";
 import { personServer } from "./personal-rows.ts";
 import { renderApp } from "./render-app.tsx";
 
@@ -24,6 +26,27 @@ export const uriOf = (key: string) => `otpauth://totp/NortFox:elin.sten%40exampl
 
 /** The made-up server's recovery codes, in the order that it makes them and in the groups that it gives them in. */
 export const CODES = ["MADE-UPCO-DEOF-ELIN-MADE-UPCO-DE", "NEXT-CODE-OFEL-INNE-XTCO-DEOF-EL"] as const;
+
+/** What getLoginMethods answers of an install with a brand's provider whose logo it serves, one whose logo it does not, and one of its own; and with BankID, which has no row. */
+export const PROVIDERS: LoginMethods = {
+  bankId: true,
+  oidcProviders: [
+    { id: "google", name: "Google", kind: "google" },
+    { id: "microsoft", name: "Microsoft", kind: "microsoft" },
+    { id: "bolaget", name: "Bolagets inloggning", kind: "oidc" },
+  ],
+  logos: ["bankid", "google"],
+};
+
+/** A linked account at the provider, as getMe gives it: a provider that the install no longer lists has its id as its name. */
+export function linkOf(id: string, accountLabel: string): OidcLink {
+  const { name, kind } = PROVIDERS.oidcProviders.find((one) => one.id === id) ?? { name: id, kind: "oidc" };
+  return { provider: id, name, kind, accountLabel, linkedAt: "2026-12-01T09:30:00.000Z" };
+}
+
+/** The value of one link in the address that the made-up server starts it at. */
+export const LINK_STATE = "MADE-UP-STATE-OF-THE-LINK";
+export const LINK_LOCATION = `https://provider.example.org/authorize?client_id=made-up&state=${LINK_STATE}`;
 
 /** The made-up server of the person of `session`, with `more` in getMe's answer. It takes any password and any code: a test gives the refusals. */
 export function securityServer(session: Session = SESSION, more: Partial<Me> = {}) {
@@ -46,6 +69,21 @@ export function securityServer(session: Session = SESSION, more: Partial<Me> = {
     codes += 1;
     return Promise.resolve({ code });
   });
+  const startOidcLink = vi.fn<Operations["startOidcLink"]>(() => Promise.resolve({ location: LINK_LOCATION }));
+  /** The person's links but the one of the provider. */
+  const others = (provider: string) => (server.me().oidcLinks ?? []).filter((one) => one.provider !== provider);
+  const linkOidc = vi.fn<Operations["linkOidc"]>(({ provider }) => {
+    server.becomes({ ...server.me(), oidcLinks: [...others(provider), linkOf(provider, "elin.sten@example.com")] });
+    return Promise.resolve();
+  });
+  const unlinkOidc = vi.fn<Operations["unlinkOidc"]>(({ provider }) => {
+    const left = others(provider);
+    if (left.length === server.me().oidcLinks?.length) {
+      return Promise.reject(refusal(422, "oidc-link-not-found", "Made-up detail."));
+    }
+    server.becomes({ ...server.me(), oidcLinks: left });
+    return Promise.resolve();
+  });
   return {
     ...server,
     changePassword,
@@ -53,7 +91,11 @@ export function securityServer(session: Session = SESSION, more: Partial<Me> = {
     enrolTotp,
     confirmTotp,
     createRecoveryCode,
-    client: (others: Partial<Operations> = {}) => server.client({ changePassword, updateTwoStep, enrolTotp, confirmTotp, createRecoveryCode, ...others }),
+    startOidcLink,
+    linkOidc,
+    unlinkOidc,
+    client: (more: Partial<Operations> = {}) =>
+      server.client({ changePassword, updateTwoStep, enrolTotp, confirmTotp, createRecoveryCode, startOidcLink, linkOidc, unlinkOidc, ...more }),
   };
 }
 

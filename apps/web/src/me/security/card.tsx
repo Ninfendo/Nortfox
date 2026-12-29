@@ -2,9 +2,9 @@
 
 // What Säkerhet's cards share (docs/design/screens/profile.md, section 2):
 // a card for each block, with the block's heading in it and a button of its
-// own. A word that is wider than the card breaks. A card that shows a secret
-// once also has "Kopiera", and says when its answer got lost, so it cannot
-// be shown again.
+// own, or a button for each of its rows. A word that is wider than the card
+// breaks. A card that shows a secret once also has "Kopiera", and says when
+// its answer got lost, so it cannot be shown again.
 //
 // What a change did, or may have done, shows in its card, right under the
 // button: the section is longer than a window, so the page's own notice at
@@ -32,14 +32,16 @@ import { notes, useNoted } from "./notes.ts";
 
 export interface CardProps {
   readonly title: string;
+  /** The heading, for a card that gives it the focus. */
+  readonly heading?: RefObject<HTMLHeadingElement | null> | undefined;
   readonly children: ReactNode;
 }
 
-export function Card({ title, children }: CardProps) {
+export function Card({ title, heading, children }: CardProps) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="flex flex-col gap-4 rounded-lg border border-border bg-card p-4 text-card-foreground wrap-anywhere">
-      <h3 id={id} className="text-base font-semibold">
+      <h3 ref={heading} id={id} tabIndex={heading && -1} className="text-base font-semibold outline-none">
         {title}
       </h3>
       {children}
@@ -86,7 +88,7 @@ export interface Tells {
  * what is uncertain: the card notes that itself, for as long as it is so. Nor
  * after a new sign-in, which may have shown it, or come after another change.
  */
-export function useTold(card: "password" | "two-step" | "app" | "recovery"): Tells {
+export function useTold(card: "password" | "two-step" | "app" | "recovery" | "links"): Tells {
   const { say } = useNotices();
   const { personKey } = useSession();
   const [signIn] = useState(personKey);

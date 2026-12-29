@@ -19,13 +19,13 @@ import { dropped } from "../../test/online.ts";
 import { CODE, PASSWORD, button, dialog, field, notice, open, password, personServer, row, verify } from "../../test/personal-rows.ts";
 import { ME_TEXTS } from "../../test/profile.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { CODES, GROUPED_KEY, KEYS, NEW_PASSWORD, card, securityServer } from "../../test/security-cards.ts";
+import { CODES, GROUPED_KEY, KEYS, NEW_PASSWORD, card, linkOf, securityServer } from "../../test/security-cards.ts";
 
 const PIN = "19900101-2385";
 const BANKID: LoginMethods = { ...NO_METHODS, bankId: true };
 
-/** The person before the change, with a mobile number that can go. */
-const BEFORE: Partial<Me> = { mobile: "070-174 06 07" };
+/** The person before the change, with a mobile number and a linked account that can go. */
+const BEFORE: Partial<Me> = { mobile: "070-174 06 07", oidcLinks: [linkOf("google", "elin.sten@example.com")] };
 
 /** What every cache that the app has made holds: of each read what it was asked for and its answer, and of each write all. */
 function cached(clients: readonly unknown[]): string {
@@ -78,6 +78,15 @@ const CHANGES = [
     },
     said: "Tvåstegsverifieringen är sparad.",
     kept: "every_login",
+  },
+  {
+    what: "the linked account",
+    asks: async () => {
+      await toSecurity();
+      await userEvent.click(button("Koppla bort Google"));
+    },
+    said: "Google-kontot är bortkopplat.",
+    kept: '"oidcLinks":[]',
   },
 ];
 

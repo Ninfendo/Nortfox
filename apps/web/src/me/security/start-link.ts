@@ -35,7 +35,7 @@ import { useCovered } from "../../app/kept-page.tsx";
 import { closeAll } from "../shared/secret-views.ts";
 import { useChange, useClosed } from "../verification/use-change.ts";
 
-interface StartLink {
+export interface StartLink {
   /** Starts a link of an account at the provider with this id, and sends the browser there. While one starts, or the browser leaves, it does nothing. */
   readonly run: (provider: string) => Promise<void>;
   /** The same from "Försök igen", whose failure stays shown while it runs. */
