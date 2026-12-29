@@ -393,7 +393,7 @@ The install-wide tables:
 | `access.catalogue_permissions` | public | the catalogue's permissions, in order, each in its group, with its screen words, whether it is its group's view right (`is_view`) and whether it is only switched on by hand (`manual_only`) |
 | `access.catalogue_program_permissions` | public | each program's set: the rights it may grant, and whether "Full behörighet" holds each one (`in_full`) |
 | `access.vat_codes` | public | the VAT codes (Momskod), in order (`position`), each with its box in the VAT return (`box`, or none), since 0027. An account names one or none (Accounts, above) |
-| `access.vat_code_defaults` | public | the VAT code that an account number (`number`) has by default in a chart with BAS numbering (`vat_code`), 133 of them, since 0027. A number that is not here has none. [reference-data/](../reference-data/README.md) holds both lists as files, with their sources, and a test holds them equal |
+| `access.vat_code_defaults` | public | the VAT code that an account number (`number`) has by default in a chart with BAS numbering (`vat_code`), 133 of them, since 0027. A number that is not here has none. [reference-data/](../reference-data/README.md) holds this map and the list of the codes as files, with their sources, and a test holds the files and the tables equal |
 | `access.password_credentials` | secret | each identity's password, as an Argon2id hash in the PHC string format |
 | `access.totp_secrets` | secret | each identity's TOTP secrets, sealed, each `pending`, `active` or `replaced`, and the last TOTP step taken |
 | `access.known_devices` | secret | the hash of each device cookie, with its identity and the time a TOTP step last passed on it |
