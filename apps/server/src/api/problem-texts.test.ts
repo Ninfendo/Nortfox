@@ -40,6 +40,10 @@ const PROBLEM_FACTS: Readonly<Record<string, readonly string[]>> = {
   "problem.user-not-found": ["field"],
   "problem.scope-not-requested": ["pointer"],
   "problem.reset-link-invalid": ["minutes"],
+  "problem.account-has-rows": ["count", "number"],
+  "problem.account-has-rows.several": ["accounts"],
+  "problem.account-used": ["count", "number"],
+  "problem.account-used.several": ["accounts"],
 };
 
 describe("the texts of the problem codes", () => {

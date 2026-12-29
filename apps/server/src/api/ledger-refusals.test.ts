@@ -9,10 +9,11 @@
 // other.
 
 import { PROBLEM_CODES } from "@nortfox/contract";
-import { message } from "@nortfox/i18n";
+import { message, sv, translator } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
 import { describe, expect, it } from "vitest";
 import { REFUSALS, codeOf, type RefusalReason } from "../db/refusals.ts";
-import { LEDGER_REFUSALS, UNIQUE_REFUSALS, ledgerRule } from "./ledger-refusals.ts";
+import { LEDGER_REFUSALS, UNIQUE_REFUSALS, accountsWithVouchers, ledgerRule } from "./ledger-refusals.ts";
 
 /** An error as PostgreSQL gives a refusal: the reason's SQLSTATE, the reason as the message, the facts as JSON in the detail. */
 function refusal(reason: RefusalReason, facts: Record<string, unknown> = {}): Error {
@@ -32,6 +33,12 @@ const FAULTS: readonly RefusalReason[] = [
 
 const RULES = REFUSALS.map(({ reason }) => reason).filter((reason) => !FAULTS.includes(reason));
 
+/** The two reasons whose text names the account and its vouchers, so they have tests of their own below. */
+const ACCOUNT_REASONS = ["account_has_rows", "account_used"] as const satisfies readonly RefusalReason[];
+
+/** The rules whose text is the same whatever the facts are. */
+const PLAIN_RULES = RULES.filter((reason) => !(ACCOUNT_REASONS as readonly RefusalReason[]).includes(reason));
+
 describe("the ledger's refusals", () => {
   it("say for every reason whether it is a rule or a fault, and no more", () => {
     expect(Object.keys(LEDGER_REFUSALS).sort()).toEqual(REFUSALS.map(({ reason }) => reason).sort());
@@ -49,11 +56,11 @@ describe("the ledger's refusals", () => {
     }
   });
 
-  it("are rules for NF001 to NF025, period_outside_fiscal_year and fiscal_year_strands_rows", () => {
-    expect(RULES.map(codeOf)).toEqual([...Array.from({ length: 25 }, (_unused, index) => `NF${String(index + 1).padStart(3, "0")}`), "NF056", "NF057"]);
+  it("are rules for NF001 to NF026, period_outside_fiscal_year and fiscal_year_strands_rows", () => {
+    expect(RULES.map(codeOf)).toEqual([...Array.from({ length: 26 }, (_unused, index) => `NF${String(index + 1).padStart(3, "0")}`), "NF056", "NF057"]);
   });
 
-  it.each(RULES)("answer %s with its code in kebab-case, which PROBLEM_CODES lists at 422, and the code's text", (reason) => {
+  it.each(PLAIN_RULES)("answer %s with its code in kebab-case, which PROBLEM_CODES lists at 422, and the code's text", (reason) => {
     const rule = ledgerRule(refusal(reason));
     const code = reason.replaceAll("_", "-");
     expect(rule?.code).toBe(code);
@@ -165,6 +172,72 @@ describe("the ledger's refusals", () => {
     expect(ledgerRule(refusal("unbalanced", { debit: "92233720368547758070", credit: "0" }))?.data).toEqual({
       debit: { amount: "922337203685477580.70", currency: "SEK" },
       credit: { amount: "0.00", currency: "SEK" },
+    });
+  });
+
+  // An account that vouchers hold a row on: its deletion and its deactivation.
+  // The database's trigger refuses one account, with its number and its count.
+  // An operation that takes several accounts refuses all of them at once. Both
+  // answers have the same shape, so a program reads one.
+  describe("an account that has vouchers", () => {
+    const swedish = translator("sv", sv);
+    const english = translator("en", en);
+
+    /** The Swedish and the English text of a refusal. */
+    function texts(refused: ReturnType<typeof ledgerRule>): readonly string[] {
+      return refused === undefined ? [] : [swedish.text(refused.detail), english.text(refused.detail)];
+    }
+
+    it.each(ACCOUNT_REASONS)("is refused by %s with its code, which PROBLEM_CODES lists at 422, and the account in the facts, a list of one", (reason) => {
+      const code = reason.replaceAll("_", "-");
+      expect(ledgerRule(refusal(reason, { number: 6110, count: 3 }), ["number"])).toEqual({
+        code,
+        detail: { key: `problem.${code}`, values: { number: 6110, count: 3 } },
+        data: { accounts: [{ number: 6110, count: 3 }] },
+      });
+      expect(PROBLEM_CODES[code as keyof typeof PROBLEM_CODES]).toBe(422);
+    });
+
+    it("says how many vouchers it is linked to, one or more, in the established words", () => {
+      expect(texts(ledgerRule(refusal("account_has_rows", { number: 3097, count: 1 })))).toEqual([
+        "Konto 3097 är kopplat till 1 verifikation och kan inte raderas.",
+        "Account 3097 is linked to 1 voucher and cannot be deleted.",
+      ]);
+      expect(texts(ledgerRule(refusal("account_has_rows", { number: 3097, count: 2 })))).toEqual([
+        "Konto 3097 är kopplat till 2 verifikationer och kan inte raderas.",
+        "Account 3097 is linked to 2 vouchers and cannot be deleted.",
+      ]);
+      expect(texts(ledgerRule(refusal("account_used", { number: 3097, count: 1 })))).toEqual([
+        "Konto 3097 är kopplat till 1 verifikation och kan inte inaktiveras.",
+        "Account 3097 is linked to 1 voucher and cannot be deactivated.",
+      ]);
+      expect(texts(ledgerRule(refusal("account_used", { number: 3097, count: 2 })))).toEqual([
+        "Konto 3097 är kopplat till 2 verifikationer och kan inte inaktiveras.",
+        "Account 3097 is linked to 2 vouchers and cannot be deactivated.",
+      ]);
+    });
+
+    it.each(ACCOUNT_REASONS)("is the same refusal from the database and from an operation, for %s", (reason) => {
+      expect(accountsWithVouchers(reason, [{ number: 6110, count: 3 }])).toEqual(ledgerRule(refusal(reason, { number: 6110, count: 3 })));
+    });
+
+    it("is one of several when an operation takes more: the text says how many accounts, and the facts name each with its vouchers", () => {
+      const accounts = [
+        { number: 1930, count: 1 },
+        { number: 6110, count: 25 },
+      ] as const;
+      const deleted = accountsWithVouchers("account_has_rows", accounts);
+      expect(deleted).toEqual({ code: "account-has-rows", detail: message("problem.account-has-rows.several", { accounts: 2 }), data: { accounts } });
+      expect(texts(deleted)).toEqual([
+        "2 konton är kopplade till verifikationer och kan inte raderas.",
+        "2 accounts are linked to vouchers and cannot be deleted.",
+      ]);
+      const deactivated = accountsWithVouchers("account_used", accounts);
+      expect(deactivated).toEqual({ code: "account-used", detail: message("problem.account-used.several", { accounts: 2 }), data: { accounts } });
+      expect(texts(deactivated)).toEqual([
+        "2 konton är kopplade till verifikationer och kan inte inaktiveras.",
+        "2 accounts are linked to vouchers and cannot be deactivated.",
+      ]);
     });
   });
 
