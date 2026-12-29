@@ -165,7 +165,8 @@ function BackLink({ company }: { readonly company: Company | undefined }) {
           {text}
         </span>
       </TooltipTrigger>
-      <TooltipContent side="bottom" align="start">
+      {/* No wider than the window leaves room for: 20 rem and the margin that Base UI keeps are more than a window of 320 px. */}
+      <TooltipContent side="bottom" align="start" className="max-w-[min(20rem,var(--available-width))]">
         <span className="wrap-anywhere">{text}</span>
       </TooltipContent>
     </Tooltip>

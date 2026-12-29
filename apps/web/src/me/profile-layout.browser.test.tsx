@@ -470,6 +470,29 @@ describe("the page of Hantera NortFox ID", () => {
     expect(document.elementFromPoint(middle.x, middle.y)?.closest("button")).toBe(logoutButton().element());
   });
 
+  it.each([320, 360, 768].flatMap((width) => [16, 24, 32].map((font) => [width, font] as const)))("the tip of a cut company name stands inside the window, and scrolls nothing sideways: at %i px, with a browser font of %i px (profile.md, The page)", async (width, font) => {
+    await setDefaultFontSize(font);
+    await page.viewport(width, 740);
+    await renderApp(profileClient({ ...SESSION, company: LONG_COMPANY }), "/me");
+    const link = back(LONG_COMPANY.name);
+    await expect.element(link).toBeVisible();
+    await drawn();
+    // The pointer may stand over the link from the test before.
+    await logoutButton().hover();
+    await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")).toBeNull();
+    focus(link);
+    await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")).not.toBeNull();
+    const tip = document.querySelector("[data-slot=tooltip-content]");
+    // It grows as it opens.
+    await Promise.all(tip?.getAnimations().map((one) => one.finished) ?? []);
+    const { left, right, width: wide } = tip?.getBoundingClientRect() ?? new DOMRect(-1);
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(width);
+    // It takes the room that there is, up to 20 rem.
+    expect(wide).toBeGreaterThan(Math.min(20 * font, width) - 20);
+    expect(document.documentElement.scrollWidth).toBe(document.documentElement.clientWidth);
+  });
+
   it("no tip shows over a back link whose name shows whole", async () => {
     await renderApp(profileClient(SESSION_IN_COMPANY), "/me");
     await back().hover();
