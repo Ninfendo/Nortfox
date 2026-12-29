@@ -1,11 +1,13 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
 -- The chart of accounts (slice 3a; the issue of slice 3a holds the terms).
--- See db/README.md, the sections Accounts, Refusals and The schema access.
+-- See db/README.md, the sections Accounts, Chart templates, Refusals and The
+-- schema access.
 --
 -- 0003 made an account a number, a name and whether it is active. This
 -- migration gives it the rest of its fields, and refuses to deactivate an
--- account that a voucher of its fiscal year holds a row on.
+-- account that a voucher of its fiscal year holds a row on. It adds the
+-- install's VAT codes and its chart templates.
 --
 -- An account belongs to one fiscal year, so each rule here is about the
 -- account's own year: a voucher of another year locks nothing.
@@ -148,6 +150,130 @@ SELECT meta.protect_install_table('access.vat_code_defaults');
 CREATE POLICY public_select ON access.vat_codes FOR SELECT TO nortfox_app USING (true);
 CREATE POLICY public_select ON access.vat_code_defaults FOR SELECT TO nortfox_app USING (true);
 GRANT SELECT ON access.vat_codes, access.vat_code_defaults TO nortfox_app;
+
+-- The chart templates -------------------------------------------------------------------------
+--
+-- A template is a named, versioned set of accounts that a year's chart is
+-- filled from, such as a publisher's chart. No template comes with NortFox:
+-- an install loads its own, as the owner. A template belongs to the install,
+-- so the app reads every one, and only the owner adds one.
+--
+-- name: unique in the install by itself, whatever the version, since a chart
+--   is named by its name alone where a program picks one. It is in the one
+--   Unicode form NFC, so that two names that look the same are the same.
+-- version_label, publisher, source_address, fetched_on, terms: where the
+--   chart comes from, in which version, when it was fetched, and under which
+--   terms it may be used.
+-- source_sha256: the SHA-256 of the file that was loaded.
+-- load_choices: what the person who loaded it chose where the file left a
+--   choice, or the empty text.
+-- numbering: bas when the numbers follow the BAS chart's, and other when not.
+--
+-- A template is shown and can never be corrected. So each text stands on one
+-- line, with no control character and none that turns the text around, and
+-- with no space first or last. The terms may have several lines.
+CREATE TABLE access.account_charts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  name text NOT NULL
+    CONSTRAINT account_charts_name_unique UNIQUE
+    CONSTRAINT account_charts_name_length CHECK (char_length(name) BETWEEN 1 AND 100)
+    CONSTRAINT account_charts_name_normalized CHECK (name IS NFC NORMALIZED)
+    CONSTRAINT account_charts_name_one_line CHECK (name !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+    CONSTRAINT account_charts_name_outer_space CHECK (name !~ '^[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]$'),
+  version_label text NOT NULL
+    CONSTRAINT account_charts_version_label_given CHECK (version_label <> '')
+    CONSTRAINT account_charts_version_label_one_line CHECK (version_label !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+    CONSTRAINT account_charts_version_label_outer_space CHECK (version_label !~ '^[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]$'),
+  publisher text NOT NULL
+    CONSTRAINT account_charts_publisher_given CHECK (publisher <> '')
+    CONSTRAINT account_charts_publisher_one_line CHECK (publisher !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+    CONSTRAINT account_charts_publisher_outer_space CHECK (publisher !~ '^[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]$'),
+  source_address text NOT NULL
+    CONSTRAINT account_charts_source_address_given CHECK (source_address <> '')
+    CONSTRAINT account_charts_source_address_one_line CHECK (source_address !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+    CONSTRAINT account_charts_source_address_outer_space CHECK (source_address !~ '^[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]$'),
+  fetched_on date NOT NULL,
+  source_sha256 bytea NOT NULL CONSTRAINT account_charts_source_sha256_form CHECK (octet_length(source_sha256) = 32),
+  terms text NOT NULL
+    CONSTRAINT account_charts_terms_given CHECK (terms COLLATE pg_catalog.pg_unicode_fast ~ '[^[:space:]]')
+    CONSTRAINT account_charts_terms_one_line CHECK (terms !~ '[\u0001-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+    CONSTRAINT account_charts_terms_outer_space CHECK (terms !~ '^[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]$'),
+  load_choices text NOT NULL
+    CONSTRAINT account_charts_load_choices_one_line CHECK (load_choices !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+    CONSTRAINT account_charts_load_choices_outer_space CHECK (load_choices !~ '^[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]$'),
+  numbering text NOT NULL CONSTRAINT account_charts_numbering_known CHECK (numbering IN ('bas', 'other')),
+  loaded_at timestamptz NOT NULL DEFAULT transaction_timestamp()
+);
+
+-- A template's accounts, by the same checks as a year's accounts have
+-- (below), so that no year fails on one. not_for_k2: the publisher marks the
+-- account as not for a company under K2. Nothing shows the mark yet. It is
+-- kept because a template cannot be loaded again to add it.
+CREATE TABLE access.account_chart_accounts (
+  chart_id uuid NOT NULL CONSTRAINT account_chart_accounts_chart REFERENCES access.account_charts (id),
+  number integer NOT NULL CONSTRAINT account_chart_accounts_number_range CHECK (number BETWEEN 1 AND 9999),
+  description text NOT NULL
+    CONSTRAINT account_chart_accounts_description_length CHECK (char_length(description) BETWEEN 1 AND 200)
+    CONSTRAINT account_chart_accounts_description_not_blank CHECK (description COLLATE pg_catalog.pg_unicode_fast ~ '[^[:space:]]'),
+  vat_code text COLLATE "C" CONSTRAINT account_chart_accounts_vat_code REFERENCES access.vat_codes (code),
+  sru integer CONSTRAINT account_chart_accounts_sru_range CHECK (sru >= 1),
+  active boolean NOT NULL,
+  not_for_k2 boolean NOT NULL,
+  PRIMARY KEY (chart_id, number)
+);
+
+-- A template's sets of SRU codes, one set per form of the income tax return:
+-- INK2 for a limited company or an economic association, INK3 for a
+-- foundation or a non-profit association, INK4 for a partnership and NE for a
+-- sole trader.
+CREATE TABLE access.account_chart_srus (
+  chart_id uuid NOT NULL,
+  form text NOT NULL CONSTRAINT account_chart_srus_form_known CHECK (form IN ('INK2', 'INK3', 'INK4', 'NE')),
+  number integer NOT NULL,
+  sru integer NOT NULL CONSTRAINT account_chart_srus_sru_range CHECK (sru >= 1),
+  PRIMARY KEY (chart_id, form, number),
+  CONSTRAINT account_chart_srus_account FOREIGN KEY (chart_id, number) REFERENCES access.account_chart_accounts (chart_id, number)
+);
+
+-- A template never changes once its transaction has ended, for the owner too:
+-- a year that was filled from it names it, and then it is a part of the
+-- company's räkenskapsinformation (BFL 7 kap. 2 §). No row is changed or
+-- removed, and an account or an SRU code is added only in the transaction
+-- that adds the template, which loaded_at tells. So loaded_at is always that
+-- transaction's own time, and one that is given is refused.
+CREATE FUNCTION access.account_charts_rules() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $rules$
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    PERFORM ledger.refuse('append_only', jsonb_build_object('table', TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME, 'operation', TG_OP));
+  END IF;
+  IF TG_TABLE_NAME = 'account_charts' THEN
+    IF NEW.loaded_at IS DISTINCT FROM transaction_timestamp() THEN
+      PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'loaded_at', 'operation', 'create'));
+    END IF;
+  ELSIF EXISTS (SELECT FROM access.account_charts AS c WHERE c.id = NEW.chart_id AND c.loaded_at <> transaction_timestamp()) THEN
+    PERFORM ledger.refuse('append_only', jsonb_build_object('table', TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME, 'operation', TG_OP));
+  END IF;
+  RETURN NEW;
+END
+$rules$;
+
+CREATE TRIGGER account_charts_rules BEFORE INSERT OR UPDATE OR DELETE ON access.account_charts
+  FOR EACH ROW EXECUTE FUNCTION access.account_charts_rules();
+CREATE TRIGGER account_charts_rules BEFORE INSERT OR UPDATE OR DELETE ON access.account_chart_accounts
+  FOR EACH ROW EXECUTE FUNCTION access.account_charts_rules();
+CREATE TRIGGER account_charts_rules BEFORE INSERT OR UPDATE OR DELETE ON access.account_chart_srus
+  FOR EACH ROW EXECUTE FUNCTION access.account_charts_rules();
+
+SELECT meta.protect_install_table('access.account_charts');
+SELECT meta.protect_install_table('access.account_chart_accounts');
+SELECT meta.protect_install_table('access.account_chart_srus');
+CREATE POLICY public_select ON access.account_charts FOR SELECT TO nortfox_app USING (true);
+CREATE POLICY public_select ON access.account_chart_accounts FOR SELECT TO nortfox_app USING (true);
+CREATE POLICY public_select ON access.account_chart_srus FOR SELECT TO nortfox_app USING (true);
+GRANT SELECT ON access.account_charts, access.account_chart_accounts, access.account_chart_srus TO nortfox_app;
 
 -- The order of the names ----------------------------------------------------------------------
 --

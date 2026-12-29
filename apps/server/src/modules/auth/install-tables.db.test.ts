@@ -79,8 +79,11 @@ describe("the install-wide tables", () => {
     );
   }
 
-  it("is the list the guard pins: six person tables, six company tables, seven public tables and twenty-three secret tables", () => {
+  it("is the list the guard pins: six person tables, six company tables, ten public tables and twenty-three secret tables", () => {
     expect(Object.fromEntries([...INSTALL_TABLES].map(([table, entry]) => [table, entry.class]))).toEqual({
+      "access.account_chart_accounts": "public",
+      "access.account_chart_srus": "public",
+      "access.account_charts": "public",
       "access.account_events": "person",
       "access.api_tokens": "company",
       "access.appearances": "person",

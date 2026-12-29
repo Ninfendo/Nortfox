@@ -35,6 +35,9 @@ import { guardedRelations } from "../../db/table-guard.ts";
 
 /** The app's privileges on each table: SELECT, and only the writes each table needs. */
 const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
+  "access.account_chart_accounts": ["SELECT"],
+  "access.account_chart_srus": ["SELECT"],
+  "access.account_charts": ["SELECT"],
   "access.account_events": ["INSERT", "SELECT"],
   "access.api_tokens": ["INSERT", "SELECT", "UPDATE"],
   "access.appearances": ["DELETE", "INSERT", "SELECT", "UPDATE"],
@@ -121,6 +124,9 @@ const IDENTITY_UPDATE_COLUMNS = [
 
 /** A reader's privileges: SELECT on each company table, and nothing on an install-wide table. */
 const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
+  "access.account_chart_accounts": [],
+  "access.account_chart_srus": [],
+  "access.account_charts": [],
   "access.account_events": [],
   "access.api_tokens": [],
   "access.appearances": [],
@@ -427,6 +433,15 @@ describe("the database roles", () => {
     ["change a VAT code's box", "UPDATE access.vat_codes SET box = 5"],
     ["add a VAT code", "INSERT INTO access.vat_codes (code, box, position) VALUES ('MP4', 5, 40)"],
     ["take a VAT code away", "DELETE FROM access.vat_codes"],
+    [
+      "load a chart template",
+      `INSERT INTO access.account_charts (name, version_label, publisher, source_address, fetched_on, source_sha256, terms, load_choices, numbering)
+       VALUES ('Påhittad kontoplan', '1.0', 'Påhittade kontoplaner', 'https://example.com/a.json', '2026-01-02', pg_catalog.sha256('a'), 'Påhittad.', '', 'bas')`,
+    ],
+    ["rename a chart template", "UPDATE access.account_charts SET name = 'En annan'"],
+    ["take an account out of a chart template", "DELETE FROM access.account_chart_accounts"],
+    ["change a chart template's SRU codes", "UPDATE access.account_chart_srus SET sru = 1"],
+    ["call the trigger that keeps the chart templates", "SELECT access.account_charts_rules()"],
     ["call the trigger that keeps the accounts' rules", "SELECT ledger.accounts_rules()"],
     ["call the trigger that keeps the grants' rules", "SELECT access.program_grants_rules()"],
     ["switch the grants' rules off", "ALTER TABLE access.program_grants DISABLE TRIGGER program_grants_rules"],

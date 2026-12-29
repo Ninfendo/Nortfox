@@ -61,6 +61,9 @@ describe("the table guard", () => {
 
   it("lists every table and view, and keeps exactly the pinned exceptions", async () => {
     expect(await guardedRelations(owner)).toEqual([
+      "access.account_chart_accounts",
+      "access.account_chart_srus",
+      "access.account_charts",
       "access.account_events",
       "access.api_tokens",
       "access.appearances",
@@ -620,6 +623,9 @@ describe("the table guard", () => {
 
     it("pins the install-wide tables, each with its class and its reason", () => {
       expect([...INSTALL_TABLES.keys()].sort()).toEqual([
+        "access.account_chart_accounts",
+        "access.account_chart_srus",
+        "access.account_charts",
         "access.account_events",
         "access.api_tokens",
         "access.appearances",
@@ -703,6 +709,9 @@ describe("the table guard", () => {
       expect(INSTALL_TABLES.get("access.compatible_consents")).toMatchObject({ class: "company", column: "consent_company_id", commands: ["SELECT", "INSERT", "UPDATE"] });
       expect(INSTALL_TABLES.get("access.service_accounts")).toMatchObject({ class: "company", column: "account_company_id", commands: ["SELECT"] });
       for (const table of [
+        "access.account_charts",
+        "access.account_chart_accounts",
+        "access.account_chart_srus",
         "access.catalogue_programs",
         "access.catalogue_groups",
         "access.catalogue_permissions",
