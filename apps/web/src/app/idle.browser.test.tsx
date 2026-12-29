@@ -412,17 +412,21 @@ describe("the dialog 2 minutes before the end", () => {
     const app = browserWith(SESSION, {
       selectCompany: () => {
         tries += 1;
-        // The server took the first try, whose answer was lost, and gives that answer again for the same key.
-        app.browser.session = QUARTER;
+        // The server gives the first try's answer again for the same key.
         return tries === 1 ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve({ ...QUARTER, idleTimeout: 480 });
       },
     });
     await renderApp(app.client, "/companies");
+    const reads = () => app.names().filter((name) => name === "getSession");
     await chooseCompany();
+    // The read behind the failure (issue #208) comes before the server takes that first try.
+    await expect.poll(() => reads().length).toBe(2);
+    await settle();
+    app.browser.session = QUARTER;
     await page.getByRole("alert").getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(startShown()).toBeVisible();
     await settle();
-    expect(app.names().filter((name) => name === "getSession")).toHaveLength(2);
+    expect(reads()).toHaveLength(3);
     to(11, 59);
     await expectNoDialog();
     to(12);

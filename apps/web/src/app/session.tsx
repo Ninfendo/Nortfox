@@ -25,7 +25,8 @@
 // them from its start, while its first read runs and while the failed look
 // shows too. No news is lost, and no answer older than the tab's own change
 // of the session is taken: neither a read's nor a choice's that answers
-// after the tab's own logout or the end of its session. Of two choices that
+// after the tab's own logout or the end of its session. Nor is a choice's
+// that answers after another tab's logout. Of two choices that
 // run at once, from the switcher opened again, the later wins: the earlier
 // one's answer is dropped, and the session is read once both have ended.
 // The other tabs hear of each choice that succeeds, a dropped answer's
