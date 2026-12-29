@@ -15,7 +15,7 @@ What is the same for every company: the lists that follow the year, and the file
 
 A chart template is a named, versioned set of accounts that a fiscal year's chart is filled from. Each install loads its own, and NortFox comes with none. A template that is loaded can never be changed or taken away, since a company's year may name it. So a new version of a chart is a new template, with a name of its own ([db/README.md](../db/README.md#chart-templates)).
 
-The command that loads a template is a later part of slice 3a. It will read this format, and the publisher's spreadsheet.
+The install's own command loads a template from a file, in the template format or as the BAS chart's spreadsheet from its publisher (The command that loads a template, below).
 
 ### The template format
 
@@ -60,6 +60,32 @@ One JSON file, in UTF-8. `account-charts/made-up.json` is an example of all of i
 
 The name, the version, the publisher and the address each stand on one line, with no control character and with no space first or last. The terms follow the same rule, but for their line breaks.
 
+### The command that loads a template
+
+[deploy/README.md](../deploy/README.md#the-chart-templates) says how an operator runs it. It tells the two kinds of file apart by their first bytes, not by their name. A file is at most 5 MB.
+
+Without `--store` the command reads, checks and shows, and stores nothing. It prints the numbers of accounts and rows, and never an account's name. Of a file with many faults it prints the first 100, and how many more there are.
+
+| Argument | What it is |
+| --- | --- |
+| `<file>` | The chart's file |
+| `--store` | Stores the template |
+| `--name`, `--version-label`, `--publisher`, `--source-address`, `--fetched-on`, `--terms`, `--numbering` | Where a spreadsheet comes from: the fields `name` to `numbering` above, by the same rules. All seven are needed. A file in the template format says them itself, and is refused with one of them |
+| `--use-row <account>=<row>` | The row that counts for an account that a spreadsheet gives different names. It may stand more than once, for one account each |
+| `--active-numbers <file>` | A file of account numbers, one on each line and nothing else. These accounts start active and the rest inactive, also when a template file says another thing. Each number is an account of the chart, and stands once |
+
+The template keeps the SHA-256 of its file, and what the operator chose: each `--use-row`, and the SHA-256 of the file of `--active-numbers`. A second run with the same name is held against all of it. When the file, a part of where it comes from, a choice or an account differs, the command says what, changes nothing and exits with 1. Two forms of one name in Unicode are the same name.
+
+**The publisher's spreadsheet** (`.xlsx`) has one sheet, and is read so:
+
+- Column A holds an account and B its name. Column C holds an account under it and D its name. A row may hold one of the two, or both.
+- An account is four digits, and the first is not 0. A `#` after them marks it as not for a company under K2 (`notForK2`).
+- A row with two digits in column A is an account group. The groups, and the rows above the first one, are left out.
+- White space that holds a line break becomes one space in a name. Nothing else in a name is changed.
+- An account that stands more than once with one name is one account. With two names it is refused, until `--use-row` says which row counts.
+- A row with nothing in it is skipped. Any other row is refused, with its number. So are a second sheet, a formula, a hidden row, and a cell that holds a date, a truth value or an error.
+- The spreadsheet has no VAT codes and no SRU codes. An account gets its VAT code from the VAT code map when a year is filled, with `--numbering bas`. Every account starts active, unless `--active-numbers` is given.
+
 ## What may not be here
 
-No publisher's chart, in any form: not as a file, not pasted as text, and not as a list of its numbers. [bas-chart.md](bas-chart.md) says why. A guard reads every file of the repository and fails on one (`scripts/guards/account-charts.ts`).
+No publisher's chart, in any form: not as a file, not pasted as text, and not as a list of its numbers, such as a file for `--active-numbers`. [bas-chart.md](bas-chart.md) says why. A guard reads every file of the repository and fails on one (`scripts/guards/account-charts.ts`).

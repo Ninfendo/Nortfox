@@ -12,6 +12,9 @@
 # - the stack starts: PostgreSQL, the migrate step, the server, healthy and
 #   with no port of its own, and Caddy in front of it, on a network with
 #   IPv6, so Docker hands an IPv6 client to Caddy with its own address;
+# - the command that loads a chart template, as deploy/README.md runs it, reads
+#   the made-up chart of reference-data/, stores it only when it is told to,
+#   and changes nothing the next time (slice 3a, part 3);
 # - the setup command prints the first identity's link in the running stack;
 # - compatible-login.ts paths, with Caddy's root certificate: the compatible
 #   API under /3 answers the server's JSON through Caddy, its 2000311 with no
@@ -268,6 +271,19 @@ caddy=$(compose ps --quiet caddy)
 expect "Caddy's state" "$(docker inspect --format '{{.State.Status}}' "$caddy")" running
 expect "IPv6 on the stack's network" "$(docker network inspect --format '{{.EnableIPv6}}' "${project}_default")" true
 
+# As deploy/README.md runs it: in a container of the migrate step, which has
+# the owner's settings, with the file for this run alone.
+load_chart() {
+  timeout 300 docker compose "${compose_args[@]}" run --rm --no-deps -T \
+    --volume "$(native "$root/reference-data/account-charts/made-up.json"):/run/chart:ro" \
+    migrate node apps/server/dist/load-account-chart-main.js /run/chart "$@"
+}
+step "the command that loads a chart template, with the made-up chart."
+expect "the end of a run without --store" "$(load_chart | tail -n 1)" \
+  "Nothing is stored yet. A stored template can never be changed or removed, so look through what stands above first. Then run the command again with --store."
+expect "the end of a run with --store" "$(load_chart --store | tail -n 1)" "The template is stored."
+expect "the end of the same run again" "$(load_chart --store | tail -n 1)" "This template is loaded already, with the same result. Nothing is stored now."
+
 step "the setup command in the stack."
 link=$(compose exec -T server node apps/server/dist/setup-main.js | grep --only-matching --extended-regexp "$origin/v1/setup/nfu_[A-Za-z0-9_-]{43}" || true)
 [[ -n "$link" ]] || fail "the setup command printed no setup link to $origin."
@@ -431,4 +447,4 @@ step "the browser suite against the stack."
 (cd "$root/apps/web" && NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_E2E_PERSON=$(native "$work/person.json") NORTFOX_E2E_MAIL="http://127.0.0.1:$mail_port" \
   NODE_OPTIONS=--conditions=@nortfox/source pnpm exec playwright test --config e2e/playwright.config.ts)
 
-step "passed: the compatible API and a program's login work through Caddy, discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token, no secret and no client's address, the server refuses another install key, Caddy serves the web app and the logos, and the browser suite passes."
+step "passed: a chart template is loaded once, the compatible API and a program's login work through Caddy, discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token, no secret and no client's address, the server refuses another install key, Caddy serves the web app and the logos, and the browser suite passes."

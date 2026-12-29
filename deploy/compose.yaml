@@ -183,7 +183,8 @@ secrets:
   postgres-password:
     file: ./secrets/postgres-password
   # nortfox_owner: the migrations, the rekey command after a change of
-  # install secret, and later the restore tool.
+  # install secret, the command that loads a chart template, and later the
+  # restore tool.
   owner-password:
     file: ./secrets/owner-password
   # nortfox_app: the server.
