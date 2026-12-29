@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The publisher's spreadsheet as a chart of accounts, by each rule of issue
+// #294, "Chart templates", item 3. The spreadsheets are made here, with
+// made-up names and numbers, and go through the reader of their bytes too.
+
+import { describe, expect, it } from "vitest";
+import { spreadsheetOf, type Row } from "../test/spreadsheet.ts";
+import { readChartRows, type SpreadsheetChart } from "./account-chart-spreadsheet.ts";
+import { ChartFileRefusal } from "./chart-file.ts";
+import { readSpreadsheet } from "./spreadsheet.ts";
+
+/** The rows above the first group: a title, a version, notes and the headings. */
+const HEAD: readonly Row[] = [
+  { row: 1, cells: { A: "Påhittad kontoplan" } },
+  { row: 2, cells: { A: "Version 7.1" } },
+  { row: 3, cells: { B: "# = inte för den som är liten" } },
+  { row: 5, cells: { A: "Huvudkonto", C: "Underkonto" } },
+];
+
+/** A group's row. */
+const group = (row: number, digits: string | number = 11): Row => ({ row, cells: { A: digits, B: "Hyllor" } });
+
+/** What the spreadsheet with these rows gives, after the head and one group in row 6 unless the test gives its own. */
+function chartOf(rows: readonly Row[], useRows: readonly (readonly [number, number])[] = []): SpreadsheetChart {
+  return readChartRows(readSpreadsheet(spreadsheetOf(rows)), new Map(useRows));
+}
+
+function chartWith(rows: readonly Row[], useRows: readonly (readonly [number, number])[] = []): SpreadsheetChart {
+  return chartOf([...HEAD, group(6), ...rows], useRows);
+}
+
+/** What has the rows refused. */
+function problemsOf(read: () => unknown): readonly string[] {
+  try {
+    read();
+  } catch (error) {
+    if (error instanceof ChartFileRefusal) {
+      return error.problems;
+    }
+    throw error;
+  }
+  return [];
+}
+
+/** What has these rows refused, after the head and a group. */
+function refused(rows: readonly Row[], useRows: readonly (readonly [number, number])[] = []): readonly string[] {
+  return problemsOf(() => chartWith(rows, useRows));
+}
+
+/** An account as the spreadsheet gives it: active, with no code and no mark unless the test says so. */
+function account(number: number, description: string, notForK2 = false): SpreadsheetChart["accounts"][number] {
+  return { number, description, active: true, sru: null, vatCode: null, notForK2 };
+}
+
+describe("a row of the publisher's spreadsheet", () => {
+  it("holds an account in A and B, one under it in C and D, or both", () => {
+    const chart = chartWith([
+      { row: 7, cells: { A: "1110", B: "Verktyg", C: "1111", D: "Verktyg i boden" } },
+      { row: 8, cells: { C: "1112", D: "Verktyg på taket" } },
+      { row: 9, cells: { A: "1120", B: "Stegar" } },
+    ]);
+    expect(chart.accounts).toEqual([account(1110, "Verktyg"), account(1111, "Verktyg i boden"), account(1112, "Verktyg på taket"), account(1120, "Stegar")]);
+    expect(chart).toMatchObject({ head: [1, 2, 3, 5], groups: [6], joined: [], repeated: [], chosen: [] });
+  });
+
+  it("gives the accounts in the order of their numbers, whatever order the file has them in", () => {
+    const chart = chartWith([
+      { row: 7, cells: { A: "2110", B: "Lån", C: "1111", D: "Verktyg i boden" } },
+      { row: 8, cells: { A: "1110", B: "Verktyg" } },
+    ]);
+    expect(chart.accounts.map(({ number }) => number)).toEqual([1110, 1111, 2110]);
+  });
+
+  it("has its account as a number or as a text", () => {
+    expect(chartWith([{ row: 7, cells: { A: 1110, B: "Verktyg", C: "1111", D: "Verktyg i boden" } }]).accounts).toEqual([account(1110, "Verktyg"), account(1111, "Verktyg i boden")]);
+  });
+
+  it("marks an account as not for K2 with a # after its number, which is no part of it", () => {
+    const chart = chartWith([
+      { row: 7, cells: { A: "1110#", B: "Verktyg", C: "1111 #", D: "Verktyg i boden" } },
+      { row: 8, cells: { A: "1120\u00A0# ", B: "Stegar", C: " 1121", D: "Stegar i boden" } },
+    ]);
+    expect(chart.accounts).toEqual([account(1110, "Verktyg", true), account(1111, "Verktyg i boden", true), account(1120, "Stegar", true), account(1121, "Stegar i boden")]);
+  });
+
+  it("is an account group when A holds two digits, a number or a text, and gives no account", () => {
+    const chart = chartOf([...HEAD, group(6, 11), { row: 7, cells: { A: "1110", B: "Verktyg" } }, group(8, "12"), { row: 9, cells: { A: 13 } }, { row: 10, cells: { A: "1310", B: "Stegar" } }]);
+    expect(chart.groups).toEqual([6, 8, 9]);
+    expect(chart.accounts.map(({ number }) => number)).toEqual([1110, 1310]);
+  });
+
+  it("gives no account above the first group, whatever it holds", () => {
+    const chart = chartOf([
+      { row: 1, cells: { A: "1110", B: "Verktyg" } },
+      { row: 2, cells: { A: 1110, B: 7, C: "x", D: "[\u{1F600}]", F: "Utanför" } },
+      { row: 3, cells: { A: " " } },
+      group(6),
+      { row: 7, cells: { A: "1110", B: "Stegar" } },
+    ]);
+    expect(chart.accounts).toEqual([account(1110, "Stegar")]);
+    expect(chart.head).toEqual([1, 2]);
+  });
+
+  it("is skipped when it has no value, and so is a number that has no row", () => {
+    const chart = chartWith([
+      { row: 7, cells: {} },
+      { row: 9, cells: { A: "", B: " ", C: "\u00A0", D: "\r\n" } },
+      { row: 12, cells: { A: "1110", B: "Verktyg", C: " ", D: "" } },
+      { row: 40, cells: { A: " ", C: "1111", D: "Verktyg i boden", G: "" } },
+    ]);
+    expect(chart.accounts).toEqual([account(1110, "Verktyg"), account(1111, "Verktyg i boden")]);
+    expect(chart).toMatchObject({ head: [1, 2, 3, 5], groups: [6] });
+  });
+
+  it("is refused with its number when it is any other row, and every such row is named at once", () => {
+    const wrong: readonly (readonly [Row["cells"], string])[] = [
+      [{ A: "Hyllor" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: "111", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: "11100", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: "0111", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: "1110-1119", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: "#1110", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: "1110##", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: "11 10", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: "\u0661\u0661\u0661\u0660", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: 1110.5, B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: -1110, B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ C: "x", D: "Verktyg" }, "Cell C7 is no account: four digits, with or without a # after them."],
+      [{ A: "1110" }, "Cell A7 holds an account, and cell B7 no name."],
+      [{ A: "1110", B: " " }, "Cell A7 holds an account, and cell B7 no name."],
+      [{ C: "1110" }, "Cell C7 holds an account, and cell D7 no name."],
+      [{ B: "Verktyg" }, "Cell B7 holds something, and cell A7 no account."],
+      [{ D: "Verktyg" }, "Cell D7 holds something, and cell C7 no account."],
+      [{ A: "1110", B: "Verktyg", D: "Verktyg i boden" }, "Cell D7 holds something, and cell C7 no account."],
+      [{ A: "1110", B: 1110 }, "Cell B7 is a number, and no name."],
+      [{ A: "1110", B: "Verktyg", E: "x" }, "Cell E7 is outside the chart's columns, A to D."],
+      [{ A: "1110", B: "Verktyg", AA: 1 }, "Cell AA7 is outside the chart's columns, A to D."],
+      [{ A: "11", B: "Hyllor", C: "1110" }, "Cell C7 holds something, and its row is an account group."],
+      [{ A: 11, D: "Verktyg" }, "Cell D7 holds something, and its row is an account group."],
+    ];
+    for (const [cells, problem] of wrong) {
+      expect(refused([{ row: 7, cells }]), JSON.stringify(cells)).toEqual([problem]);
+    }
+    expect(
+      refused([
+        { row: 7, cells: { A: "x", B: "Verktyg", C: "1111" } },
+        { row: 8, cells: { A: "1110", B: "Verktyg" } },
+        { row: 9, cells: { E: 1 } },
+      ]),
+    ).toEqual([
+      "Cell A7 is no account: four digits, with or without a # after them.",
+      "Cell C7 holds an account, and cell D7 no name.",
+      "Cell E9 is outside the chart's columns, A to D.",
+    ]);
+  });
+});
+
+describe("a name in the publisher's spreadsheet", () => {
+  it.each([
+    ["a space, a carriage return and a line feed", "Verktyg \r\ni boden"],
+    ["a carriage return, a line feed and a space", "Verktyg\r\n i boden"],
+    ["a line feed", "Verktyg\ni boden"],
+    ["a carriage return", "Verktyg\ri boden"],
+    ["white space around several breaks", "Verktyg \u00A0\t\n \r\n\n  i boden"],
+  ])("has one space in place of %s", (_what, name) => {
+    const chart = chartWith([{ row: 7, cells: { A: "1110", B: name, C: "1111", D: "Stegar" } }]);
+    expect(chart.accounts[0]?.description).toBe("Verktyg i boden");
+    expect(chart.joined).toEqual([{ number: 1110, row: 7 }]);
+  });
+
+  it("has one space for each run of white space with a break, and keeps every other space as it is", () => {
+    const chart = chartWith([
+      { row: 7, cells: { C: "1111", D: "Verktyg\r\ni\n boden  och \u00A0skjul" } },
+      { row: 8, cells: { A: "1120", B: "Stegar  av\u00A0trä " } },
+      { row: 9, cells: { A: "1130", B: "\nHinkar\r\n" } },
+    ]);
+    expect(chart.accounts.map(({ description }) => description)).toEqual(["Verktyg i boden  och \u00A0skjul", "Stegar  av\u00A0trä ", " Hinkar "]);
+    expect(chart.joined).toEqual([
+      { number: 1111, row: 7 },
+      { number: 1130, row: 9 },
+    ]);
+  });
+
+  it("follows the rule of an account's name, and is not shown when it breaks it", () => {
+    const place = "Cell B7 (account 1110)";
+    for (const [name, problem] of [
+      ["Verktyg \u{1F600}", "holds characters that are not allowed."],
+      ["Verktyg\tliten", "holds characters that are not allowed."],
+      ["Verktyg\u2028liten", "holds characters that are not allowed."],
+      ["Verktyg \u001B[2J", "holds characters that are not allowed."],
+      ["Verktyg <liten>", "holds both < and >, which is not allowed."],
+      ["a".repeat(201), "must be at most 200 characters long."],
+    ] as const) {
+      expect(refused([{ row: 7, cells: { A: "1110", B: name } }]), JSON.stringify(name)).toEqual([`${place} ${problem}`]);
+    }
+    // 201 characters in the file, and 200 once its break is one space.
+    expect(chartWith([{ row: 7, cells: { A: "1110", B: `${"a".repeat(100)}\r\n${"b".repeat(99)}` } }]).accounts[0]?.description).toHaveLength(200);
+  });
+});
+
+describe("a number that stands twice in the publisher's spreadsheet", () => {
+  it("is one account when it has one name, in one row or in two, and the report can name it", () => {
+    const chart = chartWith([
+      { row: 7, cells: { A: "1110", B: "Verktyg", C: "1110", D: "Verktyg" } },
+      { row: 8, cells: { C: "1120", D: "Stegar\r\nav trä" } },
+      { row: 9, cells: { A: "1120", B: "Stegar av trä" } },
+    ]);
+    expect(chart.accounts).toEqual([account(1110, "Verktyg"), account(1120, "Stegar av trä")]);
+    expect(chart.repeated).toEqual([
+      { number: 1110, rows: [7] },
+      { number: 1120, rows: [8, 9] },
+    ]);
+    expect(chart.chosen).toEqual([]);
+  });
+
+  it("is not for K2 when one of its places has the mark", () => {
+    expect(chartWith([{ row: 7, cells: { A: "1110", B: "Verktyg", C: "1110#", D: "Verktyg" } }]).accounts).toEqual([account(1110, "Verktyg", true)]);
+  });
+
+  const TWICE: readonly Row[] = [
+    { row: 7, cells: { C: "1111", D: "Verktyg i boden" } },
+    { row: 8, cells: { C: "1111#", D: "Verktyg på\ntaket" } },
+  ];
+
+  it("is refused when it has two names, with both rows named and no name shown", () => {
+    expect(refused(TWICE)).toEqual(["Account 1111 has different names in the rows 7 and 8. Say which row counts: --use-row 1111=7 or --use-row 1111=8."]);
+    expect(refused([...TWICE, { row: 9, cells: { A: "1111", B: "Verktyg i boden" } }])).toEqual([
+      "Account 1111 has different names in the rows 7, 8 and 9. Say which row counts: --use-row 1111=7 or --use-row 1111=8 or --use-row 1111=9.",
+    ]);
+    // A capital letter, one more space and another Unicode form each make another name.
+    for (const other of ["verktyg", "Verktyg ", "Verktyg\u00A0"]) {
+      expect(refused([{ row: 7, cells: { A: "1110", B: "Verktyg", C: "1110", D: other } }])).toHaveLength(1);
+    }
+    expect(
+      refused([
+        { row: 7, cells: { A: "1110", B: "B\u00F6ckling" } },
+        { row: 8, cells: { A: "1110", B: "Bo\u0308ckling" } },
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it("is the account of the row that the operator names, and the other row is left out", () => {
+    const first = chartWith(TWICE, [[1111, 7]]);
+    expect(first.accounts).toEqual([account(1111, "Verktyg i boden")]);
+    expect(first.chosen).toEqual([{ number: 1111, row: 7, leftOut: [8] }]);
+    const second = chartWith(TWICE, [[1111, 8]]);
+    expect(second.accounts).toEqual([account(1111, "Verktyg på taket", true)]);
+    expect(second.chosen).toEqual([{ number: 1111, row: 8, leftOut: [7] }]);
+    expect(second.repeated).toEqual([]);
+  });
+
+  it("is still refused when the operator names a row that does not hold it", () => {
+    expect(refused(TWICE, [[1111, 6]])).toEqual(["--use-row 1111=6: row 6 does not hold account 1111, which stands in the rows 7 and 8."]);
+  });
+
+  it("cannot be chosen by its row when one row holds it with two names", () => {
+    const row: Row = { row: 7, cells: { A: "1110", B: "Verktyg", C: "1110", D: "Stegar" } };
+    const words = "Account 1110 has different names within row 7, so no --use-row can choose. Correct it in the file.";
+    expect(refused([row])).toEqual([words]);
+    expect(refused([row], [[1110, 7]])).toEqual([words]);
+    expect(refused([row, { ...row, row: 8 }])).toEqual([words.replace("row 7", "the rows 7 and 8")]);
+    const later: Row = { row: 8, cells: { A: "1110", B: "Verktyg", C: "1110#", D: "Verktyg" } };
+    expect(refused([row, later])).toEqual(["Account 1110 has different names in the rows 7 and 8. Say which row counts: --use-row 1110=8."]);
+    expect(refused([row, later], [[1110, 7]])).toEqual(["--use-row 1110=7: row 7 itself gives account 1110 different names."]);
+    const chart = chartWith([row, later], [[1110, 8]]);
+    expect(chart.accounts).toEqual([account(1110, "Verktyg", true)]);
+    expect(chart).toMatchObject({ chosen: [{ number: 1110, row: 8, leftOut: [7] }], repeated: [] });
+  });
+
+  it("is the only thing that --use-row is for", () => {
+    const rows: readonly Row[] = [{ row: 7, cells: { A: "1110", B: "Verktyg", C: "1110", D: "Verktyg" } }];
+    expect(refused(rows, [[1110, 7]])).toEqual(["--use-row 1110=7: account 1110 has one name in the file, so there is nothing to choose."]);
+    expect(refused(rows, [[1112, 7]])).toEqual(["--use-row 1112=7: the file has no account 1112."]);
+  });
+});
+
+describe("a spreadsheet with a row that is refused", () => {
+  it("has its numbers compared only when every row is right, since the refused row may hold one of them", () => {
+    const rows: readonly Row[] = [
+      { row: 7, cells: { A: "1110", B: "Verktyg" } },
+      { row: 8, cells: { A: "1110", B: "Verktyg \u{1F600}" } },
+    ];
+    expect(refused(rows, [[1110, 7]])).toEqual(["Cell B8 (account 1110) holds characters that are not allowed."]);
+  });
+});
+
+describe("a spreadsheet that is no chart", () => {
+  it("is refused when no row is an account group", () => {
+    expect(problemsOf(() => chartOf(HEAD))).toEqual(["The sheet has no account group, a row with two digits in column A. So it is not laid out as the publisher's chart."]);
+    expect(problemsOf(() => chartOf([]))).toHaveLength(1);
+    expect(problemsOf(() => chartOf([{ row: 1, cells: { A: "1110", B: "Verktyg" } }]))).toHaveLength(1);
+  });
+
+  it("is refused when it has groups and no account", () => {
+    expect(problemsOf(() => chartOf([...HEAD, group(6)]))).toEqual(["The sheet holds no account."]);
+    expect(problemsOf(() => chartOf([...HEAD, group(6)], [[1110, 7]]))).toEqual(["The sheet holds no account."]);
+  });
+});
