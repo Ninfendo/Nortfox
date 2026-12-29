@@ -938,6 +938,27 @@ describe("a choice in the theme switcher", () => {
     expect(server.updateMyAppearance).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["when the 400 ms have not ended", "when it waits for the save's own read of the values"])("is sent as the tab closes, though the read of the session that another tab's news started has failed, %s (#253)", async (when) => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({ radius: "small" }));
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "company" });
+    other.close();
+    await expect.poll(() => server.getSession.mock.calls.length).toBe(2);
+    server.session.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    // The page shows no person now, and a session that could not be read is no other person's.
+    await expect.element(page.getByText(t("app.session-failed"))).toBeVisible();
+    if (when !== "when the 400 ms have not ended") {
+      wait.end();
+      await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    }
+    expect(server.sent()).toEqual([]);
+    tabGoes();
+    expect(sentOn(server)).toEqual([[{ ...DEFAULT_APPEARANCE, radius: "small", mode: "dark" }, true]]);
+  });
+
   it("is not sent for another person as the tab closes, when the session's answer has brought one that the page does not show yet (#253)", async () => {
     const wait = holdSaveWait();
     const server = serverWithHeldReads(ownAppearance({}));
