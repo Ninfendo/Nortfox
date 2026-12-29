@@ -36,7 +36,9 @@
 //
 // A try that got no answer may have linked the account all the same. The page
 // says so, and never that the account is not linked. A person who leaves the
-// page meanwhile, also while the first try runs, hears of it where they went.
+// page meanwhile, also while the first try runs, hears of it where they went:
+// "Avbryt" then leads to the heading of Kopplade konton, whose text would
+// else be far below the window.
 
 import type { LoginMethods, Session } from "@nortfox/client";
 import { message, type AnyTextKey, type Message } from "@nortfox/i18n";
@@ -214,7 +216,7 @@ interface LinkFormProps {
   readonly provider: string;
   readonly name: string;
   readonly box: SecretBox<CallbackValues>;
-  /** Says whether the link may be made. */
+  /** Whether the link may be made. */
   readonly doubt: RefObject<boolean>;
   /** The server has said that the values link nothing. */
   readonly onEnd: (why: End) => void;
@@ -323,7 +325,7 @@ function LinkForm({ provider, name, box, doubt, onEnd, goBack }: LinkFormProps) 
       <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
         <BackButton
           onPress={() => {
-            goBack("section");
+            goBack(doubt.current ? "card" : "section");
           }}
         />
         <Button type="submit" className="h-10" busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")}>

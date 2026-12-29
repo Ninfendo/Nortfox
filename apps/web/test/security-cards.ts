@@ -10,7 +10,7 @@
 // link starts at are made up: no test calls a real provider.
 
 import type { LoginMethods, Me, OidcLink, Operations, Session } from "@nortfox/client";
-import { expect, vi } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { SESSION, refusal } from "./fake-client.ts";
 import { personServer } from "./personal-rows.ts";
@@ -101,6 +101,30 @@ export function securityServer(session: Session = SESSION, more: Partial<Me> = {
 
 /** A card of Säkerhet, by its heading. */
 export const card = (name: string) => page.getByRole("region", { name, exact: true });
+
+/**
+ * What the page says of the account at a provider from now on, each time
+ * that it changes, also for a moment that no wait of a test's would see: the
+ * state in the provider's row, or no row, and what every status of the page
+ * says, also under an open dialog.
+ */
+export function watchesRow(name: string): readonly (readonly [row: string, said: string])[] {
+  const seen: (readonly [string, string])[] = [];
+  const look = () => {
+    const row = [...document.querySelectorAll("#content li")].find((one) => one.querySelector("p")?.textContent === name);
+    const now = [row?.querySelectorAll("p")[1]?.textContent ?? "no row", [...document.querySelectorAll("[role=status]")].map((one) => one.textContent).join("")] as const;
+    if (now.join("|") !== seen.at(-1)?.join("|")) {
+      seen.push(now);
+    }
+  };
+  const observer = new MutationObserver(look);
+  observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+  onTestFinished(() => {
+    observer.disconnect();
+  });
+  look();
+  return seen;
+}
 
 /** Shows Säkerhet, once its cards are there. */
 export async function showSecurity(client: Operations) {

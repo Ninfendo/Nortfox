@@ -22,7 +22,7 @@ import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, cancel, dialog, field, notice, password, verify } from "../../../test/personal-rows.ts";
 import { BESIDE_THE_PROFILE, anotherTabTells } from "../../../test/profile.ts";
 import { renderAppInHistory } from "../../../test/render-app.tsx";
-import { LINK_LOCATION, LINK_STATE, PROVIDERS, card, comesBack, leavesProfile, linkOf, securityServer, showSecurity } from "../../../test/security-cards.ts";
+import { LINK_LOCATION, LINK_STATE, PROVIDERS, callbackOf, card, comesBack, leavesProfile, linkOf, securityServer, showSecurity, watchesRow } from "../../../test/security-cards.ts";
 import { leaving } from "../../api/navigate.ts";
 import { forgetNotes } from "./notes.ts";
 
@@ -36,6 +36,9 @@ const UNSURE = "Det är inte säkert att kontot är bortkopplat.";
 const NOT_STARTED = "Servern svarade inte som väntat. Kontot är inte kopplat.";
 const SHOWN_ONCE = "Adressen till leverantören kan inte visas igen. Välj Koppla igen.";
 const OFFLINE = "Kräver anslutning";
+/** What the card says of a link, once the link page has made it. */
+const LINKED_NOW = `Google-kontot ${LABEL} är kopplat.`;
+const GONE_ALREADY = "Kontot är inte kopplat längre.";
 /** A provider that the install listed once. */
 const GONE = "gamla-inloggningen";
 
@@ -262,6 +265,50 @@ describe("the card", () => {
   });
 });
 
+describe("what the card says of an account that another tab then changes", () => {
+  const OTHER = "sten.elin@example.com";
+  /** Another tab leaves the person with these links, and the page reads them as it gets the focus. */
+  async function anotherTab(server: ReturnType<typeof serverWith>, oidcLinks: NonNullable<Me["oidcLinks"]>, google: readonly string[]) {
+    server.becomes({ ...server.me(), oidcLinks });
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => rows()[0]).toEqual(google);
+  }
+
+  it.each([
+    ["unlinks it", [], GOOGLE],
+    ["links another account in its place", [linkOf("google", OTHER)], ["Google", `Kopplat till ${OTHER}`, "Koppla bort", "Koppla bort Google"]],
+  ])("goes, when it says that the account is linked and the other tab %s, and does not come back", async (_, links, google) => {
+    const server = serverWith();
+    await renderAppInHistory(server.client(), callbackOf());
+    await userEvent.fill(password(), PASSWORD);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status(LINKED_NOW)).toBeVisible();
+    // A change of another account says nothing of this one.
+    await anotherTab(server, [linkOf("google", LABEL), linkOf("microsoft", "elin")], GOOGLE_LINKED);
+    await expect.poll(() => rows()[1]?.[1]).toBe("Kopplat till elin");
+    expect(allStatuses()).toBe(LINKED_NOW);
+    await anotherTab(server, links, google);
+    expect(allStatuses()).toBe("");
+    await anotherTab(server, [linkOf("google", LABEL)], GOOGLE_LINKED);
+    await aWhile();
+    expect(allStatuses()).toBe("");
+  });
+
+  it("goes, when it says that the account is unlinked and the other tab links it, and does not come back", async () => {
+    const server = serverWith({ google: LABEL });
+    await shows(server.client());
+    await asks("Google");
+    await verify();
+    await expect.element(status(UNLINKED)).toBeVisible();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await anotherTab(server, [linkOf("google", LABEL)], GOOGLE_LINKED);
+    expect(allStatuses()).toBe("");
+    await anotherTab(server, [], GOOGLE);
+    await aWhile();
+    expect(allStatuses()).toBe("");
+  });
+});
+
 describe("Koppla", () => {
   it("calls startOidcLink and leaves for its location at once, with no verification (S8)", async () => {
     const { client, startOidcLink } = serverWith();
@@ -438,6 +485,19 @@ describe("Koppla bort", () => {
     expect(went).toEqual([]);
   });
 
+  it.each([
+    ["the card, whose row then says so", serverWith({ google: LABEL }), "Google", NOT_LINKED],
+    ["the page's notice alone, once the card has gone with its last row", serverWith({ [GONE]: "elin" }, NO_PROVIDER), GONE, "no row"],
+  ])("is said once, and never beside a row that says that the account is linked: by %s", async (_, { client }, name, row) => {
+    await shows(client());
+    await asks(name);
+    const seen = watchesRow(name);
+    await verify();
+    await expect.poll(allStatuses).toBe(`${name}-kontot är bortkopplat.`);
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(seen.filter(([, said]) => said !== "")).toEqual([[row, `${name}-kontot är bortkopplat.`]]);
+  });
+
   it("shows a wrong password on Lösenord, changes nothing, and the right one then sends the same change with its key (V1's half)", async () => {
     const { client, unlinkOidc } = serverWith({ google: LABEL });
     unlinkOidc.mockRejectedValueOnce(wrong());
@@ -557,7 +617,7 @@ describe("Koppla bort", () => {
     server.becomes({ ...server.me(), oidcLinks: [] });
     const reads = server.getMe.mock.calls.length;
     await verify();
-    await expect.element(status("Kontot är inte kopplat längre.")).toBeVisible();
+    await expect.element(status(GONE_ALREADY)).toBeVisible();
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("Made-up detail.");
     expect(rows()[0]).toEqual(GOOGLE);
@@ -751,9 +811,11 @@ describe("a Koppla bort that got no answer", () => {
     await expect.element(status(UNSURE)).toBeVisible();
     await expect.element(dialog()).not.toBeInTheDocument();
     await asks("Google");
+    const seen = watchesRow("Google");
     await verify();
     await expect.element(status(UNLINKED)).toBeVisible();
     expect(server.unlinkOidc).toHaveBeenCalledTimes(2);
+    expect(seen.map(([, said]) => said).join()).not.toContain(GONE_ALREADY);
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(allStatuses()).toBe(UNLINKED);
     expect(rows()[0]).toEqual(GOOGLE);
@@ -824,6 +886,7 @@ describe("a Koppla bort whose dialog closed while it ran", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog()).not.toBeInTheDocument();
     return {
+      server,
       answers: () => {
         server.becomes({ ...server.me(), oidcLinks: [] });
         out.answer().resolve(undefined);
@@ -860,8 +923,8 @@ describe("a Koppla bort whose dialog closed while it ran", () => {
     expect(allStatuses()).toBe("");
   });
 
-  it("is said in the card at the next visit when the person had left Hantera NortFox ID", async () => {
-    const { answers } = await runs({ google: LABEL }, "Google");
+  it("is said in the card at the next visit when the person had left Hantera NortFox ID, until another tab links the account again", async () => {
+    const { answers, server } = await runs({ google: LABEL }, "Google");
     await leavesProfile();
     answers();
     await aWhile();
@@ -869,6 +932,10 @@ describe("a Koppla bort whose dialog closed while it ran", () => {
     await expect.element(status(UNLINKED)).toBeVisible();
     expect(allStatuses()).toBe(UNLINKED);
     expect(rows()[0]).toEqual(GOOGLE);
+    server.becomes({ ...server.me(), oidcLinks: [linkOf("google", LABEL)] });
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => rows()[0]).toEqual(GOOGLE_LINKED);
+    expect(allStatuses()).toBe("");
   });
 
   it("is said in the page's notice at that visit when no card is left to say it", async () => {

@@ -113,7 +113,7 @@ function useSaysOfLink(section: Section | undefined): void {
       landing.current = undefined;
       if (outcome !== undefined) {
         take();
-        say(outcomeTold(outcome.how, outcome.name).words);
+        say(outcomeTold(outcome).words);
       }
     }
   }, [elsewhere, outcome, take, say, landing]);

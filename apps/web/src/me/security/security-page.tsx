@@ -42,7 +42,7 @@ export function SecurityPage({ session }: { readonly session: Session }) {
       // Cards that another company's cache has left on the page say it first.
       const what = take();
       if (what !== undefined) {
-        say(outcomeTold(what.how, what.name).words);
+        say(outcomeTold(what).words);
       }
     }
   }, [fails, outcome, take, say]);

@@ -59,6 +59,8 @@ export interface Told {
   readonly look: "done" | "refused" | "unsure" | "waits";
   /** The words with an account's label, which the card alone says, in the words' place: they hold VALUE where the label stands (shared/isolated.tsx). */
   readonly account?: { readonly words: Message<AnyTextKey>; readonly label: string } | undefined;
+  /** The account that the words are of, by its provider, and whether they say that it is linked: Kopplade konton says them as its row says the same (linked-accounts.tsx). */
+  readonly of?: { readonly provider: string; readonly linked: boolean } | undefined;
 }
 
 /** While the server works on an earlier try of a card's change. */
@@ -77,8 +79,8 @@ const unheard = notes<Unheard>();
 type CardName = "password" | "two-step" | "app" | "recovery" | "links";
 
 /** Keeps what a person had left /me too early to hear, for the next visit to the card. Not what is uncertain, and no account's label. */
-export function noteUnheard(card: CardName, { words, look }: Told, signIn: object): void {
-  unheard.note(card, look === "unsure" ? undefined : { told: { words, look }, signIn: new WeakRef(signIn) });
+export function noteUnheard(card: CardName, { words, look, of }: Told, signIn: object): void {
+  unheard.note(card, look === "unsure" ? undefined : { told: { words, look, of }, signIn: new WeakRef(signIn) });
 }
 
 export interface Tells {

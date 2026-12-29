@@ -13,8 +13,9 @@
 //
 // What takes the focus on Säkerhet is told in the same way, since the link
 // page's own control has gone: the row's button after a link, the heading
-// Kopplade konton after "Börja om", and the section's heading otherwise, and
-// until the card shows.
+// Kopplade konton after "Börja om", and after "Avbryt" when the link may be
+// made, so that what the card says of it shows in the window, and the
+// section's heading otherwise, and until the card shows.
 //
 // Both are kept in the page's memory above the link page and the sections
 // (routes.tsx), and go with the person and with /me. They hold the provider's
@@ -62,7 +63,8 @@ export function useWayBack(): WayBack {
 }
 
 /** What became of the link, in words that name no account. */
-export const outcomeTold = (how: LinkOutcome["how"], name: string): Told => (how === "linked" ? { words: message("me.notice.linked", { name }), look: "done" } : { words: message("me.link.unsure"), look: "unsure" });
+export const outcomeTold = ({ how, provider, name }: LinkOutcome): Told =>
+  how === "linked" ? { words: message("me.notice.linked", { name }), look: "done", of: { provider, linked: true } } : { words: message("me.link.unsure"), look: "unsure" };
 
 /** Holds the way back of the pages that it stands around. */
 export function WayBackProvider({ children }: { readonly children: ReactNode }) {
@@ -75,7 +77,7 @@ export function WayBackProvider({ children }: { readonly children: ReactNode }) 
   const tell = useCallback(
     (what: LinkOutcome) => {
       if (closed()) {
-        noteUnheard("links", outcomeTold(what.how, what.name), signIn);
+        noteUnheard("links", outcomeTold(what), signIn);
       } else {
         untold.current = what;
         setOutcome(what);

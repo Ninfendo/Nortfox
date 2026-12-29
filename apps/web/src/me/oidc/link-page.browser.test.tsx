@@ -23,7 +23,7 @@ import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, button, cancel, field, notice, password } from "../../../test/personal-rows.ts";
 import { BESIDE_THE_PROFILE, anotherTabTells } from "../../../test/profile.ts";
 import { renderApp, renderAppInHistory } from "../../../test/render-app.tsx";
-import { CALLBACK, PROVIDERS, callbackOf, card, comesBack, leavesProfile, linkOf, securityServer } from "../../../test/security-cards.ts";
+import { CALLBACK, PROVIDERS, callbackOf, card, comesBack, leavesProfile, linkOf, securityServer, watchesRow } from "../../../test/security-cards.ts";
 import { doubleClickAt, placeIn } from "../../../test/still-press.ts";
 import { forgetReload, reloading, reloadsForLook } from "../../app/chunk-reload.tsx";
 import { forgetNotes } from "../security/notes.ts";
@@ -719,17 +719,39 @@ describe("a link that got no answer", () => {
     };
   }
 
-  it("and that the person gives up on says so in Kopplade konton, and that it is linked as soon as getMe tells", async () => {
+  it("and that the person gives up on says so in Kopplade konton, whose heading has the focus, and that it is linked as soon as getMe tells", async () => {
     const { tells } = await losesAnswer(true);
     await userEvent.click(cancel());
     await expect.element(said(UNSURE)).toBeVisible();
     expect(rowOf("Google")).toEqual(NOT_LINKED);
-    await expect.element(heading(2, "Säkerhet")).toHaveFocus();
+    await expect.element(heading(3, LINKS)).toHaveFocus();
+    const seen = watchesRow("Google");
     tells();
     await expect.element(said(LINKED)).toBeVisible();
     expect(allStatuses()).toBe(LINKED);
     expect(rowOf("Google")).toEqual(IS_LINKED);
-    await expect.element(heading(2, "Säkerhet")).toHaveFocus();
+    await expect.element(heading(3, LINKS)).toHaveFocus();
+    // The row and the text change as one.
+    expect(seen).toEqual([
+      [NOT_LINKED[0], UNSURE],
+      [IS_LINKED[0], LINKED],
+    ]);
+  });
+
+  it("and that the server had made is never said to be uncertain beside a row that says that it is linked", async () => {
+    const server = serverWith();
+    server.linkOidc.mockImplementationOnce(() => {
+      server.becomes({ ...server.me(), oidcLinks: [linkOf("google", LABEL)] });
+      return Promise.reject(dropped());
+    });
+    await shows(server.client());
+    await sends();
+    await expect.element(alert(UNSURE)).toBeVisible();
+    const seen = watchesRow("Google");
+    await userEvent.click(cancel());
+    await expect.element(said(LINKED)).toBeVisible();
+    await aWhile();
+    expect(seen.filter(([row, text]) => row === IS_LINKED[0] && text !== "")).toEqual([[IS_LINKED[0], LINKED]]);
   });
 
   it("and that the server did not make stays uncertain there, until the person starts again", async () => {
@@ -772,6 +794,47 @@ describe("Avbryt on the link page", () => {
     await expect.element(field("Nuvarande lösenord")).toHaveFocus();
   });
 
+  it.each([
+    { width: 320, height: 640 },
+    { width: 1280, height: 800 },
+  ])("while the link may be made leads to the heading Kopplade konton, so what became of it stands in the window: $width x $height", async ({ width, height }) => {
+    await page.viewport(width, height);
+    const { answers } = await runs();
+    await userEvent.click(cancel());
+    await expect.element(heading(3, LINKS)).toHaveFocus();
+    answers();
+    await expect.element(said(LINKED)).toBeVisible();
+    expect(inWindow(said(LINKED).element())).toBe(true);
+    expect(inWindow(heading(3, LINKS).element())).toBe(true);
+  });
+
+  it.each([
+    { width: 320, height: 640 },
+    { width: 1280, height: 800 },
+  ])("after a try with no answer leads there too, and the text that it is not certain stands in the window: $width x $height", async ({ width, height }) => {
+    await page.viewport(width, height);
+    const { client, linkOidc } = serverWith();
+    linkOidc.mockRejectedValueOnce(dropped());
+    await shows(client());
+    await sends();
+    await expect.element(alert(UNSURE)).toBeVisible();
+    await userEvent.click(cancel());
+    await expect.element(heading(3, LINKS)).toHaveFocus();
+    await expect.element(said(UNSURE)).toBeVisible();
+    expect(inWindow(said(UNSURE).element())).toBe(true);
+    expect(inWindow(heading(3, LINKS).element())).toBe(true);
+  });
+
+  it("while the link runs is said as the row says so, and not before", async () => {
+    const { answers } = await runs();
+    await userEvent.click(cancel());
+    await expect.element(card(LINKS)).toBeVisible();
+    const seen = watchesRow("Google");
+    answers();
+    await expect.element(said(LINKED)).toBeVisible();
+    expect(seen.filter(([, text]) => text !== "")).toEqual([[IS_LINKED[0], LINKED]]);
+  });
+
   it("while the link runs waits for getMe's answer with the label, also when the session reads getMe once more in between", async () => {
     const server = serverWith();
     const reads: (() => void)[] = [];
@@ -802,8 +865,8 @@ describe("Avbryt on the link page", () => {
     expect(allStatuses()).toBe("");
   });
 
-  it("while the link runs lets the next visit to Säkerhet say it, once the person had left Hantera NortFox ID", async () => {
-    const { answers } = await runs();
+  it("while the link runs lets the next visit to Säkerhet say it, once the person had left Hantera NortFox ID, until another tab unlinks the account", async () => {
+    const { answers, server } = await runs();
     await userEvent.click(cancel());
     await expect.element(card(LINKS)).toBeVisible();
     await leavesProfile();
@@ -812,6 +875,10 @@ describe("Avbryt on the link page", () => {
     await comesBack();
     await expect.element(said(LINKED_ALONE)).toBeVisible();
     expect(rowOf("Google")).toEqual(IS_LINKED);
+    server.becomes({ ...server.me(), oidcLinks: [] });
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
+    expect(allStatuses()).toBe("");
   });
 
   it("while the link runs says nothing of one that is then refused: the person gave up on it", async () => {

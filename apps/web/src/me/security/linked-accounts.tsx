@@ -25,13 +25,20 @@
 // left to say it. One that got no answer, and that the person gave up on, may
 // be made: the card says that it is uncertain until getMe tells that it is.
 //
+// What the card says of an account waits for its row to say the same, which
+// comes a moment after the change, so the two change as one, and a card that
+// goes with its last row leaves the words to the page's notice alone. Once
+// the row says the opposite, or names another account, as after a change in
+// another tab, the words go, and do not come back.
+//
 // The link page sends the person back here (oidc/way-back.tsx), and the card
 // says in the same way what became of the link: that it is made, once getMe
 // has given the account's label, or without the label when that read fails;
 // or that it is uncertain. The row's button then takes the focus, with the
 // text, so the second half of an Enter that is pressed twice finds the text
-// (card.tsx). After "Börja om" the card's heading takes it. Until then, and
-// after "Avbryt", the section's heading has it, and a person who has moved it
+// (card.tsx). After "Börja om", and after "Avbryt" when the link may be made,
+// the card's heading takes it, also with the text. Until then, and after any
+// other "Avbryt", the section's heading has it, and a person who has moved it
 // on keeps it where it is.
 //
 // An account's label is the provider's text, so it stands isolated: in its
@@ -64,18 +71,25 @@ import { AnswerLost, CARD_BUTTON, Card, CardStatus, WAITS, useTold, type Told } 
 import { useStartLink, type StartLink } from "./start-link.ts";
 
 const UNSURE: Told = { words: message("me.security.unlink-unsure"), look: "unsure" };
-const NOT_LINKED: Told = { words: message("me.refusal.oidc-link-not-found"), look: "refused" };
-const unlinked = (name: string): Told => ({ words: message("me.notice.unlinked", { name }), look: "done" });
-/** The account is linked, with its label when the page has it. */
-const linkedAs = (name: string, label: string | undefined): Told => ({
-  ...outcomeTold("linked", name),
-  account: label === undefined ? undefined : { words: message("me.notice.linked-account", { name, account: VALUE }), label },
-});
 
 /** A provider, as an unlink names it to the server and to the person. */
 interface Provider {
   readonly provider: string;
   readonly name: string;
+}
+
+const notLinked = ({ provider }: Provider): Told => ({ words: message("me.refusal.oidc-link-not-found"), look: "refused", of: { provider, linked: false } });
+const unlinked = ({ provider, name }: Provider): Told => ({ words: message("me.notice.unlinked", { name }), look: "done", of: { provider, linked: false } });
+/** The account is linked, with its label when the page has it. */
+const linkedAs = ({ provider, name }: Provider, label: string | undefined): Told => ({
+  ...outcomeTold({ how: "linked", provider, name }),
+  account: label === undefined ? undefined : { words: message("me.notice.linked-account", { name, account: VALUE }), label },
+});
+
+/** Whether the account's row says what the card's words do: that it is linked, and with the label that they name, or that it is not. */
+function rowSays(links: readonly OidcLink[], { of, account }: Told): boolean {
+  const link = links.find(({ provider }) => provider === of?.provider);
+  return of?.linked === true ? link !== undefined && (account === undefined || account.label === link.accountLabel) : link === undefined;
 }
 
 /** A change of an account whose answer never came: what it was to do, once the person has given up on it. */
@@ -137,18 +151,29 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
     setSettled(true);
   }
   /** What the card says of a change that may be made. */
-  const uncertain = lost && (lost.becomes === "linked" ? outcomeTold("unsure", lost.name) : UNSURE);
+  const uncertain = lost && (lost.becomes === "linked" ? outcomeTold({ ...lost, how: "unsure" }) : UNSURE);
   const accounts = settled ? accountsOf(links, methods.data) : [];
   const shows = accounts.length > 0;
   const link = lost && links.find(({ provider }) => provider === lost.provider);
   const isMade = lost !== undefined && (link !== undefined) === (lost.becomes === "linked");
-  useEffect(() => {
-    // getMe tells what the lost answer would have, and so does a later unlink of the same account.
+  useLayoutEffect(() => {
+    // getMe tells what the lost answer would have, and so does a later unlink of the same account. Before the page paints, since the row says it already: neither "uncertain" nor "not linked any more" shows beside it.
     if (isMade) {
       setLost(undefined);
-      tell(link === undefined ? unlinked(lost.name) : linkedAs(lost.name, link.accountLabel));
+      tell(link === undefined ? unlinked(lost) : linkedAs(lost, link.accountLabel));
     }
   }, [isMade, lost, link, tell]);
+  const agrees = told !== undefined && rowSays(links, told);
+  // The words that the row has said too.
+  const [agreed, setAgreed] = useState<Told | undefined>(undefined);
+  if (agrees && agreed !== told) {
+    setAgreed(told);
+  }
+  if (!agrees && told !== undefined && agreed === told) {
+    forget();
+  }
+  /** Whether the words wait for the row. A link whose label could not be read has no row to wait for. */
+  const isEarly = told !== undefined && !agrees && (told.of?.linked !== true || told.account !== undefined);
   /** The link page's link is made: the card says it with the account's label, once getMe gives it. */
   const says = async ({ provider, name }: Provider) => {
     const ofProvider = (link: OidcLink) => link.provider === provider;
@@ -157,7 +182,7 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
       await readAgain();
       label = now().getQueryData<Me>(ME_QUERY_KEY)?.oidcLinks?.find(ofProvider)?.accountLabel;
     }
-    tell(linkedAs(name, label));
+    tell(linkedAs({ provider, name }, label));
     if (landing.current === "row") {
       landing.current = undefined;
       setArrived(provider);
@@ -188,8 +213,8 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
       forget();
     }
   }, [settled, shows, told, say, forget]);
-  /** The account is not linked: the row says so at once, and the card says why. */
-  const gone = (provider: string, why: Told) => {
+  /** The account is not linked: the row says so at once, and the card says why with it. */
+  const gone = ({ provider }: Provider, why: Told) => {
     const without = (me: Me): Me => ({ ...me, oidcLinks: (me.oidcLinks ?? []).filter((link) => link.provider !== provider) });
     const cache = now();
     void cache.cancelQueries({ queryKey: ME_QUERY_KEY });
@@ -233,7 +258,7 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
                 />
               ))}
             </ul>
-            <CardStatus told={start.waits ? WAITS : (told ?? (asks ? undefined : uncertain))} />
+            <CardStatus told={start.waits ? WAITS : isEarly ? undefined : (told ?? (asks ? undefined : uncertain))} />
           </Card>
         )}
       </GivesFocus>
@@ -250,13 +275,13 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
           bankId="unlinkOidc"
           notDone={texts.text(UNSURE.words)}
           mayBeMade
-          onDone={({ provider, name }) => {
-            gone(provider, unlinked(name));
+          onDone={(account) => {
+            gone(account, unlinked(account));
           }}
           onRefused={({ code }) => {
             const wasGone = code === "oidc-link-not-found";
             if (wasGone) {
-              gone(asked.provider, NOT_LINKED);
+              gone(asked, notLinked(asked));
             }
             return wasGone;
           }}
