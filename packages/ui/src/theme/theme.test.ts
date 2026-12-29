@@ -35,9 +35,9 @@ describe("theme.css", () => {
     expect(theme.split("--color-link:")).toHaveLength(2);
   });
 
-  it("puts a ring of 2 px in --ring, 2 px from the edge, on whatever has the keyboard's focus (plan 2.15, rules.md section 9)", () => {
+  it("puts a ring of 2 px in --ring, 2 px from the edge, on whatever has the keyboard's focus, with room for it where a box scrolls (plan 2.15, rules.md section 9)", () => {
     const base = theme.indexOf("@layer base {");
-    const ring = theme.search(/ {2}:focus-visible \{\n {4}outline: 2px solid var\(--ring\);\n {4}outline-offset: 2px;\n {2}\}\n\}/u);
+    const ring = theme.search(/ {2}:focus-visible \{\n {4}outline: 2px solid var\(--ring\);\n {4}outline-offset: 2px;\n {4}scroll-margin-block: 8px;\n {2}\}\n\}/u);
     expect(base).toBeGreaterThan(0);
     expect(ring).toBeGreaterThan(base);
   });
