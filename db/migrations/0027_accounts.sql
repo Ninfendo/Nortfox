@@ -293,12 +293,14 @@ GRANT SELECT ON access.account_charts, access.account_chart_accounts, access.acc
 --
 -- The key that sorts a name in Swedish order, when it is compared in C
 -- order. Capital and small letters are one, å, ä and ö come after z, and
--- their Danish and Norwegian kin æ and ø sort with ä and ö. ü sorts as y. Any
--- other mark that Unicode splits from a Latin letter is dropped, so é sorts
--- as e. Unicode splits no stroke, so đ, ħ, ł and ŧ are named here, which sort
--- as the letter without it, and ð, which sorts as d. Any other letter outside
--- a to z, such as þ, comes after ö. A letter written as two characters, o and
--- a diaeresis, sorts as the letter written as one.
+-- their Danish and Norwegian kin æ and ø sort with ä and ö. ü sorts as y.
+-- Seven characters are å, ä, ö or ü with one more mark, such as ǻ and ǟ, and
+-- sort as å, ä, ö and ü. Any other mark that Unicode splits from a Latin
+-- letter is dropped, so é sorts as e. Unicode splits no stroke, so đ, ħ, ł and
+-- ŧ are named here, which sort as the letter without it, and ð, which sorts
+-- as d. Any other letter outside a to z, such as þ, comes after ö. A letter
+-- written as two characters, o and a diaeresis, sorts as the letter written
+-- as one.
 --
 -- The three characters after z stand for å, ä and ö. No name that an
 -- operation takes may hold one of them.
@@ -315,7 +317,7 @@ SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
   SELECT translate(
     regexp_replace(
-      normalize(translate(normalize(casefold(normalize(name_order.name, NFC) COLLATE pg_catalog.pg_unicode_fast), NFC), 'åäöü', '{|}y'), NFD),
+      normalize(translate(normalize(casefold(normalize(name_order.name, NFC) COLLATE pg_catalog.pg_unicode_fast), NFC), 'åäöüǻǟȫǖǘǚǜ', '{|}y{|}yyyy'), NFD),
       '[\u0300-\u036f]', '', 'g'
     ),
     'æøđðħłŧ', '|}ddhlt'

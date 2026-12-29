@@ -273,6 +273,7 @@ describe("accounts", () => {
       ["a letter with a stroke, which Unicode does not split, as the letter", ["łđħŧ", "ŁĐĦŦ", "ldht"], "ldht"],
       ["ð as d", ["ð", "Ð", "d"], "d"],
       ["æ and ø with one more mark as æ and ø", ["ǽǿ", "ǼǾ", "æø"], "|}"],
+      ["å, ä, ö and ü with one more mark as å, ä, ö and ü", ["ǻǟȫǖǘǚǜ", "ǺǞȪǕǗǙǛ", "a\u030a\u0301a\u0308\u0304o\u0308\u0304u\u0308\u0304u\u0308\u0301u\u0308\u030cu\u0308\u0300", "åäöüüüü"], "{|}yyyy"],
       ["any other letter as it is, after ö", ["þ", "Þ"], "þ"],
       ["two letters for ß", ["ß", "SS"], "ss"],
       ["what is no letter as it is", ["1 (a)\u00a0"], "1 (a)\u00a0"],
