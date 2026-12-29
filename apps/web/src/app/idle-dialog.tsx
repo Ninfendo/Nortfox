@@ -17,8 +17,9 @@
 // the window has the room, since the bar stands right above it.
 // With a large font in a narrow window the dialog's column gets narrower
 // than the button's words and padding, and the words go over the padding.
-// The dialog is as high as the window there and scrolls, so while the reason
-// shows it leaves the reason its room under the button. Neither that room nor
+// The dialog is as high as the window there, as in a low window, and
+// scrolls, so while the reason shows it leaves the reason its room under the
+// button (the variant cramped, styles.css). Neither that room nor
 // the dialog's height moves by a transition, which each style gives every
 // value: the part that shows is right at once, and what has focus stays in it.
 //
@@ -153,7 +154,7 @@ function Warning({ left, open, kept, onPress, onKeep, popup, button }: WarningPr
           disabledReason={online ? undefined : t("outside.needs-connection")}
           reasonUnder
           onClick={() => void press()}
-          className={online ? undefined : "max-[12rem]:mb-4 max-[12rem]:scroll-mb-8 max-[12rem]:transition-none"}
+          className={online ? undefined : "cramped:mb-4 cramped:scroll-mb-8 cramped:transition-none"}
         >
           {t("idle.continue")}
         </Button>

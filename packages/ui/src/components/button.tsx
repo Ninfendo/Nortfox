@@ -66,7 +66,7 @@ export function Button({
   size,
   busy = false,
   disabledReason,
-  reasonUnder = false,
+  reasonUnder,
   disabled,
   children,
   onPointerEnter,

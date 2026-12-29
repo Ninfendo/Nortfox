@@ -12,11 +12,15 @@
 // own primary, such as the login page's "Logga in", it is an outline button
 // (one primary per view, rules.md section 7). An outline button's own fill
 // in dark would bring its text, the destructive ink, below 4.5:1 over the
-// tint, so the look's outline buttons have none there, but on hover.
+// tint, so the look's outline buttons have none there, but on hover. In a
+// window under 12 rem wide, as a phone's is with a font of twice the size,
+// the icon goes, so the words have the room, and a word longer than its line
+// breaks, as in the offline bar (offline-bar.tsx).
 
 import { Button } from "@nortfox/ui";
 import { ServerOff } from "lucide-react";
 import type { Ref } from "react";
+import { LOOK_ICON } from "./offline-bar.tsx";
 import { useOnline } from "./online.ts";
 import { useTexts } from "./texts.tsx";
 
@@ -47,8 +51,8 @@ export function ServerFailed({ text, errorId, onRetry, busy = false, disabledRea
   const reason = disabledReason ?? (online ? undefined : t("outside.needs-connection"));
   return (
     <div ref={ref} role="alert" tabIndex={-1} className="flex flex-col gap-3 rounded-lg bg-destructive-tint p-4 text-destructive-ink">
-      <p className="flex items-start gap-2">
-        <ServerOff aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <p className="flex items-start gap-2 wrap-anywhere">
+        <ServerOff aria-hidden className={LOOK_ICON} />
         <span>{text}</span>
       </p>
       <div className="flex flex-wrap gap-2">

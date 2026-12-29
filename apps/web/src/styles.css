@@ -7,5 +7,11 @@
    Tailwind here would build another Tailwind without the theme. */
 @import "@nortfox/ui/theme.css";
 
+/* A window with little room, under 12 rem wide or under 20 rem high: a
+   phone's with a font of twice the size, a phone's on its side, or a page
+   that is zoomed in. The idle warning leaves the reason of "Fortsätt" its
+   room there (idle-dialog.tsx). */
+@custom-variant cramped (@media (width < 12rem) or (height < 20rem));
+
 @source "./";
 @source not "./**/*.test.{ts,tsx}";

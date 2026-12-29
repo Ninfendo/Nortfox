@@ -6,15 +6,16 @@
 // default look, where it stands alone and in a form: in the frame, in
 // Kortkommandon, on the company picker's page and on the login page. In
 // dark an outline button's own fill would lower its text below that, so
-// the look's outline buttons have none there. The people and companies
-// are made up.
+// the look's outline buttons have none there. Its words keep inside it in
+// a narrow window with a large font. The people and companies are made up.
 
 import { sv, translator } from "@nortfox/i18n";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { page } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded, textContrast } from "../../test/contrast.ts";
 import { NO_LINKS, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
+import { setDefaultFontSize } from "../../test/font-size.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
 
@@ -63,5 +64,27 @@ describe("the server-failed look", () => {
     // The frame's, Kortkommandon's, the picker's and the login page's: each a text and two buttons.
     expect(found.length).toBe(12);
     expect(found.filter(([, ratio]) => ratio < 4.5)).toEqual([]);
+  });
+
+  it("has no icon in a window under 12 rem wide, and breaks a word that is longer than its line (#257)", async () => {
+    onTestFinished(async () => {
+      await setDefaultFontSize(16);
+      await page.viewport(414, 896);
+    });
+    await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: failed, getMyAppearance: failed }), "/");
+    const look = page.getByRole("alert").filter({ hasText: t("frame.me-failed") });
+    await expect.element(look).toBeVisible();
+    const box = look.element();
+    const inside = () => ({ icon: (box.querySelector("svg")?.getClientRects().length ?? 0) > 0, sideways: box.scrollWidth - box.clientWidth });
+    for (const [width, font, icon] of [
+      [320, 16, true],
+      [320, 24, true],
+      [320, 32, false],
+      [200, 32, false],
+    ] as const) {
+      await setDefaultFontSize(font);
+      await page.viewport(width, 740);
+      await expect.poll(() => ({ width: document.documentElement.clientWidth, ...inside() }), { message: `${String(width)} px, a font of ${String(font)} px` }).toEqual({ width, icon, sideways: 0 });
+    }
   });
 });

@@ -11,10 +11,13 @@
 
 import { WifiOff } from "lucide-react";
 
+/** The icon before a look's words, which goes in a window under 12 rem wide. The server-failed look has it too (failure.tsx). */
+export const LOOK_ICON = "mt-0.5 size-4 shrink-0 max-[12rem]:hidden";
+
 export function OfflineBar({ text }: { readonly text: string }) {
   return (
     <p role="status" data-look="offline" className="flex items-start gap-2 rounded-lg bg-warning-tint p-3 wrap-anywhere text-warning-ink">
-      <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0 max-[12rem]:hidden" />
+      <WifiOff aria-hidden className={LOOK_ICON} />
       <span>{text}</span>
     </p>
   );

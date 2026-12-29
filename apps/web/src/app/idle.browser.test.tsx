@@ -1082,9 +1082,14 @@ describe("Fortsätt calls getSession only", () => {
 
   const LANGUAGES = { sv: t, en: english.t } as const;
   const tip = () => document.querySelector("[data-slot=reason-tip]");
-  /** Shows the frame's start page in a style, a body font and a language, with the session of 15 minutes. */
-  async function startIn(style: AppearanceValues["style"], language: keyof typeof LANGUAGES, body: AppearanceValues["body"] = "inter") {
-    const app = browserWith({ ...QUARTER, user: { ...QUARTER.user, language } }, { getMyAppearance: () => Promise.resolve(ownAppearance({ style, body })) });
+  /** Whether an icon has its room: under 12 rem of window the words take it (rules.md, section 5). */
+  const iconRoom = () => document.documentElement.clientWidth >= 12 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  /** Whether the first icon under `element` shows. */
+  const iconShows = (element: Element | null | undefined) => (element?.querySelector("svg")?.getClientRects().length ?? 0) > 0;
+  /** Shows the frame's start page in a style, a body font and a language, with the session of 15 minutes, and what `failing` gives in place of the session when it gives something. */
+  async function startIn(style: AppearanceValues["style"], language: keyof typeof LANGUAGES, body: AppearanceValues["body"] = "inter", failing: () => Promise<Session> | undefined = () => undefined) {
+    const session: Session = { ...QUARTER, user: { ...QUARTER.user, language } };
+    const app = browserWith(session, { getSession: () => failing() ?? Promise.resolve(session), getMyAppearance: () => Promise.resolve(ownAppearance({ style, body })) });
     await renderApp(app.client, "/");
     await expect.element(page.getByRole("heading", { level: 1, name: LANGUAGES[language]("start.title") })).toBeVisible();
     await expect.poll(() => document.documentElement.classList.contains(`style-${style}`), { timeout: 10_000 }).toBe(true);
@@ -1093,6 +1098,14 @@ describe("Fortsätt calls getSession only", () => {
     await document.fonts.ready;
     await settle();
   }
+  /** Gives the window a size and the browser a font size while the dialog shows, and waits until nothing in it moves: a style's transition takes the button to its new size. */
+  async function showIn(width: number, height: number, font: number) {
+    await setDefaultFontSize(font);
+    await page.viewport(width, height);
+    await expect.poll(() => [document.documentElement.clientWidth, document.documentElement.clientHeight]).toEqual([width, height]);
+    await settle();
+    await expect.poll(() => anyDialog()?.getAnimations({ subtree: true })).toEqual([]);
+  }
   /**
    * Asks where the reason comes to stand once the dialog is at rest: under
    * the button and its focus ring, 6 px from it or as near as the window's
@@ -1100,8 +1113,9 @@ describe("Fortsätt calls getSession only", () => {
    * covers nothing of the button, its ring or the offline text, and nothing
    * of it is outside the window. The dialog shows the whole button and its
    * ring, also when it scrolls. It holds all it shows between its sides, so
-   * it never scrolls sideways. `fits` is whether the window has the
-   * room, where the test knows it.
+   * it never scrolls sideways. The bar's icon shows where it has its room.
+   * `fits` is whether the window has the room for the reason, where the test
+   * knows it.
    */
   async function expectReasonClear(texts: (typeof LANGUAGES)[keyof typeof LANGUAGES], fits?: boolean) {
     const words = dialog(texts).getByText(texts("idle.offline"));
@@ -1129,6 +1143,7 @@ describe("Fortsätt calls getSession only", () => {
         cut: cutSides(continueButton(texts).element()),
         sideways: box.scrollWidth - box.clientWidth,
         labelInside: written.left >= button.left && written.right <= button.right,
+        icon: iconShows(box.querySelector("[data-look=offline]")),
       };
     };
     const room = fits ?? measured().fits;
@@ -1141,6 +1156,7 @@ describe("Fortsätt calls getSession only", () => {
       cut: [],
       sideways: 0,
       labelInside: true,
+      icon: iconRoom(),
     });
   }
 
@@ -1151,11 +1167,11 @@ describe("Fortsätt calls getSession only", () => {
     to(12, 30);
     await expect.element(continueButton(texts)).toHaveFocus();
     goOffline();
-    // The last is a window of 1280 x 1024 px at a zoom of 400 % (WCAG 2.2, 1.4.10), where the dialog scrolls in most styles.
-    for (const [width, height, under] of [[320, 740, true], [360, 740, true], [320, 256, style === "lyra" || style === "mira"]] as const) {
+    // The last is a window of 1280 x 1024 px at a zoom of 400 % (WCAG 2.2, 1.4.10), where the dialog scrolls in most styles and leaves the reason its room.
+    for (const [width, height] of [[320, 740], [360, 740], [320, 256]] as const) {
       await page.viewport(width, height);
       await expect.poll(() => [document.documentElement.clientWidth, document.documentElement.clientHeight]).toEqual([width, height]);
-      await expectReasonClear(texts, under);
+      await expectReasonClear(texts, true);
     }
   });
 
@@ -1201,6 +1217,62 @@ describe("Fortsätt calls getSession only", () => {
       goOffline();
       await expectReasonClear(texts);
       await expect.element(continueButton(texts)).toHaveFocus();
+    },
+  );
+
+  it.each(LOOKS)("shows the reason of Fortsätt clear of the offline text in a low window with a larger font: $style in $body (#257)", async ({ style, body }) => {
+    onTestFinished(() => setDefaultFontSize(16));
+    await startIn(style, "sv", body);
+    to(12, 30);
+    await expect.element(continueButton()).toHaveFocus();
+    for (const [width, height, font] of [
+      [320, 224, 16],
+      [320, 256, 20],
+      [768, 256, 20],
+      [360, 384, 24],
+      [768, 320, 24],
+      [768, 448, 32],
+    ] as const) {
+      // The bar comes in each window anew: the dialog keeps how far it was scrolled in the one before.
+      goOnline();
+      await expect.element(dialog().getByText(t("idle.offline"))).not.toBeInTheDocument();
+      await showIn(width, height, font);
+      goOffline();
+      await expectReasonClear(t);
+    }
+  });
+
+  it.each(LOOKS.flatMap((look) => (["sv", "en"] as const).map((language) => ({ ...look, language }))))(
+    "keeps Fortsätt, which has focus, in the part of the dialog that shows when it fails, with nothing past the dialog's sides: $style in $body, $language (#257)",
+    async ({ style, body, language }) => {
+      const texts = LANGUAGES[language];
+      onTestFinished(() => setDefaultFontSize(16));
+      let failing: (() => Promise<Session>) | undefined;
+      await startIn(style, language, body, () => failing?.());
+      to(12, 30);
+      await expect.element(continueButton(texts)).toHaveFocus();
+      for (const [width, height, font] of [
+        [320, 740, 32],
+        [320, 256, 32],
+        [320, 256, 16],
+      ] as const) {
+        await showIn(width, height, font);
+        for (const [status, code, look] of [
+          [500, "internal-error", "[role=alert] button"],
+          [503, "server-busy", "[role=alert][data-look=warning]"],
+        ] as const) {
+          failing = () => Promise.reject(refusal(status, code, "Made-up detail.", { errorId: ERROR_ID }));
+          await userEvent.keyboard("{Enter}");
+          const box = dialog(texts).element();
+          await expect.poll(() => box.querySelector(look)).not.toBeNull();
+          await settle();
+          const where = `${String(status)} in ${String(width)} x ${String(height)} px, a font of ${String(font)} px`;
+          expect({ where, focused: document.activeElement === continueButton(texts).element(), cut: cutSides(continueButton(texts).element()), sideways: box.scrollWidth - box.clientWidth }).toEqual({ where, focused: true, cut: [], sideways: 0 });
+          if (status === 500) {
+            expect(iconShows(box.querySelector("[role=alert]")), where).toBe(iconRoom());
+          }
+        }
+      }
     },
   );
 

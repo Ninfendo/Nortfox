@@ -34,7 +34,7 @@ export interface ReasonTipProps {
   /** The control that the tooltip stands over. */
   readonly control: HTMLElement;
   /** Whether it stands under the control, unless the window has no room for it there, clear of the control's focus ring. */
-  readonly under: boolean;
+  readonly under: boolean | undefined;
   /** Hides the tooltip, as Esc does. */
   readonly onHide: () => void;
   readonly children: ReactNode;
