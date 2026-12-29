@@ -169,6 +169,8 @@ GRANT SELECT ON access.vat_codes, access.vat_code_defaults TO nortfox_app;
 -- load_choices: what the person who loaded it chose where the file left a
 --   choice, or the empty text.
 -- numbering: bas when the numbers follow the BAS chart's, and other when not.
+-- loaded_at, loaded_xact: when it was loaded and in which transaction, which
+--   the trigger below writes.
 --
 -- A template is shown and can never be corrected. So each text stands on one
 -- line, with no control character and none that turns the text around, and
@@ -203,7 +205,8 @@ CREATE TABLE access.account_charts (
     CONSTRAINT account_charts_load_choices_one_line CHECK (load_choices !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
     CONSTRAINT account_charts_load_choices_outer_space CHECK (load_choices !~ '^[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]|[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]$'),
   numbering text NOT NULL CONSTRAINT account_charts_numbering_known CHECK (numbering IN ('bas', 'other')),
-  loaded_at timestamptz NOT NULL DEFAULT transaction_timestamp()
+  loaded_at timestamptz NOT NULL,
+  loaded_xact xid8 NOT NULL
 );
 
 -- A template's accounts, by the same checks as a year's accounts have
@@ -240,8 +243,8 @@ CREATE TABLE access.account_chart_srus (
 -- a year that was filled from it names it, and then it is a part of the
 -- company's räkenskapsinformation (BFL 7 kap. 2 §). No row is changed or
 -- removed, and an account or an SRU code is added only in the transaction
--- that adds the template, which loaded_at tells. So loaded_at is always that
--- transaction's own time, and one that is given is refused.
+-- that adds the template (ledger.in_this_transaction). The time alone would
+-- not tell: transactions that one message starts have the same one.
 CREATE FUNCTION access.account_charts_rules() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -251,10 +254,15 @@ BEGIN
     PERFORM ledger.refuse('append_only', jsonb_build_object('table', TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME, 'operation', TG_OP));
   END IF;
   IF TG_TABLE_NAME = 'account_charts' THEN
-    IF NEW.loaded_at IS DISTINCT FROM transaction_timestamp() THEN
+    IF NEW.loaded_at IS NOT NULL THEN
       PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'loaded_at', 'operation', 'create'));
     END IF;
-  ELSIF EXISTS (SELECT FROM access.account_charts AS c WHERE c.id = NEW.chart_id AND c.loaded_at <> transaction_timestamp()) THEN
+    IF NEW.loaded_xact IS NOT NULL THEN
+      PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'loaded_xact', 'operation', 'create'));
+    END IF;
+    NEW.loaded_at := clock_timestamp();
+    NEW.loaded_xact := pg_current_xact_id();
+  ELSIF EXISTS (SELECT FROM access.account_charts AS c WHERE c.id = NEW.chart_id AND NOT ledger.in_this_transaction(c.loaded_xact, c.loaded_at)) THEN
     PERFORM ledger.refuse('append_only', jsonb_build_object('table', TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME, 'operation', TG_OP));
   END IF;
   RETURN NEW;

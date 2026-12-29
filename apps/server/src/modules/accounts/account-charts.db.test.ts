@@ -170,11 +170,47 @@ describe("the chart templates", () => {
     expect(await whole(chart)).toEqual(before);
   });
 
-  it("are stamped with their transaction's own time: a time that is given is refused, so none stays open for later accounts", async () => {
-    const add = `INSERT INTO access.account_charts (name, version_label, publisher, source_address, fetched_on, source_sha256, terms, load_choices, numbering, loaded_at)
-      VALUES ('Påhittad kontoplan med tid', '1.0', 'Påhittade kontoplaner', 'https://example.com/a.json', '2026-01-02', pg_catalog.sha256('a'), 'Påhittad.', '', 'bas', `;
-    for (const given of ["'2027-01-01'", "'infinity'", "NULL", "pg_catalog.transaction_timestamp() + interval '1 microsecond'"]) {
-      await expectRefusal(owner.query(`${add}${given})`), "immutable_field", { field: "loaded_at", operation: "create" });
+  it("take none in a later transaction of the same message or the same block either, where the clock of the two transactions is one", async () => {
+    // PostgreSQL takes a transaction's time from the message that starts it, so transactions of one message share it.
+    const add = (name: string): string => `INSERT INTO access.account_charts (name, version_label, publisher, source_address, fetched_on, source_sha256, terms, load_choices, numbering)
+      VALUES ('${name}', '1.0', 'Påhittade kontoplaner', 'https://example.com/a.json', '2026-01-02', pg_catalog.sha256('a'), 'Påhittad.', '', 'bas');`;
+    const later = (name: string): string => `INSERT INTO access.account_chart_accounts (chart_id, number, description, active, not_for_k2)
+      SELECT id, 1932, 'Bankkontot Asken', true, false FROM access.account_charts WHERE name = '${name}';`;
+    const names = Array.from({ length: 4 }, () => someChart().name);
+    const [one = "", two = "", three = "", four = ""] = names;
+    for (const message of [
+      `BEGIN; ${add(one)} COMMIT; BEGIN; ${later(one)} COMMIT;`,
+      `BEGIN; ${add(two)} COMMIT AND CHAIN; ${later(two)} COMMIT;`,
+      `BEGIN; ${add(three)} COMMIT; ${later(three)}`,
+      `DO $$ BEGIN ${add(four)} COMMIT; ${later(four)} END $$`,
+    ]) {
+      await expectRefusal(owner.query(message), "append_only", { table: "access.account_chart_accounts", operation: "INSERT" });
+      await owner.query("ROLLBACK");
+    }
+    // Each template was committed, and has no account.
+    const left = await owner.query(
+      "SELECT pg_catalog.count(*)::integer AS charts, pg_catalog.count(a.number)::integer AS accounts FROM access.account_charts AS c LEFT JOIN access.account_chart_accounts AS a ON a.chart_id = c.id WHERE c.name = ANY ($1)",
+      [names],
+    );
+    expect(left.rows).toEqual([{ charts: 4, accounts: 0 }]);
+  });
+
+  it("are stamped by the database: a time or a transaction that is given is refused", async () => {
+    for (const [field, value] of [
+      ["loaded_at", "'2027-01-01'"],
+      ["loaded_at", "'infinity'"],
+      ["loaded_at", "pg_catalog.transaction_timestamp()"],
+      ["loaded_xact", "'1'"],
+      ["loaded_xact", "pg_catalog.pg_current_xact_id()"],
+    ] as const) {
+      await expectRefusal(
+        owner.query(
+          `INSERT INTO access.account_charts (name, version_label, publisher, source_address, fetched_on, source_sha256, terms, load_choices, numbering, ${field})
+           VALUES ('Påhittad kontoplan med stämpel', '1.0', 'Påhittade kontoplaner', 'https://example.com/a.json', '2026-01-02', pg_catalog.sha256('a'), 'Påhittad.', '', 'bas', ${value})`,
+        ),
+        "immutable_field",
+        { field, operation: "create" },
+      );
     }
   });
 
