@@ -58,6 +58,7 @@ import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { OfflineBar } from "../app/offline-bar.tsx";
 import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
+import { SkipLink } from "../app/skip-link.tsx";
 import type { Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
 import { LanguageLookProvider } from "./shared/language-look.ts";
@@ -101,12 +102,7 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
   return (
     <TooltipProvider>
       <div className="min-h-svh bg-background text-foreground">
-        <a
-          href="#content"
-          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
-        >
-          {t("outside.skip")}
-        </a>
+        <SkipLink />
         <header className="@container">
           {/* The width in rem follows the browser's font size, and the window's does not: 42rem is less than any window of 768 px with a font of 16 px. */}
           <div className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-4 py-2 min-[768px]:@2xl:grid min-[768px]:@2xl:grid-cols-[minmax(0,1fr)_fit-content(50%)_auto]">

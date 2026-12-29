@@ -87,6 +87,7 @@ import { usePersonActions } from "../app/person-actions.tsx";
 import { usePersonLook } from "../app/person-look.tsx";
 import { useReadFailure } from "../app/read-failure.ts";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
+import { SkipLink } from "../app/skip-link.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { AppearancePage } from "../appearance/appearance-page.tsx";
 import { AppearancePanel } from "../appearance/panel.tsx";
@@ -200,12 +201,7 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
     <NumberFormOf setting={look?.numberFormat ?? "browser"}>
     <SidebarProvider narrowQuery={NARROW_SCREEN} open={sidebar.open} onOpenChange={sidebar.onOpenChange} className="h-svh overflow-hidden">
       <Shortcuts page={title} keys={keysOf(current)} appearance={appearance} toggle={toggle} panel={panel}>
-      <a
-        href="#content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
-      >
-        {t("outside.skip")}
-      </a>
+      <SkipLink />
       <Sidebar label={t("frame.menu")}>
         <TooltipProvider>
           <SidebarHeader className="p-2">
