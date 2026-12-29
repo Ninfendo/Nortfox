@@ -99,7 +99,11 @@ describe("the kinds of an account's fields", () => {
     expect(await send("POST", "/3/testcards", '"Name":"Bank","Number":1097,"Size":"API_BLANK","VATCode":"API_BLANK"')).toEqual({ status: 201, ...CARD });
     expect(cards.inputs).toEqual([{ name: "Bank", number: 1097, size: null, vatCode: null }]);
     await send("PUT", "/3/testcards/1097", '"Size":7281,"VATCode":"MP1"');
-    expect(await send("PUT", "/3/testcards/1097", '"Size":"API_BLANK","VATCode":"API_BLANK"')).toEqual({ status: 200, ...CARD });
+    // The answer to the change that cleared the size says null, and any other 0 for a card with none.
+    expect(await send("PUT", "/3/testcards/1097", '"Size":"API_BLANK","VATCode":"API_BLANK"')).toEqual({ status: 200, ...CARD, Size: null });
+    expect(cards.inputs.at(-1)).toEqual({ size: null, vatCode: null });
+    expect(await send("PUT", "/3/testcards/1097", '"VATCode":"API_BLANK"')).toEqual({ status: 200, ...CARD });
+    expect(await send("PUT", "/3/testcards/1097", '"Size":"API_BLANK"')).toEqual({ status: 200, ...CARD, Size: null });
     for (const [method, path, needed] of [
       ["POST", "/3/testcards", '"Name":"Bank","Number":1098,'],
       ["PUT", "/3/testcards/1097", ""],

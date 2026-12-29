@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The compatible surface's writer (issue #14, Answers on the wire; plan 2.5).
-// Every answer on /3 is application/json, with no charset, and carries
-// Cache-Control: no-store, as every answer on /v1 does, since it may hold
+// Every answer on /3 but a 204 is application/json, with no charset, and
+// every one carries Cache-Control: no-store, as every answer on /v1 does, since it may hold
 // the request's own data (plan D11). It sets no other header: no ETag,
 // Last-Modified, Retry-After or rate-limit header, and none that names
 // another system. Caddy adds its five headers to every answer.
@@ -17,8 +17,10 @@
 // no character past ASCII outside a string, so the pass changes no token.
 // The text is never HTML-encoded: & stays &.
 //
-// One answer has no body: the 413 of a body past 1 MiB (wire/read.ts). It
+// Two answers have no body. The 413 of a body past 1 MiB (wire/read.ts)
 // carries the same two headers, so no answer on /3 is ever problem details.
+// The 204 of a deletion names text/html; charset=UTF-8 as its type, as the
+// established API's does (issue #294, The answers 6).
 
 import { ExactDecimal } from "./decimal.ts";
 
@@ -31,8 +33,11 @@ export interface CompatibleAnswer {
   readonly body: unknown;
 }
 
-/** The headers of every answer on /3. */
-const WIRE_HEADERS = { "Content-Type": "application/json", "Cache-Control": "no-store" } as const;
+/** The type of every answer on /3 but a 204. */
+const JSON_TYPE = "application/json";
+
+/** The type that a 204 names, though it has no body. */
+const NO_CONTENT_TYPE = "text/html; charset=UTF-8";
 
 /** Node's JSON.rawJSON (ES2026), which TypeScript's es2024 lib does not declare: a value that JSON.stringify writes as the text it holds. */
 const rawJSON = (JSON as unknown as { readonly rawJSON: (text: string) => unknown }).rawJSON;
@@ -56,5 +61,8 @@ export function wireText(value: unknown): string {
 
 /** The HTTP answer: the status, the wire's two headers and the written body, or none. */
 export function wireResponse(answer: CompatibleAnswer): Response {
-  return new Response(answer.body === NO_BODY ? null : wireText(answer.body), { status: answer.status, headers: WIRE_HEADERS });
+  return new Response(answer.body === NO_BODY ? null : wireText(answer.body), {
+    status: answer.status,
+    headers: { "Content-Type": answer.status === 204 ? NO_CONTENT_TYPE : JSON_TYPE, "Cache-Control": "no-store" },
+  });
 }

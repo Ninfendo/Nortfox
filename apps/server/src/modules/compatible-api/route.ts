@@ -63,12 +63,14 @@ export interface IdLength {
   readonly longer: CatalogueEntry;
 }
 
-/** What a route's output mapper gets besides the output: a list's MetaInformation, and the install's origin, for an item's @url. */
+/** What a route's output mapper gets besides the output: a list's MetaInformation, the install's origin, for an item's @url, and what the body cleared. */
 export interface AnswerFacts {
   /** A list's MetaInformation; undefined for a route that is no list. */
   readonly meta: MetaInformation | undefined;
   /** The install's public origin, such as https://nortfox.example, with no trailing slash. */
   readonly origin: string;
+  /** The fields that the request's body cleared, by their established names: an answer may give one another value than a field that was empty before. Empty for a route that reads no body. */
+  readonly cleared: ReadonlySet<string>;
 }
 
 export interface CompatibleRoute<Op extends Operation = Operation> {
@@ -93,7 +95,7 @@ export interface CompatibleRoute<Op extends Operation = Operation> {
   readonly paging?: PagingVariant;
   /** The operation's input, from the request. */
   readonly input: (request: RouteRequest) => OperationCall["input"];
-  /** The established answer, from the operation's output. */
+  /** The established answer, from the operation's output: NO_BODY (wire/json.ts) for an operation that answers 204. */
   readonly output: (output: OutputOf<Op>, answer: AnswerFacts) => unknown;
 }
 

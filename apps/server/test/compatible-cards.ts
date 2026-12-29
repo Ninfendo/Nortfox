@@ -8,21 +8,23 @@
 //
 // A card stands in for an account: a number of one to four digits, which
 // the path holds as text and which never changes, a name, a VAT code of a
-// short list, a rule of three, a size, and whether it is active. The handlers keep
-// the cards in the app's memory, so the app runs them on the fake database,
-// and record the input they got. They refuse as the operations of the
-// accounts will: with the request's own value as a fact, or with the number
-// of a card and how many vouchers use it. The rows of these refusals have
+// short list, a rule of three, a size, and whether it is active. It is
+// made, changed and deleted. The handlers keep the cards in the app's
+// memory, so the app runs them on the fake database, and record the input
+// they got. They refuse as the operations of the accounts will: with the
+// request's own value as a fact, or with the number of a card and how many
+// vouchers use it. The rows of these refusals have
 // the codes and the texts of issue #294's table, which ships them with the
 // accounts' endpoints.
 
-import { defineOperation, type Operation } from "@nortfox/contract";
+import { NoBody, defineOperation, type Operation } from "@nortfox/contract";
 import { message } from "@nortfox/i18n";
 import { z } from "zod";
 import { handleData, ok, refused, type Answer, type Handler } from "../src/api/operation.ts";
 import type { BodyRules, BodyValues, FieldValue } from "../src/modules/compatible-api/body/fields.ts";
 import { CATALOGUE, type CodedEntry } from "../src/modules/compatible-api/errors/catalogue.ts";
 import { compatibleRoute, type CompatibleRoute } from "../src/modules/compatible-api/route.ts";
+import { NO_BODY } from "../src/modules/compatible-api/wire/json.ts";
 
 /** A card's number in a path, as an account's: one to four digits. */
 const CardNumber = z.strictObject({ number: z.string().regex(/^[0-9]{1,4}$/).meta({ description: "The card's number, one to four digits." }) });
@@ -89,6 +91,22 @@ export const testChangeCard = defineOperation({
   output: TestCard,
   permission: "test:write",
   tool: "Changes a card by its number. Only the tests serve it.",
+  writes: true,
+});
+
+/** A write that deletes a card by its number, only for the tests. */
+export const testDeleteCard = defineOperation({
+  ...SHARED,
+  id: "testDeleteCard",
+  method: "delete",
+  path: "/v1/test-cards/{number}",
+  summary: "Delete a card",
+  description: "Deletes a card by its number. Only the tests serve it.",
+  params: CardNumber,
+  output: NoBody,
+  status: 204,
+  permission: "test:write",
+  tool: "Deletes a card by its number. Only the tests serve it.",
   writes: true,
 });
 
@@ -163,7 +181,19 @@ export function cardHandlers(store: CardStore): Handler[] {
     store.cards.set(card.number, changed);
     return Promise.resolve(ok(changed));
   });
-  return [create, change];
+  const remove = handleData(testDeleteCard, (_call, { params }): Promise<Answer<Record<string, never>>> => {
+    const number = Number(params.number);
+    if (!store.cards.has(number)) {
+      return Promise.resolve(NOT_FOUND);
+    }
+    const refusal = withVouchers("test-card-booked", number, store);
+    if (refusal !== undefined) {
+      return Promise.resolve(refusal);
+    }
+    store.cards.delete(number);
+    return Promise.resolve(ok({}));
+  });
+  return [create, change, remove];
 }
 
 /** The rows of the cards' refusals, with the codes and the texts of issue #294's table. */
@@ -181,6 +211,15 @@ export const CARD_ROWS = {
       other: "Konto {number} är kopplat till {count} verifikationer och kan inte inaktiveras.",
     },
   },
+  booked: {
+    code: 2001251,
+    status: 400,
+    shape: "lower",
+    message: {
+      one: "Konto {number} är kopplat till {count} verifikation och kan inte raderas.",
+      other: "Konto {number} är kopplat till {count} verifikationer och kan inte raderas.",
+    },
+  },
 } as const satisfies Readonly<Record<string, CodedEntry>>;
 
 /** The answers of the cards' refusals: the request's own value, and the one card of a list. */
@@ -189,6 +228,7 @@ const CARD_REFUSALS: NonNullable<CompatibleRoute["refusals"]> = {
   "test-card-exists": { entry: CARD_ROWS.exists, values: { number: ["number"] } },
   "test-vat-code-unknown": { entry: CARD_ROWS.unknownCode, values: { code: ["vatCode"] } },
   "test-card-used": { entry: CARD_ROWS.used, values: { number: ["accounts", 0, "number"], count: ["accounts", 0, "count"] } },
+  "test-card-booked": { entry: CARD_ROWS.booked, values: { number: ["accounts", 0, "number"], count: ["accounts", 0, "count"] } },
 };
 
 /** The answers of the fields that the cards' operations refuse. A name has four: one that is missing, one too long, one that is no line, and any other. */
@@ -249,8 +289,8 @@ function cardInput(body: BodyValues | undefined): Record<string, unknown> {
   return input;
 }
 
-/** A card in the established shape. */
-function cardAnswer(card: Card, origin: string): unknown {
+/** A card in the established shape. A size that the same change cleared is null, and 0 on a card with none (issue #294, The answers 5). */
+function cardAnswer(card: Card, origin: string, clearedSize = false): unknown {
   return {
     TestCard: {
       "@url": `${origin}/3/testcards/${String(card.number)}`,
@@ -259,7 +299,7 @@ function cardAnswer(card: Card, origin: string): unknown {
       Name: card.name,
       Number: card.number,
       Rule: RULES[card.rule],
-      Size: card.size ?? 0,
+      Size: clearedSize ? null : (card.size ?? 0),
       VATCode: card.vatCode,
       Year: 1,
       Lots: [],
@@ -292,11 +332,24 @@ export const TEST_CHANGE_CARD_ROUTE: CompatibleRoute = compatibleRoute({
   refusals: CARD_REFUSALS,
   fieldProblems: CARD_FIELD_PROBLEMS,
   input: ({ ids, body }) => ({ params: { number: String(ids["number"]) }, query: {}, body: cardInput(body) }),
-  output: (card, { origin }) => cardAnswer(card, origin),
+  output: (card, { origin, cleared }) => cardAnswer(card, origin, cleared.has("Size")),
+});
+
+/** DELETE /3/testcards/{number}: deletes a card, and answers with no body. */
+export const TEST_DELETE_CARD_ROUTE: CompatibleRoute = compatibleRoute({
+  method: "DELETE",
+  path: "/3/testcards/{number}",
+  operation: testDeleteCard,
+  unknownId: CARD_ROWS.notFound,
+  idLength: { most: 4, longer: CATALOGUE.numberLength },
+  query: { names: [], others: "refuse" },
+  refusals: CARD_REFUSALS,
+  input: ({ ids }) => ({ params: { number: String(ids["number"]) }, query: {}, body: undefined }),
+  output: () => NO_BODY,
 });
 
 /** The test-only operations over cards. */
-export const CARD_OPERATIONS: readonly Operation[] = [testCreateCard, testChangeCard];
+export const CARD_OPERATIONS: readonly Operation[] = [testCreateCard, testChangeCard, testDeleteCard];
 
 /** The test-only routes over cards. */
-export const CARD_ROUTES: readonly CompatibleRoute[] = [TEST_CREATE_CARD_ROUTE, TEST_CHANGE_CARD_ROUTE];
+export const CARD_ROUTES: readonly CompatibleRoute[] = [TEST_CREATE_CARD_ROUTE, TEST_CHANGE_CARD_ROUTE, TEST_DELETE_CARD_ROUTE];

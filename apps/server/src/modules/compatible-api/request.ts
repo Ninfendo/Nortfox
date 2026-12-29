@@ -38,7 +38,8 @@
 //     compatible write runs on every call), and the channel compatible; a
 //     list by the offset of its page, with its MetaInformation
 //     (query/paging.ts). Its refusal is mapped; its output goes through the
-//     route's mapper and the writer (wire/json.ts).
+//     route's mapper, which also gets the names of the fields that the body
+//     cleared, and the writer (wire/json.ts).
 //
 // The surface answers each path under /3 itself and catches its own
 // errors, since the app's 404 and 500 are /v1's problem details: an error
@@ -50,6 +51,7 @@ import { authorize, runOperation, type Handler, type Outcome } from "../../api/o
 import type { V1Deps, V1Env } from "../../api/v1.ts";
 import { carriesBearer } from "../../auth/origin.ts";
 import { commit } from "../../db/database.ts";
+import type { BodyValues } from "./body/fields.ts";
 import { readBody } from "./body/read.ts";
 import { CATALOGUE, UNAUTHORIZED, compatibleError, type CatalogueEntry } from "./errors/catalogue.ts";
 import { refusalAnswer, serverFault } from "./errors/map.ts";
@@ -146,6 +148,11 @@ async function yearOf(asked: YearAsked | undefined, principal: Principal, deps: 
   return deps.database.read({ company, ...actorOf(principal), channel: "compatible" }, async (tx) => commit(await findYear(tx, asked)));
 }
 
+/** The fields that a body cleared, by their established names. */
+function clearedBy(body: BodyValues | undefined): ReadonlySet<string> {
+  return new Set([...(body ?? [])].filter(([, value]) => value.kind === "clear").map(([name]) => name));
+}
+
 /** The answer to a request, by the steps above. It throws on an error that the server did not expect. */
 async function answer(request: Request, table: readonly ServedRoute[], deps: V1Deps): Promise<CompatibleAnswer> {
   const url = new URL(request.url);
@@ -203,7 +210,9 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
       deps,
     );
   const answerOf = (outcome: Outcome, meta: MetaInformation | undefined): CompatibleAnswer =>
-    outcome.ok ? { status: outcome.status, body: route.output(outcome.output, { meta, origin: deps.services.publicOrigin }) } : refusalAnswer(outcome.refusal, route, deps.report, body.value);
+    outcome.ok
+      ? { status: outcome.status, body: route.output(outcome.output, { meta, origin: deps.services.publicOrigin, cleared: clearedBy(body.value) }) }
+      : refusalAnswer(outcome.refusal, route, deps.report, body.value);
   try {
     if (route.paging === undefined) {
       return answerOf(await run(), undefined);
