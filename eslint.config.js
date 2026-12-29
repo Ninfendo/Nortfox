@@ -2543,6 +2543,9 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  *   it.
  * - leaveFor: the way back to the program that asked, which only the consent page,
  *   apps/web/src/oauth/, takes, and navigate.ts declares.
+ * - leaveForProvider: the way to a provider whose account the person links,
+ *   which only apps/web/src/me/security/start-link.ts takes, with the
+ *   address of startOidcLink's answer, and navigate.ts declares (issue #148).
  * - console: the console anywhere but before a dot, so no token reaches it
  *   under another name or by a destructuring, and the console read as a
  *   member of any object, such as an event's view or this in a listener,
@@ -2618,12 +2621,12 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  * path to another part of the repository is refused everywhere, by
  * no-path-to-another-part.
  *
- * A name in the navigate, go, reload, client and leaveFor groups is refused
- * wherever it is written: imported, under another name, passed on, read by
- * a destructuring or as a computed member. Like the other guards, it reads
- * what is written: a name built from parts at run time is not seen. The
- * browser suite's fixture finds at run time what lint cannot see
- * (apps/web/e2e/support).
+ * A name in the navigate, go, reload, client, leaveFor and leaveForProvider
+ * groups is refused wherever it is written: imported, under another name,
+ * passed on, read by a destructuring or as a computed member. Like the other
+ * guards, it reads what is written: a name built from parts at run time is
+ * not seen. The browser suite's fixture finds at run time what lint cannot
+ * see (apps/web/e2e/support).
  */
 const WAY_TO_SERVER = {
   always: [
@@ -2692,6 +2695,7 @@ const WAY_TO_SERVER = {
   operationMap: loadsModule("/^@nortfox\\x2Fclient\\x2Foperation-map([?#]|$)/"),
   openapi: loadsModule("/^@nortfox\\x2Fclient\\x2Fopenapi\\.json([?#]|$)/"),
   leaveFor: nameAnywhere('"leaveFor"'),
+  leaveForProvider: nameAnywhere('"leaveForProvider"'),
   console: [
     { global: "console", beforeADot: true },
     memberNamed('"console"'),
@@ -2751,6 +2755,7 @@ const WAY_MESSAGES = {
   openapi:
     "No browser code imports openapi.json, the named modules neither: apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map, a few KB (plan 2.12, D27).",
   leaveFor: "Only the consent page, apps/web/src/oauth/, sends the browser back to the program that asked (plan 2.12).",
+  leaveForProvider: "Only apps/web/src/me/security/start-link.ts sends the browser to a provider that the person links an account of (plan 2.12, issue #148): use its useStartLink.",
   console: "The web app and packages/ui write nothing to the console, so no token from an address reaches it (plan 2.12): not under another name either.",
   tests:
     "The source of apps/web and packages/ui imports no test, no test's support and nothing of the browser suite: the browser guard does not read them, and the suite may use fetch (plan 2.12).",
@@ -2964,7 +2969,7 @@ export default defineConfig(
   // No comment in the source turns a rule off there, nor sets one.
   { ...BROWSER_SOURCE, linterOptions: { noInlineConfig: true }, rules: { "nortfox/no-way-to-server": wayToServer() } },
   { files: ["apps/web/src/api/client.ts"], rules: { "nortfox/no-way-to-server": wayToServer("client") } },
-  { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "operationMap", "leaveFor") } },
+  { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "operationMap", "leaveFor", "leaveForProvider") } },
   { files: ["apps/web/src/frame/menu.ts"], rules: { "nortfox/no-way-to-server": wayToServer("operationMap") } },
   { files: ["apps/web/src/oauth/**"], ignores: RUN_TESTS, rules: { "nortfox/no-way-to-server": wayToServer("leaveFor") } },
   { files: ["apps/web/src/app/chunk-reload.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("reload") } },
@@ -2973,6 +2978,7 @@ export default defineConfig(
   { files: ["packages/ui/src/brands/logo.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("logoSrc") } },
   { files: ["apps/web/src/shared/operator-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref") } },
   { files: ["apps/web/src/me/security/code-file.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "codeFile") } },
+  { files: ["apps/web/src/me/security/start-link.ts"], rules: { "nortfox/no-way-to-server": wayToServer("leaveForProvider") } },
   { files: ["apps/web/src/bankid/app-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "bankidApp") } },
   {
     files: ["scripts/**"],
