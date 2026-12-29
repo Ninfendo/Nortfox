@@ -168,17 +168,22 @@ export interface NewFiscalYear {
   readonly from: string;
   readonly to: string;
   readonly method?: "ACCRUAL" | "CASH";
+  /** The chart name that the caller sends. A year that is filled from a template gets the template's. */
   readonly chart?: string;
+  /** The template to fill the year from, by its id (test/account-charts.ts). A year without one gets no account. */
+  readonly chartId?: string;
   readonly isDefault?: boolean;
 }
 
 /** Adds a fiscal year to `company` as `client`, and gives its row. */
 export async function addFiscalYear(client: Client, company: string, year: NewFiscalYear, who: Actor = someUser()): Promise<FiscalYear> {
   return inTransaction(client, { company, ...who }, async () => {
+    // The template's column is named only when there is one, so a test can add a year to a database that is older than the column.
+    const [column, value, params] = year.chartId === undefined ? ["", "", []] : [", account_chart_id", ", $7", [year.chartId]];
     const found = await client.query<FiscalYear>(
-      `INSERT INTO ledger.fiscal_years (company_id, from_date, to_date, accounting_method, account_chart_type, is_default)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${FISCAL_YEAR_COLUMNS}`,
-      [company, year.from, year.to, year.method ?? "ACCRUAL", year.chart ?? "Bas 2026", year.isDefault ?? false],
+      `INSERT INTO ledger.fiscal_years (company_id, from_date, to_date, accounting_method, account_chart_type, is_default${column})
+       VALUES ($1, $2, $3, $4, $5, $6${value}) RETURNING ${FISCAL_YEAR_COLUMNS}`,
+      [company, year.from, year.to, year.method ?? "ACCRUAL", year.chart ?? "Bas 2026", year.isDefault ?? false, ...params],
     );
     const [row] = found.rows;
     if (row === undefined) {
@@ -296,24 +301,43 @@ export interface Account {
   readonly number: number;
   readonly description: string;
   readonly active: boolean;
+  readonly vat_code: string | null;
+  readonly sru: number | null;
+  readonly default_side: AccountSide | null;
+  readonly transaction_information_settings: AccountRule;
+  readonly transaction_information: string;
+  readonly cost_center_settings: AccountRule;
+  readonly project_settings: AccountRule;
   readonly modified_at: string;
 }
 
-export const ACCOUNT_COLUMNS = "id, company_id, fiscal_year_id, number, description, active, modified_at::text AS modified_at";
+/** The side that a new voucher row on an account starts on. */
+export type AccountSide = "debit" | "credit";
+
+/** What an account says of a voucher row's text, cost centre and project. */
+export type AccountRule = "allowed" | "mandatory" | "not-allowed";
+
+/** An account's columns but its modified time, in the table's order. */
+const PLAIN_ACCOUNT_COLUMNS =
+  "id, company_id, fiscal_year_id, number, description, active, vat_code, sru, default_side, transaction_information_settings, transaction_information, cost_center_settings, project_settings";
+
+export const ACCOUNT_COLUMNS = `${PLAIN_ACCOUNT_COLUMNS}, modified_at::text AS modified_at`;
 
 export interface NewAccount {
   readonly number: number;
   readonly description?: string;
   readonly active?: boolean;
+  readonly vatCode?: string;
+  readonly sru?: number;
 }
 
 /** Adds an account to a fiscal year as `client`, and gives its row. */
 export async function addAccount(client: Client, company: string, year: string, account: NewAccount, who: Actor = someUser()): Promise<Account> {
   return inTransaction(client, { company, ...who }, async () => {
     const found = await client.query<Account>(
-      `INSERT INTO ledger.accounts (company_id, fiscal_year_id, number, description, active)
-       VALUES ($1, $2, $3, $4, $5) RETURNING ${ACCOUNT_COLUMNS}`,
-      [company, year, account.number, account.description ?? "Kassa", account.active ?? true],
+      `INSERT INTO ledger.accounts (company_id, fiscal_year_id, number, description, active, vat_code, sru)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${ACCOUNT_COLUMNS}`,
+      [company, year, account.number, account.description ?? "Kassa", account.active ?? true, account.vatCode ?? null, account.sru ?? null],
     );
     const [row] = found.rows;
     if (row === undefined) {

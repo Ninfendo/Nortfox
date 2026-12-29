@@ -80,6 +80,7 @@ describe("fiscal years", () => {
       "accounting_method",
       "account_chart_type",
       "is_default",
+      "account_chart_id",
     ]);
   });
 

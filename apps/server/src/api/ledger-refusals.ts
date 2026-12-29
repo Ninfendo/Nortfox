@@ -6,13 +6,17 @@
 // - A rule that a request can break: NF001 to NF020, which later slices also
 //   answer with the established system's message, NF021 install_not_empty,
 //   NF022 last_system_administrator, NF023 view_permission_missing, NF024
-//   not_in_program, NF025 identity_has_memberships, and
+//   not_in_program, NF025 identity_has_memberships, NF026 account_used, and
 //   period_outside_fiscal_year and fiscal_year_strands_rows. The runner
 //   answers it as a rule's refusal, 422. Its code is the reason in kebab-case,
 //   and its facts are the database's with camelCase keys, as /v1 names its
 //   fields, and with amounts as Money. It has no pointer: the database does
 //   not know which field of the request it is about. A handler that knows may
-//   catch the error and refuse with a pointer of its own.
+//   catch the error and refuse with a pointer of its own. The two reasons
+//   about an account that vouchers use, account_has_rows and account_used,
+//   name the account and the number of its vouchers in their text, and their
+//   facts are a list, accounts: an operation that takes several accounts
+//   refuses them all in the same shape (accountsWithVouchers).
 // - A fault of the server, 500: a reason that no request through the server
 //   meets unless the server is at fault. The server always sets the actor
 //   (actor_missing), never writes the rows that only the database writes
@@ -45,8 +49,47 @@ import { message, type Message } from "@nortfox/i18n";
 import { readRefusal, type RefusalReason } from "../db/refusals.ts";
 import type { RuleRefusal } from "./operation.ts";
 
-/** How the API answers one reason: as a rule, with its text and the facts that are amounts, or as a fault. */
-export type LedgerRefusal = { readonly rule: true; readonly detail: Message; readonly amounts?: readonly string[] } | { readonly rule: false };
+/** An account that vouchers of its fiscal year hold a row on, and how many vouchers. */
+export interface AccountWithVouchers {
+  readonly number: number;
+  readonly count: number;
+}
+
+/** The two reasons that such an account gives: it cannot be deleted, and it cannot be deactivated. */
+export type AccountReason = Extract<RefusalReason, "account_has_rows" | "account_used">;
+
+/** The text for one account, which names it and counts its vouchers, and the text for several, which counts the accounts. */
+const ACCOUNT_TEXTS = {
+  account_has_rows: {
+    one: (account) => message("problem.account-has-rows", { number: account.number, count: account.count }),
+    several: (accounts) => message("problem.account-has-rows.several", { accounts }),
+  },
+  account_used: {
+    one: (account) => message("problem.account-used", { number: account.number, count: account.count }),
+    several: (accounts) => message("problem.account-used.several", { accounts }),
+  },
+} as const satisfies Readonly<Record<AccountReason, { readonly one: (account: AccountWithVouchers) => Message; readonly several: (accounts: number) => Message }>>;
+
+/**
+ * The refusal of the accounts that vouchers use, one or several. The
+ * database refuses one at a time; an operation that takes several names them
+ * all, and gets the same code and the same shape of facts.
+ */
+export function accountsWithVouchers(reason: AccountReason, accounts: readonly [AccountWithVouchers, ...AccountWithVouchers[]]): RuleRefusal {
+  const [first] = accounts;
+  const texts = ACCOUNT_TEXTS[reason];
+  return {
+    code: reason.replaceAll("_", "-"),
+    detail: accounts.length === 1 ? texts.one(first) : texts.several(accounts.length),
+    data: { accounts: accounts.map(({ number, count }) => ({ number, count })) },
+  };
+}
+
+/** How the API answers one reason: as a rule, with its text and the facts that are amounts, as a rule about an account that vouchers use, or as a fault. */
+export type LedgerRefusal =
+  | { readonly rule: true; readonly detail: Message; readonly amounts?: readonly string[] }
+  | { readonly rule: true; readonly account: AccountReason }
+  | { readonly rule: false };
 
 export const LEDGER_REFUSALS = {
   unbalanced: { rule: true, detail: message("problem.unbalanced"), amounts: ["debit", "credit"] },
@@ -64,7 +107,7 @@ export const LEDGER_REFUSALS = {
   not_last_in_series: { rule: true, detail: message("problem.not-last-in-series") },
   reversing_voucher_exists: { rule: true, detail: message("problem.reversing-voucher-exists") },
   reversing_other_module: { rule: true, detail: message("problem.reversing-other-module") },
-  account_has_rows: { rule: true, detail: message("problem.account-has-rows") },
+  account_has_rows: { rule: true, account: "account_has_rows" },
   series_code_invalid: { rule: true, detail: message("problem.series-code-invalid") },
   series_code_duplicate: { rule: true, detail: message("problem.series-code-duplicate") },
   series_code_changed: { rule: true, detail: message("problem.series-code-changed") },
@@ -74,6 +117,7 @@ export const LEDGER_REFUSALS = {
   view_permission_missing: { rule: true, detail: message("problem.view-permission-missing") },
   not_in_program: { rule: true, detail: message("problem.not-in-program") },
   identity_has_memberships: { rule: true, detail: message("problem.identity-has-memberships") },
+  account_used: { rule: true, account: "account_used" },
   period_outside_fiscal_year: { rule: true, detail: message("problem.period-outside-fiscal-year") },
   fiscal_year_strands_rows: { rule: true, detail: message("problem.fiscal-year-strands-rows") },
   actor_missing: { rule: false },
@@ -149,6 +193,10 @@ export function ledgerRule(error: unknown, fields: readonly string[] = []): Rule
   const entry: LedgerRefusal = LEDGER_REFUSALS[refusal.reason];
   if (!entry.rule) {
     return undefined;
+  }
+  if ("account" in entry) {
+    const { number, count } = refusal.facts as { readonly number: number; readonly count: number };
+    return accountsWithVouchers(entry.account, [{ number, count }]);
   }
   const amounts = new Set(entry.amounts);
   const data = Object.fromEntries(
