@@ -25,8 +25,18 @@
 // left to say it. One that got no answer, and that the person gave up on, may
 // be made: the card says that it is uncertain until getMe tells that it is.
 //
-// An account's label is the provider's text, so it stands isolated. It is in
-// its row alone, and in nothing that the card says of a change.
+// The link page sends the person back here (oidc/way-back.tsx), and the card
+// says in the same way what became of the link: that it is made, once getMe
+// has given the account's label, or without the label when that read fails;
+// or that it is uncertain. The row's button then takes the focus, with the
+// text, so the second half of an Enter that is pressed twice finds the text
+// (card.tsx). After "Börja om" the card's heading takes it. Until then, and
+// after "Avbryt", the section's heading has it, and a person who has moved it
+// on keeps it where it is.
+//
+// An account's label is the provider's text, so it stands isolated: in its
+// row, and in what the card says of a link that is made. No notice of the
+// page's has it, nor what is kept for the next visit.
 
 import type { LoginMethods, Me, OidcLink, Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
@@ -45,6 +55,7 @@ import { useMeCache } from "../shared/me-cache.ts";
 import { useNotices } from "../shared/notices.tsx";
 import type { ShowMeanwhile } from "../shared/read-place.tsx";
 import { useSectionHeading } from "../shared/section-heading.ts";
+import { outcomeTold, useWayBack } from "../oidc/way-back.tsx";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure } from "../verification/change-failure.tsx";
 import { useClosed } from "../verification/use-change.ts";
@@ -55,11 +66,21 @@ import { useStartLink, type StartLink } from "./start-link.ts";
 const UNSURE: Told = { words: message("me.security.unlink-unsure"), look: "unsure" };
 const NOT_LINKED: Told = { words: message("me.refusal.oidc-link-not-found"), look: "refused" };
 const unlinked = (name: string): Told => ({ words: message("me.notice.unlinked", { name }), look: "done" });
+/** The account is linked, with its label when the page has it. */
+const linkedAs = (name: string, label: string | undefined): Told => ({
+  ...outcomeTold("linked", name),
+  account: label === undefined ? undefined : { words: message("me.notice.linked-account", { name, account: VALUE }), label },
+});
 
 /** A provider, as an unlink names it to the server and to the person. */
 interface Provider {
   readonly provider: string;
   readonly name: string;
+}
+
+/** A change of an account whose answer never came: what it was to do, once the person has given up on it. */
+interface Lost extends Provider {
+  readonly becomes: "linked" | "unlinked";
 }
 
 interface Account extends Provider {
@@ -105,24 +126,62 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
   const opener = useRef<HTMLButtonElement>(null);
   const [asked, setAsked] = useState<Provider | undefined>(undefined);
   const [asks, setAsks] = useState(false);
-  // The unlink that may be made though no answer came, once the person has given up on it.
-  const [lost, setLost] = useState<Provider | undefined>(undefined);
+  // The change that may be made though no answer came, once the person has given up on it.
+  const [lost, setLost] = useState<Lost | undefined>(undefined);
+  // The provider whose link the person has just come back from: its row's button takes the focus.
+  const [arrived, setArrived] = useState<string | undefined>(undefined);
+  const { outcome, take, landing } = useWayBack();
   // Whether the list of providers has come, or is not waited for. From then on the card stays, also while the list is read again.
   const [settled, setSettled] = useState(false);
   if (!settled && (methods.data !== undefined || failure !== undefined || waits)) {
     setSettled(true);
   }
+  /** What the card says of a change that may be made. */
+  const uncertain = lost && (lost.becomes === "linked" ? outcomeTold("unsure", lost.name) : UNSURE);
   const accounts = settled ? accountsOf(links, methods.data) : [];
   const shows = accounts.length > 0;
-  const linked = (provider: string) => links.some((link) => link.provider === provider);
-  const isMade = lost !== undefined && !linked(lost.provider);
+  const link = lost && links.find(({ provider }) => provider === lost.provider);
+  const isMade = lost !== undefined && (link !== undefined) === (lost.becomes === "linked");
   useEffect(() => {
     // getMe tells what the lost answer would have, and so does a later unlink of the same account.
     if (isMade) {
       setLost(undefined);
-      tell(unlinked(lost.name));
+      tell(link === undefined ? unlinked(lost.name) : linkedAs(lost.name, link.accountLabel));
     }
-  }, [isMade, lost, tell]);
+  }, [isMade, lost, link, tell]);
+  /** The link page's link is made: the card says it with the account's label, once getMe gives it. */
+  const says = async ({ provider, name }: Provider) => {
+    const ofProvider = (link: OidcLink) => link.provider === provider;
+    let label = links.find(ofProvider)?.accountLabel;
+    if (label === undefined) {
+      await readAgain();
+      label = now().getQueryData<Me>(ME_QUERY_KEY)?.oidcLinks?.find(ofProvider)?.accountLabel;
+    }
+    tell(linkedAs(name, label));
+    if (landing.current === "row") {
+      landing.current = undefined;
+      setArrived(provider);
+    }
+  };
+  useEffect(() => {
+    if (settled && outcome !== undefined) {
+      take();
+      const { how, provider, name } = outcome;
+      if (how === "linked") {
+        void says({ provider, name });
+      } else {
+        setLost({ becomes: "linked", provider, name });
+      }
+    }
+  }, [settled, outcome, take]);
+  useEffect(() => {
+    if (shows && landing.current === "card") {
+      landing.current = undefined;
+      if (!goneFrom(sectionHeading?.current)) {
+        focusText(heading.current);
+      }
+    }
+  }, [shows, landing, sectionHeading]);
   useLayoutEffect(() => {
     if (settled && !shows && told !== undefined) {
       say(told.words);
@@ -156,6 +215,7 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
                   account={account}
                   start={start}
                   heading={heading}
+                  arrives={account.provider === arrived}
                   onPress={(button, detail) => {
                     // The second half of an Enter that is pressed twice, in the dialog's "Lösenord" (card.tsx).
                     if (detail === 0 && justTold()) {
@@ -173,7 +233,7 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
                 />
               ))}
             </ul>
-            <CardStatus told={start.waits ? WAITS : (told ?? (lost !== undefined && !asks ? UNSURE : undefined))} />
+            <CardStatus told={start.waits ? WAITS : (told ?? (asks ? undefined : uncertain))} />
           </Card>
         )}
       </GivesFocus>
@@ -204,7 +264,7 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
             if (closed()) {
               tell(UNSURE);
             } else {
-              setLost(asked);
+              setLost({ becomes: "unlinked", ...asked });
             }
           }}
           onClose={() => {
@@ -227,15 +287,24 @@ interface AccountRowProps {
   readonly start: StartLink;
   /** The card's heading, which takes the focus of a row that goes. */
   readonly heading: RefObject<HTMLHeadingElement | null>;
+  /** Whether the person has just come back from the link of this account. */
+  readonly arrives: boolean;
   /** The row's button is pressed; `detail` is 0 for a press of a key. */
   readonly onPress: (button: HTMLButtonElement, detail: number) => void;
 }
 
 /** One provider, with the person's account there. The form is what a failure asks whether the person has gone from (verification/change-failure.tsx); nothing in it is sent. */
-function AccountRow({ account: { provider, name, brand, link }, start, heading, onPress }: AccountRowProps) {
+function AccountRow({ account: { provider, name, brand, link }, start, heading, arrives, onPress }: AccountRowProps) {
   const { t } = useMeTexts();
   const button = useRef<HTMLButtonElement>(null);
   const lostText = useRef<HTMLDivElement>(null);
+  const sectionHeading = useSectionHeading();
+  useEffect(() => {
+    // The section's heading had the focus meanwhile.
+    if (arrives && !goneFrom(sectionHeading?.current)) {
+      focusText(button.current);
+    }
+  }, [arrives, sectionHeading]);
   // A start of another tab's, or of an earlier press, says nothing of an account that is linked.
   const starts = link === undefined && start.provider === provider;
   const addressLost = starts && start.lost;

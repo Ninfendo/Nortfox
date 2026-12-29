@@ -32,8 +32,8 @@ export function bringIntoView(control: Element | null | undefined): void {
 }
 
 /** Gives the focus to a text that says what happened, and brings it into the window. The browser alone brings its middle there when it is higher than the window. */
-export function focusText(text: HTMLElement): void {
-  text.focus();
+export function focusText(text: HTMLElement | null | undefined): void {
+  text?.focus();
   bringIntoView(text);
 }
 

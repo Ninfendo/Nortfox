@@ -8,12 +8,13 @@
 // but not what has aria-live, whose value a status has without saying it: so
 // the status says it, and a notice is read also when it comes while a dialog
 // is open or closes. A notice goes when the next one comes, and when the
-// person moves to another section after it has shown. One that is said where
-// the page has no status, as on the way back from a provider, waits for the
-// section that shows next. It waits in the page's memory alone, never in the
-// history's state, and goes with the person and when they leave /me. One that
-// comes after that is said nowhere, and who says it hears so: a card of
-// Säkerhet then says it at the next visit (security/card.tsx). The
+// person moves to another section after it has shown. One that is said while
+// no section shows waits for the section that shows next. The link page has no
+// status, but what became of its link waits elsewhere, since Kopplade konton
+// says it (oidc/way-back.tsx). A notice waits in the page's memory alone,
+// never in the history's state, and goes with the person and when they leave
+// /me. One that comes after that is said nowhere, and who says it hears so: a
+// card of Säkerhet then says it at the next visit (security/card.tsx). The
 // language's own confirmation is LanguageLooks' (app/language-looks.tsx).
 
 import type { AnyTextKey, Message } from "@nortfox/i18n";

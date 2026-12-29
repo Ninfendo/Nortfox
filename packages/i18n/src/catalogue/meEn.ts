@@ -96,6 +96,8 @@ export const meEn = {
   "me.notice.two-step": "The two-step verification is saved.",
   "me.notice.app": "The new app is in use now. You are signed out everywhere else.",
   "me.notice.unlinked": "The {name} account is unlinked.",
+  "me.notice.linked": "The {name} account is linked.",
+  "me.notice.linked-account": "The {name} account {account} is linked.",
 
   // Security: the password, and how often a sign-in asks for a code, whose choices the account activity names too.
   "me.security.password": "Change password",
@@ -149,6 +151,14 @@ export const meEn = {
   "me.security.link-not-made": "The account is not linked.",
   "me.security.link-lost": "The address to the provider cannot be shown again. Choose Link again.",
   "me.security.unlink-unsure": "It is not certain that the account is unlinked.",
+
+  // The link page.
+  "me.link.title": "Link the {name} account",
+  "me.link.intro": "Enter your password to link your {name} account to your NortFox ID.",
+  "me.link.failed": "The link could not be completed. Start again from Manage NortFox ID.",
+  "me.link.again": "Start again",
+  "me.link.unsure": "It is not certain that the account is linked.",
+  "me.link.not-shown": "The server did not answer as expected. The page could not be shown.",
 
   // Account activity.
   "me.activity.title": "Latest activity on your account",

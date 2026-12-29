@@ -122,3 +122,9 @@ export async function comesBack() {
   await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
   await expect.element(card("Byt lösenord")).toBeVisible();
 }
+
+/** What a made-up provider sends the person back to the link page with. */
+export const CALLBACK = { code: "MADE-UP-CODE-OF-THE-PROVIDER", state: `nff_${"MadeUpStateOfTheLink".padEnd(43, "-")}`, iss: "https://issuer.example.org" } as const;
+
+/** The link page's address, as the provider sends the person back to it with these values. */
+export const callbackOf = (values: Readonly<Record<string, string>> = { code: CALLBACK.code, state: CALLBACK.state }, provider = "google") => `/me/oidc/${provider}/callback?${new URLSearchParams(values).toString()}`;

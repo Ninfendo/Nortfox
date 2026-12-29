@@ -24,6 +24,7 @@ import { CircleAlert, CircleCheck, Clock } from "lucide-react";
 import { useCallback, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useSession } from "../../app/session.tsx";
 import { bringIntoView } from "../shared/in-view.ts";
+import { Isolated } from "../shared/isolated.tsx";
 import { useNotices } from "../shared/notices.tsx";
 import { APART_MS } from "../shared/second-press.ts";
 import { useMeTexts } from "../texts.ts";
@@ -56,6 +57,8 @@ export const CARD_BUTTON = "min-h-fit max-w-full self-start py-1 whitespace-norm
 export interface Told {
   readonly words: Message<AnyTextKey>;
   readonly look: "done" | "refused" | "unsure" | "waits";
+  /** The words with an account's label, which the card alone says, in the words' place: they hold VALUE where the label stands (shared/isolated.tsx). */
+  readonly account?: { readonly words: Message<AnyTextKey>; readonly label: string } | undefined;
 }
 
 /** While the server works on an earlier try of a card's change. */
@@ -69,6 +72,14 @@ interface Unheard {
 
 /** By the card: the sign-in tells whose it is. */
 const unheard = notes<Unheard>();
+
+/** The cards that say what a change did. */
+type CardName = "password" | "two-step" | "app" | "recovery" | "links";
+
+/** Keeps what a person had left /me too early to hear, for the next visit to the card. Not what is uncertain, and no account's label. */
+export function noteUnheard(card: CardName, { words, look }: Told, signIn: object): void {
+  unheard.note(card, look === "unsure" ? undefined : { told: { words, look }, signIn: new WeakRef(signIn) });
+}
 
 export interface Tells {
   /** What the card says, for its CardStatus. */
@@ -88,7 +99,7 @@ export interface Tells {
  * what is uncertain: the card notes that itself, for as long as it is so. Nor
  * after a new sign-in, which may have shown it, or come after another change.
  */
-export function useTold(card: "password" | "two-step" | "app" | "recovery" | "links"): Tells {
+export function useTold(card: CardName): Tells {
   const { say } = useNotices();
   const { personKey } = useSession();
   const [signIn] = useState(personKey);
@@ -101,8 +112,11 @@ export function useTold(card: "password" | "two-step" | "app" | "recovery" | "li
         setTold(what);
         toldAt.current = performance.now();
       }
-      const lost = closed() && !say(what.words) && what.look !== "unsure";
-      unheard.note(card, lost ? { told: what, signIn: new WeakRef(signIn) } : undefined);
+      if (closed() && !say(what.words)) {
+        noteUnheard(card, what, signIn);
+      } else {
+        unheard.note(card, undefined);
+      }
     },
     [closed, say, card, signIn],
   );
@@ -149,7 +163,7 @@ export function CardStatus({ told }: { readonly told: Told | undefined }) {
       {told !== undefined && (
         <p key={key} className={`flex items-start gap-2 ${classes}`}>
           {icon}
-          <span className="min-w-0">{texts.text(told.words)}</span>
+          <span className="min-w-0">{told.account === undefined ? texts.text(told.words) : <Isolated text={texts.text(told.account.words)}>{told.account.label}</Isolated>}</span>
         </p>
       )}
     </div>
