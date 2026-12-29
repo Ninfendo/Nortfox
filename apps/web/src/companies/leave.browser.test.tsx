@@ -11,7 +11,9 @@
 // leave while one runs starts nothing and hides no refusal. After a leave
 // with the keys, focus goes to the row now in its place, or the one before
 // it, or to the search field, or to the page's heading after the last
-// company; focus that the person moved meanwhile stays. Leaving the
+// company; focus that the person moved meanwhile stays. After a second try
+// that is refused, the row takes the focus of "Försök igen", unless the
+// person has moved on. Leaving the
 // company the session is in ends the session, the login page shows, and
 // the other tabs hear of it: the tab reads the session after each leave,
 // so a session that a choice of this tab's or another tab's moved before
@@ -409,6 +411,65 @@ describe("Koppla bort användaren", () => {
     await expect.poll(() => rowOf(COMPANY_B.name).elements().length).toBe(0);
     expect(keys).toHaveLength(2);
     expect(keys[1]).toBe(keys[0]);
+  });
+
+  /** A leave of COMPANY_B has failed, and its "Försök igen", which has the focus, has sent a try that the server refuses: the refusal's look has no button. */
+  async function tryAgainAndBeRefused() {
+    let tries = 0;
+    const refuse = deferred<undefined>();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: async () => {
+        tries += 1;
+        if (tries === 1) {
+          throw refusal(500, "internal-error", t("problem.internal-error"));
+        }
+        await refuse.promise;
+        throw refusal(422, "last-system-administrator", t("problem.last-system-administrator"));
+      },
+    });
+    await renderApp(client, "/companies");
+    await leave(COMPANY_B);
+    const button = page.getByRole("button", { name: t("outside.retry") });
+    await expect.element(button).toBeVisible();
+    const retry = button.element() as HTMLElement;
+    retry.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => tries).toBe(2);
+    return {
+      retry,
+      refuse: async () => {
+        refuse.resolve(undefined);
+        await expect.element(page.getByRole("alert")).toHaveTextContent(t("problem.last-system-administrator"));
+      },
+    };
+  }
+
+  it("gives the focus of Försök igen to the row when the next try is refused, whose look has no button", async () => {
+    const { refuse } = await tryAgainAndBeRefused();
+    await refuse();
+    await expect.element(rowOf(COMPANY_B.name)).toHaveFocus();
+  });
+
+  it("leaves the focus where the person put it as soon as Försök igen had gone", async () => {
+    const { retry, refuse } = await tryAgainAndBeRefused();
+    const logout = page.getByRole("button", { name: t("session.logout") }).element() as HTMLElement;
+    // What had the focus when the button had gone, before the picker gives it to the row: nothing.
+    const between: (Element | null)[] = [];
+    const watch = new MutationObserver(() => {
+      if (!retry.isConnected && between.length === 0) {
+        between.push(document.activeElement);
+        logout.focus();
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    await refuse();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    watch.disconnect();
+    expect(between).toEqual([document.body]);
+    expect(document.activeElement).toBe(logout);
   });
 
   it.each([

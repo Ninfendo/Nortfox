@@ -44,10 +44,10 @@
 // move out of the session, at a logout, at the end of the session or to
 // the failed look, drops every kept choice, and an answer that a logout or
 // an end dropped moves none. The picker's page drops more (companies-page.tsx):
-// each kept choice of a company that the person leaves, or that its lists no
-// longer hold after the server refused it, and the failure of a choice whose
-// place a leave from the same row takes. None of them comes back with a
-// search or a move.
+// each kept choice of a company that the person leaves, or whose refusal is
+// over since the person is not in the company any more (picker.tsx), and the
+// failure of a choice whose place a leave from the same row takes. None of
+// them comes back with a search or a move.
 
 import type { Session } from "@nortfox/client";
 import type { Translator } from "@nortfox/i18n";

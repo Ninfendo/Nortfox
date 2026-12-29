@@ -5,8 +5,8 @@
 // the frame. Focus starts in the search field, whose query goes to
 // listCompanies as typed, once per pause of 200 ms. Down during the pause
 // sends the search at once and moves to no row of the last query, and a
-// new query that takes away the row with focus gives focus back to the
-// search field. "Senaste" comes from listRecentCompanies and hides while a
+// new query or a new read that takes away the row with focus, or the row
+// whose menu is open, gives focus back to the search field. "Senaste" comes from listRecentCompanies and hides while a
 // search runs; while it is read again, its rows stay with the thin line at
 // the top. "Alla företag" loads more as the page scrolls, and the count
 // line shows when the total is more than the rows shown, in a status that
@@ -245,6 +245,61 @@ describe("the company picker's page", () => {
     wait.end();
     await expect.element(rowOf(COMPANY.name)).toBeVisible();
     await expect.element(logout).toHaveFocus();
+  });
+
+  it("moves no focus when a new query takes away a row that the person has moved on from, and nothing has the focus", async () => {
+    const { client } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    const recentRow = page.getByRole("region", { name: t("companies.recent") }).getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) });
+    await expect.element(recentRow).toBeVisible();
+    const wait = holdSearchWait();
+    await search().fill("Lambda");
+    await userEvent.tab();
+    await expect.element(recentRow).toHaveFocus();
+    (recentRow.element() as HTMLElement).blur();
+    wait.end();
+    await expect.poll(() => recentRow.elements()).toEqual([]);
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("gives the focus to the search field when a new read of the lists takes away the row that had it", async () => {
+    const { client, listRecentCompanies } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    const recentRow = page.getByRole("region", { name: t("companies.recent") }).getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) });
+    await expect.element(recentRow).toBeVisible();
+    // A search hides Senaste, and its end shows the rows from before while they are read again.
+    const again = deferred<{ companies: never[] }>();
+    listRecentCompanies.mockImplementation(() => again.promise);
+    await search().fill("Lambda");
+    await expect.poll(() => recentRow.elements()).toEqual([]);
+    await search().fill("");
+    await expect.element(recentRow).toBeVisible();
+    (recentRow.element() as HTMLElement).focus();
+    again.resolve({ companies: [] });
+    await expect.poll(() => recentRow.elements()).toEqual([]);
+    await expect.element(search()).toHaveFocus();
+  });
+
+  it("gives the focus to the search field when a new read of the lists takes away the row whose menu is open", async () => {
+    const { client, listRecentCompanies } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    const recent = page.getByRole("region", { name: t("companies.recent") });
+    await expect.element(recent).toBeVisible();
+    const again = deferred<{ companies: never[] }>();
+    listRecentCompanies.mockImplementation(() => again.promise);
+    await search().fill("Lambda");
+    await expect.poll(() => recent.elements()).toEqual([]);
+    await search().fill("");
+    await expect.element(recent).toBeVisible();
+    (recent.getByRole("button", { name: t("companies.row-menu", { company: COMPANY_B.name }) }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toHaveFocus();
+    again.resolve({ companies: [] });
+    await expect.poll(() => recent.elements()).toEqual([]);
+    expect(page.getByRole("menuitem").elements()).toEqual([]);
+    await expect.element(search()).toHaveFocus();
   });
 
   it("keeps the count's status while a search loads, and changes only its text, so a screen reader reads the new count (login.md, section 5)", async () => {

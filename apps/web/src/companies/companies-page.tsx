@@ -184,7 +184,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
           picks,
           failure: chooseFailure,
           onGone:
-            choice.failure?.kind === "refused" && choice.failure.problem.code === "company-not-available"
+            !choice.running && choice.failure?.kind === "refused" && choice.failure.problem.code === "company-not-available"
               ? () => {
                   forget(choice.companyId);
                 }
