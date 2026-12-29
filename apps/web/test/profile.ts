@@ -7,9 +7,9 @@
 // getOperatorLinks, which every section makes, and getLoginMethods, which
 // Personuppgifter, Säkerhet and the link page make: getOperatorLinks answers
 // that the install has set no address, and getLoginMethods that it has no way
-// to sign in but the password. Any other call fails the test. The pages load in a file of their own, and this
-// module imports that file, so it is there before the first test, and no
-// test's wait holds the load.
+// to sign in but the password. Any other call fails the test. The pages load
+// in a file of their own, and this module imports that file, so it is there
+// before the first test, and no test's wait holds the load.
 
 import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";

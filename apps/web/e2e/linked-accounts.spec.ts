@@ -105,7 +105,8 @@ test("the server refuses a wrong password on its field, and an account that is n
   await verifyWith(page, WRONG_PASSWORD);
   await expect(passwordOf(page)).toHaveAccessibleDescription(t("me.verify.password-wrong"));
   await expect(passwordOf(page)).toBeFocused();
-  await expect(linkRowOf(page, OWN)).toContainText(LABEL);
+  // The row, by its text: the open dialog hides the page under it from a look by its role.
+  await expect(page.getByText(LABEL)).toBeVisible();
 
   // The made-up account goes, as when the person has unlinked it in another tab. The server never had it.
   links.clear();
