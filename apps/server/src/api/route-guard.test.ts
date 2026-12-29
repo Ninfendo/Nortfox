@@ -13,6 +13,7 @@ import { REGISTRY, getCompany, listRecentCompanies } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
 import { buildTestApp, testListAccounts, untouchedDatabase, testResolver } from "../../test/api.ts";
 import { COMPATIBLE_TEST_REGISTRY, COMPATIBLE_TEST_ROUTES, TEST_LIST_ROUTE, TEST_NUMBERED_ROUTE, compatibleTestApp, compatibleTestHandlers } from "../../test/compatible.ts";
+import { TEST_CHANGE_CARD_ROUTE } from "../../test/compatible-cards.ts";
 import { SHAPES_REGISTRY } from "../../test/shapes.ts";
 import { compatibleRoute, type CompatibleRoute } from "../modules/compatible-api/route.ts";
 import { COMPATIBLE_ROUTES } from "../modules/compatible-api/routes.ts";
@@ -299,6 +300,14 @@ describe("compatibleTableProblems (plan 2.3)", () => {
     expect(compatibleTableProblems([row], COMPATIBLE_TEST_REGISTRY)).toEqual([
       "The compatible route GET /3/testthings/{number} has a path id and no answer for an id that names nothing.",
     ]);
+  });
+
+  it("names a key field whose path id its path does not have, which no number would match", () => {
+    const keyed: CompatibleRoute = { ...TEST_CHANGE_CARD_ROUTE, body: { wrapper: "TestCard", mode: "change", fields: { "@url": { readOnly: true }, Number: { kind: "integer", key: "card" }, Size: { kind: "integer" } } } };
+    expect(compatibleTableProblems([keyed], COMPATIBLE_TEST_REGISTRY)).toEqual([
+      "The compatible route PUT /3/testcards/{number} has the key field Number, whose path id card its path does not have.",
+    ]);
+    expect(compatibleTableProblems([TEST_CHANGE_CARD_ROUTE], COMPATIBLE_TEST_REGISTRY)).toEqual([]);
   });
 
   it.each(["/v1/company", "3/companyinformation", "/3", "/3/", "/3x/companyinformation", "/3/company/", "/3//company"])("names a row whose path %s is not one under /3/ with a name in each segment", (path) => {

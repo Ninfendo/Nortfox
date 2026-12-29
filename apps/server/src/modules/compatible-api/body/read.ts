@@ -9,12 +9,12 @@
 
 import type { Step } from "../step.ts";
 import { readJsonBody } from "../wire/read.ts";
-import { readFields, type BodyRules, type BodyValues } from "./fields.ts";
+import { readFields, type BodyRules, type BodyValues, type PathNumbers } from "./fields.ts";
 import { wrappedFields } from "./wrapper.ts";
 
-/** The fields that the request's body sets or clears, or the answer of its first problem. */
-export async function readBody(request: Request, rules: BodyRules): Promise<Step<BodyValues>> {
+/** The fields that the request's body sets or clears, or the answer of its first problem. `ids` are the path's, which a key field must match. */
+export async function readBody(request: Request, rules: BodyRules, ids?: PathNumbers): Promise<Step<BodyValues>> {
   const json = await readJsonBody(request);
   const fields = json.ok ? wrappedFields(json.value, rules) : json;
-  return fields.ok ? readFields(fields.value, rules) : fields;
+  return fields.ok ? readFields(fields.value, rules, ids) : fields;
 }
