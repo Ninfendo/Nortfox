@@ -8,8 +8,12 @@
 // the screen then. A dialog comes back with the page and holds what it held,
 // such as a typed password, a secret shown once or a change that runs. A list
 // holds nothing that the person has done, and stays closed.
+//
+// A press outside a dialog takes no focus from it, whether or not it closes
+// the dialog. The browser would give the focus to the page's body, and what
+// is typed next would go nowhere.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useCovered } from "../../app/kept-page.tsx";
 
 export interface DialogOver {
@@ -17,6 +21,13 @@ export interface DialogOver {
   readonly shows: boolean;
   /** Its DialogContent's prop. Set once the page has been covered while the dialog is open. */
   readonly keepMounted: boolean;
+}
+
+/** Lets a press outside the dialog take no focus. */
+function keepsFocus(event: MouseEvent): void {
+  if ((event.target as Element).closest("[role=dialog]") === null) {
+    event.preventDefault();
+  }
 }
 
 /** A dialog that its opener has open, or not. */
@@ -28,7 +39,16 @@ export function useDialogOver(open: boolean): DialogOver {
   if (keepMounted !== keeps) {
     setKeepMounted(keeps);
   }
-  return { shows: open && !covered, keepMounted: keeps };
+  const shows = open && !covered;
+  useEffect(() => {
+    if (shows) {
+      document.addEventListener("mousedown", keepsFocus);
+    }
+    return () => {
+      document.removeEventListener("mousedown", keepsFocus);
+    };
+  }, [shows]);
+  return { shows, keepMounted: keeps };
 }
 
 export interface ListOver {

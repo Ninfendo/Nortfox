@@ -27,7 +27,17 @@
 // settles it, with the same key. A person who gives up on it closes the view
 // instead, and the page then reads the person's data again, so it shows what
 // the server has: at once, and once more after five seconds, since the
-// server may have made the change only then.
+// server may have made the change only then. The caller of a change that no
+// read shows, such as another authenticator app, or whose place shows no
+// difference, such as the two-step choice, hears of it too, and says it in
+// words. A view that stays, such as "Byt lösenord", asks `unsure`, which
+// outlives the failure's look and the change's key.
+//
+// An answer settles it, and so does a 422 to the next try with the same key:
+// the server looks for the key's answer before it checks the change, so it
+// would have given that answer if the first try had made it. Not one that
+// says that the key is another request's, and not a 409, a 429 or a 503,
+// which come before the server has looked.
 //
 // An answer holds the whole person, and may be older than what the page
 // shows. "Försök igen" may get the first try's answer, from before a change
@@ -42,10 +52,16 @@
 // hears (readPersonAgain and personNews, app/session.tsx), since it outlives
 // the view, and the company that the page shows then.
 //
+// A refusal that comes once the view has closed shows nowhere, and most
+// callers say nothing of it: closing a dialog is giving up on its change.
+// But a person may leave a form of a page while its change runs, and take it
+// for made. So the caller of `run` hears that it is `notMade`, unless a try
+// before it, of the same change or of another one of the view, may be made.
+//
 // The state is the component's own. No change goes through TanStack Query's
 // mutations, whose cache would keep the password.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, failureAfter, failureOf, type Failure } from "../../api/call.ts";
 import { useOnline } from "../../app/online.ts";
 import { useSession } from "../../app/session.tsx";
@@ -59,14 +75,17 @@ const MOST_RETRIES = 5;
 /** When the page reads the person a second time, after a change that got no answer and that the person gave up on: when a change in use would have gone for the last time. */
 const READ_LATER_MS = MOST_RETRIES * WAIT_MS;
 
+/** The kinds of a try that got no answer. A 401 and a 403 are answers, and made nothing. */
+const UNANSWERED: ReadonlySet<Failure["kind"]> = new Set(["server-failed", "timeout", "offline"]);
+
 /** What a change sends beside its input: the signal that gives up on it, and its idempotency key. */
 export interface ChangeOptions {
   readonly signal: AbortSignal;
   readonly idempotencyKey: string;
 }
 
-/** How a try of a change ended: its answer, with what the page had before the change, or why there is none. No failure is given when the view closed first, or when the same change ran already. */
-export type Outcome<T, H = undefined> = { readonly done: true; readonly answer: T; readonly had: H } | { readonly done: false; readonly failure: Failure | undefined };
+/** How a try of a change ended: its answer, with what the page had before the change, or why there is none. No failure is given when the view closed first, or when the same change ran already; `notMade` says that the view closed first, and that the change was then refused. */
+export type Outcome<T, H = undefined> = { readonly done: true; readonly answer: T; readonly had: H } | { readonly done: false; readonly failure: Failure | undefined; readonly notMade?: boolean };
 
 export interface Change<I, T, H = undefined> {
   /** Sends the change; `again` from "Försök igen", whose failure stays shown while it runs. A change that runs takes no other. */
@@ -76,6 +95,8 @@ export interface Change<I, T, H = undefined> {
   readonly waits: boolean;
   /** Why the last try gave no answer. */
   readonly failure: Failure | undefined;
+  /** Whether a change of the view's may be made though no answer came, and none has told since: also once its failure has gone, and it has ended. */
+  readonly unsure: boolean;
   /** Whether the browser is online: a change needs it. */
   readonly online: boolean;
   /** Takes the failure away. The change keeps its key. */
@@ -96,6 +117,7 @@ interface Kept<H> {
 }
 
 const NOTHING = { done: false, failure: undefined } as const;
+const NOT_MADE = { ...NOTHING, notMade: true } as const;
 
 /** How many changes of the tab's have had their answer. */
 let answers = 0;
@@ -110,10 +132,15 @@ function conflictOf(failure: Failure): string | undefined {
   return failure.kind === "refused" && failure.status === 409 ? failure.problem.code : undefined;
 }
 
-/** Whether the view that calls this has closed since: what it began may end after it. */
+/** Whether a refusal tells that an earlier try with the same key made nothing. */
+function settles(failure: Failure): boolean {
+  return failure.kind === "refused" && failure.status === 422 && failure.problem.code !== "idempotency-key-reused";
+}
+
+/** Whether the view that calls this has closed since: what it began may end after it. It has as soon as it leaves the page, so an answer that comes right then, which may hold a secret, finds it closed. */
 export function useClosed(): () => boolean {
   const open = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     open.current = true;
     return () => {
       open.current = false;
@@ -122,8 +149,13 @@ export function useClosed(): () => boolean {
   return useCallback(() => !open.current, []);
 }
 
-/** A change of the person's NortFox ID, which `send` sends with its key; `had`, told what goes, gives what the page has of what the answer holds, for a caller that puts the answer there. */
-export function useChange<I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, had?: (input: I) => H): Change<I, T, H> {
+/**
+ * A change of the person's NortFox ID, which `send` sends with its key;
+ * `had`, told what goes, gives what the page has of what the answer holds,
+ * for a caller that puts the answer there; `onUnsure` hears that the person
+ * gave up on the change after a try that got no answer, so it may be made.
+ */
+export function useChange<I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, had?: (input: I) => H, onUnsure?: () => void): Change<I, T, H> {
   const { online, recheck } = useOnline();
   const [busy, setBusy] = useState(false);
   const [waits, setWaits] = useState(false);
@@ -132,11 +164,19 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
   const running = useRef(false);
   const closed = useClosed();
   const { readPersonAgain, personNews } = useSession();
-  // Whether a try got no answer, and none has come since: the change may be made.
-  const unsure = useRef(false);
+  // The keys of the changes that may be made: a try got no answer, and none has told since.
+  const open = useRef(new Set<string>());
+  // Whether one of them came since the caller heard of it last.
+  const untold = useRef(false);
+  const [unsure, setUnsure] = useState(false);
+  const tellsUnsure = useRef(onUnsure);
+  useLayoutEffect(() => {
+    tellsUnsure.current = onUnsure;
+  });
   const settle = useCallback(() => {
-    if (unsure.current) {
-      unsure.current = false;
+    if (untold.current && open.current.size > 0) {
+      untold.current = false;
+      tellsUnsure.current?.();
       readPersonAgain();
       setTimeout(readPersonAgain, READ_LATER_MS);
     }
@@ -166,7 +206,8 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
         try {
           const answer = await call(({ signal }) => send(input, { signal, idempotencyKey: change.key }));
           kept.current = undefined;
-          unsure.current = false;
+          open.current.clear();
+          setUnsure(false);
           setFailure(undefined);
           if (change.unanswered || news() !== before.news) {
             // In a timer, which comes once the caller has the answer and has put it in the cache: that ends a read which runs.
@@ -179,13 +220,17 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
           const conflict = conflictOf(failed);
           const inUse = conflict === "idempotency-key-in-use";
           const left = MOST_RETRIES - retries;
-          if (failed.kind !== "refused" || inUse) {
-            unsure.current = true;
+          if (UNANSWERED.has(failed.kind) || inUse) {
+            open.current.add(change.key);
+            untold.current = true;
             change.unanswered = true;
+          } else if (settles(failed)) {
+            open.current.delete(change.key);
           }
+          setUnsure(open.current.size > 0);
           if (closed()) {
             settle();
-            return NOTHING;
+            return open.current.size > 0 ? NOTHING : NOT_MADE;
           }
           if (!inUse || left === 0) {
             const shown: Failure = inUse ? { kind: "server-failed" } : failed;
@@ -224,5 +269,5 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
     kept.current = undefined;
     setFailure(undefined);
   }, []);
-  return { run, busy, waits, failure, online, clear, reset };
+  return { run, busy, waits, failure, unsure, online, clear, reset };
 }

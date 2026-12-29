@@ -23,11 +23,13 @@
 // (shared/notices.tsx). Then the heading. The side menu lists the
 // sections that routes.tsx gives it, the current one marked. Under 768 px,
 // the frame's own breakpoint, the Select "Avsnitt" takes its place, and the
-// focus that the one had goes to the other. A chosen section's heading takes
-// focus, so a screen reader reads it and Tab goes on into the section; the
-// first section of a visit moves no focus, as a page that loads does. The
-// heading also takes the focus of a look that goes, such as a failed read's
-// "Försök igen" that succeeded. The document's title names the section. The
+// focus that the one had goes to the other. So it does in a wider window
+// where a large font in the browser would leave the section less room than
+// the side menu has. A chosen section's heading takes focus, so a screen
+// reader reads it and Tab goes on into the section; the first section of a
+// visit moves no focus, as a page that loads does. The heading also takes
+// the focus of a look that goes, such as a failed read's "Försök igen" that
+// succeeded. The document's title names the section. The
 // second half of a double press on what has just gone does nothing on any of
 // the pages (shared/second-press.ts).
 
@@ -66,6 +68,9 @@ import { useIgnoresSecondPress } from "./shared/second-press.ts";
 import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
 
+/** Where "Avsnitt" stands in the side menu's place. Beside the section the side menu takes 13rem, the room between them 2rem and the gutters 2rem. */
+const NO_SIDE_MENU = `${NARROW_SCREEN}, (width < 30rem)`;
+
 export interface ProfileLayoutProps {
   readonly session: Session;
   /** The section that the address names. */
@@ -86,6 +91,7 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
   const reason = online ? undefined : t("outside.needs-connection");
   useDocumentTitle(t("me.title.section", { section: texts.text(section.name) }));
   useIgnoresSecondPress();
+  const narrow = useMediaQuery(NO_SIDE_MENU);
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const languageLook = useRef<HTMLDivElement>(null);
@@ -125,8 +131,8 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
             <h1 className="text-2xl font-semibold">{t("me.page.title")}</h1>
           </div>
         </header>
-        <div className="mx-auto grid w-full max-w-[960px] grid-cols-[13rem_minmax(0,1fr)] gap-x-8 gap-y-6 px-4 py-6 max-[768px]:grid-cols-1">
-          <SideMenu section={section} sections={sections} />
+        <div className={`mx-auto w-full max-w-[960px] gap-x-8 gap-y-6 px-4 py-6 ${narrow ? "flex flex-col" : "grid grid-cols-[13rem_minmax(0,1fr)]"}`}>
+          <SideMenu section={section} sections={sections} narrow={narrow} />
           {/* A control that the page scrolls to keeps room for its focus ring. */}
           <main id="content" tabIndex={-1} className="min-w-0 outline-none **:scroll-my-2">
             <section key={section.path} aria-labelledby={headingId} className="flex flex-col gap-4">
@@ -174,23 +180,27 @@ function BackLink({ company }: { readonly company: Company | undefined }) {
   );
 }
 
-interface SideMenuProps {
+interface SectionsProps {
   /** The current section. */
   readonly section: Section;
   /** Every section that the menu lists, in order. */
   readonly sections: readonly Section[];
 }
 
+interface SideMenuProps extends SectionsProps {
+  /** Whether "Avsnitt" stands in its place. */
+  readonly narrow: boolean;
+}
+
 /**
- * The side menu: the sections' links, or "Avsnitt" under 768 px. When the
- * window crosses that width, as when a phone is turned or the page is
- * zoomed, the one goes with the focus in it, and the focus would fall to
- * the page's body: the other takes it, on "Avsnitt" or on the current
- * section's link.
+ * The side menu: the sections' links, or "Avsnitt" in a narrow window
+ * (NO_SIDE_MENU). When the window crosses that width, as when a phone is
+ * turned or the page is zoomed, the one goes with the focus in it, and the
+ * focus would fall to the page's body: the other takes it, on "Avsnitt" or
+ * on the current section's link.
  */
-function SideMenu({ section, sections }: SideMenuProps) {
+function SideMenu({ section, sections, narrow }: SideMenuProps) {
   const { t } = useMeTexts();
-  const narrow = useMediaQuery(NARROW_SCREEN);
   const menu = useRef<HTMLElement>(null);
   // Whether the focus came last to the side menu, or to the open list of "Avsnitt", whose events React brings here from its portal. A control that goes tells no blur, and one keeps its focus while the window has none.
   const focused = useRef(false);
@@ -216,7 +226,7 @@ function SideMenu({ section, sections }: SideMenuProps) {
 }
 
 /** A link to each section, the current one marked: the one that the router found, also at an address with a slash at its end, which a NavLink takes for another. */
-function SectionLinks({ section, sections }: SideMenuProps) {
+function SectionLinks({ section, sections }: SectionsProps) {
   const texts = useMeTexts();
   return (
     <ul className="flex flex-col gap-1">
@@ -236,12 +246,13 @@ function SectionLinks({ section, sections }: SideMenuProps) {
 }
 
 /**
- * "Avsnitt", the side menu under 768 px. A choice moves to the section, whose
- * heading takes focus, and the list that closes leaves it there. Each section
- * has one of its own (its key), so a list that stands open while the browser's
- * Back brings another section goes with the one before.
+ * "Avsnitt", the side menu in a narrow window. A choice moves to the
+ * section, whose heading takes focus, and the list that closes leaves it
+ * there. Each section has one of its own (its key), so a list that stands
+ * open while the browser's Back brings another section goes with the one
+ * before.
  */
-function SectionSelect({ section, sections }: SideMenuProps) {
+function SectionSelect({ section, sections }: SectionsProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const go = useGo();

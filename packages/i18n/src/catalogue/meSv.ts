@@ -30,6 +30,7 @@ export const meSv = {
   "me.page.section": "Avsnitt",
   "me.title.section": "{section} | Hantera NortFox ID",
   "me.sections.personal": "Personuppgifter",
+  "me.sections.security": "Säkerhet",
   "me.sections.activity": "Kontoaktivitet",
   "me.sections.privacy": "Data och integritet",
   "me.sections.terms": "Avtal och villkor",
@@ -109,6 +110,8 @@ export const meSv = {
   "me.refusal.email": "Ange en giltig e-postadress. Före @ får den inte ha å, ä eller ö.",
   "me.refusal.mobile": "Ange ett mobilnummer på högst 50 tecken, på en rad.",
   "me.refusal.personal-identity-number": "Personnumret är inte giltigt. Kontrollera siffrorna.",
+  "me.refusal.new-password": "Ange ett lösenord på 12 till 1024 tecken.",
+  "me.refusal.new-password-characters": "Lösenordet har tecken som inte går att använda. Ange ett annat.",
 
   // What a change did, said once it is saved. Provisional. The language's own
   // confirmation is the user menu's.
@@ -117,10 +120,77 @@ export const meSv = {
   "me.notice.mobile-removed": "Mobilnumret är borttaget.",
   "me.notice.email": "Den personliga e-posten är ändrad.",
   "me.notice.pin": "Personnumret är tillagt.",
+  "me.notice.password": "Lösenordet är bytt.",
+  "me.notice.two-step": "Tvåstegsverifieringen är sparad.",
+  "me.notice.app": "Den nya appen gäller nu. Dina andra inloggningar har avslutats.",
 
-  // Säkerhet's two-step choices, which Kontoaktivitet names too. Provisional.
+  // Säkerhet, a card for each block. "Byt lösenord", the first card's
+  // heading and its button, is established. Provisional: the name of its
+  // first field, what that field says when it is empty, the line about the
+  // other sessions, and what the card says after a try that got no answer,
+  // since either password may be the one that counts. "Nytt lösenord" and its hint are the reset page's
+  // and the invitation page's.
+  "me.security.password": "Byt lösenord",
+  "me.security.old-password": "Nuvarande lösenord",
+  "me.security.old-password-missing": "Ange ditt nuvarande lösenord.",
+  "me.security.password-ends": "Dina andra inloggningar avslutas när du byter lösenord.",
+  "me.security.password-unsure": "Det är inte säkert vilket lösenord som gäller. Behåll båda tills du har loggat in nästa gång.",
+  // "Tvåstegsverifiering" is established. Provisional: the name of its
+  // choice, the line about the other sessions, what its dialog says after a
+  // try that got no answer, and the two choices, which Kontoaktivitet names
+  // too.
+  "me.security.two-step-title": "Tvåstegsverifiering",
+  "me.security.two-step-legend": "Fråga efter koden från appen",
+  "me.security.two-step-ends": "Dina andra inloggningar avslutas när du sparar.",
+  "me.security.two-step-unsure": "Det är inte säkert att valet är sparat.",
   "me.security.two-step.new_device_90_days": "På nya enheter och var 90:e dag på en känd enhet",
   "me.security.two-step.every_login": "Vid varje inloggning",
+  // "Autentiseringsapp" is a block of NortFox's own, and all its words are
+  // provisional: the card's text and its button, and then the new app's
+  // secret, with the whole name of its "Kopiera". The last four say what a
+  // failure left: the key was made and its answer lost, the same while it is
+  // uncertain which app counts, no key was made, and a confirmation got no
+  // answer, so either app may be the one that counts.
+  // "Nyckel", "Kopiera", the QR code's name and "Kod" are the invitation
+  // page's and the login page's.
+  "me.security.app": "Autentiseringsapp",
+  "me.security.app-intro": "Koden från appen är det andra steget när du loggar in. Byter du telefon eller app lägger du till NortFox i den nya appen här.",
+  "me.security.app-change": "Byt autentiseringsapp",
+  "me.security.app-add": "Lägg till NortFox i den nya appen",
+  "me.security.app-old-works": "Den gamla appen fungerar tills du har bekräftat med en kod från den nya.",
+  "me.security.app-copy": "Kopiera nyckeln",
+  "me.security.app-shown-once": "Nyckeln visas bara en gång.",
+  "me.security.app-confirm": "Bekräfta",
+  "me.security.app-lost": "Nyckeln kan inte visas igen. Den gamla appen gäller fortfarande. Välj Byt autentiseringsapp för att få en ny nyckel.",
+  "me.security.app-lost-unsure": "Nyckeln kan inte visas igen. Välj Byt autentiseringsapp för att få en ny nyckel.",
+  "me.security.app-not-made": "Den gamla appen gäller fortfarande.",
+  "me.security.app-unsure": "Det är inte säkert vilken app som gäller. Behåll NortFox i båda apparna tills du har loggat in nästa gång.",
+  // "Återställning", its button, "Viktig att spara!", the tip, "Ladda ner
+  // kodfil" and the words of the box are established. Provisional: the
+  // card's text, the line that the code shows only now, the whole name of
+  // its "Kopiera", the file's name and its first line, what the box says
+  // when it is not ticked, and why a NortFox ID with a personnummer has no
+  // code. The last three say that the person may have no code that works:
+  // after a lost answer the code was made for certain, or may have been, and
+  // a code that showed went before the box was ticked. "Återställningskod", "Tillbaka" and
+  // "Fortsätt" are the recovery screen's.
+  "me.security.recovery": "Återställning",
+  "me.security.recovery-intro": "Med en återställningskod kan du byta personlig e-post eller mobilnummer utan att vara inloggad. En ny kod ersätter den gamla.",
+  "me.security.recovery-new": "Skapa en ny återställningskod",
+  "me.security.recovery-once": "Koden visas bara nu. Ingen kan visa den igen, inte heller vi.",
+  "me.security.recovery-important": "Viktig att spara!",
+  "me.security.recovery-tip":
+    "Tips: Spara den på ett säkert ställe där du lätt kan hitta den i framtiden som till exempel i en lösenordshanterare, onlinelagring eller skriv ut och lägg där du har andra viktiga papper.",
+  "me.security.recovery-copy": "Kopiera koden",
+  "me.security.recovery-file": "Ladda ner kodfil",
+  "me.security.recovery-file-name": "nortfox-aterstallningskod.txt",
+  "me.security.recovery-file-says": "Återställningskod för ett NortFox ID:",
+  "me.security.recovery-saved": "Jag bekräftar att jag sparar denna kod på en säker plats där jag kan hitta den senare om jag behöver den för att återställa mitt konto i framtiden.",
+  "me.security.recovery-not-saved": "Bekräfta att du har sparat koden.",
+  "me.security.recovery-locked": "Ditt NortFox ID har ett personnummer, och då gäller ingen återställningskod.",
+  "me.security.recovery-lost": "Koden kan inte visas igen. Den har redan ersatt den gamla, så du behöver en ny. Välj Skapa en ny återställningskod.",
+  "me.security.recovery-unsure": "Den gamla återställningskoden kan ha slutat gälla. Skapa en ny, så att du har en som gäller.",
+  "me.security.recovery-unsaved": "Den gamla återställningskoden gäller inte längre. Har du inte sparat den nya, skapa en till.",
 
   // Kontoaktivitet: the heading over the list, the line under it, and the
   // form of an event's line with the one thing that it is about are

@@ -93,11 +93,13 @@ import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useTexts } from "../app/texts.tsx";
 import type { FormMessage } from "../login/login-form.tsx";
+import { authenticatorKeyOf } from "../shared/authenticator-key.ts";
 import { PasswordField, TextField } from "../shared/fields.tsx";
 import { FocusedHeading } from "../shared/focused-heading.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
 import { PrivacyNotice } from "../shared/privacy-notice.tsx";
 import { QrCode } from "../shared/qr-code.tsx";
+import { SecretText } from "../shared/secret-text.tsx";
 import { fieldSaid, type Said } from "../shared/said.ts";
 import { SignInAgain } from "../shared/sign-in-again.tsx";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
@@ -486,17 +488,11 @@ function NewIdentity({
   );
 }
 
-/** The key of an otpauth URI, in groups of four for a person who cannot scan, whose lines break at the spaces between them; none when the URI holds none. */
-function keyOf(uri: string): { readonly key: string; readonly grouped: string } {
-  const key = new URLSearchParams(uri.slice(uri.indexOf("?") + 1)).get("secret") ?? "";
-  return { key, grouped: key.replace(/(.{4})(?=.)/gu, "$1 ") };
-}
-
 /** The new NortFox ID's TOTP secret, shown once: the QR code, the key, "Kopiera", and then "Logga in", which logs a live session out first (logsOut). */
 function SecretShownOnce({ uri, logsOut, onLand }: { readonly uri: string; readonly logsOut: boolean; readonly onLand: Land }) {
   const { t } = useTexts();
   const { online, recheck } = useOnline();
-  const { key, grouped } = keyOf(uri);
+  const { key, grouped } = authenticatorKeyOf(uri);
   // The key shows once: no reload while it does.
   useHoldsReload(true);
   return (
@@ -509,7 +505,7 @@ function SecretShownOnce({ uri, logsOut, onLand }: { readonly uri: string; reado
         <>
           <div className="flex flex-col gap-1">
             <p className="font-medium">{t("invitation.key")}</p>
-            <p className="font-num tabular-nums tracking-wider">{grouped}</p>
+            <SecretText>{grouped}</SecretText>
           </div>
           <Button type="button" variant="outline" className="h-10 self-start" onClick={() => void navigator.clipboard.writeText(key)}>
             {t("invitation.copy")}

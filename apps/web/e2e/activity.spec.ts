@@ -3,12 +3,13 @@
 // Kontoaktivitet through Caddy (issue #148, K1; docs/design/screens/
 // profile.md, section 3). A person of the spec's own, at example.org, signs
 // in with a wrong password and then with the right one and a TOTP code, and
-// changes the password through the client, in the same session, since the
-// screen for it is part 3's. Kontoaktivitet shows the three, newest first,
-// each on a card of its own with its time under it, in the words of the
-// issue's table, and the failed sign-in reads as failed in words. Another
-// person changes Språk in the user menu, and the list then says so first, in
-// the new language. The texts come from the catalogues.
+// changes the password through the client, in the same session: this spec is
+// of the list, and security.spec.ts changes it on the screen. Kontoaktivitet
+// shows the three, newest first, each on a card of its own with its time
+// under it, in the words of the issue's table, and the failed sign-in reads
+// as failed in words. Another person changes Språk in the user menu, and the
+// list then says so first, in the new language. The texts come from the
+// catalogues.
 
 import { randomUUID } from "node:crypto";
 import { translator } from "@nortfox/i18n";

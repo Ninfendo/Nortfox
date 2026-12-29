@@ -251,6 +251,7 @@ export default function RecoveryPage({ onLand }: RecoveryPageProps) {
             <EmailField label={t("recovery.email")} {...value("identifier")} />
             <TextField
               label={t("recovery.code")}
+              secret
               autoComplete="off"
               spellCheck={false}
               {...value("recoveryCode")}

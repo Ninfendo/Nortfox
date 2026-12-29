@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderHook } from "vitest-browser-react";
+import { render, renderHook } from "vitest-browser-react";
 import { SESSION, fakeClient, refusal } from "../../../test/fake-client.ts";
 import { held } from "../../../test/held.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
+import { CallFailed } from "../../api/call.ts";
 import { ClientContext } from "../../api/client.ts";
 import { SessionProvider } from "../../app/session.tsx";
-import { useChange, type ChangeOptions } from "./use-change.ts";
+import { useChange, useClosed, type ChangeOptions } from "./use-change.ts";
 
 const PASSWORD = "made-up-password-of-elin";
 const SAVED = { saved: true } as const;
@@ -33,11 +34,20 @@ const wrong = () => refusal(422, "verification-failed", "Made-up detail of verif
 const getSession = vi.fn(() => Promise.resolve(SESSION));
 const CLIENT = fakeClient({ getSession });
 
-/** The hook on the write `send`, on a page whose data cache is `cache`; `had` gives what the page has as a change is sent. */
-const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient(), had?: () => H) =>
-  renderHook(() => useChange<I, T, H>(send, had), {
+/** The hook on the write `send`, on a page whose data cache is `cache`; `had` gives what the page has as a change is sent, and `onUnsure` hears of one that the person gave up on and that may be made, with whether it is the function that the view gave last. */
+const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient(), had?: () => H, onUnsure?: (last: boolean) => void) => {
+  const given: (() => void)[] = [];
+  const tells = () => {
+    const tell = () => {
+      onUnsure?.(given.at(-1) === tell);
+    };
+    given.push(tell);
+    return tell;
+  };
+  return renderHook(() => useChange<I, T, H>(send, had, onUnsure && tells()), {
     wrapper: ({ children }) => createElement(ClientContext, { value: CLIENT }, createElement(SessionProvider, null, createElement(QueryClientProvider, { client: cache }, children))),
   });
+};
 
 /** The hook on a write that answers from `answers`, one for each call: a value, or an error to throw. It gives each call's input and key. */
 async function changeOf<I extends object = Named>(...answers: readonly unknown[]) {
@@ -347,10 +357,13 @@ describe("a change whose key the server still works on", () => {
 });
 
 describe("a change that ends after its view has closed", () => {
-  it("gives its answer still, since the change is made, and no failure", async () => {
+  it("gives its answer still, since the change is made, and no failure, but says that a refused one is not made", async () => {
     for (const [settle, ended] of [
       [(answer: Answer) => { answer.resolve(SAVED); }, { done: true, answer: SAVED }],
-      [(answer: Answer) => { answer.reject(wrong()); }, { done: false, failure: undefined }],
+      [(answer: Answer) => { answer.reject(wrong()); }, { done: false, failure: undefined, notMade: true }],
+      [(answer: Answer) => { answer.reject(refusal(429, "too-many-attempts", "Made-up.")); }, { done: false, failure: undefined, notMade: true }],
+      [(answer: Answer) => { answer.reject(dropped()); }, { done: false, failure: undefined }],
+      [(answer: Answer) => { answer.reject(inUse()); }, { done: false, failure: undefined }],
     ] as const) {
       const write = held<typeof SAVED>();
       const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
@@ -360,6 +373,46 @@ describe("a change that ends after its view has closed", () => {
       settle(write.answer());
       expect(await outcome).toEqual(ended);
     }
+  });
+
+  it.each([
+    { how: "after one with no answer, a 422 tells that neither was made", tries: [dropped()], last: wrong(), notMade: true },
+    { how: "after one with no answer, a 429 tells nothing", tries: [dropped()], last: refusal(429, "too-many-attempts", "Made-up."), notMade: undefined },
+    { how: "after one with no answer that a 422 settled, a 429 tells that none was made", tries: [dropped(), wrong()], last: refusal(429, "too-many-attempts", "Made-up."), notMade: true },
+  ])("of a try again whose view has closed: $how", async ({ tries, last, notMade }) => {
+    const write = held<typeof SAVED>();
+    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
+    for (const [index, failure] of tries.entries()) {
+      await hook.act(async () => {
+        const outcome = hook.result.current.run(NAME, true);
+        await expect.poll(() => write.keys).toHaveLength(index + 1);
+        write.answer().reject(failure);
+        await outcome;
+      });
+    }
+    const outcome = hook.result.current.run(NAME, true);
+    await expect.poll(() => write.keys).toHaveLength(tries.length + 1);
+    await hook.unmount();
+    write.answer().reject(last);
+    expect(await outcome).toEqual({ done: false, failure: undefined, notMade });
+    expect(new Set(write.keys).size).toBe(1);
+  });
+
+  it("says nothing of another change of its view that was refused, while the one before it may be made", async () => {
+    const write = held<typeof SAVED>();
+    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
+    await hook.act(async () => {
+      const first = hook.result.current.run(NAME);
+      await expect.poll(() => write.keys).toHaveLength(1);
+      write.answer().reject(dropped());
+      await first;
+    });
+    const outcome = hook.result.current.run({ ...NAME, name: "Vera Strand" });
+    await expect.poll(() => write.keys).toHaveLength(2);
+    await hook.unmount();
+    write.answer().reject(wrong());
+    expect(await outcome).toEqual({ done: false, failure: undefined });
+    expect(new Set(write.keys).size).toBe(2);
   });
 });
 
@@ -387,6 +440,8 @@ describe("a change that may be made though no answer came (issue #148)", () => {
   it.each([
     ["the server failed", refusal(500, "internal-error", "Made-up.")],
     ["the network dropped it", dropped()],
+    ["the network dropped it as the browser went offline", new CallFailed({ kind: "offline" })],
+    ["none came within 30 seconds", new CallFailed({ kind: "timeout" })],
   ])("when the person gives up on it, by closing its view, getMe and the session are read again at once, and once more after five seconds, since the server may be done with it only then: %s", async (_, failure) => {
     holdTimers();
     const { run, unmount } = await changeOf(failure);
@@ -399,14 +454,78 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     await expectOneMoreRead(read);
   });
 
-  it("a refusal of the next try settles nothing: the first may be made still", async () => {
+  it.each([
+    [429, "too-many-attempts"],
+    [503, "server-busy"],
+    [422, "idempotency-key-reused"],
+  ])("a %i %s to the next try settles nothing: the first may be made still", async (status, code) => {
     holdTimers();
-    const { run, unmount } = await changeOf(dropped(), refusal(429, "too-many-attempts", "Made-up."));
+    const { run, unmount, result } = await changeOf(dropped(), refusal(status, code, "Made-up."));
     const read = readsAgain();
     await run(NAME);
     await run(NAME, true);
+    expect(result.current.unsure).toBe(true);
     await unmount();
     expect(read()).toEqual(EACH_ONCE);
+  });
+
+  it("a 422 to the next try tells that the first one made nothing: the server looks for the key's answer before it checks. So nothing is read again, and the caller hears nothing", async () => {
+    const left = [dropped(), wrong()];
+    const onUnsure = vi.fn();
+    const hook = await hookOf<Named, unknown>(() => Promise.reject(left.shift() ?? new Error("One try too many.")), new QueryClient(), undefined, onUnsure);
+    const read = readsAgain();
+    const run = () => hook.act(async () => {
+      await hook.result.current.run(NAME, true);
+    });
+    await run();
+    expect(hook.result.current.unsure).toBe(true);
+    await run();
+    expect(hook.result.current.unsure).toBe(false);
+    await hook.unmount();
+    await aWhile();
+    expect(onUnsure).not.toHaveBeenCalled();
+    expect(read()).toEqual(NOTHING_READ);
+  });
+
+  it.each<readonly [string, (hook: Awaited<ReturnType<typeof changeOf<Named>>>) => Promise<unknown>]>([
+    ["another value", ({ run }) => run({ ...NAME, name: "Elin Kilvant" })],
+    ["a reset", ({ run, act, result }) => act(() => {
+      result.current.reset();
+    }).then(() => run(NAME))],
+  ])("a 422 to a change with a key of its own, after %s, tells nothing of the one before it", async (_, another) => {
+    holdTimers();
+    const hook = await changeOf(dropped(), wrong());
+    const read = readsAgain();
+    await hook.run(NAME);
+    await another(hook);
+    expect(new Set(hook.keys()).size).toBe(2);
+    expect(hook.result.current).toMatchObject({ unsure: true, failure: { problem: { code: "verification-failed" } } });
+    await hook.unmount();
+    expect(read()).toEqual(EACH_ONCE);
+  });
+
+  it("the view knows of it, from the try that got no answer until an answer has come, also when the failure's look has gone", async () => {
+    const { run, act, result } = await changeOf(wrong(), dropped(), SAVED);
+    await run(NAME);
+    expect(result.current.unsure).toBe(false);
+    await run(NAME);
+    expect(result.current.unsure).toBe(true);
+    await act(() => {
+      result.current.reset();
+    });
+    expect(result.current).toMatchObject({ unsure: true, failure: undefined });
+    await run(NAME);
+    expect(result.current.unsure).toBe(false);
+  });
+
+  it.each([401, 403])("a %i made nothing", async (status) => {
+    const { run, unmount, result } = await changeOf(refusal(status, status === 401 ? "authentication-required" : "permission-missing", "Made-up."));
+    const read = readsAgain();
+    await run(NAME);
+    expect(result.current.unsure).toBe(false);
+    await unmount();
+    await aWhile();
+    expect(read()).toEqual(NOTHING_READ);
   });
 
   it("nothing is read again after a refusal alone, after an answer to the first try or to another change's, or when nothing was sent", async () => {
@@ -486,10 +605,10 @@ describe("a change that may be made though no answer came (issue #148)", () => {
 
   it("a try that ends without an answer after its view has closed reads it again too, at once and once more after five seconds, and a refused one does not", async () => {
     holdTimers();
-    for (const [failure, reads, later] of [
-      [dropped(), EACH_ONCE, EACH_TWICE],
-      [inUse(), EACH_ONCE, EACH_TWICE],
-      [wrong(), NOTHING_READ, NOTHING_READ],
+    for (const [failure, reads, later, notMade] of [
+      [dropped(), EACH_ONCE, EACH_TWICE, undefined],
+      [inUse(), EACH_ONCE, EACH_TWICE, undefined],
+      [wrong(), NOTHING_READ, NOTHING_READ, true],
     ] as const) {
       getSession.mockClear();
       const write = held<typeof SAVED>();
@@ -500,7 +619,7 @@ describe("a change that may be made though no answer came (issue #148)", () => {
       await hook.unmount();
       expect(read()).toEqual(NOTHING_READ);
       write.answer().reject(failure);
-      expect(await outcome).toEqual({ done: false, failure: undefined });
+      expect(await outcome).toEqual({ done: false, failure: undefined, notMade });
       expect(read()).toEqual(reads);
       await vi.advanceTimersByTimeAsync(4990);
       expect(read()).toEqual(reads);
@@ -545,6 +664,70 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     await expectOneMoreRead(read);
   });
 
+  it("the caller hears of it too, once, as the view closes, or as the change ends without an answer after that", async () => {
+    for (const order of ["the change ends first", "the view closes first"]) {
+      const write = held<typeof SAVED>();
+      const onUnsure = vi.fn<(last: boolean) => void>();
+      const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), new QueryClient(), undefined, onUnsure);
+      let outcome: Promise<unknown> | undefined;
+      await hook.act(() => {
+        outcome = hook.result.current.run(NAME);
+      });
+      const ends = () => hook.act(async () => {
+        write.answer().reject(dropped());
+        await outcome;
+      });
+      for (const step of order === "the change ends first" ? [ends, hook.unmount] : [hook.unmount, ends]) {
+        // A view that draws itself again has not closed.
+        expect(onUnsure).not.toHaveBeenCalled();
+        await step();
+      }
+      expect(onUnsure.mock.calls).toEqual([[true]]);
+    }
+  });
+
+  it.each([
+    [422, "verification-failed"],
+    [429, "too-many-attempts"],
+  ])("the caller hears of it as the view closes, and not once more when a try again that ran then is refused: %i %s", async (status, code) => {
+    const write = held<typeof SAVED>();
+    const onUnsure = vi.fn();
+    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), new QueryClient(), undefined, onUnsure);
+    let outcome: Promise<unknown> | undefined;
+    const sends = () => hook.act(() => {
+      outcome = hook.result.current.run(NAME, true);
+    });
+    const ends = (error: Error) => hook.act(async () => {
+      write.answer().reject(error);
+      await outcome;
+    });
+    await sends();
+    await ends(dropped());
+    await sends();
+    await hook.unmount();
+    expect(onUnsure).toHaveBeenCalledTimes(1);
+    await ends(refusal(status, code, "Made-up."));
+    expect(onUnsure).toHaveBeenCalledTimes(1);
+  });
+
+  it("the caller hears nothing of a change that was refused or answered, or that was never sent", async () => {
+    for (const settles of [(answer: Answer) => { answer.reject(wrong()); }, (answer: Answer) => { answer.resolve(SAVED); }, undefined]) {
+      const write = held<typeof SAVED>();
+      const onUnsure = vi.fn();
+      const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options), new QueryClient(), undefined, onUnsure);
+      if (settles !== undefined) {
+        await hook.act(async () => {
+          const outcome = hook.result.current.run(NAME);
+          await Promise.resolve();
+          settles(write.answer());
+          await outcome;
+        });
+      }
+      await hook.unmount();
+      expect(onUnsure).not.toHaveBeenCalled();
+    }
+  });
+
   it("a try again whose view has closed as its answer comes reads both again after it too, since the answer may be the first try's", async () => {
     holdTimers();
     const write = held<typeof SAVED>();
@@ -565,5 +748,38 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     expect(await second).toEqual({ done: true, answer: SAVED });
     await vi.advanceTimersByTimeAsync(0);
     expect(read()).toEqual(EACH_TWICE);
+  });
+});
+
+describe("whether a view has closed", () => {
+  it("it has from the moment that it leaves the page: an answer that comes right then may hold a secret", async () => {
+    let closed: () => boolean = () => {
+      throw new Error("The view has not shown.");
+    };
+    let hides: () => void = () => undefined;
+    const View = () => {
+      closed = useClosed();
+      return createElement("hr");
+    };
+    const Place = () => {
+      const [shows, setShows] = useState(true);
+      hides = () => {
+        setShows(false);
+      };
+      return createElement("div", { id: "place" }, shows && createElement(View));
+    };
+    const { container } = await render(createElement(Place));
+    expect(closed()).toBe(false);
+    /** What the view says of itself as soon as its line has gone, before anything else runs on the page. */
+    const said = new Promise<boolean>((resolve) => {
+      new MutationObserver((_, watcher) => {
+        watcher.disconnect();
+        resolve(closed());
+      }).observe(container, { childList: true, subtree: true });
+    });
+    // As an answer does it, such as one that ends the session: in no press.
+    setTimeout(hides);
+    expect(await said).toBe(true);
+    expect(container.querySelector("hr")).toBeNull();
   });
 });

@@ -18,7 +18,9 @@
 // presses, as one that shows a password and hides it again. After a key or a
 // typed letter the next press is one of its own, and so is one after a press
 // that a key made, and one after a press that opened a list over its button:
-// the option that the person chooses stands there.
+// the option that the person chooses stands there. The page holds the button
+// weakly between the two: one that has gone, such as a dialog's, would keep
+// the dialog in memory, with the password that was typed in it.
 //
 // Enter that is held a little too long is the same slip on the keyboard,
 // which repeats the key about 30 times a second: each of these would press
@@ -31,13 +33,13 @@
 import { useEffect } from "react";
 
 /** The most time from the one press to the other, in milliseconds. The double-click of Windows is 500 at first, and the person may set it to 900. */
-const APART_MS = 700;
+export const APART_MS = 700;
 /** The most room between the two, in pixels: a finger does not fall on the same spot twice. */
 const NEAR_PX = 32;
 
 /** The last press on a button or a link. */
 interface Press {
-  readonly control: Element;
+  readonly control: WeakRef<Element>;
   readonly x: number;
   readonly y: number;
   readonly at: number;
@@ -53,7 +55,7 @@ export function useIgnoresSecondPress(): void {
     /** Whether the press is the second half of one on `first`, whose place holds something else now. */
     const isSecond = (event: MouseEvent, first: Press) =>
       (event.detail > 1 || (event.timeStamp - first.at <= APART_MS && Math.hypot(event.clientX - first.x, event.clientY - first.y) <= NEAR_PX)) &&
-      !first.control.contains(document.elementFromPoint(first.x, first.y));
+      first.control.deref()?.contains(document.elementFromPoint(first.x, first.y)) !== true;
     /** A mousedown moves the focus, and a click presses what stands there. Both are heard before the page hears them. */
     const press = (event: MouseEvent) => {
       if (last !== undefined && isSecond(event, last)) {
@@ -61,7 +63,7 @@ export function useIgnoresSecondPress(): void {
         event.stopPropagation();
       } else if (event.type === "click") {
         const control = (event.target as Element).closest("button:not([aria-haspopup]), a");
-        last = control === null || event.detail === 0 ? undefined : { control, x: event.clientX, y: event.clientY, at: event.timeStamp };
+        last = control === null || event.detail === 0 ? undefined : { control: new WeakRef(control), x: event.clientX, y: event.clientY, at: event.timeStamp };
       }
     };
     const key = (event: KeyboardEvent) => {

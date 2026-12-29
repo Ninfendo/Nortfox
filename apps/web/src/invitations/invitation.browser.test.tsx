@@ -27,6 +27,7 @@ import { NO_ANSWER, drawn, expectLastLine, linksOut, noAnswerFirst, placesAbove 
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
 import { isNews } from "../../test/tab-news.ts";
+import { textsToTranslate } from "../../test/translation.ts";
 import { openUserMenu } from "../../test/user-menu.ts";
 import { CallFailed } from "../api/call.ts";
 import { SKELETON_AFTER_MS } from "../app/loading.tsx";
@@ -478,6 +479,16 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await lastNameField().click();
     await userEvent.tab();
     await expect.element(passwordField()).toHaveFocus();
+  });
+
+  it("the key does not go with the page's other texts when the browser translates the page (rules.md, section 3)", async () => {
+    await renderApp(invitationClient().client, address);
+    await createIdentity();
+    await expect.element(page.getByText(GROUPED, { exact: true })).toBeVisible();
+    expect(textsToTranslate()).toContain(t("invitation.shown-once"));
+    for (const part of [SECRET, ...GROUPED.split(" ")]) {
+      expect(textsToTranslate()).not.toContain(part);
+    }
   });
 
   it("breaks the key only between its groups of four, never inside one, at 360 px and at 1280 px (rules.md, section 3)", async () => {
