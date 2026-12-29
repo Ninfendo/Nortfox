@@ -345,7 +345,7 @@ describe("Koppla on the link page", () => {
 
   it("shows the label isolated in the notice, as in the row", async () => {
     const server = serverWith();
-    const label = "‮elin‬ sten";
+    const label = "\u{202E}elin\u{202C} sten";
     server.linkOidc.mockImplementationOnce(() => {
       server.becomes({ ...server.me(), oidcLinks: [linkOf("google", label)] });
       return Promise.resolve();
