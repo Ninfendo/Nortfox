@@ -4,8 +4,11 @@
 // from Testbolaget Alfa AB to Testbolaget Beta AB in the switcher. No page
 // loads, the route stays, and nothing of Alfa is left in the page or in its
 // storage. The page has no IndexedDB database and no cache of the Cache
-// API, which the suite reads through Chromium's DevTools protocol. The fixture fails the test on a request that the app
-// must not make and on a violation of the CSP.
+// API, which the suite reads through Chromium's DevTools protocol. A switch
+// that the server took, whose answer is lost on its way, opens Beta all the
+// same: the page reads the session after it (issue #208). The fixture fails
+// the test on a request that the app must not make and on a violation of the
+// CSP.
 
 import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
@@ -43,4 +46,31 @@ test("switches from A to B with no page load, keeps the route, and leaves nothin
   // The browser names a database or a cache, and tells nothing of what it holds: nothing of the app goes there.
   expect(kept.databases).toEqual([]);
   expect(kept.caches).toEqual([]);
+});
+
+test("opens B by itself when the server took the switch and the connection broke before its answer came", async ({ page }) => {
+  const { alfa, beta } = world();
+  await signIn(page, "owner");
+  await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: new RegExp(`^${alfa.name}`) }).click();
+  const switcher = page.getByRole("button", { name: new RegExp(`^${alfa.name}`) });
+  await expect(switcher).toBeVisible();
+  let choices = 0;
+  await page.route(
+    ({ pathname }) => pathname === "/v1/session/company",
+    async (route) => {
+      choices += 1;
+      expect((await route.fetch()).status()).toBe(200);
+      await route.abort("connectionreset");
+    },
+  );
+
+  await switcher.click();
+  await page.getByRole("option", { name: new RegExp(`^${beta.name}`) }).first().click();
+  await expect(page.getByRole("button", { name: new RegExp(`^${beta.name}`) })).toBeVisible();
+
+  // One request, with no press on "Försök igen", and the switcher that opens again shows no failure of it.
+  expect(choices).toBe(1);
+  await page.getByRole("button", { name: new RegExp(`^${beta.name}`) }).click();
+  await expect(page.getByRole("option", { name: new RegExp(`^${beta.name}`) }).first()).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
