@@ -7,7 +7,7 @@
 // keeps six digits whatever is typed or pasted. The values are made up.
 
 import { message, sv, translator } from "@nortfox/i18n";
-import { useState, type ReactNode } from "react";
+import { StrictMode, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { takeClipboard } from "../../test/clipboard.ts";
@@ -25,6 +25,7 @@ const EMAIL = t("recovery.email");
 const MOBILE = t("recovery.new-mobile");
 const HINT = t("recovery.intro");
 const WRITTEN = t("recovery.email-missing");
+const AGAIN = t("outside.retry");
 
 /** The field that a test shows, with its value kept as a form keeps it, beside a text area that the test copies from. */
 function Kept({ children }: { readonly children: (value: string, onChange: (value: string) => void) => ReactNode }) {
@@ -33,6 +34,24 @@ function Kept({ children }: { readonly children: (value: string, onChange: (valu
     <>
       <textarea aria-label={CLIPBOARD} />
       {children(value, setValue)}
+    </>
+  );
+}
+
+/** The same field, which each press on a button beside it draws again. */
+function DrawnAgain({ children }: { readonly children: (value: string, onChange: (value: string) => void) => ReactNode }) {
+  const [, setDrawn] = useState(0);
+  return (
+    <>
+      <Kept>{children}</Kept>
+      <button
+        type="button"
+        onClick={() => {
+          setDrawn((drawn) => drawn + 1);
+        }}
+      >
+        {AGAIN}
+      </button>
     </>
   );
 }
@@ -85,6 +104,51 @@ describe("the password field", () => {
     await expect.element(input(PASSWORD)).toHaveAttribute("autocomplete", autoComplete);
     await expect.element(input(PASSWORD)).toHaveAttribute("spellcheck", "false");
     await expect.element(input(PASSWORD)).not.toHaveAttribute("inputmode");
+  });
+
+  it.each(["current-password", "new-password"] as const)("says autocomplete=off while it shows its password, so the browser writes no copy of it to disk, and %s again once it hides it", async (autoComplete) => {
+    await renderInLanguage("sv", <PasswordField label={PASSWORD} autoComplete={autoComplete} value={TYPED} onChange={() => undefined} />);
+    const toggle = page.getByRole("button", { name: t("login.show-password"), exact: true });
+    const now = () => ["type", "autocomplete"].map((name) => input(PASSWORD).element().getAttribute(name));
+    // Each look that the field has, since the browser may write what it holds at any moment.
+    const had = [now()];
+    const watcher = new MutationObserver(() => {
+      had.push(now());
+    });
+    watcher.observe(input(PASSWORD).element(), { attributeFilter: ["type", "autocomplete"] });
+    await toggle.click();
+    await expect.element(input(PASSWORD)).toHaveAttribute("type", "text");
+    await toggle.click();
+    await expect.element(input(PASSWORD)).toHaveAttribute("type", "password");
+    watcher.disconnect();
+    expect(had).toEqual([["password", autoComplete], ["text", "off"], ["password", autoComplete]]);
+  });
+});
+
+describe("a phone's keyboard", () => {
+  /** What the field tells it, which else begins the text with a capital, and puts words that it knows in the place of others. */
+  const told = (label: string) => ["autocapitalize", "autocorrect"].map((name) => input(label).element().getAttribute(name));
+
+  it.each(["current-password", "new-password"] as const)("leaves a password as it is typed, also while the field shows it: %s", async (autoComplete) => {
+    await renderInLanguage("sv", <PasswordField label={PASSWORD} autoComplete={autoComplete} value={TYPED} onChange={() => undefined} />);
+    expect(told(PASSWORD)).toEqual(["none", "off"]);
+    await page.getByRole("button", { name: t("login.show-password"), exact: true }).click();
+    await expect.element(input(PASSWORD)).toHaveAttribute("type", "text");
+    expect(told(PASSWORD)).toEqual(["none", "off"]);
+  });
+
+  it("leaves an address and a secret as they are typed, and helps with any other text", async () => {
+    await renderInLanguage(
+      "sv",
+      <>
+        <EmailField label={EMAIL} value="" onChange={() => undefined} />
+        <TextField label={CODE} secret spellCheck={false} value="" onChange={() => undefined} />
+        <TextField label={TEXT} value="" onChange={() => undefined} />
+      </>,
+    );
+    expect(told(EMAIL)).toEqual(["none", "off"]);
+    expect(told(CODE)).toEqual([null, "off"]);
+    expect(told(TEXT)).toEqual([null, null]);
   });
 });
 
@@ -154,6 +218,63 @@ describe("the text fields", () => {
     await renderInLanguage("sv", field(WRITTEN));
     await expect.element(input(TEXT)).toHaveAccessibleDescription(WRITTEN);
     await expect.element(page.getByRole("alert")).toHaveTextContent(WRITTEN);
+  });
+});
+
+describe("a secret's field", () => {
+  const SECRET = "417305";
+
+  it.each<readonly [string, string, (value: string, onChange: (value: string) => void) => ReactNode]>([
+    ["a password", PASSWORD, (value, onChange) => <PasswordField label={PASSWORD} autoComplete="new-password" value={value} onChange={onChange} />],
+    ["a one-time code", CODE, (value, onChange) => <CodeField label={CODE} value={value} onChange={onChange} />],
+    ["a text that its form calls a secret", TEXT, (value, onChange) => <TextField label={TEXT} secret value={value} onChange={onChange} />],
+  ])("%s stands in no attribute, so the page's HTML does not hold it: as it is typed, once its field is left, and when the page is drawn again", async (_, label, draws) => {
+    await renderInLanguage("sv", <DrawnAgain>{draws}</DrawnAgain>);
+    await userEvent.click(input(label));
+    for (const digit of SECRET) {
+      await userEvent.keyboard(digit);
+      expect(document.documentElement.outerHTML).not.toMatch(/value="[^"]*4/u);
+    }
+    await userEvent.click(page.getByRole("button", { name: AGAIN, exact: true }));
+    await expect.element(input(label)).toHaveValue(SECRET);
+    expect(input(label).element().getAttribute("value") ?? "").toBe("");
+    expect(document.documentElement.outerHTML).not.toContain(SECRET);
+    // It can be edited, and emptied, as any other.
+    await userEvent.click(input(label));
+    await userEvent.keyboard("{End}{Backspace}");
+    await expect.element(input(label)).toHaveValue(SECRET.slice(0, -1));
+    await userEvent.fill(input(label), "");
+    await expect.element(input(label)).toHaveValue("");
+  });
+
+  it("one that stands on the page with its value from the start has none in its attribute either", async () => {
+    await renderInLanguage("sv", <CodeField label={CODE} value={SECRET} onChange={() => undefined} />);
+    await expect.element(input(CODE)).toHaveValue(SECRET);
+    expect(document.documentElement.outerHTML).not.toContain(SECRET);
+  });
+
+  it("holds nothing more once it has gone from the page, nor leads to what stood around it, such as a key: something may keep the field, as React keeps the last one that had the focus", async () => {
+    const shown = await renderInLanguage(
+      "sv",
+      <>
+        <PasswordField label={PASSWORD} autoComplete="current-password" value={SECRET} onChange={() => undefined} />
+        <CodeField label={CODE} value={SECRET} onChange={() => undefined} />
+        <TextField label={TEXT} value={SECRET} onChange={() => undefined} />
+      </>,
+    );
+    const fields = [PASSWORD, CODE, TEXT].map((label) => input(label).element() as HTMLInputElement);
+    const have = () => fields.map(({ value, parentElement }) => [value, parentElement !== null]);
+    expect(have()).toEqual([[SECRET, true], [SECRET, true], [SECRET, true]]);
+    await shown.unmount();
+    // The last one holds no secret, and is left as it was.
+    expect(have()).toEqual([["", false], ["", false], [SECRET, true]]);
+  });
+
+  it("keeps what it holds while it stays on the page, also in development, where React's StrictMode does once as the field comes what it does as the field goes", async () => {
+    await renderInLanguage("sv", <StrictMode><CodeField label={CODE} value={SECRET} onChange={() => undefined} /></StrictMode>);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.element(input(CODE)).toHaveValue(SECRET);
+    await expect.element(input(CODE)).toBeVisible();
   });
 });
 

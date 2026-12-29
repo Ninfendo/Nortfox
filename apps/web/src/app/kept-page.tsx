@@ -20,7 +20,9 @@
 // hidden, or the code's field of a next step that was not. Else it goes to
 // where it was in the page; and when that has gone, to where the page
 // starts: its heading, its message or its first field. So it never falls to
-// the body.
+// the body. What was there then is held weakly: the page may drop a view
+// while it is hidden, as when the browser leaves it, and a view may show a
+// secret (me/shared/secret-views.ts).
 //
 // The hiding does not reach what such a page draws outside itself in the
 // document, over everything, such as a dialog or an open list. Its owner asks
@@ -53,7 +55,7 @@ export interface KeptPageProps {
 export function KeptPage({ over, children }: KeptPageProps) {
   const own = useRef<HTMLDivElement>(null);
   // As the page was hidden: the element that had focus, the code's field, and then the answers that were there.
-  const before = useRef<readonly (Element | null)[] | undefined>(undefined);
+  const before = useRef<readonly (WeakRef<Element> | null)[] | undefined>(undefined);
   const hidden = over !== undefined;
   // Each look that shows, another one after a try that failed too, and the page once it shows again.
   useLayoutEffect(() => {
@@ -64,13 +66,13 @@ export function KeptPage({ over, children }: KeptPageProps) {
     // so only when it is refused.
     const code = document.querySelector("[autocomplete^=one]");
     if (hidden) {
-      before.current ??= [document.activeElement, code, ...answers];
+      before.current ??= [document.activeElement, code, ...answers].map((one) => one && new WeakRef(one));
       const look = own.current?.previousElementSibling;
       if (look?.contains(document.activeElement) !== true) {
         focuses(look?.querySelector(START) ?? look?.querySelector("main"));
       }
     } else if (before.current !== undefined) {
-      const [focused, codeThen, ...were] = before.current;
+      const [focused, codeThen, ...were] = before.current.map((one) => one?.deref());
       before.current = undefined;
       [...answers.filter((answer) => !were.includes(answer)), code === codeThen ? null : code, focused, document.querySelector(START)].some(focuses);
     }

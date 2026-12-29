@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useState } from "react";
+import { StrictMode, useCallback, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
-import { closeAll, useSecretView } from "./secret-views.ts";
+import { page, userEvent } from "vitest/browser";
+import { heldByReact } from "../../../test/in-memory.ts";
+import { closeAll, useSecretBox, useSecretView, type SecretBox } from "./secret-views.ts";
 
 const FIRST = "MADE-UP-SECRET-ONE";
 const SECOND = "MADE-UP-SECRET-TWO";
@@ -20,6 +22,32 @@ function View({ secret, onClose }: { readonly secret: string; readonly onClose?:
         },
   );
   return <p data-testid="view">{shown}</p>;
+}
+
+/** A made-up form that stays on the page when it closes, as "Byt lösenord" does: its close empties the field. */
+function Form() {
+  const [typed, setTyped] = useState({ text: "" });
+  useSecretView(
+    useCallback(() => {
+      setTyped({ text: "" });
+    }, []),
+  );
+  return (
+    <input
+      value={typed.text}
+      onChange={(event) => {
+        setTyped({ text: event.target.value });
+      }}
+    />
+  );
+}
+
+const EMPTY = { key: "" };
+
+/** A made-up view of a secret that an answer brought. */
+function BoxView({ box }: { readonly box: SecretBox<{ readonly key: string }> }) {
+  useSecretBox(box, EMPTY);
+  return <p>{box.secret.key}</p>;
 }
 
 /** What the page's document holds. */
@@ -76,6 +104,15 @@ describe("the open views that hold a secret", () => {
     expect(html()).not.toContain(SECOND);
   });
 
+  it("pagehide takes what was typed in a form that stays from both of React's copies of it, since nothing draws the page again while the browser keeps it", async () => {
+    await render(<Form />);
+    await userEvent.fill(page.getByRole("textbox"), FIRST);
+    expect(heldByReact(FIRST)).not.toEqual([]);
+    leave();
+    expect(heldByReact(FIRST)).toEqual([]);
+    await expect.element(page.getByRole("textbox")).toHaveValue("");
+  });
+
   it("closeAll closes every view", async () => {
     const closed = vi.fn();
     await render(
@@ -91,5 +128,16 @@ describe("the open views that hold a secret", () => {
     // Each is closed once: what has closed is no longer there to close.
     closeAll();
     expect(closed).toHaveBeenCalledTimes(2);
+  });
+
+  it("a box is emptied as its view goes from the page without closing, and not while the view stays, also in React's development mode, which takes each view's effects away once and gives them back", async () => {
+    const box: SecretBox<{ readonly key: string }> = { secret: { key: FIRST } };
+    const shown = await render(<StrictMode><BoxView box={box} /></StrictMode>);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(box.secret.key).toBe(FIRST);
+    await shown.rerender(<StrictMode><BoxView box={box} /></StrictMode>);
+    expect(html()).toContain(FIRST);
+    await shown.unmount();
+    expect(box.secret).toBe(EMPTY);
   });
 });

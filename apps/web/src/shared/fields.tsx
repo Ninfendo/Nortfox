@@ -10,14 +10,32 @@
 // six digits and drops every other character, as typed or pasted. No secret
 // is checked for spelling: a browser's checker may send the text it checks
 // to a server, so the password, the one-time code and the recovery code say
-// spellcheck="false". An e-mail address's field is a text field with an
-// address's keyboard (EmailField), never type="email". A field has a name
-// only when its form gives it one, as the login form does: a browser may
-// save what a field with a name it knows holds, such as a personnummer.
+// spellcheck="false". Nor may a phone's keyboard put a word that it knows in
+// the place of what is typed in such a field, or in an address's, so both say
+// autocorrect="off". A password says autocapitalize="none" too: while it
+// shows, its field is a text field, which an iPhone begins with a capital.
+// Nor does the page's HTML hold a secret: React writes what a
+// field holds in its value attribute too, and a secret's field keeps that
+// one empty (`secret`). Such a field is emptied as it goes from the page:
+// React keeps the last text field that had the focus until the focus moves,
+// which it never does on a page that the browser keeps for Back. An e-mail
+// address's field is a text field with an address's keyboard (EmailField),
+// never type="email". A field has a name only when its form gives it one, as
+// the login form does: a browser may save what a field with a name it knows
+// holds, such as a personnummer.
+//
+// While "Visa lösenord" is on, the password's field is a text field. Chromium
+// writes what a text field holds to its session file on disk, for a tab that
+// is opened again, and the password would stay there after the sign-out. It
+// leaves out a field that says autocomplete="off". So the password's field
+// says that while it shows its text, and else what a password manager knows
+// it by. In a form with two passwords both say it while either shows: a
+// browser that finds one of them by its name takes that one for the only
+// password, and asks for no more (me/security/password-card.tsx).
 
 import { Button, Field, FieldDescription, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { Eye, EyeOff } from "lucide-react";
-import { useId, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { useTexts } from "../app/texts.tsx";
 import { wordsOf, type Said } from "./said.ts";
 
@@ -33,7 +51,9 @@ export interface TextFieldProps {
   readonly autoComplete?: string | undefined;
   readonly inputMode?: "numeric" | "email" | "tel" | undefined;
   readonly maxLength?: number | undefined;
-  /** False for a secret, which the browser's spell checker must not read, and for an address; the browser's own choice by default. */
+  /** Whether it holds a secret, which stands in no attribute then, as in a password's field and a code's. */
+  readonly secret?: true | undefined;
+  /** False for a secret, which the browser's spell checker must not read, and for an address, neither of which a phone's keyboard may correct; the browser's own choice by default. */
   readonly spellCheck?: false | undefined;
   /** "none" for text whose first letter the browser must leave as typed; the browser's own choice by default. */
   readonly autoCapitalize?: "none" | undefined;
@@ -51,6 +71,42 @@ export interface TextFieldProps {
   readonly after?: ReactNode;
 }
 
+/**
+ * What a secret's field does that another does not, from the place that it
+ * stands in.
+ *
+ * It keeps what it holds out of its value attribute, and so out of the page's
+ * HTML. React sets `defaultValue`, which is that attribute, as it draws the
+ * field, and again after each letter. The field is given one of its own that
+ * keeps nothing. Its value is untouched.
+ *
+ * Once it has gone from the page it holds nothing, and stands in nothing, so
+ * what keeps it keeps neither the secret nor what stood around it, such as
+ * the key of an authenticator app over its code. It asks whether it has gone:
+ * React's StrictMode, in development, runs this for a field that stays too.
+ */
+function useSecretField(secret: true | undefined): RefObject<HTMLDivElement | null> {
+  const place = useRef<HTMLDivElement>(null);
+  const fieldOf = () => (secret ? place.current?.querySelector("input") : undefined);
+  useLayoutEffect(() => {
+    const field = fieldOf();
+    if (field) {
+      field.removeAttribute("value");
+      Object.defineProperty(field, "defaultValue", { configurable: true, get: () => "", set: () => undefined });
+    }
+  }, [secret]);
+  useEffect(() => {
+    const field = fieldOf();
+    return () => {
+      if (field?.isConnected === false) {
+        field.value = "";
+        field.remove();
+      }
+    };
+  }, [secret]);
+  return place;
+}
+
 export function TextField({
   label,
   name,
@@ -61,6 +117,7 @@ export function TextField({
   autoComplete,
   inputMode,
   maxLength,
+  secret,
   spellCheck,
   autoCapitalize,
   hint,
@@ -73,11 +130,12 @@ export function TextField({
 }: TextFieldProps) {
   const texts = useTexts();
   const id = useId();
+  const place = useSecretField(secret);
   const below = error ?? hint;
   return (
     <Field data-invalid={error !== undefined}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <div className="relative">
+      <div ref={place} className="relative">
         <Input
           ref={inputRef}
           id={id}
@@ -88,6 +146,7 @@ export function TextField({
           inputMode={inputMode}
           maxLength={maxLength}
           spellCheck={spellCheck}
+          autoCorrect={spellCheck === false ? "off" : undefined}
           autoCapitalize={autoCapitalize}
           value={value}
           readOnly={readOnly}
@@ -105,7 +164,7 @@ export function TextField({
   );
 }
 
-export type EmailFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "spellCheck" | "autoCapitalize">;
+export type EmailFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "secret" | "spellCheck" | "autoCapitalize">;
 
 /**
  * An e-mail address, as the person types it. With type="email" Chromium
@@ -118,20 +177,36 @@ export function EmailField(props: EmailFieldProps) {
   return <TextField {...props} autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} />;
 }
 
-export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "spellCheck" | "autoCapitalize"> & {
-  /** current-password where the person gives the password, new-password where they choose one. */
+export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "secret" | "spellCheck" | "autoCapitalize"> & {
+  /** current-password where the person gives the password, new-password where they choose one. The field says "off" while it shows its text. */
   readonly autoComplete: "current-password" | "new-password";
 };
 
 /** A password, with "Visa lösenord" inside the field on its right (rules.md, section 3). */
 export function PasswordField(props: PasswordFieldProps) {
-  const { t } = useTexts();
   const [shown, setShown] = useState(false);
+  return <ToggledPasswordField {...props} hides={!shown} shown={shown} onShown={setShown} />;
+}
+
+export type ToggledPasswordFieldProps = PasswordFieldProps & {
+  readonly shown: boolean;
+  /** The person has pressed "Visa lösenord". */
+  readonly onShown: (shown: boolean) => void;
+  /** Whether it says its autoComplete: every password of its form is hidden. */
+  readonly hides: boolean;
+};
+
+/** The same for a form that keeps whether it shows, since it has two passwords, or empties the field and hides what is typed next. */
+export function ToggledPasswordField({ shown, onShown, hides, autoComplete, ...props }: ToggledPasswordFieldProps) {
+  const { t } = useTexts();
   return (
     <TextField
       {...props}
       type={shown ? "text" : "password"}
+      autoComplete={hides ? autoComplete : "off"}
+      secret
       spellCheck={false}
+      autoCapitalize="none"
       className="h-10 pe-10"
       after={
         <Button
@@ -142,7 +217,7 @@ export function PasswordField(props: PasswordFieldProps) {
           aria-label={t("login.show-password")}
           aria-pressed={shown}
           onClick={() => {
-            setShown(!shown);
+            onShown(!shown);
           }}
         >
           {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
@@ -152,7 +227,7 @@ export function PasswordField(props: PasswordFieldProps) {
   );
 }
 
-export type CodeFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "maxLength" | "spellCheck" | "autoCapitalize">;
+export type CodeFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "maxLength" | "secret" | "spellCheck" | "autoCapitalize">;
 
 /** A one-time code of six digits: one field, every other character dropped, a pasted code taken whole (rules.md, section 3). */
 export function CodeField({ onChange, ...props }: CodeFieldProps) {
@@ -161,6 +236,7 @@ export function CodeField({ onChange, ...props }: CodeFieldProps) {
       {...props}
       autoComplete="one-time-code"
       inputMode="numeric"
+      secret
       spellCheck={false}
       className="h-10 font-num tabular-nums tracking-wider"
       onChange={(value) => {

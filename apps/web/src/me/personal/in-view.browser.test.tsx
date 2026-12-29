@@ -16,24 +16,15 @@ import { page, userEvent } from "vitest/browser";
 import { SESSION, NO_METHODS, deferred, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { CODE, PASSWORD, WRONG_CODE, button, field, notice, open, password, personServer, profileOf, row, valueOf, verify } from "../../../test/personal-rows.ts";
+import { RING, inWindow, placeAt, placeLow } from "../../../test/in-window.ts";
 import { renderApp } from "../../../test/render-app.tsx";
 import { tapWithAStillFinger } from "../../../test/still-press.ts";
+import { focusText } from "../shared/in-view.ts";
 
 const PIN = "19900101-2385";
 const WITH_BANKID: Partial<Operations> = { getLoginMethods: () => Promise.resolve({ ...NO_METHODS, bankId: true }) };
-/** The focus ring's 2 px, 2 px from the control (docs/design/rules.md, section 9). */
-const RING = 4;
 
 const dialogs = () => page.getByRole("dialog").elements();
-/** Whether the element stands whole in the window, with room for `around` px over and under it. */
-function inWindow(element: Element | null | undefined, around = 0): boolean {
-  const { top, bottom } = element?.getBoundingClientRect() ?? { top: -Infinity, bottom: Infinity };
-  return top >= around && bottom <= window.innerHeight - around;
-}
-/** Scrolls the page until the element's top stands `top` px from the window's top, or as near as the page can. */
-function placeAt(element: Element, top: number): void {
-  window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - top);
-}
 
 async function shown(client: Operations) {
   await renderApp(client, "/me");
@@ -68,7 +59,7 @@ describe("after a saved change, Ändra has the focus inside the window", () => {
     await shown(personServer().client());
     // As low in the window as the browser leaves it.
     const change = button("Ändra mobilnummer");
-    placeAt(change.element(), height - change.element().getBoundingClientRect().height - RING);
+    placeLow(change.element());
     (change.element() as HTMLElement).focus({ preventScroll: true });
     await userEvent.keyboard("{Enter}");
     await expect.element(field("Mobilnummer")).toHaveFocus();
@@ -180,6 +171,67 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
       await expect.element(password()).toHaveFocus();
       await expect.poll(() => [inDialog(said(why)), inDialog(password().element(), RING)]).toEqual([true, true]);
     }
+  });
+
+  it.each([
+    { how: "higher than the window", more: undefined },
+    { how: "higher than the dialog alone", more: 10 },
+    { how: "lower than the dialog", more: 200 },
+  ])("why the server gave no answer, over the fields, from its start: a look that is $how", async ({ more }) => {
+    await page.viewport(360, 500);
+    await setDefaultFontSize(32);
+    const { client, updateMe } = personServer();
+    updateMe.mockImplementation(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await shown(client());
+    await open("Ändra namn");
+    await userEvent.fill(field("Förnamn"), "Elina");
+    const look = () => dialogs()[0]?.querySelector("form > [tabindex='-1']");
+    const fails = async () => {
+      await userEvent.click(button("Spara"));
+      await expect.element(password()).toHaveFocus();
+      await userEvent.fill(password(), PASSWORD);
+      low(button("Verifiera").element());
+      await userEvent.click(button("Verifiera"));
+      await expect.poll(look).toBeTruthy();
+      await expect.poll(() => document.activeElement).toBe(look());
+    };
+    await fails();
+    if (more !== undefined) {
+      // The look is as high as the font makes it, and the window is now as high as the row says.
+      const high = look()?.getBoundingClientRect().height ?? 0;
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(dialogs).toEqual([]);
+      await page.viewport(360, Math.ceil(high) + more);
+      await fails();
+    }
+    const box = dialogs()[0] ?? document.body;
+    const { top, height } = look()?.getBoundingClientRect() ?? { top: -Infinity, height: 0 };
+    expect([height > window.innerHeight, height > box.clientHeight]).toEqual([more === undefined, more !== 200]);
+    expect(top).toBeGreaterThanOrEqual(box.getBoundingClientRect().top);
+    expect(top).toBeLessThan(box.getBoundingClientRect().bottom - 100);
+    expect(inDialog(look())).toBe(more === 200);
+  });
+
+  it.each([
+    ["whose end shows", 120],
+    ["whose middle shows", 10],
+    ["over what shows", 1000],
+  ])("a text %s, higher than its dialog and lower than the window, shows from its start", (_, scrolled) => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.style.cssText = "position: fixed; top: 0; height: 200px; overflow-y: auto";
+    const text = document.createElement("p");
+    text.tabIndex = -1;
+    text.style.cssText = "height: 220px; margin-bottom: 1000px";
+    dialog.append(text);
+    document.body.append(dialog);
+    onTestFinished(() => {
+      dialog.remove();
+    });
+    dialog.scrollTop = scrolled;
+    focusText(text);
+    expect(document.activeElement).toBe(text);
+    expect(text.getBoundingClientRect().top).toBe(0);
   });
 
   it.each(WINDOWS)("Personnummer: $width x $height, a font of 32 px", async ({ width, height }) => {

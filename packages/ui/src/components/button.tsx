@@ -41,6 +41,12 @@ export const buttonVariants = cva(
 export type ButtonProps = ButtonPrimitive.Props &
   VariantProps<typeof buttonVariants> & {
     /**
+     * Whether the reason of `disabledReason` is the button's description
+     * alone, with no tooltip: for a button beside a text that says something
+     * else of it, such as that its change has just been saved.
+     */
+    readonly withoutTip?: boolean | undefined;
+    /**
      * The button's action runs: it keeps its label, gains a spinner and
      * aria-busy, and takes no click until it is done (plan 2.9).
      */
@@ -62,6 +68,7 @@ export function Button({
   className,
   variant,
   size,
+  withoutTip = false,
   busy = false,
   disabledReason,
   disabled,
@@ -77,7 +84,7 @@ export function Button({
   // The button while the pointer is over it, and while it has focus: its reason shows then, also one that comes later.
   const [hovered, setHovered] = useState<HTMLElement | undefined>(undefined);
   const [focused, setFocused] = useState<HTMLElement | undefined>(undefined);
-  const control = hovered ?? focused;
+  const control = withoutTip ? undefined : (hovered ?? focused);
   const hide = useCallback(() => {
     setHovered(undefined);
     setFocused(undefined);

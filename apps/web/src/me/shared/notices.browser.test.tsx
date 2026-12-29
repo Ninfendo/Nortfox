@@ -109,6 +109,28 @@ describe("the page's own notices", () => {
     await expect.element(region()).toBeEmptyDOMElement();
   });
 
+  it("tells who says one whether a page of /me is there for it", async () => {
+    const heard: boolean[] = [];
+    let says: () => void = () => undefined;
+    function Tells() {
+      const { say } = useNotices();
+      says = () => heard.push(say(SAVED));
+      return null;
+    }
+    const shown = await renderInLanguage(
+      "sv",
+      <NoticesProvider>
+        <NoticeRegion section="/me" />
+        <Tells />
+      </NoticesProvider>,
+    );
+    says();
+    await expect.element(region()).toHaveTextContent(ME_TEXTS.sv.text(SAVED));
+    await shown.unmount();
+    says();
+    expect(heard).toEqual([true, false]);
+  });
+
   it("needs a NoticesProvider, which keeps them above the sections", async () => {
     function Probe() {
       let error = "";

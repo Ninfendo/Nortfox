@@ -40,6 +40,7 @@ import { PersonalPage } from "./personal/personal-page.tsx";
 import { PrivacyPage } from "./privacy/privacy-page.tsx";
 import { ProfileLayout } from "./profile-layout.tsx";
 import { SECTIONS, isSet, listedSections, type Section } from "./sections.ts";
+import { SecurityPage } from "./security/security-page.tsx";
 import { NoticesProvider } from "./shared/notices.tsx";
 import { useInstallQuery } from "./shared/session-query.ts";
 import { TermsPage } from "./terms/terms-page.tsx";
@@ -52,6 +53,7 @@ function Anew({ children }: { readonly children: ReactNode }) {
 /** What each section shows under its heading. */
 const PAGES = {
   "/me": (session) => <PersonalPage session={session} />,
+  "/me/security": (session) => <SecurityPage session={session} />,
   "/me/activity": (session) => (
     <Anew>
       <ActivityPage key={keyOf(session)} />
