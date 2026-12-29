@@ -316,7 +316,7 @@ describe("a name that somebody else wrote", () => {
     // Signs that are drawn as « and » are.
     ...Array.from("\u1809\u226A\u226B\u27EA\u27EB\u2AA1\u2AA2\u300A\u300B"),
     // Two of a small raised stroke that is no quotation mark, and one beside a single quote.
-    ...Array.from("\u02BF\u02D1\u02D2\u02D3\u02D9\u02E1\u02F9\u02FA\u0559\u055C\u06E5\u0824\u0828\u0971\u1C78\u1C7E\u1D35\u1DA5\u1DA6\u207D\u207E\u2E22\u2E23\u2E2F\u2E59\u2E5A\uA67F\uA717\uA718\uA724\uA725\uFBB2\uFE10\uFE11\uFE45\uFE46\u{10107}\u{1056F}\u{10782}\u{107B6}\u{10A50}\u{10EAD}\u{11A41}\u{11C43}\u{1D105}\u{1D112}\u{1D13E}\u{1D18C}\u{1D19B}\u{1D19E}\u{1D19F}\u{1D1A0}\u{1D1A5}\u{1D1A8}\u{1D1B4}\u{1D1B5}\u{1D1C1}\u{1D1C2}\u{1D1C3}\u{1E94B}", (stroke) => [stroke + stroke, `\u2019${stroke}`]).flat(),
+    ...Array.from("\u02BF\u02D1\u02D2\u02D3\u02D9\u02E1\u02F9\u02FA\u0559\u055C\u06E5\u0824\u0828\u0971\u1C78\u1C7E\u1D35\u1DA5\u1DA6\u207D\u207E\u2E22\u2E23\u2E2F\u2E59\u2E5A\uA67F\uA717\uA718\uA719\uA71A\uA720\uA724\uA725\uFBB2\uFE10\uFE11\uFE45\uFE46\u{10107}\u{1056F}\u{10782}\u{107B6}\u{10A50}\u{10EAD}\u{11A41}\u{11C43}\u{1D105}\u{1D112}\u{1D13E}\u{1D18C}\u{1D19B}\u{1D19E}\u{1D19F}\u{1D1A0}\u{1D1A5}\u{1D1A8}\u{1D1B4}\u{1D1B5}\u{1D1C1}\u{1D1C2}\u{1D1C3}\u{1E94B}", (stroke) => [stroke + stroke, `\u2019${stroke}`]).flat(),
     // Two of a sign that is drawn as ‹ or › is, and one beside a single quote.
     ...Array.from("\u02C2\u02C3\u1808\u2329\u232A\u276E\u276F\u27E8\u27E9\u3008\u3009", (angle) => [angle + angle, `\u2019${angle}`]).flat(),
     "''",
@@ -331,7 +331,11 @@ describe("a name that somebody else wrote", () => {
     "\u2019\u2060\uFE0F\u2019",
     // The spaces that are narrower than a word's in the page's font. \u2004, \u2007 and \u2008 are wider, so they part two single quotes as a word's space does.
     ...Array.from("\u2005\u2006\u2009\u200A\u202F\u205F", (space) => `\u2019${space}\u2019`),
+    // Signs that take no width, so the two quotes stand as close as with nothing between them.
+    ...Array.from("\u0605\u070F\u23E1\u2E0F\u2E10\u2E11\uA721\uA8FA", (sign) => `\u2019${sign}\u2019`),
     "\u2019\u200A\u200B\u200A\u2019",
+    // Small raised letters of other scripts with no letter of their own beside them: two, and one beside a single quote.
+    ...Array.from("\u0674\u1483\u1484\u14A1\u14A2\u1505\u1506\u1507\u1508\u1509\u150A\u153E\u15AE\u16CC\u16CD\u1843\u18D6\u18D7\u18D8\u18D9\u18DA\u18DE\u18DF\uFC5E\uFC63\uFE70\uFE72\uFE74\uFE76\uFE78\uFE7A\uFE7C\uFE7E\u{109F6}\u{10FE9}\u{1BC80}\u{1BC82}\u{1BC84}\u{1BC88}", (letter) => [letter + letter, `\u2019${letter}`, `${letter}\u200B${letter}`]).flat(),
     "\u2019\u0315",
     "\u2019\u0313",
     "\u2019\u200A\u0301",
@@ -380,8 +384,12 @@ describe("a name that somebody else wrote", () => {
     }),
     ["U+030B on U+FEFF after a letter", "\uFEFF\u030B", "\uFEFF’"],
     ["U+0486 on U+200B after a letter", "\u200B\u0486", "\u200B’"],
-    ["U+1DFE on U+200B after a letter", "\u200B\u1DFE", "\u200B’"],
+    // One of each block of marks that belong to no one script.
+    ...(["0350", "1AB0", "1DFE", "20D0", "FE20"] as const).map((code) => [`U+${code} on U+200B after a letter`, `\u200B${String.fromCodePoint(Number.parseInt(code, 16))}`, "\u200B’"] as const),
     ["U+030E on U+2800, which shows nothing in a letter's width", "\u2800\u030E", "\u2800’"],
+    // On a sign that shows, each of these two would be one stroke, and stay.
+    ["U+0486 on U+2800", "\u2800\u0486", "\u2800’"],
+    ["U+1DFE on U+2800", "\u2800\u1DFE", "\u2800’"],
     ["U+030E after U+200B and a mark that shows nothing", "\u200B\uFE0F\u030E", "\u200B\uFE0F’"],
     // The marks of Japanese's voiced letters, and the double accents of Hebrew and of Vedic, are two small strokes too.
     ["U+309B after a letter", "\u309B", "’"],
@@ -426,6 +434,21 @@ describe("a name that somebody else wrote", () => {
     ["two of U+141F on a Latin letter", "\u141F\u141F", "’"],
     ["two of U+144A with U+200B between them", "\u144A\u200B\u144A", "’"],
     ["a single quote and U+1420", "\u2019\u1420", "’"],
+    // A small raised letter of another script, which no letter of its own stands beside.
+    ["one of U+16CC on a Latin letter", "\u16CC", "’"],
+    ["two of U+16CC on a Latin letter, with a runic letter after them", "\u16CC\u16CC\u16C1", "’\u16C1"],
+    ["two of U+16CC on a digit, with a runic letter after them", "7\u16CC\u16CC\u16C1", "7’\u16C1"],
+    ["two of U+16CC after a Latin letter's accent, with a runic letter after them", "\u0301\u16CC\u16CC\u16C1", "\u0301’\u16C1"],
+    ["two of U+16CC after a space", " \u16CC\u16CC", " ’"],
+    // Of the Hebrew yod one alone is one stroke.
+    ["two of U+05D9 on a Latin letter", "\u05D9\u05D9", "’"],
+    ["two of U+05D9 on a digit", "7\u05D9\u05D9", "7’"],
+    ["two of U+05D9 on a Latin letter, with U+200B between them", "\u05D9\u200B\u05D9", "’"],
+    ["U+05D9 on a Latin letter, and a quote", "\u05D9\u2019", "’"],
+    ["a quote and U+05D9", "\u2019\u05D9", "’"],
+    ["U+05F2, two of them in one character", "\u05F2", "’"],
+    ["U+05F2 with Hebrew's double accent", "\u05F2\u059E", "’"],
+    ["U+3099, and U+05D9 with two of Hebrew's accents, the double one last", "\u3099\u05D9\u05A8\u059E", "’"],
   ] as const)("a mark that reads as a double quote, by itself or with a quote beside it, shows as a single quote: %s (#249)", async (_mark, mark, shown) => {
     await show([event("consent-given", { ...CLIENT, clientName: `Webb${mark} och bokföring` })]);
     await expect.poll(lines).toEqual([`Program fick åtkomst - ”Webb${shown} och bokföring”`]);
@@ -450,6 +473,7 @@ describe("a name that somebody else wrote", () => {
     ["ľ, with its caron apart", "Faktural\u030C’ - granskat", "Faktural\u030C\u00A0’ - granskat"],
     ["Ľ, with its caron apart", "SOL\u030C’ - granskat", "SOL\u030C\u00A0’ - granskat"],
     ["ď, and a quote after a dot below", "Kunď\u0323’ - granskat", "Kunď\u0323\u00A0’ - granskat"],
+    ["ď, with a dot below before its caron", "Kund\u0323\u030C’ - granskat", "Kund\u0323\u030C\u00A0’ - granskat"],
     ["ď, and a double quote", "Kunď” - granskat", "Kunď\u00A0’ - granskat"],
     ["ď, and a quote after U+200B", "Kunď\u200B’ - granskat", "Kunď\u00A0’ - granskat"],
     ["ď at the end of a word in quotes", "Program ‘loď’ och ‘noc’", "Program ‘loď\u00A0’ och ‘noc’"],
@@ -474,7 +498,7 @@ describe("a name that somebody else wrote", () => {
   });
 
   it("no name of the marks above shows two single quotes side by side, a double one, or another text when the rule takes it once more (#249)", () => {
-    const characters = Array.from("’'\u201D\u309B\uFF9E\u3099\u059E\u1CDA\u030E\u0313\u0315\u0301\u200B\u2009\u2800 .-aかーďd\u030Cŉ\u1426\u144Aᐁ\u{1D112}\u05A8\u05E9\uA9E6");
+    const characters = Array.from("’'\u201D\u309B\uFF9E\u3099\u059E\u1CDA\u030E\u0313\u0315\u0301\u200B\u2009\u2800 .-aかーďd\u030Cŉ\u1426\u144Aᐁ\u{1D112}\u05A8\u05E9\uA9E6\u2E11\u16CC\u16C1\u05D9\u05F2");
     /** Every name of one to three of them after a letter. */
     const names = characters.flatMap((one) => [one, ...characters.flatMap((two) => [one + two, ...characters.map((three) => one + two + three)])]).map((end) => `Webb${end}`);
     const between = "[\\u200B\\u2009]*";
@@ -539,6 +563,15 @@ describe("a name that somebody else wrote", () => {
     ["Slovak, with a caron that is drawn as an apostrophe", "Loď, deväť a soľ"],
     ["a transcription of Arabic, with one raised half ring in each word", "ʿAbd al-Raḥmān, ʿUmar"],
     ["Hawaiian", "Hawaiʻi Moʻolelo"],
+    ["runes, a word that begins with a short stroke, also in quotes", "\u16CC\u16A2\u16BE ‘\u16CC\u16CC\u16A2’"],
+    ["a runic word that ends with two of them", "\u16A2\u16BE\u16CC\u16CC"],
+    ["Hebrew words that begin with two yods, and end with them", "\u05D9\u05D9\u05E2\u05D5\u05E5 \u05D1\u05D9\u05EA \u05D9\u05D9"],
+    ["a Hebrew word that begins with a yod, in quotes", "‘\u05D9\u05D5\u05DD’"],
+    ["a Latin word with a Hebrew ending", "SMS\u05D9\u05DD \u05D5-PDF\u05D9"],
+    ["a Latin word with a Hebrew ending that has its point", "PDF\u05D9\u05BC\u05D5\u05EA"],
+    ["Yiddish, with two yods in one character, also in the ending of a Latin word", "\u05D3\u05E8\u05F2 PDF\u05F2\u05DF"],
+    ["Kazakh in Arabic letters, a word that begins with a small raised hamza", "\u0674\u0648\u0632"],
+    ["Mongolian with its sign of a long vowel", "\u1832\u1820\u1843"],
     ["Hebrew with its points", "\u05E9\u05C1\u05B8\u05DC\u05D5\u05B9\u05DD"],
     ["Arabic with its vowel signs, also on a stretched line", "\u0633\u064E\u0644\u0640\u064E\u0627\u0645"],
     ["Thai with its tone marks", "\u0E1A\u0E49\u0E32\u0E19\u0E19\u0E35\u0E48"],
