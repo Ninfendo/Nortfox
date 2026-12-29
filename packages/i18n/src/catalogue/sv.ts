@@ -395,10 +395,10 @@ export const sv = {
   "problem.not-last-in-series": "Bara den sista verifikationen i sin serie kan tas bort.",
   "problem.reversing-voucher-exists": "En annan verifikation återför den här verifikationen.",
   "problem.reversing-other-module": "En återförande verifikation måste ha samma referenstyp som verifikationen som den återför.",
-  // The established system's sentence is the one for one account that several
-  // vouchers use. The one voucher and the several accounts are NortFox's own
-  // words around it, until they have been seen there. {accounts} is always
-  // two or more.
+  // The established system's sentence is the one with "verifikation". Its
+  // words for two vouchers or more have not been seen, so "verifikationer" is
+  // provisional, as is the sentence about several accounts, of which there
+  // are always two or more. The same holds for account-used below.
   "problem.account-has-rows": {
     one: "Konto {number} är kopplat till {count} verifikation och kan inte raderas.",
     other: "Konto {number} är kopplat till {count} verifikationer och kan inte raderas.",
