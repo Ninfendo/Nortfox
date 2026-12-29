@@ -133,11 +133,14 @@
    * edge. It is the one ring colour of the app, which the AA adjustment
    * holds at 3:1 on every surface that a control sits on, the sidebar
    * among them (#207). A utility's outline-none would win over this layer,
-   * so no control has one.
+   * so no control has one. The margin is for a box that scrolls: when Tab
+   * scrolls a control into view, the box's edge would cut off the ring, which
+   * goes 4 px past the control.
    */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+    scroll-margin-block: 8px;
   }
 }
 

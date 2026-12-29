@@ -4,6 +4,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { Button } from "./button.tsx";
 import {
   Dialog,
   DialogClose,
@@ -117,6 +118,37 @@ describe("Dialog", () => {
       return third - red > 20;
     });
     expect(blue).toEqual(["0 0 200"]);
+  });
+
+  it("shows the whole focus ring of each control that Tab and Shift+Tab scroll to in a dialog higher than the window (#207)", async () => {
+    onTestFinished(() => page.viewport(1280, 800));
+    await page.viewport(1280, 300);
+    await render(
+      <Dialog open>
+        <DialogContent showCloseButton={false} className="max-w-md">
+          <DialogTitle>{TITLE}</DialogTitle>
+          {Array.from({ length: 12 }, (_button, at) => (
+            <Button key={at}>{`${DONE} ${String(at)}`}</Button>
+          ))}
+        </DialogContent>
+      </Dialog>,
+    );
+    const dialog = page.getByRole("dialog", { name: TITLE }).element();
+    await expect.poll(() => dialog.getAnimations({ subtree: true })).toEqual([]);
+    /** What has focus, and whether its ring, 4 px outside it, lies in the part of the dialog that shows. */
+    const seen = () => {
+      const now = (document.activeElement ?? document.body).getBoundingClientRect();
+      const top = dialog.getBoundingClientRect().top + dialog.clientTop;
+      return [document.activeElement?.textContent, now.top - 4 >= top - 0.5 && now.bottom + 4 <= top + dialog.clientHeight + 0.5];
+    };
+    const names = Array.from({ length: 12 }, (_button, at) => `${DONE} ${String(at)}`);
+    await expect.element(page.getByRole("button", { name: `${DONE} 0`, exact: true })).toHaveFocus();
+    for (const [key, shown] of [["{Tab}", names.slice(1)], ["{Shift>}{Tab}{/Shift}", names.slice(0, -1).reverse()]] as const) {
+      for (const name of shown) {
+        await userEvent.keyboard(key);
+        expect(seen()).toEqual([name, true]);
+      }
+    }
   });
 
   it("closes with Esc, and gives focus back to its opener", async () => {

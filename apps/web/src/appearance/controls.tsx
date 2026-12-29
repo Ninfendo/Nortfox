@@ -19,12 +19,13 @@
 // away or bar the choice with focus: focus stays in the setting then, on its
 // chosen value or on the box with the locked one.
 // Each base colour offers its own grey as the theme colour and for the
-// charts, so a change of the base takes a grey along. The swatches show the
-// mode that the page shows: a hue as the theme data has it, and a chart's
-// five shades as the look gives them, after the AA adjustment. Talformat stands
-// last. Its examples are one made-up amount, drawn as every amount is, each
-// in its own choice's form: the default's in the form that the browser gives
-// now.
+// charts. A saved grey of another base shows as the base's own, so a choice of
+// the base changes the base alone, and takes no colour back that another
+// window saved. The swatches show the mode that the page shows: a hue as the
+// theme data has it, and a chart's five shades as the look gives them, after
+// the AA adjustment. Talformat stands last. Its examples are one made-up
+// amount, drawn as every amount is, each in its own choice's form: the
+// default's in the form that the browser gives now.
 // What the server refuses of a value shows on that value's control.
 
 import { APPEARANCE_SETTINGS, HUES, SHADCN_THEMES, resolveAppearance, type AppearanceSetting, type AppearanceValues, type BaseColour, type LockId, type ModeName, type ThemeColour } from "@nortfox/engine";
@@ -293,17 +294,7 @@ export function AppearanceControls({ appearance, values, level, ref }: Appearanc
       </Setting>
       <Setting heading={t("appearance.setting.base")} chosen={colour(values.base)} level={level} error={errorOf("base")}>
         {(named) => (
-          <Swatches
-            named={named}
-            ids={APPEARANCE_SETTINGS.base}
-            value={values.base}
-            name={colour}
-            onChoose={(base) => {
-              // A grey goes along with the base. A hue stays, so it is no part of the change.
-              change({ base, ...(!isHue(values.accent) && { accent: base }), ...(!isHue(values.chart) && { chart: base }) });
-            }}
-            colours={swatch}
-          />
+          <Swatches named={named} ids={APPEARANCE_SETTINGS.base} value={values.base} name={colour} onChoose={(base) => { change({ base }); }} colours={swatch} />
         )}
       </Setting>
       <Setting heading={t("appearance.setting.accent")} chosen={colour(resolved.accent)} level={level} error={errorOf("accent")}>

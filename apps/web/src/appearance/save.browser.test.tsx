@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // How a choice in the theme switcher is saved (issue #13, I4's screen half;
-// plan 2.10; D33; docs/design/theming.md, Saving): it applies to the page
-// at once, with no navigation, and is saved once, 400 ms after the last
-// one, with every value and a new idempotency key. Only what the person
-// changed is this window's: the rest of the values are the newest that it
-// has read, and a read that runs as the 400 ms end is waited for, and made
-// again when it began before the window came back, so a change saves
-// nothing old over another window's save, also in the frame of
-// another company, once the person has left the frame, and when the save
-// before it answers late (#253). A choice that waits is sent at once when
-// the tab goes. The status line of the panel's header, and of the page, says
-// Sparar., Sparat., or that it could not save, and then the next change
-// tries again. A value that the server refuses shows its error on its own
-// control. "Återställ" shows the default at once and takes the person's own
-// values away, after a save that runs and in place of a change that waits.
-// The wait itself, the queue and the moves to other companies are
-// frame/shortcuts.browser.test.tsx's.
+// plan 2.10; D33; docs/design/theming.md, Saving): it applies to the page at
+// once, with no navigation, and is saved once, 400 ms after the last one,
+// with every value and a new idempotency key. Only what the person changed is
+// this window's: the rest of the values are the newest that it has read, and
+// a read that runs as the 400 ms end is waited for, and made again when it
+// began before the window came back, so a change saves nothing old over
+// another window's save, also in the frame of another company, once the
+// person has left the frame, and when the save before it answers late (#253).
+// A choice that waits is sent at once when the tab goes. The status line of
+// the panel's header, and of the page, says Sparar., Sparat., or that it
+// could not save, and then the next change tries again. A value that the
+// server refuses shows its error on its own control. "Återställ" shows the
+// default at once and takes the person's own values away, after a save that
+// runs and in place of a change that waits. The wait itself, the queue and
+// the moves to other companies are frame/shortcuts.browser.test.tsx's.
 
 import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { APPEARANCE_SETTINGS, DEFAULT_APPEARANCE } from "@nortfox/engine";
@@ -51,8 +50,8 @@ const resetButton = () => page.getByRole("button", { name: "Återställ" });
 const CHOICES: readonly (readonly [name: string, choice: string, changed: Partial<AppearanceValues>])[] = [
   ["Läge", "System", { mode: "system" }],
   ["Stil", "Vega", { style: "vega" }],
-  // The base colour's own grey, which the theme colour and the chart colours are, moves with it (theming.md).
-  ["Basfärg", "Sten", { base: "stone", accent: "stone", chart: "stone" }],
+  // The theme colour and the chart colours are the base's own grey, and show as the new one's: the saved grey needs no change for that (theming.md).
+  ["Basfärg", "Sten", { base: "stone" }],
   ["Temafärg", "Himmelsblå", { accent: "sky" }],
   ["Diagramfärger", "Ros", { chart: "rose" }],
   ["Hörn", "Små", { radius: "small" }],
@@ -163,7 +162,8 @@ describe("a choice in the theme switcher", () => {
 
   it.each<readonly [of: string, saved: Partial<AppearanceValues>, choice: readonly [string, string], others: Partial<AppearanceValues>, both: Partial<AppearanceValues>]>([
     ["Läge", {}, ["Läge", "Mörkt"], { style: "vega", singleKeyShortcuts: false }, { style: "vega", singleKeyShortcuts: false, mode: "dark" }],
-    ["Basfärg, with a hue as the theme colour", { accent: "red" }, ["Basfärg", "Sten"], { accent: "blue", chart: "rose" }, { accent: "blue", chart: "stone", base: "stone" }],
+    ["Basfärg, with a hue as the theme colour", { accent: "red" }, ["Basfärg", "Sten"], { accent: "blue", chart: "rose" }, { accent: "blue", chart: "rose", base: "stone" }],
+    ["Basfärg, with its own grey as the theme colour and for the charts, where the other window chose hues", {}, ["Basfärg", "Sten"], { accent: "blue", chart: "rose" }, { accent: "blue", chart: "rose", base: "stone" }],
   ])("saves the change alone over what another window saved, when a read brings that before the 400 ms end (D33): %s", async (_of, saved, [name, choice], others, both) => {
     const wait = holdSaveWait();
     const server = appearanceServer(ownAppearance(saved));
@@ -627,9 +627,12 @@ describe("a choice in the theme switcher", () => {
       return Promise.resolve(company);
     });
     const server = appearanceServer(undefined, { getSession, getMe: () => Promise.resolve(meIn(company, [])), getMyAppearance, selectCompany, listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])), getOperatorLinks: () => Promise.resolve(NO_LINKS), getLoginMethods: () => Promise.resolve(NO_METHODS) });
+    const otherSavesVega = () => {
+      had = ownAppearance({ radius: "small", style: "vega" });
+    };
     /** Another window saves Vega, and this one comes back once its reads are fast again; the read of the session ends as `session` says. */
     const comeBackAfterVega = async (session: "answers" | "fails" = "answers") => {
-      had = ownAppearance({ radius: "small", style: "vega" });
+      otherSavesVega();
       slow = false;
       if (session === "fails") {
         getSession.mockImplementationOnce(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
@@ -653,9 +656,32 @@ describe("a choice in the theme switcher", () => {
         }
       },
       sent: () => server.updateMyAppearance.mock.calls.map(([values]) => values),
+      otherSavesVega,
       comeBackAfterVega,
     };
   }
+
+  it("waits for the read that the frame makes as it opens, and keeps what another device saved while the person was on Hantera NortFox ID, though the window never left the front (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReads();
+    await pageFor(server);
+    await LEAVES["opens Hantera NortFox ID"]();
+    server.otherSavesVega();
+    server.slow(true);
+    const reads = server.getSession.mock.calls.length;
+    await page.getByRole("link", { name: `Tillbaka till ${COMPANY.name}` }).click();
+    await expect.poll(() => server.running.length).toBe(1);
+    // The page shows the values that it has meanwhile, and nothing has marked them old.
+    await openPanel();
+    await expect.element(option("Stil", "Nova")).toBeChecked();
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await pause();
+    expect(server.sent()).toEqual([]);
+    server.answer();
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
+    expect([server.getSession.mock.calls.length, server.running.length]).toEqual([reads, 1]);
+  });
 
   it("keeps what another window saved while this one's first read of the values ran, which began before the window came back (#253)", async () => {
     const wait = holdSaveWait();
