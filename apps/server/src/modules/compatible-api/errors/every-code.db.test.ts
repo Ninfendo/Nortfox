@@ -105,6 +105,8 @@ const CASES: Readonly<Record<keyof typeof CATALOGUE, Case>> = {
   notJson: lower(2002115, "Error deserializing JSON: JSON_ERROR_SYNTAX", "/3/testthings", { method: "POST", headers: JSON_BODY, body: '{"TestThing":' }),
   invalidResponseType: lower(1000030, "Invalid response type", "/3/testaccounts", { headers: { accept: "application/xml" } }),
   invalidContentType: lower(1000031, "Invalid content type", "/3/testthings", { method: "POST", headers: { "content-type": "application/xml", "content-length": "2" }, body: "<a" }),
+  notWhole: lower(2000995, `F${U}00e4ltet f${U}00e5r endast inneh${U}00e5lla numeriska v${U}00e4rden utan decimaler. (Number)`, "/3/testcards", card('{"Number":"12a4"}')),
+  notABoolean: lower(2000134, `V${U}00e4rdet m${U}00e5ste vara en boolean (true)`, "/3/testcards", card('{"Active":"true"}')),
   missingField: lower(0, `F${U}00e4ltet Name saknas`, "/3/testcards", card('{"Number":1097}')),
   valueTooLong: lower(2000107, `V${U}00e4rdet ${U}00e4r f${U}00f6r l${U}00e5ngt (Kontorsmaterial och 1)`, "/3/testcards", card('{"Number":1097,"Name":"Kontorsmaterial och 1"}')),
   badCharacters: lower(2000359, `V${U}00e4rdet inneh${U}00e5ller ej till${U}00e5tna tecken. ( Bank)`, "/3/testcards", card('{"Number":1097,"Name":" Bank"}')),

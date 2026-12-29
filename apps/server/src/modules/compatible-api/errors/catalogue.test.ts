@@ -53,6 +53,8 @@ const ROWS: readonly (readonly [code: number, status: number, shape: CodedEntry[
   [1000031, 400, "lower", "Invalid content type"],
   [1000003, 500, "lower", "System exception"],
   // Slice 3a, the shared rules (issue #294, The new codes).
+  [2000995, 400, "lower", "Fältet får endast innehålla numeriska värden utan decimaler. ({field})"],
+  [2000134, 400, "lower", "Värdet måste vara en boolean ({value})"],
   [0, 400, "lower", "Fältet {field} saknas"],
   [2000107, 400, "lower", "Värdet är för långt ({value})"],
   [2000359, 400, "lower", "Värdet innehåller ej tillåtna tecken. ({value})"],

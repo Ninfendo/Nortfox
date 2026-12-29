@@ -103,6 +103,10 @@ export const CATALOGUE = {
   notAFloat: row(2000996, "Fältet är av typen float. ({field})"),
   readOnlyOnCreate: row(2000321, "Fältet {field} är endast läsbart."),
   readOnlyOnChange: row(2000320, "Fältet {field} är endast läsbart."),
+  /** A whole number that is not one, in a field that takes one. */
+  notWhole: row(2000995, "Fältet får endast innehålla numeriska värden utan decimaler. ({field})"),
+  /** A value that is no boolean, in a field that takes one. */
+  notABoolean: row(2000134, "Värdet måste vara en boolean ({value})"),
   /** A field that the endpoint needs and the body lacks. It stands for a wrong value too, where the established answer was not seen (issue #294, To check 13). */
   missingField: row(0, "Fältet {field} saknas"),
   /** A text that is longer than its field takes. */

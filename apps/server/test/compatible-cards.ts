@@ -20,7 +20,7 @@ import { defineOperation, type Operation } from "@nortfox/contract";
 import { message } from "@nortfox/i18n";
 import { z } from "zod";
 import { handleData, ok, refused, type Answer, type Handler } from "../src/api/operation.ts";
-import type { BodyRules, BodyValues } from "../src/modules/compatible-api/body/fields.ts";
+import type { BodyRules, BodyValues, FieldValue } from "../src/modules/compatible-api/body/fields.ts";
 import { CATALOGUE, type CodedEntry } from "../src/modules/compatible-api/errors/catalogue.ts";
 import { compatibleRoute, type CompatibleRoute } from "../src/modules/compatible-api/route.ts";
 
@@ -169,6 +169,7 @@ export function cardHandlers(store: CardStore): Handler[] {
 /** The rows of the cards' refusals, with the codes and the texts of issue #294's table. */
 export const CARD_ROWS = {
   notFound: { code: 2000423, status: 404, shape: "upper", message: "Kan inte hitta kontot." },
+  numberRange: { code: 2001880, status: 400, shape: "lower", message: "Kontonumret måste vara ett heltal från 0001-9999." },
   exists: { code: 2001266, status: 400, shape: "lower", message: "Konto {number} existerar redan." },
   unknownCode: { code: 2001043, status: 400, shape: "lower", message: 'Vald momskod "{code}" existerar inte.' },
   used: {
@@ -197,25 +198,47 @@ const CARD_FIELD_PROBLEMS: NonNullable<CompatibleRoute["fieldProblems"]> = {
     entry: CATALOGUE.badCharacters,
     texts: { missing: CATALOGUE.missingField, "too-long-characters": CATALOGUE.valueTooLong, "control-character": CATALOGUE.riskyCharacters },
   },
+  "/number": { field: "Number", entry: CARD_ROWS.numberRange, texts: { missing: CATALOGUE.missingField } },
+  "/size": { field: "Size", entry: CATALOGUE.missingField },
 };
 
 /** The fields of a card's body, in the order of its read answer. */
 const CARD_BODY: BodyRules["fields"] = {
   "@url": { kind: "text", readOnly: true },
-  Active: { kind: "text" },
+  Active: { kind: "boolean" },
   Name: { kind: "text" },
-  Number: { kind: "number" },
-  VATCode: { kind: "text" },
+  Number: { kind: "integer" },
+  Rule: { kind: "one-of", values: ["ALLOWED", "MANDATORY", "NOTALLOWED"] },
+  Size: { kind: "integer", blankClears: true },
+  VATCode: { kind: "text", blankClears: true },
 };
 
 /** The operation's name of each writable field. */
-const CARD_KEYS: Readonly<Record<string, string>> = { Active: "active", Name: "name", Number: "number", VATCode: "vatCode" };
+const CARD_KEYS: Readonly<Record<string, string>> = { Active: "active", Name: "name", Number: "number", Rule: "rule", Size: "size", VATCode: "vatCode" };
+
+/** The established word of each rule, and the operation's. */
+const RULES: Readonly<Record<Card["rule"], string>> = { allowed: "ALLOWED", mandatory: "MANDATORY", "not-allowed": "NOTALLOWED" };
+
+/** A field's value as the operation takes it: a whole number as a JSON number, and a rule by the operation's word. */
+function cardValue(field: string, value: FieldValue): unknown {
+  switch (value.kind) {
+    case "clear":
+      return null;
+    case "integer":
+      return Number(value.value);
+    case "value":
+      return field === "Rule" ? Object.entries(RULES).find(([, word]) => word === value.value)?.[0] : value.value;
+    case "boolean":
+    case "number":
+      return value.value;
+  }
+}
 
 /** The operation's input from a card's body: a cleared field is null, and one left out is absent. */
 function cardInput(body: BodyValues | undefined): Record<string, unknown> {
   const input: Record<string, unknown> = {};
   for (const [field, value] of body ?? []) {
-    input[String(CARD_KEYS[field])] = value.kind === "clear" ? null : value.kind === "number" ? Number(value.value.toJSONText()) : value.value;
+    input[String(CARD_KEYS[field])] = cardValue(field, value);
   }
   return input;
 }
@@ -228,6 +251,8 @@ function cardAnswer(card: Card, origin: string): unknown {
       Active: card.active,
       Name: card.name,
       Number: card.number,
+      Rule: RULES[card.rule],
+      Size: card.size ?? 0,
       VATCode: card.vatCode,
     },
   };

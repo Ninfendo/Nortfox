@@ -6,7 +6,10 @@
 // field reads a JSON number, and a string only where it takes one; the
 // first number that is none, in the read answer's order, gets 2000996,
 // naming it. clearing.test.ts and money.test.ts show the same through a
-// test-only write.
+// test-only write. The kinds that slice 3a adds (issue #294, The body): a
+// whole number, else 2000995; a boolean, else 2000134; one of a list, else
+// code 0; and a text that API_BLANK clears too. kinds.test.ts shows them
+// through the test-only cards.
 
 import { describe, expect, it } from "vitest";
 import { ExactDecimal } from "../wire/decimal.ts";
@@ -29,8 +32,30 @@ function read(fields: Readonly<Record<string, unknown>>): unknown {
   return result.ok ? Object.fromEntries(result.value) : result;
 }
 
+function refusal(code: number, message: string): unknown {
+  return { ok: false, answer: { status: 400, body: { ErrorInformation: { error: 1, message, code } } } };
+}
+
 function notAFloat(field: string): unknown {
-  return { ok: false, answer: { status: 400, body: { ErrorInformation: { error: 1, message: `Fältet är av typen float. (${field})`, code: 2000996 } } } };
+  return refusal(2000996, `Fältet är av typen float. (${field})`);
+}
+
+/** The kinds of an account's fields. */
+const ACCOUNT_RULES: BodyRules = {
+  wrapper: "TestCard",
+  mode: "change",
+  fields: {
+    Active: { kind: "boolean" },
+    Number: { kind: "integer" },
+    Rule: { kind: "one-of", values: ["ALLOWED", "MANDATORY", "NOTALLOWED"] },
+    SRU: { kind: "integer", blankClears: true },
+    VATCode: { kind: "text", blankClears: true },
+  },
+};
+
+function readAccount(fields: Readonly<Record<string, unknown>>): unknown {
+  const result = readFields(fields, ACCOUNT_RULES);
+  return result.ok ? Object.fromEntries(result.value) : result;
 }
 
 describe("readFields", () => {
@@ -65,5 +90,131 @@ describe("readFields", () => {
     expect(read({ Amount: "abc", Count: true })).toEqual(notAFloat("Count"));
     expect(read({ Count: [1] })).toEqual(notAFloat("Count"));
     expect(read({ Count: {} })).toEqual(notAFloat("Count"));
+  });
+});
+
+describe("a whole number's field", () => {
+  it.each<[string, unknown, bigint]>([
+    ["1097", new JsonNumber("1097"), 1097n],
+    ["-5", new JsonNumber("-5"), -5n],
+    ["0", new JsonNumber("0"), 0n],
+    ["-0", new JsonNumber("-0"), 0n],
+    ["1.0, whose value is whole", new JsonNumber("1.0"), 1n],
+    ["1097.00", new JsonNumber("1097.00"), 1097n],
+    ["1e3", new JsonNumber("1e3"), 1000n],
+    ["1.5e1", new JsonNumber("1.5e1"), 15n],
+    ["one past PostgreSQL's integer", new JsonNumber("2147483648"), 2147483648n],
+    ["one past PostgreSQL's bigint", new JsonNumber("9223372036854775808"), 9223372036854775808n],
+    ["34 digits", new JsonNumber("9".repeat(34)), 10n ** 34n - 1n],
+    ["a string of digits", "1097", 1097n],
+    ["a string with leading zeros", "0999", 999n],
+    ["a string of zeros", "0000", 0n],
+    ["a string with a sign", "-5", -5n],
+    ["the string -0", "-0", 0n],
+    ["a string of 100,000 zeros and a digit", `${"0".repeat(100_000)}7`, 7n],
+    ["a string past PostgreSQL's bigint", "-9223372036854775809", -9223372036854775809n],
+  ])("reads %s exactly", (_case, value, whole) => {
+    expect(readAccount({ Number: value, SRU: value })).toEqual({ Number: { kind: "integer", value: whole }, SRU: { kind: "integer", value: whole } });
+  });
+
+  it.each<[string, unknown]>([
+    ["1.5", new JsonNumber("1.5")],
+    ["1e-1", new JsonNumber("1e-1")],
+    ["35 digits", new JsonNumber("9".repeat(35))],
+    ["1e999999999", new JsonNumber("1e999999999")],
+    ["the string 1.0", "1.0"],
+    ["the string 1e3", "1e3"],
+    ["a space before the digit", " 1"],
+    ["a space after the digit", "1 "],
+    ["a plus sign", "+1"],
+    ["a letter among the digits", "12a4"],
+    ["a hexadecimal number", "0x10"],
+    ["a digit past ASCII", "٣"],
+    ["a sign alone", "-"],
+    ["a string of 35 digits", "9".repeat(35)],
+    ["a string of 1,000,000 digits", "9".repeat(1_000_000)],
+    // One pattern for both the zeros and the digits after them did not end within 50 seconds here.
+    ["a string of 1,000,000 zeros and a letter", `${"0".repeat(1_000_000)}x`],
+    ["the string true", "true"],
+    ["true", true],
+    ["a list", [new JsonNumber("1")]],
+    ["an object", {}],
+  ])("refuses %s with 2000995, naming the field", (_case, value) => {
+    expect(readAccount({ Number: value })).toEqual(refusal(2000995, "Fältet får endast innehålla numeriska värden utan decimaler. (Number)"));
+    expect(readAccount({ SRU: value })).toEqual(refusal(2000995, "Fältet får endast innehålla numeriska värden utan decimaler. (SRU)"));
+  });
+
+  it("changes nothing for null and an empty string", () => {
+    expect(readAccount({ Number: null, SRU: "" })).toEqual({});
+    expect(readAccount({ Number: "", SRU: null })).toEqual({});
+  });
+
+  it("is cleared by API_BLANK only where the field says so, and else refuses it as a value that is no number", () => {
+    expect(readAccount({ SRU: "API_BLANK" })).toEqual({ SRU: { kind: "clear" } });
+    expect(readAccount({ Number: "API_BLANK" })).toEqual(refusal(2000995, "Fältet får endast innehålla numeriska värden utan decimaler. (Number)"));
+  });
+});
+
+describe("a boolean's field", () => {
+  it("gives true and false, and changes nothing for null and an empty string", () => {
+    expect(readAccount({ Active: true })).toEqual({ Active: { kind: "boolean", value: true } });
+    expect(readAccount({ Active: false })).toEqual({ Active: { kind: "boolean", value: false } });
+    expect(readAccount({ Active: null })).toEqual({});
+    expect(readAccount({ Active: "" })).toEqual({});
+  });
+
+  it.each<[string, unknown, string]>([
+    ["the string true", "true", "true"],
+    ["the string false", "false", "false"],
+    ["1, by its own text", new JsonNumber("1.0"), "1.0"],
+    ["0", new JsonNumber("0"), "0"],
+    ["API_BLANK", "API_BLANK", "API_BLANK"],
+    ["a space", " ", " "],
+    ["a list", [true], "array"],
+    ["an object", { a: true }, "object"],
+  ])("refuses %s with 2000134, naming the value", (_case, value, named) => {
+    expect(readAccount({ Active: value })).toEqual(refusal(2000134, `Värdet måste vara en boolean (${named})`));
+  });
+});
+
+describe("a field that takes one of a list", () => {
+  it("gives a value of the list as sent, and changes nothing for null and an empty string", () => {
+    for (const value of ["ALLOWED", "MANDATORY", "NOTALLOWED"]) {
+      expect(readAccount({ Rule: value })).toEqual({ Rule: { kind: "value", value } });
+    }
+    expect(readAccount({ Rule: null })).toEqual({});
+    expect(readAccount({ Rule: "" })).toEqual({});
+  });
+
+  it.each<[string, unknown]>([
+    ["a value in lower case", "allowed"],
+    ["a value that is not on the list", "NEVER"],
+    ["API_BLANK", "API_BLANK"],
+    ["a name that every list has", "length"],
+    ["a number", new JsonNumber("0")],
+    ["true", true],
+    ["a list that holds one of the values", ["ALLOWED"]],
+    ["an object", {}],
+  ])("refuses %s with code 0, naming the field", (_case, value) => {
+    expect(readAccount({ Rule: value })).toEqual(refusal(0, "Fältet Rule saknas"));
+  });
+});
+
+describe("a text that API_BLANK clears too", () => {
+  it("is cleared by API_BLANK and by null, and left as it is by an empty string", () => {
+    expect(readAccount({ VATCode: "API_BLANK" })).toEqual({ VATCode: { kind: "clear" } });
+    expect(readAccount({ VATCode: null })).toEqual({ VATCode: { kind: "clear" } });
+    expect(readAccount({ VATCode: "" })).toEqual({});
+    expect(readAccount({ VATCode: "MP1" })).toEqual({ VATCode: { kind: "value", value: "MP1" } });
+    // Only the exact text clears it.
+    expect(readAccount({ VATCode: "api_blank" })).toEqual({ VATCode: { kind: "value", value: "api_blank" } });
+  });
+});
+
+describe("two faults among the fields", () => {
+  it("give the first in the read answer's order, whatever the body's order", () => {
+    expect(readAccount({ SRU: "x", Number: "x", Active: "x" })).toEqual(refusal(2000134, "Värdet måste vara en boolean (x)"));
+    expect(readAccount({ SRU: "x", Rule: "x", Number: "x" })).toEqual(refusal(2000995, "Fältet får endast innehålla numeriska värden utan decimaler. (Number)"));
+    expect(readAccount({ SRU: "x", Rule: "x" })).toEqual(refusal(0, "Fältet Rule saknas"));
   });
 });
