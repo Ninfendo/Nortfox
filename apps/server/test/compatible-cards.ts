@@ -200,7 +200,7 @@ export const CARD_ROWS = {
   notFound: { code: 2000423, status: 404, shape: "upper", message: "Kan inte hitta kontot." },
   numberRange: { code: 2001880, status: 400, shape: "lower", message: "Kontonumret måste vara ett heltal från 0001-9999." },
   exists: { code: 2001266, status: 400, shape: "lower", message: "Konto {number} existerar redan." },
-  unknownCode: { code: 2001043, status: 400, shape: "lower", message: 'Vald momskod "{code}" existerar inte.' },
+  unknownCode: { code: 2001043, status: 400, shape: "lower", message: 'Vald momskod "{value}" existerar inte.' },
   used: {
     code: 2001568,
     status: 400,
@@ -225,12 +225,19 @@ export const CARD_ROWS = {
 const CARD_REFUSALS: NonNullable<CompatibleRoute["refusals"]> = {
   "test-card-not-found": CARD_ROWS.notFound,
   "test-card-exists": { entry: CARD_ROWS.exists, values: { number: ["number"] } },
-  "test-vat-code-unknown": { entry: CARD_ROWS.unknownCode, values: { code: ["vatCode"] } },
+  "test-vat-code-unknown": { entry: CARD_ROWS.unknownCode, values: { value: ["vatCode"] } },
   "test-card-used": { entry: CARD_ROWS.used, values: { number: ["accounts", 0, "number"], count: ["accounts", 0, "count"] } },
   "test-card-booked": { entry: CARD_ROWS.booked, values: { number: ["accounts", 0, "number"], count: ["accounts", 0, "count"] } },
 };
 
-/** The answers of the fields that the cards' operations refuse. A name has four: one that is missing, one too long, one that is no line, and any other. */
+/**
+ * The answers of the fields that the cards' operations refuse. A name has
+ * four: one that is missing, one too long, one that is no line, and any
+ * other. A VAT code that is no text, such as the number 25, has none in the
+ * issue: it is not on the list either, so it gets the answer of a code that
+ * is not there. That row names its value {value}, the only name besides
+ * {field} that a field's problem fills.
+ */
 const CARD_FIELD_PROBLEMS: NonNullable<CompatibleRoute["fieldProblems"]> = {
   "/name": {
     field: "Name",
@@ -239,6 +246,7 @@ const CARD_FIELD_PROBLEMS: NonNullable<CompatibleRoute["fieldProblems"]> = {
   },
   "/number": { field: "Number", entry: CARD_ROWS.numberRange, texts: { missing: CATALOGUE.missingField } },
   "/size": { field: "Size", entry: CATALOGUE.missingField },
+  "/vatCode": { field: "VATCode", entry: CARD_ROWS.unknownCode },
 };
 
 /** The fields of a card's body, in the order of its read answer. Balance and Lots take the neutral values that a read gives. */

@@ -78,13 +78,16 @@ function ruleRowOf(answer: CatalogueEntry | RuleAnswer, facts: Readonly<Record<s
 /**
  * The value that a field's message names: the one that the operation
  * refused, which a field problem holds when it is a JSON scalar, or else what
- * the body sent for the field, such as a number in a text's field.
+ * the body sent for the field, such as a number in a text's field. The body
+ * has the fields of the wrapper alone, so a problem further in, such as one
+ * of a row's field, gets no value from it: the wrapper may have a field of
+ * the same name, whose value was not refused.
  */
 function refusedValue(issue: FieldIssue, field: string, body: BodyValues | undefined): string | undefined {
   if (issue.data["value"] !== undefined) {
     return valueText(issue.data["value"]);
   }
-  const sent = body?.get(field);
+  const sent = issue.pointer.lastIndexOf("/") === 0 ? body?.get(field) : undefined;
   return sent?.kind === "value" ? valueText(sent.value) : undefined;
 }
 

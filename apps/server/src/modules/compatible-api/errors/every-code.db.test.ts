@@ -4,9 +4,10 @@
 // real endpoint on a real database, with its status, its shape and its
 // message as the wire writes them (issue #14, W4; plan 2.4). A 404 and the
 // 403 have capitalised keys, a 400 and the 500 lower-case ones, and the
-// routing and path-id errors no wrapper. A code that the catalogue adds
-// fails the last test here until a request gives it. The 404's shape comes
-// from a test-only row with 2000424, a code seen live (plan D44).
+// routing errors and the one of a path id that is not an integer no
+// wrapper. A code that the catalogue adds fails the last test here until a
+// request gives it. The 404's shape comes from a test-only row with
+// 2000424, a code seen live (plan D44).
 //
 // The login's answers have no code of the catalogue, so they come after it,
 // each from a real request: every fixed text of the authorization step, and

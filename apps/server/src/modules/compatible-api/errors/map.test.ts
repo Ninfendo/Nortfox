@@ -183,6 +183,13 @@ describe("the values of a refusal's message", () => {
     expect(refusalAnswer(refusal, NAMING, () => undefined, body)).toEqual(compatibleError(CATALOGUE.badCharacters, { value: " Bank" }));
   });
 
+  it("never names the body's own field for a value inside a list that the problem does not hold: a fault of the server", () => {
+    // The problem of a list, an object or a number that the reader kept as text holds no value.
+    const refusal = invalid(fieldIssue("type", "/rows/0/name", { expected: "string" }));
+    const body = new Map([["Name", { kind: "value", value: "Kassa" }]] as const);
+    expect(() => refusalAnswer(refusal, NAMING, () => undefined, body)).toThrow("The message of 2000359 needs the value value, and the call gave none.");
+  });
+
   it("names a value that is no JSON scalar as the body sent it: a number by its own text, a list and an object by their kind", () => {
     const rows: CompatibleRoute = { ...NAMING, fieldProblems: { "/name": { field: "Name", entry: CATALOGUE.badCharacters } } };
     const refusal = invalid(fieldIssue("type", "/name", { expected: "string" }));

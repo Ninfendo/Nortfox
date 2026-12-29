@@ -72,7 +72,7 @@ describe("the values in an error's message", () => {
       ["quotes and a backslash", 'a"b\\c'],
       ["a slash, ä and an emoji", "a/ä😀"],
       ["a line feed, U+0001 and U+007F", "a\nb\u0001c\u007f"],
-      ["the braces of a value", "{code} {number}"],
+      ["the braces of a value", "{value} {number}"],
       ["a dollar sign, which a replacement reads", "$&$1$$"],
       ["10,000 characters", "ä".repeat(10_000)],
     ])("names %s, escaped by the JSON writer alone", async (_case, code) => {
@@ -150,6 +150,22 @@ describe("the values in an error's message", () => {
       ["a list nested 100,000 deep, by its kind", `${"[".repeat(100_000)}${"]".repeat(100_000)}`, "array"],
     ])("names %s in a text's field, and never fails on it", async (_case, value, named) => {
       expect(await told("POST", "/3/testcards", `"Number":1097,"Name":${value}`)).toEqual({ status: 400, code: 2000359, message: `Värdet innehåller ej tillåtna tecken. (${named})` });
+    });
+
+    // The reader passes a text's field on whatever it holds, so the operation refuses a VAT code that is no text before it looks for it.
+    it.each([
+      ["a number", "25", "25"],
+      ["a number with a point, by its own text", "1.0", "1.0"],
+      ["true", "true", "true"],
+      ["false", "false", "false"],
+      ["a list", '["MP1"]', "array"],
+      ["an empty list", "[]", "array"],
+      ["an object", '{"a":1}', "object"],
+    ])("answers %s as a VAT code as one that is not on the list, when it makes a card and when it changes one", async (_case, value, named) => {
+      const answer = { status: 400, code: 2001043, message: `Vald momskod "${named}" existerar inte.` };
+      expect(await told("POST", "/3/testcards", `"Number":1097,"Name":"Bank","VATCode":${value}`)).toEqual(answer);
+      expect((await send("POST", "/3/testcards", '"Number":1097,"Name":"Bank"')).status).toBe(201);
+      expect(await told("PUT", "/3/testcards/1097", `"VATCode":${value}`)).toEqual(answer);
     });
   });
 });

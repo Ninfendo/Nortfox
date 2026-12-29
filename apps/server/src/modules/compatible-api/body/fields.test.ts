@@ -134,8 +134,9 @@ describe("a whole number's field", () => {
     ["a sign alone", "-"],
     ["a string of 35 digits", "9".repeat(35)],
     ["a string of 1,000,000 digits", "9".repeat(1_000_000)],
-    // One pattern for both the zeros and the digits after them did not end within 50 seconds here.
-    ["a string of 1,000,000 zeros and a letter", `${"0".repeat(1_000_000)}x`],
+    // One pattern for both the zeros and the digits after them takes some ten seconds for each such string, by the square of its length, and
+    // Vitest's limit is seen only when the pattern ends. So a longer string would stop the run and name no test.
+    ["a string of 50,000 zeros and a letter", `${"0".repeat(50_000)}x`],
     ["the string true", "true"],
     ["true", true],
     ["a list", [new JsonNumber("1")]],

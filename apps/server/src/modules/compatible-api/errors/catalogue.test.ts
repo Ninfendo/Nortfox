@@ -3,11 +3,11 @@
 // The compatible surface's error catalogue (issue #14, Errors; plan 2.4):
 // each code of the slice with its status, shape and message, as the
 // established API gives them. A 400 and the 500 have lower-case keys inside
-// ErrorInformation, the routing and path-id errors are bare, a 404 and the
-// 403 of a request with no token are capitalised, and the 401 of a token
-// that names nothing is {"message":"unauthorized"}. The messages are fixed
-// texts, the same for every person's language, and never packages/i18n's
-// (plan D8).
+// ErrorInformation, the routing errors and the one of a path id that is not
+// an integer are bare, a 404 and the 403 of a request with no token are
+// capitalised, and the 401 of a token that names nothing is
+// {"message":"unauthorized"}. The messages are fixed texts, the same for
+// every person's language, and never packages/i18n's (plan D8).
 
 import { describe, expect, it } from "vitest";
 import { bearer, buildTestApp, testResolver, tokenPrincipalOf, untouchedDatabase } from "../../../../test/api.ts";
@@ -104,7 +104,7 @@ describe("compatibleError", () => {
     });
   });
 
-  it("writes the path-id error bare", async () => {
+  it("writes the error of a path id that is not an integer bare", async () => {
     expect(await wired(CATALOGUE.idNotInteger)).toEqual({ status: 400, text: `{"error":1,"message":"F${U}00e4ltet id ${U}00e4r inte ett heltal","code":2004968}` });
   });
 
