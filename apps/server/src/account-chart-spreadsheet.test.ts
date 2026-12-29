@@ -116,6 +116,7 @@ describe("a row of the publisher's spreadsheet", () => {
   it("is refused with its number when it is any other row, and every such row is named at once", () => {
     const wrong: readonly (readonly [Row["cells"], string])[] = [
       [{ A: "Hyllor" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ A: 1, B: "Hyllor" }, "Cell A7 is no account: four digits, with or without a # after them."],
       [{ A: "111", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
       [{ A: "11100", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
       [{ A: "0111", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
