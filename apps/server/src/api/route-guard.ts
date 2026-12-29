@@ -146,9 +146,10 @@ const COMPATIBLE_PATH = /^\/3(\/([a-z0-9]+|\{[A-Za-z]+\}))+$/;
  * What is wrong with a table of compatible routes, for `operations`, the
  * registry the app serves: a row whose path is not an established path, a
  * method and path that come twice, an operation that is not in the
- * registry, one that names no scope, which no token may call, and a path id
- * with no answer for an id that names nothing. createApp refuses such a
- * table (modules/compatible-api/mount.ts).
+ * registry, one that names no scope, which no token may call, a path id with
+ * no answer for an id that names nothing, and a key field of the body whose
+ * path id the path does not have. createApp refuses such a table
+ * (modules/compatible-api/mount.ts).
  */
 export function compatibleTableProblems(table: readonly CompatibleRoute[], operations: readonly Operation[]): string[] {
   const seen = new Set<string>();
@@ -170,6 +171,11 @@ export function compatibleTableProblems(table: readonly CompatibleRoute[], opera
     }
     if (row.path.includes("{") && row.unknownId === undefined) {
       problems.push(`The compatible route ${name} has a path id and no answer for an id that names nothing.`);
+    }
+    for (const [field, rule] of Object.entries(row.body?.fields ?? {})) {
+      if ("key" in rule && !row.path.split("/").includes(`{${rule.key}}`)) {
+        problems.push(`The compatible route ${name} has the key field ${field}, whose path id ${rule.key} its path does not have.`);
+      }
     }
     return problems;
   });

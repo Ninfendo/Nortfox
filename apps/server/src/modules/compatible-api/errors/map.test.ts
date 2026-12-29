@@ -4,15 +4,18 @@
 // and data, never by its detail, which is a text of packages/i18n (plan 2.4,
 // D8). A missing scope and a call that the person's role may not make get
 // 2000663 (check point 15's default), a credential that names no actor the
-// 401, and a rule's refusal the answer that the route names for its code.
+// 401, and a rule's refusal the answer that the route names for its code. A
+// message gets its values from the refusal's facts, or from the field's
+// problem and the body (message-values.test.ts shows it through requests).
 // Anything else, a busy server too, is a fault of the server: 500 with
 // 1000003, reported with a new error id, which the answer does not carry.
 
-import { fieldIssue, getCompany } from "@nortfox/contract";
+import { fieldIssue, getCompany, type FieldIssue, type JsonValue } from "@nortfox/contract";
 import { message } from "@nortfox/i18n";
 import { describe, expect, it } from "vitest";
 import type { Refusal } from "../../../api/operation.ts";
 import { compatibleRoute, type CompatibleRoute } from "../route.ts";
+import { JsonNumber } from "../wire/parse.ts";
 import { CATALOGUE, UNAUTHORIZED, compatibleError, type CodedEntry } from "./catalogue.ts";
 import { refusalAnswer, serverFault } from "./map.ts";
 
@@ -114,6 +117,91 @@ describe("refusalAnswer", () => {
     const { reports, report } = reporter();
     refusalAnswer({ kind: "server-busy", retryAfterSeconds: 1 }, ROUTE, report);
     expect((reports[0]?.error as Error).message).toBe("The compatible route GET /3/companyinformation has no answer for the refusal server-busy of getCompany.");
+  });
+});
+
+describe("the values of a refusal's message", () => {
+  /** A row of a rule and a row of a field, each naming its values. */
+  const TAKEN: CodedEntry = { code: 2001266, status: 400, shape: "lower", message: "Konto {number} existerar redan." };
+  const USED: CodedEntry = { code: 2001251, status: 400, shape: "lower", message: { one: "{number}: {count} verifikation", other: "{number}: {count} verifikationer" } };
+
+  const NAMING: CompatibleRoute = {
+    ...ROUTE,
+    refusals: {
+      "test-taken": { entry: TAKEN, values: { number: ["number"] } },
+      "test-used": { entry: USED, values: { number: ["accounts", 0, "number"], count: ["accounts", 0, "count"] } },
+    },
+    fieldProblems: {
+      "/name": { field: "Name", texts: { "too-long-characters": CATALOGUE.valueTooLong, "control-character": CATALOGUE.riskyCharacters } },
+      "/rows/0/name": { field: "Name", entry: CATALOGUE.badCharacters },
+    },
+  };
+
+  function rule(code: string, data?: Readonly<Record<string, JsonValue>>): Refusal {
+    return { kind: "rule", refusal: { code, detail: message("problem.sign-in-failed"), ...(data === undefined ? {} : { data }) } };
+  }
+
+  function invalid(...problems: readonly FieldIssue[]): Refusal {
+    return { kind: "invalid", problems };
+  }
+
+  it.each<[string, Refusal, ReturnType<typeof compatibleError>]>([
+    ["a fact that is a number", rule("test-taken", { number: 1097 }), compatibleError(TAKEN, { number: "1097" })],
+    ["a fact that is a text", rule("test-taken", { number: "0999" }), compatibleError(TAKEN, { number: "0999" })],
+    ["facts inside a list", rule("test-used", { accounts: [{ number: 3097, count: 2 }] }), compatibleError(USED, { number: "3097", count: "2" })],
+    ["a field's problem by its text", invalid(fieldIssue("too-long-characters", "/name", { maximum: 3, value: "Bank" })), compatibleError(CATALOGUE.valueTooLong, { value: "Bank" })],
+    ["another text of the field", invalid(fieldIssue("control-character", "/name", { value: "a\tb" })), compatibleError(CATALOGUE.riskyCharacters)],
+    ["a field inside a list, whose value the problem holds", invalid(fieldIssue("outer-space", "/rows/0/name", { value: " Bank" })), compatibleError(CATALOGUE.badCharacters, { value: " Bank" })],
+    ["null, as the operation got it", invalid(fieldIssue("type", "/rows/0/name", { value: null })), compatibleError(CATALOGUE.badCharacters, { value: "null" })],
+  ])("fills %s, and reports nothing", (_case, refusal, answer) => {
+    const { reports, report } = reporter();
+    expect(refusalAnswer(refusal, NAMING, report)).toEqual(answer);
+    expect(reports).toEqual([]);
+  });
+
+  it.each<[string, Refusal, string]>([
+    ["no facts at all", rule("test-taken"), "2001266 needs the value number"],
+    ["facts without the one that the message names", rule("test-taken", { code: "R1" }), "2001266 needs the value number"],
+    ["a fact that only the prototype of the facts holds", rule("test-taken", Object.create({ number: 1097 }) as Readonly<Record<string, JsonValue>>), "2001266 needs the value number"],
+    ["a fact that is neither a number nor a text", rule("test-taken", { number: [1097] }), "2001266 needs the value number"],
+    ["an empty list of facts", rule("test-used", { accounts: [] }), "2001251 needs the value number"],
+    ["a list whose entry has no count", rule("test-used", { accounts: [{ number: 3097 }] }), "2001251 needs the value count"],
+    ["a field's problem that holds no value", invalid(fieldIssue("outer-space", "/rows/0/name")), "2000359 needs the value value"],
+  ])("throws for %s: a fault of the server", (_case, refusal, told) => {
+    expect(() => refusalAnswer(refusal, NAMING, () => undefined)).toThrow(`The message of ${told}, and the call gave none.`);
+  });
+
+  it("answers a text of the field that the route does not name, where it has no row for the others, with 500 and 1000003", () => {
+    const { reports, report } = reporter();
+    expect(refusalAnswer(invalid(fieldIssue("outer-space", "/name", { value: " Bank" })), NAMING, report)).toEqual(SYSTEM_EXCEPTION);
+    expect(reports).toHaveLength(1);
+  });
+
+  it("names the value that the operation refused, also when the body holds another in a field of the same name", () => {
+    const refusal = invalid(fieldIssue("outer-space", "/rows/0/name", { value: " Bank" }));
+    const body = new Map([["Name", { kind: "value", value: "Kassa" }]] as const);
+    expect(refusalAnswer(refusal, NAMING, () => undefined, body)).toEqual(compatibleError(CATALOGUE.badCharacters, { value: " Bank" }));
+  });
+
+  it("never names the body's own field for a value inside a list that the problem does not hold: a fault of the server", () => {
+    // The problem of a list, an object or a number that the reader kept as text holds no value.
+    const refusal = invalid(fieldIssue("type", "/rows/0/name", { expected: "string" }));
+    const body = new Map([["Name", { kind: "value", value: "Kassa" }]] as const);
+    expect(() => refusalAnswer(refusal, NAMING, () => undefined, body)).toThrow("The message of 2000359 needs the value value, and the call gave none.");
+  });
+
+  it("names a value that is no JSON scalar as the body sent it: a number by its own text, a list and an object by their kind", () => {
+    const rows: CompatibleRoute = { ...NAMING, fieldProblems: { "/name": { field: "Name", entry: CATALOGUE.badCharacters } } };
+    const refusal = invalid(fieldIssue("type", "/name", { expected: "string" }));
+    for (const [sent, named] of [
+      [new JsonNumber("1.0"), "1.0"],
+      [[1], "array"],
+      [{ a: 1 }, "object"],
+    ] as const) {
+      expect(refusalAnswer(refusal, rows, () => undefined, new Map([["Name", { kind: "value", value: sent }]]))).toEqual(compatibleError(CATALOGUE.badCharacters, { value: named }));
+    }
+    // A field that the body cleared was sent no value of its own.
+    expect(() => refusalAnswer(refusal, rows, () => undefined, new Map([["Name", { kind: "clear" }]]))).toThrow("2000359 needs the value value");
   });
 });
 

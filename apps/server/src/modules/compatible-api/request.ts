@@ -19,7 +19,8 @@
 // 4. The Accept and the Content-Type (wire/format.ts).
 // 5. The query's names: one that the route neither reads nor ignores gets
 //    2000588 (query/names.ts).
-// 6. The query's values, in their order (query/read.ts).
+// 6. The query's values, in their order, the shared names' and then the
+//    route's own (query/read.ts).
 // 7. The fiscal year that the query names: it must be one of the company's,
 //    which a short read transaction of its own checks (query/year.ts).
 // 8. The body, for a route that reads one: its size, its JSON, its wrapper,
@@ -28,12 +29,17 @@
 // 9. A path id past PostgreSQL's integer gets the route's answer for an id
 //    that names nothing, and never reaches the operation (plan D52): after
 //    every check of the request, since it stands for the endpoint's own
-//    answer.
+//    answer. So does the length of a path number, on a route that names the
+//    most characters it takes: a longer one, sign and leading zeros
+//    included, gets the route's answer for that, whatever its size, and a
+//    negative one names nothing, since the operation takes digits alone
+//    (issue #294, The answers 7).
 // 10. The runner, with the route's input, no idempotency key ("none": a
 //     compatible write runs on every call), and the channel compatible; a
 //     list by the offset of its page, with its MetaInformation
 //     (query/paging.ts). Its refusal is mapped; its output goes through the
-//     route's mapper and the writer (wire/json.ts).
+//     route's mapper, which also gets the names of the fields that the body
+//     cleared, and the writer (wire/json.ts).
 //
 // The surface answers each path under /3 itself and catches its own
 // errors, since the app's 404 and 500 are /v1's problem details: an error
@@ -45,6 +51,7 @@ import { authorize, runOperation, type Handler, type Outcome } from "../../api/o
 import type { V1Deps, V1Env } from "../../api/v1.ts";
 import { carriesBearer } from "../../auth/origin.ts";
 import { commit } from "../../db/database.ts";
+import type { BodyValues } from "./body/fields.ts";
 import { readBody } from "./body/read.ts";
 import { CATALOGUE, UNAUTHORIZED, compatibleError, type CatalogueEntry } from "./errors/catalogue.ts";
 import { refusalAnswer, serverFault } from "./errors/map.ts";
@@ -68,12 +75,19 @@ export interface ServedRoute {
   readonly unknownId: CatalogueEntry;
 }
 
+/** A path id of the request: its name, its text as sent, and its number, whatever its size. */
+interface PathId {
+  readonly name: string;
+  readonly text: string;
+  readonly value: bigint;
+}
+
 /** How a request's method and path match the table. */
 type Match =
   | { readonly kind: "none" }
   | { readonly kind: "not-integer" }
-  /** The row, and each path id by its name, or undefined when one is past PostgreSQL's integer. */
-  | { readonly kind: "route"; readonly served: ServedRoute; readonly ids: Readonly<Record<string, number>> | undefined };
+  /** The row, and its path ids. */
+  | { readonly kind: "route"; readonly served: ServedRoute; readonly ids: readonly PathId[] };
 
 /** An integer, as a path id must be one. */
 const INTEGER = /^-?[0-9]+$/;
@@ -94,8 +108,7 @@ function match(table: readonly ServedRoute[], method: string, path: string): Mat
   if (served === undefined) {
     return { kind: "none" };
   }
-  const ids: Record<string, number> = {};
-  let inRange = true;
+  const ids: PathId[] = [];
   for (const [index, segment] of served.segments.entries()) {
     if (!segment.id) {
       continue;
@@ -104,13 +117,18 @@ function match(table: readonly ServedRoute[], method: string, path: string): Mat
     if (!INTEGER.test(text)) {
       return { kind: "not-integer" };
     }
-    const value = BigInt(text);
-    if (value < INTEGER_MIN || value > INTEGER_MAX) {
-      inRange = false;
-    }
-    ids[segment.name] = Number(value);
+    ids.push({ name: segment.name, text, value: BigInt(text) });
   }
-  return { kind: "route", served, ids: inRange ? ids : undefined };
+  return { kind: "route", served, ids };
+}
+
+/** The answer of path ids that the operation never gets: one longer than the route takes, then one that names nothing. */
+function idProblem({ route: { idLength }, unknownId }: ServedRoute, ids: readonly PathId[]): CatalogueEntry | undefined {
+  if (idLength !== undefined && ids.some(({ text }) => text.length > idLength.most)) {
+    return idLength.longer;
+  }
+  const least = idLength === undefined ? INTEGER_MIN : 0n;
+  return ids.some(({ value }) => value < least || value > INTEGER_MAX) ? unknownId : undefined;
 }
 
 /**
@@ -130,6 +148,11 @@ async function yearOf(asked: YearAsked | undefined, principal: Principal, deps: 
   return deps.database.read({ company, ...actorOf(principal), channel: "compatible" }, async (tx) => commit(await findYear(tx, asked)));
 }
 
+/** The fields that a body cleared, by their established names. */
+function clearedBy(body: BodyValues | undefined): ReadonlySet<string> {
+  return new Set([...(body ?? [])].filter(([, value]) => value.kind === "clear").map(([name]) => name));
+}
+
 /** The answer to a request, by the steps above. It throws on an error that the server did not expect. */
 async function answer(request: Request, table: readonly ServedRoute[], deps: V1Deps): Promise<CompatibleAnswer> {
   const url = new URL(request.url);
@@ -147,7 +170,7 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
   if (principal === undefined) {
     return compatibleError(UNAUTHORIZED);
   }
-  const { route, handler, unknownId } = found.served;
+  const { route, handler } = found.served;
   const denied = authorize(route.operation, principal);
   if (denied !== undefined) {
     return refusalAnswer(denied, route, deps.report);
@@ -164,14 +187,15 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
   if (!year.ok) {
     return year.answer;
   }
-  const body = route.body === undefined ? passes(undefined) : await readBody(request, route.body);
+  const body = route.body === undefined ? passes(undefined) : await readBody(request, route.body, new Map(found.ids.map(({ name, value }) => [name, value])));
   if (!body.ok) {
     return body.answer;
   }
-  if (found.ids === undefined) {
-    return compatibleError(unknownId);
+  const badId = idProblem(found.served, found.ids);
+  if (badId !== undefined) {
+    return compatibleError(badId);
   }
-  const { ids } = found;
+  const ids = Object.fromEntries(found.ids.map(({ name, value }) => [name, Number(value)]));
   const batch = deps.afterAnswer.batch();
   const run = (offset?: bigint): Promise<Outcome> =>
     runOperation(
@@ -186,7 +210,9 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
       deps,
     );
   const answerOf = (outcome: Outcome, meta: MetaInformation | undefined): CompatibleAnswer =>
-    outcome.ok ? { status: outcome.status, body: route.output(outcome.output, { meta, origin: deps.services.publicOrigin }) } : refusalAnswer(outcome.refusal, route, deps.report);
+    outcome.ok
+      ? { status: outcome.status, body: route.output(outcome.output, { meta, origin: deps.services.publicOrigin, cleared: clearedBy(body.value) }) }
+      : refusalAnswer(outcome.refusal, route, deps.report, body.value);
   try {
     if (route.paging === undefined) {
       return answerOf(await run(), undefined);

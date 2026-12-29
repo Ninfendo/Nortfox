@@ -5,7 +5,9 @@
 // and no other header of its own; compact JSON; / as \/; each code unit past
 // ASCII as \u and four lower-case hex digits; & as it is; an exact number
 // with no trailing zero and no exponent. An answer with no body, the 413 of
-// a body past 1 MiB, has the same two headers and no body.
+// a body past 1 MiB, has the same two headers and no body. The 204 of a
+// deletion has none either, and names text/html; charset=UTF-8, as the
+// established API's does (issue #294, The answers 6).
 
 import { describe, expect, it } from "vitest";
 import { ExactDecimal } from "./decimal.ts";
@@ -80,5 +82,15 @@ describe("wireResponse", () => {
       ["content-type", "application/json"],
     ]);
     expect(await response.text()).toBe("");
+  });
+
+  it("writes a 204 with text/html, its charset in capitals, Cache-Control: no-store and no body", () => {
+    const response = wireResponse({ status: 204, body: NO_BODY });
+    expect(response.status).toBe(204);
+    expect(response.body).toBeNull();
+    expect([...response.headers]).toEqual([
+      ["cache-control", "no-store"],
+      ["content-type", "text/html; charset=UTF-8"],
+    ]);
   });
 });
