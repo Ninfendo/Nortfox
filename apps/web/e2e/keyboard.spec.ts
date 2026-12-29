@@ -616,6 +616,8 @@ test("the rows of Kopplade konton with the keyboard alone, in the issue's order 
   await signIn(page, "owner");
   await answerLinks(page, await offerProviders(page));
   await openSecurity(page);
+  // The card waits for the login methods too: a Tab before it shows would leave the page.
+  await expect(linksCard(page)).toBeVisible();
   const p = meTexts.t;
 
   // The card is the section's last: Tab goes from "Återställning" to one button for each row.
