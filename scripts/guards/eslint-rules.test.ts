@@ -922,6 +922,7 @@ const OPERATION_MAP: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts and
 const OPENAPI: Refusal = [WAY_RULE, "No browser code imports openapi.json"];
 const LEAVE_FOR: Refusal = [WAY_RULE, "Only the consent page, apps/web/src/oauth/, sends the browser back to the program that asked"];
 const LEAVE_FOR_PROVIDER: Refusal = [WAY_RULE, "Only apps/web/src/me/security/start-link.ts sends the browser to a provider that the person links an account of"];
+const LINK_ADDRESS: Refusal = [WAY_RULE, "Only apps/web/src/me/security/start-link.ts reads the address that startOidcLink answers"];
 const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an element that loads a file"];
 const GO: Refusal = [WAY_RULE, "Only apps/web/src/app/go.tsx moves the app to another of its pages"];
 const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
@@ -2390,7 +2391,10 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["apps/web/src/api/navigate.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
     ["apps/web/src/frame/menu.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
     ["apps/web/src/oauth/consent.tsx", 'import { leaveFor } from "../api/navigate.ts";\nexport const go = (url: string) => { leaveFor(url); };'],
-    ["apps/web/src/me/security/start-link.ts", 'import { leaveForProvider } from "../../api/navigate.ts";\nexport const go = (location: string) => { leaveForProvider(location); };'],
+    [
+      "apps/web/src/me/security/start-link.ts",
+      'import type { Operations } from "@nortfox/client";\nimport { leaveForProvider } from "../../api/navigate.ts";\nexport async function go(client: Operations, provider: string, idempotencyKey: string) {\n  const { location: address } = await client.startOidcLink({ provider }, { idempotencyKey });\n  leaveForProvider(address);\n}',
+    ],
     [
       "apps/web/src/app/chunk-reload.tsx",
       "export const reloading = { reload: location.reload.bind(location) };\nlocation.reload();\nexport function chunkFailed() { reloading.reload(); }\nexport function chunksLoaded() { chunkFailed(); }",
@@ -2461,6 +2465,11 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["the way to a provider by a template", 'import * as navigate from "../api/navigate.ts";\nexport const x = navigate[`leaveForProvider`];', LEAVE_FOR_PROVIDER],
     ["the way to a provider passed on", 'export { leaveForProvider } from "../api/navigate.ts";', LEAVE_FOR_PROVIDER],
     ["the way to a provider passed on under another name", 'export { leaveForProvider as go } from "../api/navigate.ts";', LEAVE_FOR_PROVIDER],
+    [
+      "the address that startOidcLink answers",
+      'import type { Operations } from "@nortfox/client";\nexport async function addressOf(client: Operations, provider: string, idempotencyKey: string) {\n  const { location: address } = await client.startOidcLink({ provider }, { idempotencyKey });\n  return address;\n}',
+      LINK_ADDRESS,
+    ],
     ["a reload", "export const reload = location.reload.bind(location);", RELOAD],
     ["the reload of chunk-reload.tsx", 'import { reloading } from "../app/chunk-reload.tsx";\nexport const again = () => { reloading.reload(); };', RELOAD],
     ["the reload of chunk-reload.tsx through a namespace", 'import * as chunks from "../app/chunk-reload.tsx";\nexport const again = () => { chunks["reloading"].reload(); };', RELOAD],
@@ -2555,6 +2564,31 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
       "export const go = (x: string) => { location.assign(x); };",
     ]) {
       expect(await refusedBy(path, code, NAVIGATE), `${path}: ${code}`).toBe(true);
+    }
+  });
+
+  // The answer of startOidcLink names its address location, as the browser
+  // names the page's own: start-link.ts reads that one key of that one
+  // answer, as it stands, and no location of any other value.
+  it("lets start-link.ts read the address of startOidcLink's answer, and no other location; navigate.ts neither", async () => {
+    const answer = "export async function go(client: { startOidcLink(): Promise<{ location: string }>; getMe(): Promise<{ location: string }> }) {";
+    for (const code of [`${answer}\n  const { location: address } = await client.startOidcLink();\n  return address;\n}`, `${answer}\n  const { location } = await client.startOidcLink();\n  return location;\n}`]) {
+      expect((await refusals("apps/web/src/me/security/start-link.ts", code)).filter((found) => found.rule === WAY_RULE), code).toEqual([]);
+      expect(await refusedBy("apps/web/src/api/navigate.ts", code, LINK_ADDRESS), code).toBe(true);
+    }
+    for (const code of [
+      `${answer}\n  const { location: here } = await client.getMe();\n  return here;\n}`,
+      `${answer}\n  const { location: { length } } = await client.startOidcLink();\n  return length;\n}`,
+      `${answer}\n  const { location: here = "" } = await client.startOidcLink();\n  return here;\n}`,
+      `${answer}\n  const { location: here } = client.startOidcLink() as unknown as Window;\n  here.href = "x";\n}`,
+      `${answer}\n  const { location: here } = await client["startOidcLink"]();\n  return here;\n}`,
+      `${answer}\n  const start = await client.startOidcLink();\n  const { location: here } = start;\n  return here;\n}`,
+      `${answer}\n  let here;\n  ({ location: here } = await client.startOidcLink());\n  return here;\n}`,
+      `${answer}\n  return (await client.startOidcLink()).location;\n}`,
+      "export const go = (address: string) => { const { location: here } = document; here.href = address; };",
+      "export const go = (event: UIEvent, address: string) => { Object.assign(event.view as Window, { location: address }); };",
+    ]) {
+      expect(await refusedBy("apps/web/src/me/security/start-link.ts", code, WAY), code).toBe(true);
     }
   });
 
