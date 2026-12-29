@@ -16,9 +16,9 @@ import { setColourScheme } from "../../../test/colour-scheme.ts";
 import { ANOTHER_IN_COMPANY, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { held } from "../../../test/held.ts";
-import { heldByReact } from "../../../test/in-memory.ts";
+import { heldByReact, inMemory } from "../../../test/in-memory.ts";
 import { RING, inWindow } from "../../../test/in-window.ts";
-import { expectNowhere } from "../../../test/nowhere.ts";
+import { expectNowhere, textOf } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, button, cancel, field, notice, password } from "../../../test/personal-rows.ts";
 import { BESIDE_THE_PROFILE, anotherTabTells } from "../../../test/profile.ts";
@@ -27,6 +27,19 @@ import { CALLBACK, PROVIDERS, callbackOf, card, comesBack, leavesProfile, linkOf
 import { doubleClickAt, placeIn } from "../../../test/still-press.ts";
 import { forgetReload, reloading, reloadsForLook } from "../../app/chunk-reload.tsx";
 import { forgetNotes } from "../security/notes.ts";
+
+/** What the page took from its address the last time, as a weak reference: a test sees whether the tab's memory has it still. */
+const taken = vi.hoisted(() => ({ values: undefined as WeakRef<object> | undefined }));
+vi.mock(import("./callback-address.ts"), async (importOriginal) => {
+  const { readCallback } = await importOriginal();
+  return {
+    readCallback: (search: string) => {
+      const values = readCallback(search);
+      taken.values = values && new WeakRef(values);
+      return values;
+    },
+  };
+});
 
 const PATH = "/me/oidc/google/callback";
 const { code: CODE, state: STATE, iss: ISS } = CALLBACK;
@@ -164,6 +177,9 @@ describe("the link page's address", () => {
       expect(html()).not.toContain(value);
       expect(JSON.stringify(lines.map(({ mock }) => mock.calls))).not.toContain(value);
     }
+    // What the card says came by no state of the history either: a reload would say it again.
+    await expectNowhere(LABEL);
+    expect(await textOf(history.state)).not.toMatch(/Google|kopplat|linked/iu);
   });
 
   it("is kept by React alone while the form shows, and by nothing once the link is made (O1)", async () => {
@@ -173,6 +189,32 @@ describe("the link page's address", () => {
     await sends();
     await expect.element(said(LINKED)).toBeVisible();
     await expect.poll(() => VALUES.map(heldByReact)).toEqual([[], [], [], []]);
+  });
+
+  it("is kept in one place alone while the list of providers loads too: React keeps no address from before (O1)", async () => {
+    const list = deferred<LoginMethods>();
+    const getLoginMethods = vi.fn(() => list.promise);
+    await renderAppInHistory(serverWith().client({ getLoginMethods }), callbackOf());
+    await expect.poll(() => getLoginMethods.mock.calls).toHaveLength(1);
+    // The moves in the history are made by then, and React has drawn the last one.
+    await aWhile();
+    expect(heldByReact(CODE)).toHaveLength(1);
+    expect(page.getByRole("heading").elements()).toEqual([]);
+    list.resolve(PROVIDERS);
+    await expect.element(password()).toBeVisible();
+    expect(heldByReact(CODE)).toHaveLength(1);
+  });
+
+  it("is gone from the page's memory once the person has left, also while the link still runs (O1)", async () => {
+    await runs();
+    const values = taken.values;
+    if (values === undefined) {
+      throw new Error("The page took no values from its address.");
+    }
+    expect(await inMemory(values)).toBe(true);
+    await userEvent.click(cancel());
+    await expect.element(card(LINKS)).toBeVisible();
+    await expect.poll(() => inMemory(values)).toBe(false);
   });
 
   it("that the app cannot go to in the page's place leads to Säkerhet", async () => {
@@ -621,6 +663,16 @@ describe("a link that got no answer", () => {
       [CODE, STATE],
     ]);
     expect(new Set(linkOidc.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey)).size).toBe(1);
+  });
+
+  it("keeps saying so while Försök igen runs", async () => {
+    const { refuses, keys } = await runs();
+    refuses(dropped());
+    await expect.element(alert(UNSURE)).toBeVisible();
+    await userEvent.click(button("Försök igen"));
+    await expect.poll(() => keys).toHaveLength(2);
+    await aWhile();
+    await expect.element(alert(UNSURE)).toBeVisible();
   });
 
   it("says so with no look of a failure when the connection went with the answer (X3)", async () => {
