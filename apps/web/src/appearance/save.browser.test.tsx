@@ -645,6 +645,7 @@ describe("a choice in the theme switcher", () => {
     return {
       ...server,
       getSession,
+      getMyAppearance,
       running,
       slow: (now: boolean) => {
         slow = now;
@@ -768,6 +769,33 @@ describe("a choice in the theme switcher", () => {
     wait.end();
     await LEAVES["opens Hantera NortFox ID"]();
     await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", mode: "dark" }]);
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps what another window saved when the save's own read, which began before the window came back, fails while the return's read of the session runs (#253)", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithSlowReads();
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    await LEAVES["opens Hantera NortFox ID"]();
+    // A return marks the values old, and nothing reads them there but the save.
+    window.dispatchEvent(new Event("focus"));
+    await pause();
+    const read = deferred<MyAppearance>();
+    server.getMyAppearance.mockImplementationOnce(() => read.promise);
+    wait.end();
+    await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    server.otherSavesVega();
+    const session = deferred<Session>();
+    server.getSession.mockImplementationOnce(() => session.promise);
+    const reads = server.getSession.mock.calls.length;
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => server.getSession.mock.calls.length).toBe(reads + 1);
+    read.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await pause();
+    expect(server.sent()).toEqual([]);
+    session.resolve(SESSION_IN_COMPANY);
+    await expect.poll(server.sent).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", style: "vega", mode: "dark" }]);
     expect(server.getMyAppearance).toHaveBeenCalledTimes(3);
   });
 

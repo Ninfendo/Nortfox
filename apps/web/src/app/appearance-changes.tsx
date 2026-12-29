@@ -21,6 +21,8 @@
 // own query, and asks again. The frame may have gone meanwhile, and its read
 // with it, or another company's cache may have come. When that read fails,
 // or the browser is offline, the save goes over the values that the tab has.
+// But when the tab has read the session anew since that read began, the
+// failure says nothing of the values now, and the save reads them once more.
 // Nothing is sent when the session turns out to be another person's.
 // A tab that closes, reloads or leaves has no time to wait: what waits then
 // is sent at once, over the values that the tab has, and the browser sends
@@ -54,11 +56,14 @@
 
 import type { AppearanceValues, FieldProblem, MyAppearance, Operations, WriteOptions } from "@nortfox/client";
 import { DEFAULT_APPEARANCE } from "@nortfox/engine";
-import { CancelledError, onlineManager, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { CancelledError, onlineManager, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call, failureOf, keyedWrite, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
-import { APPEARANCE_QUERY_KEY, personOf, READ_AGAIN_WITH_SESSION, useSession } from "./session.tsx";
+import { APPEARANCE_QUERY_KEY, personOf, READ_AGAIN_WITH_SESSION, useSession, type SessionState } from "./session.tsx";
+
+/** The person's values in the cache. */
+const VALUES = { queryKey: APPEARANCE_QUERY_KEY };
 
 /** The read of the person's values, which the frame makes, and a save when the values are not fresh. */
 export const appearanceQuery = (client: Operations) => ({
@@ -192,6 +197,8 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
     const setShown = (next: ShownChanges) => {
       setKept((last) => ({ ...last, shown: next }));
     };
+    // The cache makes a new state for each step of a read of the values, so the same one later tells that none has run.
+    const readNow = () => cacheNow.current.getQueryState<MyAppearance>(APPEARANCE_QUERY_KEY);
     /** Sends a write, which waits no more. */
     const save = async (mine: Saves, write: Write): Promise<void> => {
       waitNoMore(mine);
@@ -199,8 +206,7 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
       const changed = changesOf(mine, write);
       mine.sent = changed.values;
       mine.changed = {};
-      // The cache makes a new state for each step of a read, so the same one at the end tells that none has run.
-      const before = cacheNow.current.getQueryState(APPEARANCE_QUERY_KEY);
+      const before = readNow();
       let failure: Failure | undefined;
       try {
         // The browser sends it on after the page has gone.
@@ -226,13 +232,13 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
         // The server holds it: a change that waits goes without it.
         mine.sent = {};
         const now = cacheNow.current;
-        const read = now.getQueryState(APPEARANCE_QUERY_KEY) !== before;
+        const read = readNow() !== before;
         // A read that runs may have begun before the save: it is cancelled, which TanStack Query does at once, and its
         // answer is dropped. The save's values are the ones that the tab had, with the change.
-        void now.cancelQueries({ queryKey: APPEARANCE_QUERY_KEY });
+        void now.cancelQueries(VALUES);
         now.setQueryData<MyAppearance>(APPEARANCE_QUERY_KEY, (had) => ({ source: write.source, values: withChange(changed, had?.values) }));
         if (read) {
-          void now.invalidateQueries({ queryKey: APPEARANCE_QUERY_KEY });
+          void now.invalidateQueries(VALUES);
         }
       }
       // A later change's own save moves the status. One that failed stays in this browser, and the next change tries again (theming.md).
@@ -246,7 +252,8 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
     };
     /** Sends the change that waits, once it may go: over fresh values, or over those that the tab has when they cannot be read. */
     const sendReady = async (mine: Saves, write: Write): Promise<void> => {
-      let failed: QueryClient | undefined;
+      // The session that the tab had as the last read that failed began.
+      let failed: SessionState | undefined;
       for (;;) {
         await mine.ended;
         await readsEnded();
@@ -254,19 +261,19 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
         if (mine.waiting !== write || saves.current !== mine) {
           return;
         }
-        const now = cacheNow.current;
-        const read = now.getQueryState<MyAppearance>(APPEARANCE_QUERY_KEY);
-        if (!onlineManager.isOnline() || (read?.fetchStatus !== "fetching" && (now === failed || (read?.data && !read.isInvalidated)))) {
+        const session = taken.current;
+        const read = readNow();
+        if (!onlineManager.isOnline() || (read?.fetchStatus !== "fetching" && (session === failed || (read?.data && !read.isInvalidated)))) {
           mine.ended = save(mine, write);
           return;
         }
         try {
           // It joins a read that runs.
-          await now.query(appearanceQuery(client));
+          await cacheNow.current.query(appearanceQuery(client));
         } catch (error) {
           // A read that went with the frame or the company's cache has not failed: the values are read again.
           if (!(error instanceof CancelledError)) {
-            failed = now;
+            failed = session;
           }
         }
       }
