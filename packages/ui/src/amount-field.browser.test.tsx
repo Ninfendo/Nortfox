@@ -373,9 +373,13 @@ describe("AmountField", () => {
   it.each([
     ["the window's return opened a while ago, as with a key", 300, ["pointerdown", "mousedown", "mouseup"]],
     ["the window's return opened a while ago, when an assistive tool makes the press, with no pointer", 300, ["mousedown", "mouseup"]],
+    ["the window's return opened a while ago, when an assistive tool makes the press, with no pointer, after a click before the return", 300, ["mousedown", "mouseup"]],
     ["something else than the window's return opened just before", 0, ["pointerdown", "mousedown", "mouseup"]],
-  ] as const)("leaves the caret to the browser in a press on a field that %s (#252)", async (_opened, after, press) => {
+  ] as const)("leaves the caret to the browser in a press on a field that %s (#252)", async (opened, after, press) => {
     await render(<Form form="space-comma" start={123456789n} />);
+    if (opened.endsWith("after a click before the return")) {
+      await input().click();
+    }
     field().focus();
     if (after > 0) {
       field().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));

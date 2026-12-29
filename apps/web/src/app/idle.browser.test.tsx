@@ -549,6 +549,8 @@ describe("the dialog 2 minutes before the end", () => {
         await renderApp(browserWith(QUARTER).client, "/companies");
         const button = page.getByRole("button", { name: t("companies.row-menu", { company: COMPANY.name }) });
         await button.click();
+        // The menu opens a frame after the press. One that opens after the warning would take its focus.
+        await expect.element(page.getByRole("menu")).toBeVisible();
         return [button, page.getByRole("menu")] as const;
       },
     ],

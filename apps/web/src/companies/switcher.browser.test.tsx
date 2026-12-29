@@ -639,6 +639,11 @@ describe("the company switcher", () => {
     await expect.element(search()).toHaveAttribute("aria-invalid", "true");
     const described = document.getElementById(search().element().getAttribute("aria-describedby") ?? "");
     expect(described?.textContent).toBe(detail);
+    // Its border is the error's whole colour, as every field's is (rules.md, section 3; #228): the field has classes of its own.
+    const inkProbe = document.body.appendChild(Object.assign(document.createElement("i"), { className: "text-destructive-ink" }));
+    const { color: ink } = getComputedStyle(inkProbe);
+    inkProbe.remove();
+    await expect.poll(() => getComputedStyle(search().element()).borderColor).toBe(ink);
     expect(page.getByRole("dialog").getByText(t("companies.list-failed")).elements()).toEqual([]);
     expect(page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
   });
