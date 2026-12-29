@@ -370,6 +370,46 @@ describe("the other tabs", () => {
     other.close();
   });
 
+  it.each([
+    ["this tab's logout", "an answer"],
+    ["this tab's logout", "no answer"],
+    ["another tab's logout and sign-in", "an answer"],
+    ["another tab's logout and sign-in", "no answer"],
+  ])("takes nothing from a choice that ends after %s, and brings no read for it nor tells the other tabs of it: %s", async (how, end) => {
+    const own = how === "this tab's logout";
+    // The session made by the other tab's sign-in works where the choice would not have brought it, or in the choice's company by itself.
+    const since = end === "an answer" ? SESSION_IN_COMPANY : SESSION_IN_B;
+    let session = SESSION_IN_COMPANY;
+    const chosen = deferred<Session>();
+    const { getSession } = await renderTab(
+      () => Promise.resolve(session),
+      () => chosen.promise,
+    );
+    const other = anotherTab();
+    choose?.(COMPANY_B.id);
+    await pause();
+    if (own) {
+      api?.loggedOut();
+    } else {
+      other.post({ news: "signed-out" });
+      session = since;
+      other.post({ news: "signed-in" });
+    }
+    await pause();
+    // The news waits for the choice that runs.
+    expect(getSession).toHaveBeenCalledTimes(1);
+    if (end === "an answer") {
+      chosen.resolve(SESSION_IN_B);
+    } else {
+      chosen.reject(refusal(500, "internal-error", "Made-up detail of internal-error."));
+    }
+    await pause();
+    expect(getSession).toHaveBeenCalledTimes(own ? 1 : 2);
+    expect(api?.state).toEqual(own ? { status: "signed-out" } : { status: "signed-in", session: since });
+    expect(other.heard).toEqual(own ? [{ news: "signed-out" }] : []);
+    other.close();
+  });
+
   it("drops a read's answer that comes after the tab's own choice, so the page stays in the new company", async () => {
     const { answer, held } = heldReads(SESSION_IN_COMPANY);
     const { getSession } = await renderTab(answer);

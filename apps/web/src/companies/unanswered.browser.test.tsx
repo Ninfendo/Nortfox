@@ -575,6 +575,22 @@ describe("two choices of company at once, of which one got no answer (#208)", ()
     expect(alerts()).toEqual([]);
   });
 
+  it("stays in the later one's company, and tells the other tabs of that one alone, when the read behind the earlier one began before the later one's answer and comes after it", async () => {
+    const { server, heard } = await open("the switcher");
+    const read = await loseAnswer(server, "the switcher");
+    const then = server.now();
+    await popover().getByRole("option", { name: starting(COMPANY_C) }).click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    server.choices[1]?.take();
+    server.choices[1]?.answer();
+    await expect.element(switcherOf(COMPANY_C)).toBeVisible();
+    await settle();
+    read.resolve(then);
+    await settle(200);
+    await expect.element(switcherOf(COMPANY_C)).toBeVisible();
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
   it("tells nothing of an earlier choice whose company the session does not work in, and leaves its failure behind", async () => {
     const { server, heard } = await open("the switcher");
     await chooseBThenC(server);

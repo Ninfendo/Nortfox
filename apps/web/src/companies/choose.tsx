@@ -211,9 +211,10 @@ export function ChoicesProvider({ children }: { readonly children: ReactNode }) 
     setKept((was) => ({ ...was, [name]: make(was[name]) }));
   }, []);
   const change = useCallback((name: ChooserName, started: Started, update: (one: Kept) => Kept | undefined) => {
+    // A new object each time, as in `forget` (below).
     setKept((was) => {
       const one = was[name];
-      return one?.started === started ? { ...was, [name]: update(one) } : was;
+      return { ...was, [name]: one?.started === started ? update(one) : one };
     });
   }, []);
   const mounted = useCallback((name: ChooserName, owner: object) => {

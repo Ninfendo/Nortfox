@@ -612,7 +612,7 @@ describe("a switch of company", () => {
      * request holds gets 409 idempotency-key-in-use at once.
      */
     async function renderHeld() {
-      const { selectCompany, moveTo } = await renderSwitch("/", [COMPANY, COMPANY_B, COMPANY_C]);
+      const { getSession, selectCompany, moveTo } = await renderSwitch("/", [COMPANY, COMPANY_B, COMPANY_C]);
       const answers = new Map<string, Held>();
       const calls: Held[] = [];
       const keys: [string, string][] = [];
@@ -648,7 +648,7 @@ describe("a switch of company", () => {
         calls.push(held);
         return answer.promise;
       });
-      return { answers, calls, keys, moveTo };
+      return { answers, calls, keys, moveTo, getSession };
     }
 
     const popover = () => page.getByRole("dialog", { name: t("companies.switch") });
@@ -1019,6 +1019,12 @@ describe("a switch of company", () => {
     /** B, Esc and C from the switcher, then B again on the picker's page, and the steps given, one by one: each choice by its place among the three. Then the switcher of B, whose frame the third choice brings. */
     async function thirdChoiceMoves(steps: readonly (readonly [number, keyof Held])[]) {
       const held = await renderHeld();
+      // A read of the session takes a while, as a server's does: the page has moved by then.
+      const read = held.getSession.getMockImplementation();
+      held.getSession.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return read?.() ?? SESSION_IN_COMPANY;
+      });
       await chooseTwice(COMPANY_B);
       await popover().getByRole("link", { name: t("companies.all") }).click();
       await expect.poll(() => here).toBe("/companies");
@@ -1040,6 +1046,8 @@ describe("a switch of company", () => {
       ["the third, then the first B, then C fails", [[3, "take"], [1, "answer"], [2, "fail"]]],
       ["the third, then C fails, then the first B", [[3, "take"], [2, "fail"], [1, "answer"]]],
       ["C fails, then the third, then the first B", [[2, "fail"], [3, "take"], [1, "answer"]]],
+      ["C fails, then the first B, then the third", [[2, "fail"], [1, "take"], [3, "take"]]],
+      ["the first B, then C fails, then the third", [[1, "take"], [2, "fail"], [3, "take"]]],
     ] as const)("shows the later choice's failure in the frame that a third choice brings, of the earlier one's company, in each order of the answers (#217): %s", async (_order, steps) => {
       const { calls, keys } = await thirdChoiceMoves(steps);
       await expect.element(popover().getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
@@ -1052,6 +1060,35 @@ describe("a switch of company", () => {
 
     it("leaves the later choice's failure behind when the server had refused the earlier one, of the company that a third choice brings", async () => {
       await thirdChoiceMoves([[2, "fail"], [1, "refuse"], [3, "take"]]);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(popover().getByRole("alert").elements()).toEqual([]);
+    });
+
+    it("leaves a failed switch behind when another tab's news brings the company of a choice that had ended before it", async () => {
+      const { calls, moveTo } = await renderHeld();
+      const switchTo = async (company: Company, from: Company) => {
+        const made = calls.length;
+        await page.getByRole("button", { name: new RegExp(`^${from.name}`) }).click();
+        await popover().getByRole("option", { name: new RegExp(`^${company.name}`) }).last().click();
+        await expect.poll(() => calls.length).toBe(made + 1);
+      };
+      await switchTo(COMPANY_B, COMPANY);
+      calls[0]?.take();
+      await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+      await switchTo(COMPANY, COMPANY_B);
+      calls[1]?.take();
+      await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY.name);
+      await switchTo(COMPANY_C, COMPANY);
+      calls[2]?.fail();
+      await expect.element(popover().getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
+      moveTo(SESSION_IN_B);
+      const other = new BroadcastChannel(TAB_CHANNEL);
+      other.postMessage({ news: "company" });
+      other.close();
+      await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+      await page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).click();
+      await expect.element(popover().getByRole("option", { name: new RegExp(`^${COMPANY_C.name}`) })).toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, 200));
       expect(popover().getByRole("alert").elements()).toEqual([]);
     });
 
