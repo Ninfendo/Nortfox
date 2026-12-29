@@ -234,8 +234,8 @@ describe("accounts", () => {
       expect(order.map((number) => codes[number - 1000])).toEqual(["3VEU", "A", "MP1", "OTTU", "UTFU1", "VTEU", "ÖTEU"]);
     });
 
-    it("puts the names in Swedish order: å, ä and ö after z, capital and small letters as one, é as e and ü as y", async () => {
-      const names = ["Öresavrundning", "ärenden", "Årsavgifter", "zoner", "Zebror", "ytor", "Übersetzung", "yxor", "Éclairer", "elavgifter", "Edsvara", "avgifter", "Avdrag", "1 mars"];
+    it("puts the names in Swedish order: å, ä and ö after z, capital and small letters as one, é as e, ł as l and ü as y", async () => {
+      const names = ["Þing", "Öresavrundning", "ärenden", "Łódź", "Ljus", "Årsavgifter", "zoner", "Zebror", "ytor", "Übersetzung", "yxor", "Éclairer", "elavgifter", "Edsvara", "avgifter", "Avdrag", "1 mars"];
       const order = await numbersBy('ledger.name_order(description) COLLATE "C", number', names.map((description) => ({ description })));
       expect(order.map((number) => names[number - 1000])).toEqual([
         "1 mars",
@@ -244,6 +244,8 @@ describe("accounts", () => {
         "Éclairer",
         "Edsvara",
         "elavgifter",
+        "Ljus",
+        "Łódź",
         "Übersetzung",
         "ytor",
         "yxor",
@@ -252,6 +254,7 @@ describe("accounts", () => {
         "Årsavgifter",
         "ärenden",
         "Öresavrundning",
+        "Þing",
       ]);
     });
 
@@ -267,6 +270,10 @@ describe("accounts", () => {
       ["ö and its Danish and Norwegian kin", ["ö", "Ö", "O\u0308", "ø", "Ø"], "}"],
       ["ü as y", ["ü", "Ü", "u\u0308", "y", "Y"], "y"],
       ["a letter with another mark as the letter", ["é", "É", "è", "ê", "e\u0301", "e"], "e"],
+      ["a letter with a stroke, which Unicode does not split, as the letter", ["łđħŧ", "ŁĐĦŦ", "ldht"], "ldht"],
+      ["ð as d", ["ð", "Ð", "d"], "d"],
+      ["æ and ø with one more mark as æ and ø", ["ǽǿ", "ǼǾ", "æø"], "|}"],
+      ["any other letter as it is, after ö", ["þ", "Þ"], "þ"],
       ["two letters for ß", ["ß", "SS"], "ss"],
       ["what is no letter as it is", ["1 (a)\u00a0"], "1 (a)\u00a0"],
     ])("gives %s", async (_what, names, sorted) => {
@@ -537,13 +544,25 @@ describe("accounts", () => {
     it("and a booking on the account, started at once: one of the two is refused, and neither meets a deadlock", async () => {
       const { company, year } = await addBooks(app, who);
       const [booker, changer] = [await db.connect("app"), await db.connect("app")];
-      for (let number = 6200; number < 6220; number += 1) {
+      /** The next free number, and how many rounds may still start again. */
+      let next = 6200;
+      let again = 3;
+      for (let round = 0; round < 20; ) {
+        const number = next;
+        next += 1;
         await addAccount(app, company, year.id, { number });
         const book = () => bookVoucher(booker, company, voucherOf2090(year.id, 100n, number, 1930), who);
         const close = () => inTransaction(changer, { company, ...who }, () => changer.query("UPDATE ledger.accounts SET active = false WHERE number = $1", [number]));
         // Every other round starts the change first.
-        const started = number % 2 === 0 ? [failureOf(book()), failureOf(close())] : [failureOf(close()), failureOf(book())];
+        const started = round % 2 === 0 ? [failureOf(book()), failureOf(close())] : [failureOf(close()), failureOf(book())];
         const failures: unknown[] = (await Promise.all(started)).filter((failure) => failure !== undefined);
+        // A computer's clock that is set back during the booking has it refused with counter_move, whatever the change does
+        // (db/README.md, The booking's own transaction). That round tells nothing, so it starts again on a new account.
+        if (again > 0 && failures.some((failure) => readRefusal(failure)?.reason === "counter_move")) {
+          again -= 1;
+          continue;
+        }
+        round += 1;
         expect(failures).toHaveLength(1);
         const [failure] = failures;
         const { account } = await stateOf(company, year.id, number);

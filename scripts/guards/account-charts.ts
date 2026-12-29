@@ -11,10 +11,11 @@
 //   format's name (reference-data/README.md), but the one made-up chart;
 // - that holds more than 200 different whole numbers from 1000 to 8999, the
 //   BAS chart's account numbers, each one standing alone. So it finds a chart
-//   that is pasted as text, in whatever form: a list, a table, rows of SQL,
-//   code, or the numbers with no names. The publisher's chart has more than a
-//   thousand. The made-up chart is held to this too, so its file never comes
-//   to hold a real one.
+//   that is pasted as text: a list, a table, rows of SQL, code, one string
+//   with its line breaks and tabs written as escapes, or the numbers with no
+//   names. A number with a letter or another digit right beside it does not
+//   count. The publisher's chart has more than a thousand. The made-up chart
+//   is held to this too, so its file never comes to hold a real one.
 //
 // It reads a file as UTF-8. The digits are the same bytes in the encodings of
 // a CSV file, and the fixture guard refuses every binary file, such as a
@@ -32,8 +33,8 @@ const TEMPLATE_FORMAT = "nortfox-account-chart/";
 /** The most different numbers that could be accounts in one file. The 133 of the VAT code map are the most that a file of the repository needs. */
 export const MOST_NUMBERS = 200;
 
-/** A whole number from 1000 to 8999 that stands alone: in no word, no longer number and after no decimal point. */
-const ACCOUNT_NUMBER = /(?<![\p{L}\p{N}.])[1-8]\d{3}(?![\p{L}\p{N}])/gu;
+/** A whole number from 1000 to 8999 that stands alone: in no word, no longer number and after no decimal point. The escape of a line break or a tab before it, such as \n, is no word. */
+const ACCOUNT_NUMBER = /(?<=^|[^\p{L}\p{N}.]|\\[nrt])[1-8]\d{3}(?![\p{L}\p{N}])/gu;
 
 /** The files that hold many such numbers which are no accounts, each with the reason. */
 export const NUMBER_LISTS: ReadonlyMap<string, string> = new Map([["scripts/names/entities.txt", "It holds the code points of HTML's named characters, in hex."]]);

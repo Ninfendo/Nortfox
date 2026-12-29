@@ -7,7 +7,7 @@
 // app has no write right on a template at all, and a test as the app role
 // alone would prove nothing about the rule.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -24,10 +24,13 @@ import {
   CHECK_VIOLATION,
   INSUFFICIENT_PRIVILEGE,
   UNIQUE_VIOLATION,
+  backendPid,
+  begin,
   expectError,
   expectRefusal,
   freshDatabase,
   inTransaction,
+  untilWaitingForLock,
   type TestDatabase,
 } from "../../../test/database.ts";
 
@@ -193,6 +196,48 @@ describe("the chart templates", () => {
       [names],
     );
     expect(left.rows).toEqual([{ charts: 4, accounts: 0 }]);
+  });
+
+  it.each<[of: string, table: (typeof TABLES)[number], loadedFirst: boolean, row: string]>([
+    ["an account", "access.account_chart_accounts", true, "account_chart_accounts (chart_id, number, description, active, not_for_k2) VALUES ($1, 7001, 'Bankkontot Asken', true, false)"],
+    ["an account, whose statement began before the template was there", "access.account_chart_accounts", false, "account_chart_accounts (chart_id, number, description, active, not_for_k2) VALUES ($1, 7001, 'Bankkontot Asken', true, false)"],
+    ["an SRU code", "access.account_chart_srus", true, "account_chart_srus (chart_id, form, number, sru) VALUES ($1, 'NE', 1930, 5102)"],
+  ])("take none from another transaction whose statement is still open when the template is committed: %s", async (_of, table, loadedFirst, row) => {
+    // The foreign key alone would take it: it is checked at the statement's end, and sees the template that has come since.
+    const [loader, adder, watcher] = [await db.connect("owner"), await db.connect("owner"), await db.connect("owner")];
+    const gate = await loadChart(owner, someChart());
+    const file = someChart();
+    const chart = randomUUID();
+    const load = async (): Promise<void> => {
+      await loader.query(
+        `INSERT INTO access.account_charts (id, name, version_label, publisher, source_address, fetched_on, source_sha256, terms, load_choices, numbering)
+         VALUES ($1, $2, '1.0', 'Påhittade kontoplaner', 'https://example.com/a.json', '2026-01-02', pg_catalog.sha256('a'), 'Påhittad.', '', 'bas')`,
+        [chart, file.name],
+      );
+      await insertChartAccounts(loader, chart, file.accounts);
+    };
+    await begin(loader, {});
+    // The statement below adds its row and then waits for this one, so it is open until the template is committed.
+    await loader.query("SELECT FROM access.account_charts WHERE id = $1 FOR UPDATE", [gate]);
+    if (loadedFirst) {
+      await load();
+    }
+    const adderPid = await backendPid(adder);
+    const added = adder.query(`WITH added AS (INSERT INTO access.${row} RETURNING 1) SELECT FROM access.account_charts WHERE id = $2 AND EXISTS (SELECT FROM added) FOR UPDATE`, [chart, gate]);
+    const refused = expectRefusal(added, "append_only", { table, operation: "INSERT" });
+    // It waits, or it is refused at once.
+    await Promise.race([refused, untilWaitingForLock(watcher, adderPid)]);
+    await watcher.end();
+    if (!loadedFirst) {
+      await load();
+    }
+    await loader.query("COMMIT");
+    await refused;
+    const left = await owner.query(
+      "SELECT (SELECT pg_catalog.array_agg(number) FROM access.account_chart_accounts WHERE chart_id = $1) AS accounts, (SELECT pg_catalog.count(*)::integer FROM access.account_chart_srus WHERE chart_id = $1) AS srus",
+      [chart],
+    );
+    expect(left.rows).toEqual([{ accounts: [1930], srus: 0 }]);
   });
 
   it("are stamped by the database: a time or a transaction that is given is refused", async () => {
@@ -364,7 +409,11 @@ describe("the chart templates", () => {
     }
     await expectError(load("INK2", { "1930": 0 }), CHECK_VIOLATION, /account_chart_srus_sru_range/);
     await expectError(load("INK2", { "1931": 2102 }), FOREIGN_KEY_VIOLATION, /account_chart_srus_account/);
-    await expectError(owner.query("INSERT INTO access.account_chart_accounts (chart_id, number, description, active, not_for_k2) VALUES (pg_catalog.gen_random_uuid(), 1, 'Utan mall', true, false)"), FOREIGN_KEY_VIOLATION, /account_chart_accounts_chart/);
+    // An id that names no template names none that this transaction adds.
+    await expectRefusal(owner.query("INSERT INTO access.account_chart_accounts (chart_id, number, description, active, not_for_k2) VALUES (pg_catalog.gen_random_uuid(), 1, 'Utan mall', true, false)"), "append_only", {
+      table: "access.account_chart_accounts",
+      operation: "INSERT",
+    });
   });
 
   it("are the app's to read, with or without a company, and never to write", async () => {

@@ -161,7 +161,8 @@ GRANT SELECT ON access.vat_codes, access.vat_code_defaults TO nortfox_app;
 --
 -- name: unique in the install by itself, whatever the version, since a chart
 --   is named by its name alone where a program picks one. It is in the one
---   Unicode form NFC, so that two names that look the same are the same.
+--   Unicode form NFC, so that a letter written as one character and the same
+--   letter written as two make one name, not two.
 -- version_label, publisher, source_address, fetched_on, terms: where the
 --   chart comes from, in which version, when it was fetched, and under which
 --   terms it may be used.
@@ -245,6 +246,10 @@ CREATE TABLE access.account_chart_srus (
 -- removed, and an account or an SRU code is added only in the transaction
 -- that adds the template (ledger.in_this_transaction). The time alone would
 -- not tell: transactions that one message starts have the same one.
+--
+-- An account of a template that is not seen is refused too, and not left to
+-- the foreign key. That is checked at the statement's end, and would take the
+-- account when another transaction has committed the template since.
 CREATE FUNCTION access.account_charts_rules() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -262,7 +267,7 @@ BEGIN
     END IF;
     NEW.loaded_at := clock_timestamp();
     NEW.loaded_xact := pg_current_xact_id();
-  ELSIF EXISTS (SELECT FROM access.account_charts AS c WHERE c.id = NEW.chart_id AND NOT ledger.in_this_transaction(c.loaded_xact, c.loaded_at)) THEN
+  ELSIF NOT EXISTS (SELECT FROM access.account_charts AS c WHERE c.id = NEW.chart_id AND ledger.in_this_transaction(c.loaded_xact, c.loaded_at)) THEN
     PERFORM ledger.refuse('append_only', jsonb_build_object('table', TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME, 'operation', TG_OP));
   END IF;
   RETURN NEW;
@@ -288,9 +293,12 @@ GRANT SELECT ON access.account_charts, access.account_chart_accounts, access.acc
 --
 -- The key that sorts a name in Swedish order, when it is compared in C
 -- order. Capital and small letters are one, å, ä and ö come after z, and
--- their Danish and Norwegian kin æ and ø sort with ä and ö. ü sorts as y, and
--- any other letter with a mark as the letter without it. A letter written as
--- two characters, o and a diaeresis, sorts as the letter written as one.
+-- their Danish and Norwegian kin æ and ø sort with ä and ö. ü sorts as y. Any
+-- other mark that Unicode splits from a Latin letter is dropped, so é sorts
+-- as e. Unicode splits no stroke, so đ, ħ, ł and ŧ are named here, which sort
+-- as the letter without it, and ð, which sorts as d. Any other letter outside
+-- a to z, such as þ, comes after ö. A letter written as two characters, o and
+-- a diaeresis, sorts as the letter written as one.
 --
 -- The three characters after z stand for å, ä and ö. No name that an
 -- operation takes may hold one of them.
@@ -305,9 +313,12 @@ CREATE FUNCTION ledger.name_order(name text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
 SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
-  SELECT regexp_replace(
-    normalize(translate(normalize(casefold(normalize(name_order.name, NFC) COLLATE pg_catalog.pg_unicode_fast), NFC), 'åäæöøü', '{||}}y'), NFD),
-    '[\u0300-\u036f]', '', 'g'
+  SELECT translate(
+    regexp_replace(
+      normalize(translate(normalize(casefold(normalize(name_order.name, NFC) COLLATE pg_catalog.pg_unicode_fast), NFC), 'åäöü', '{|}y'), NFD),
+      '[\u0300-\u036f]', '', 'g'
+    ),
+    'æøđðħłŧ', '|}ddhlt'
   );
 END;
 GRANT EXECUTE ON FUNCTION ledger.name_order(text) TO nortfox_app;
@@ -431,24 +442,41 @@ CREATE INDEX voucher_rows_by_account ON ledger.voucher_rows (company_id, fiscal_
 -- that has none: the year would then name a template that its accounts did
 -- not come from. While a year names a template, account_chart_type is the
 -- template's name, whatever a write says, so the two never differ.
+--
+-- The template was loaded before the year: another transaction has committed
+-- it. The one that adds a template makes no year from it, since the year would
+-- lack each account that is added after it.
 ALTER TABLE ledger.fiscal_years
   ADD COLUMN account_chart_id uuid CONSTRAINT fiscal_years_account_chart REFERENCES access.account_charts (id);
 
 -- The new column gets no statistics either (0001).
 SELECT meta.hide_statistics('ledger.fiscal_years');
 
--- An id that names no template keeps the name it came with, or the empty one,
--- so that the foreign key refuses the year (23503) and not the name's NOT NULL.
+-- An id that names no such template is refused here, as the foreign key
+-- refuses one (23503). The key alone would also take a template that another
+-- transaction commits before the statement's end, whose name is not read here,
+-- and one of this transaction.
 CREATE FUNCTION ledger.fiscal_years_account_chart() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $chart$
+DECLARE
+  chart_name text;
 BEGIN
   IF TG_OP = 'UPDATE' AND NEW.account_chart_id IS DISTINCT FROM OLD.account_chart_id THEN
     PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'account_chart_id', 'operation', 'update'));
   END IF;
   IF NEW.account_chart_id IS NOT NULL THEN
-    NEW.account_chart_type := COALESCE((SELECT c.name FROM access.account_charts AS c WHERE c.id = NEW.account_chart_id), NEW.account_chart_type, '');
+    SELECT c.name INTO chart_name FROM access.account_charts AS c
+    WHERE c.id = NEW.account_chart_id AND NOT ledger.in_this_transaction(c.loaded_xact, c.loaded_at);
+    IF NOT FOUND THEN
+      RAISE EXCEPTION USING
+        ERRCODE = 'foreign_key_violation',
+        CONSTRAINT = 'fiscal_years_account_chart',
+        MESSAGE = 'A fiscal year names only a chart template that was loaded before it (fiscal_years_account_chart).',
+        DETAIL = format('Key (account_chart_id)=(%s) names no template that an earlier transaction loaded.', NEW.account_chart_id);
+    END IF;
+    NEW.account_chart_type := chart_name;
   END IF;
   RETURN NEW;
 END

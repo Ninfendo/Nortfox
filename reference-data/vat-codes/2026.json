@@ -1,7 +1,7 @@
 {
   "format": "nortfox-vat-codes/1",
   "year": 2026,
-  "source": "The established system's own list of VAT codes, in its order. A box is the field of Skatteverket's VAT return that a code's amounts go to. A code with no box goes to none.",
+  "source": "The established system's own VAT codes, as far as they have been read: 39 codes, here in the order of their boxes. Its screen was counted to 40, so one may be missing. A box is the field of Skatteverket's VAT return that a code's amounts go to. A code with no box goes to none.",
   "codes": [
     { "code": "MP1", "box": 5 },
     { "code": "MP2", "box": 5 },

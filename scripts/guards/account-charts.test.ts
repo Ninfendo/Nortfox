@@ -140,6 +140,17 @@ describe("the guard of the account charts", () => {
     expect(chartFileProblem(MADE_UP_CHART, bytes(chart(MOST_NUMBERS + 1, line)))).toBe(problem);
   });
 
+  it.each([
+    ["line breaks", (count: number) => chart(count, (number) => `${String(number)};Påhittat konto`)],
+    ["line breaks of two characters", (count: number) => chart(count, (number) => `${String(number)};Påhittat konto`).replaceAll("\n", "\r\n")],
+    ["a tab before each number", (count: number) => chart(count, (number) => `\t${String(number)}\tPåhittat konto`)],
+  ])("refuses a chart that stands in one string, as in code, JSON or a snapshot, with %s written as escapes", (_name, text) => {
+    for (const path of ["a.test.ts", "a.json", "a.snap"]) {
+      expect(chartFileProblem(path, bytes(JSON.stringify(text(MOST_NUMBERS + 1))))).toMatch(/different numbers/);
+      expect(chartFileProblem(path, bytes(JSON.stringify(text(MOST_NUMBERS))))).toBeUndefined();
+    }
+  });
+
   it("refuses the made-up chart's own file once it holds a whole chart", () => {
     const whole = { ...template, accounts: numbers(MOST_NUMBERS + 1).map((number) => ({ number, description: "Påhittat konto", active: true })) };
     expect(chartFileProblem(MADE_UP_CHART, bytes(JSON.stringify(whole)))).toMatch(/different numbers/);

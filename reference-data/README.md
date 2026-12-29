@@ -4,7 +4,7 @@ What is the same for every company: the lists that follow the year, and the file
 
 | File | What it holds |
 | --- | --- |
-| `vat-codes/<year>.json` | The VAT codes (Momskod), in the order of the list, each with its box in Skatteverket's VAT return. A code with no box has `null`. The table is `access.vat_codes`. |
+| `vat-codes/<year>.json` | The VAT codes (Momskod), in the order of their boxes, each with its box in Skatteverket's VAT return. A code with no box has `null`. They are the established system's codes as far as they have been read, and one may be missing: the file says so. The table is `access.vat_codes`. |
 | `vat-code-map/<year>.json` | The VAT code that an account number has by default, for a chart with BAS numbering. It copies the established system's own default codes, as recorded from its API on 2026-11-01. The table is `access.vat_code_defaults`. |
 | `account-charts/made-up.json` | A chart template with made-up accounts, for the tests. No company should keep its books by it. |
 | [bas-chart.md](bas-chart.md) | Why the BAS chart is not here, and whose terms its files come under. |

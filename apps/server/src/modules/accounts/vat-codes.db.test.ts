@@ -122,7 +122,8 @@ describe("the VAT codes", () => {
     expect(codes).toHaveLength(39);
     const found = await app.query<VatCode & { position: number }>("SELECT code, box, position FROM access.vat_codes ORDER BY position");
     expect(found.rows).toEqual(codes.map((code, index) => ({ ...code, position: index + 1 })));
-    expect(referenceData("vat-codes/2026.json")).toEqual({ format: "nortfox-vat-codes/1", year: 2026, source: expect.any(String) as unknown, codes });
+    // The established system's screen was counted to 40 codes (the issue, check point 2), and the file says so.
+    expect(referenceData("vat-codes/2026.json")).toEqual({ format: "nortfox-vat-codes/1", year: 2026, source: expect.stringMatching(/39 codes.*one may be missing/) as unknown, codes });
   });
 
   it("have a default for the 133 account numbers of the issue and for no other, and the file of the year holds the same", async () => {

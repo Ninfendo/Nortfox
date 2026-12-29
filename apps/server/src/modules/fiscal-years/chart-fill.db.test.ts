@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { loadChart, madeUpChart, someChart, type ChartAccount, type ChartFile, type TaxForm } from "../../../test/account-charts.ts";
+import { insertChart, insertChartAccounts, loadChart, madeUpChart, someChart, type ChartAccount, type ChartFile, type TaxForm } from "../../../test/account-charts.ts";
 import {
   CHECK_VIOLATION,
   INSUFFICIENT_PRIVILEGE,
@@ -169,7 +169,7 @@ describe("a new year's chart", () => {
     expect(await accountsOf(company, empty.id)).toEqual([]);
   });
 
-  it("is refused by the foreign key for an id that names no template, with and without a chart name, and no year is made", async () => {
+  it("is refused for an id that names no template, with and without a chart name, and no year is made", async () => {
     const company = await addCompany(app, who);
     for (const [columns, values] of [
       ["", ""],
@@ -181,7 +181,7 @@ describe("a new year's chart", () => {
           randomUUID(),
         ]),
         FOREIGN_KEY_VIOLATION,
-        /"fiscal_years_account_chart"/,
+        /fiscal_years_account_chart/,
       );
     }
     expect(await yearsOf(company)).toBe(0);
@@ -190,6 +190,51 @@ describe("a new year's chart", () => {
     // With one it is not.
     await asApp(company, "INSERT INTO ledger.fiscal_years (company_id, from_date, to_date, accounting_method, account_chart_id) VALUES ($1, '2090-01-01', '2090-12-31', 'ACCRUAL', $2)", [company, madeUp]);
     expect(await yearsOf(company)).toBe(1);
+  });
+
+  it("comes from a template that was loaded before the year alone: the transaction that adds a template makes no year from it, which would lack the accounts that are added later", async () => {
+    const company = await addCompany(app, who);
+    const chart = someChart();
+    await begin(owner, { company, ...who });
+    const id = await insertChart(owner, chart);
+    await insertChartAccounts(owner, id, chart.accounts);
+    const failure = await failureOf(owner.query("INSERT INTO ledger.fiscal_years (company_id, from_date, to_date, accounting_method, account_chart_id) VALUES ($1, '2090-01-01', '2090-12-31', 'ACCRUAL', $2)", [company, id]));
+    await owner.query("ROLLBACK");
+    expect(failure).toMatchObject({ code: FOREIGN_KEY_VIOLATION, constraint: "fiscal_years_account_chart" });
+    expect(await yearsOf(company)).toBe(0);
+  });
+
+  it("is refused for a template that is not committed when the year is written, also when it is by the end of the statement, so the year never has another template's name", async () => {
+    const books = await addBooks(app, who);
+    const [loader, maker, watcher] = [await db.connect("owner"), await db.connect("app"), await db.connect("app")];
+    const chart = someChart();
+    await begin(loader, { company: books.company, ...who });
+    const id = await insertChart(loader, chart);
+    await insertChartAccounts(loader, id, chart.accounts);
+    // The statement below makes its year and then waits for this account, so it is open until the template is committed.
+    await loader.query("SELECT FROM ledger.accounts WHERE fiscal_year_id = $1 AND number = 1930 FOR UPDATE", [books.year.id]);
+    const makerPid = await backendPid(maker);
+    const made = failureOf(
+      inTransaction(maker, { company: books.company, ...who }, () =>
+        maker.query(
+          `WITH made AS (
+             INSERT INTO ledger.fiscal_years (company_id, from_date, to_date, accounting_method, account_chart_type, account_chart_id) VALUES ($1, '2091-01-01', '2091-12-31', 'ACCRUAL', $2, $3) RETURNING 1
+           )
+           UPDATE ledger.accounts SET sru = 1 WHERE fiscal_year_id = $4 AND number = 1930 AND EXISTS (SELECT FROM made)`,
+          [books.company, file.name, id, books.year.id],
+        ),
+      ),
+    );
+    // It waits, or it is refused at once.
+    await Promise.race([made, untilWaitingForLock(watcher, makerPid)]);
+    await watcher.end();
+    await loader.query("COMMIT");
+    expect(await made).toMatchObject({ code: FOREIGN_KEY_VIOLATION, constraint: "fiscal_years_account_chart" });
+    expect(await yearsOf(books.company)).toBe(1);
+    // The next try finds the template, and takes its name.
+    const year = await addFiscalYear(app, books.company, { from: "2091-01-01", to: "2091-12-31", chart: file.name, chartId: id }, who);
+    expect(await chartOf(books.company, year.id)).toEqual({ id, name: chart.name });
+    expect((await accountsOf(books.company, year.id)).map(({ number }) => number)).toEqual([1930]);
   });
 
   it("is made with the year or not at all: when the ledger refuses one account of the template, there is no year either", async () => {
