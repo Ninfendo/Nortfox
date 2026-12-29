@@ -7,9 +7,12 @@
 // invalid-value, at its pointer, never a server failure. Every input field
 // that reaches the database as text takes both checks. A person's or a
 // company's name also takes singleLine, a person's first and last name are
-// personNamePart, and an e-mail address takes emailAddress (address.ts).
+// personNamePart, and an e-mail address takes emailAddress (address.ts). An
+// account's name is accountDescription, and each of its texts takes
+// accountCharacters.
 
 import { z } from "zod";
+import type { FieldText } from "./problem.ts";
 
 /** The check of a text that the server stores or looks up: it holds no U+0000. */
 export function noNul(): z.core.$ZodCheck<string> {
@@ -66,4 +69,45 @@ export function noOuterSpace(): z.core.$ZodCheck<string> {
  */
 export function personNamePart(): z.ZodString {
   return z.string().min(1).max(100).check(noNul(), wellFormed(), singleLine(), noOuterSpace());
+}
+
+/** The check of a text that has to show as something: not only white space, by Unicode's White_Space, as the database reads it (db/migrations/0027_accounts.sql). The empty text is its length's. */
+export function notBlank(): z.core.$ZodCheck<string> {
+  return z.refine((text: string) => text === "" || /\P{White_Space}/u.test(text), {
+    params: { text: "blank", data: {} },
+  });
+}
+
+/**
+ * A character that no text of an account holds: its name (Benämning) and its
+ * proposed row text (Föreslå transaktionsinfo). They hold a letter of any
+ * language, the combining diaeresis and ring above, a digit 0 to 9, a space,
+ * a no-break space, a line feed, a carriage return, and the signs below. The
+ * established system's API takes these and refuses the rest, and NortFox does
+ * on every surface (issue 294, decided 4). A lone surrogate, \p{Cs}, is
+ * wellFormed's, so a text with one gets one problem.
+ */
+const NOT_IN_AN_ACCOUNT = /[^\p{L}\p{Cs}\u0308\u030A0-9 \u00A0\n\r'"`\\–:.´’,;^¤#%§£$€¢¥©™°&/()=+\-*_!?²³®½@]/u;
+
+/** What is wrong with the characters of an account's text: both angle brackets, whatever else it holds, or a character outside the set. */
+function accountTextProblem(text: string): FieldText | undefined {
+  if (text.includes("<") && text.includes(">")) {
+    return "angle-brackets";
+  }
+  return NOT_IN_AN_ACCOUNT.test(text.replaceAll(NUL, "")) ? "characters-not-allowed" : undefined;
+}
+
+/** The check of an account's text: each of its characters is one that an account's text may hold (NOT_IN_AN_ACCOUNT), but U+0000, which is noNul's. */
+export function accountCharacters(): z.core.$ZodCheck<string> {
+  return z.check<string>((payload) => {
+    const problem = accountTextProblem(payload.value);
+    if (problem !== undefined) {
+      payload.issues.push({ code: "custom", params: { text: problem, data: {} }, input: payload.value, path: [] });
+    }
+  });
+}
+
+/** An account's name (Benämning), as a body and a chart template take it: 1 to 200 characters that an account's text may hold, and not only white space. The database holds the length and the white space (db/migrations/0027_accounts.sql). */
+export function accountDescription(): z.ZodString {
+  return z.string().min(1).max(200).check(noNul(), wellFormed(), notBlank(), accountCharacters());
 }

@@ -118,18 +118,23 @@ function factText(name: string, value: JsonValue | undefined, texts: Translator)
 }
 
 /**
- * The detail of a field problem: its text, field.<text>, in `language`,
- * from the field's pointer and the text's facts. A count text counts its
- * first fact.
+ * The words of a field problem: its text, field.<text>, in `language`, from
+ * the text's facts, where `field` says where the problem is. A count text
+ * counts its first fact.
  */
-function fieldDetail(issue: FieldIssue, language: Language): string {
+export function fieldWords(issue: FieldIssue, field: string, language: Language): string {
   const texts = textsOf(language);
-  const field = issue.pointer === "" ? texts.t("field.subject-input") : texts.t("field.subject", { pointer: issue.pointer });
   const named = FIELD_TEXTS[issue.text].facts;
   const values = Object.fromEntries(named.map((name) => [name, factText(name, issue.data[name], texts)]));
   const [counted] = named;
   const count = counted === undefined ? undefined : issue.data[counted];
   return texts.text({ key: `field.${issue.text}`, values: { ...values, field, ...(typeof count === "number" ? { count } : {}) } });
+}
+
+/** The detail of a field problem in `language`: its words, which name the field by its pointer. */
+function fieldDetail(issue: FieldIssue, language: Language): string {
+  const texts = textsOf(language);
+  return fieldWords(issue, issue.pointer === "" ? texts.t("field.subject-input") : texts.t("field.subject", { pointer: issue.pointer }), language);
 }
 
 /** A field issue as the wire holds it, in `language`: without the value received, and without empty facts. */

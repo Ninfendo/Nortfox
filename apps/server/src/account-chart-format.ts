@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The template format of a chart, nortfox-account-chart/1: one JSON file
+// (reference-data/README.md, The template format). A template that is loaded
+// can never be changed, so the reader refuses what it does not know and what
+// says two things: a key that the format does not have, a key that stands
+// twice in one object, a number that stands twice, and an SRU code of an
+// account that is not there. The rules of each field are those of the tables
+// that the template goes into (db/migrations/0027_accounts.sql), and an
+// account's name also follows the contract's own rule for it.
+//
+// The file may come from a third party. So a refusal names the place of each
+// fault, by its pointer and its account's number, and never a text of the
+// file (chart-file.ts).
+
+import { accountDescription, fieldIssues, jsonPointer, noNul, noOuterSpace, notBlank, singleLine, wellFormed } from "@nortfox/contract";
+import { z } from "zod";
+import { fieldWords } from "./api/problem.ts";
+import { parseJsonBytes } from "./api/v1.ts";
+import { ChartFileRefusal, checkFileSize } from "./chart-file.ts";
+
+/** The format's name and version, the value of a template's `format`. */
+export const TEMPLATE_FORMAT = "nortfox-account-chart/1";
+
+/** The forms of the income tax return that a template may have a set of SRU codes for. */
+export const TAX_FORMS = ["INK2", "INK3", "INK4", "NE"] as const;
+
+export type TaxForm = (typeof TAX_FORMS)[number];
+
+/** The largest whole number of PostgreSQL's integer, and the largest SRU code. */
+const SRU_MAX = 2_147_483_647;
+
+/** An account of a template. */
+export interface ChartAccount {
+  readonly number: number;
+  readonly description: string;
+  /** Whether it starts active in a year that is filled from the template. */
+  readonly active: boolean;
+  readonly sru: number | null;
+  readonly vatCode: string | null;
+  /** Whether the publisher marks it as not for a company under K2. */
+  readonly notForK2: boolean;
+}
+
+/** A set of SRU codes: the codes that the accounts get in a company that gives this form. */
+export interface SruSet {
+  readonly form: TaxForm;
+  readonly codes: readonly { readonly number: number; readonly sru: number }[];
+}
+
+/** A chart as a file gives it, with where it comes from. */
+export interface AccountChart {
+  readonly source: ChartSource;
+  readonly accounts: readonly ChartAccount[];
+  readonly sruSets: readonly SruSet[];
+}
+
+/** A check with words of the command's own, which go on from the place of the fault. */
+function own(words: string): { params: { words: string } } {
+  return { params: { words } };
+}
+
+/** A text of the provenance: on one line, with no space first or last. */
+function lineOfText(): z.ZodString {
+  return z.string().min(1).check(noNul(), wellFormed(), singleLine(), noOuterSpace());
+}
+
+/** Whether `day` is a day of the calendar, written as YYYY-MM-DD. The year 0000 is none, for PostgreSQL either. */
+function isDay(day: string): boolean {
+  return !day.startsWith("0000") && z.iso.date().safeParse(day).success;
+}
+
+/** The check that a text of several lines holds no control character but its line breaks. */
+const linesOfText = singleLine();
+
+/**
+ * Where a chart comes from, as a template holds it and as the command's
+ * arguments give it for a spreadsheet. A name is kept in NFC, so two that
+ * look the same are the same.
+ */
+export const ChartSource = z.strictObject({
+  name: z.string().normalize("NFC").min(1).max(100).check(noNul(), wellFormed(), singleLine(), noOuterSpace()),
+  versionLabel: lineOfText(),
+  publisher: lineOfText(),
+  sourceAddress: lineOfText(),
+  fetchedOn: z.string().refine(isDay, own("is not a day written as YYYY-MM-DD.")),
+  terms: z
+    .string()
+    .min(1)
+    .check(noNul(), wellFormed(), noOuterSpace(), notBlank())
+    .refine((terms) => z.string().check(linesOfText).safeParse(terms.replaceAll(/[\r\n]/g, "")).success, own("holds a control character other than a line break.")),
+  numbering: z.enum(["bas", "other"]),
+});
+
+export type ChartSource = z.infer<typeof ChartSource>;
+
+/** The number of an account as a key of a set of SRU codes. */
+const NUMBER_KEY = /^[1-9][0-9]{0,3}$/;
+
+/** A template file, for an install whose VAT codes are `vatCodes`. */
+function templateFile(vatCodes: readonly string[]) {
+  const sru = z.int().min(1).max(SRU_MAX);
+  const codes = z.record(z.string().regex(NUMBER_KEY), sru).optional();
+  return z.strictObject({
+    format: z.literal(TEMPLATE_FORMAT),
+    ...ChartSource.shape,
+    accounts: z
+      .array(
+        z.strictObject({
+          number: z.int().min(1).max(9999),
+          description: accountDescription(),
+          active: z.boolean(),
+          sru: sru.optional(),
+          vatCode: z.enum(vatCodes).optional(),
+          notForK2: z.boolean().optional(),
+        }),
+      )
+      .min(1),
+    sruSets: z.strictObject({ INK2: codes, INK3: codes, INK4: codes, NE: codes }).optional(),
+  });
+}
+
+/** A key that may be shown: a short word, as the format's own keys are. Any other may be a text that stands in the wrong place. */
+const SHORT_WORD = /^[A-Za-z0-9_-]{1,40}$/;
+
+/** A pointer into the file, with a question mark for each key that is more than a short word. */
+function pointerOf(path: readonly PropertyKey[]): string {
+  return jsonPointer(path.map((segment) => (typeof segment === "number" || SHORT_WORD.test(String(segment)) ? segment : "?")));
+}
+
+/** Where a fault is, as the sentence about it starts. */
+type Place = (path: readonly PropertyKey[]) => string;
+
+/** What an issue of zod says, in sentences that start with its place: in words of the command's own where the API's do not fit a file, else in the API's. */
+function sentencesOf(issue: z.core.$ZodIssue, place: Place): string[] {
+  if (issue.code === "unrecognized_keys") {
+    return issue.keys.map((key) => `${place([...issue.path, key])} is not part of the template format.`);
+  }
+  if (issue.code === "invalid_key") {
+    return [`${place(issue.path)} is not the number of an account.`];
+  }
+  const words: unknown = issue.code === "custom" ? issue.params?.["words"] : undefined;
+  return typeof words === "string" ? [`${place(issue.path)} ${words}`] : fieldIssues([issue]).map((found) => fieldWords(found, place(issue.path), "en"));
+}
+
+/** Everything that a failed parse found, each fault once, in sentences that start with its place. */
+export function faultsOf(error: z.ZodError, place: Place): string[] {
+  return [...new Set(error.issues.flatMap((issue) => sentencesOf(issue, place)))];
+}
+
+/** The keys that stand more than once in one object of `text`, which is JSON: JSON.parse keeps the last value of each and says nothing. */
+function repeatedKeys(text: string): string[] {
+  const found: string[] = [];
+  // Where the reader is: a key or an index in each object and array that it is inside, and the keys that each of them has had.
+  const path: (string | number)[] = [];
+  const keys: Set<string>[] = [];
+  let read = "";
+  for (const [token] of text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]:,]/g)) {
+    const at = path.at(-1);
+    if (token === "{" || token === "[") {
+      path.push(0);
+      keys.push(new Set());
+    } else if (token === "}" || token === "]") {
+      path.pop();
+      keys.pop();
+    } else if (token === ":") {
+      const key = JSON.parse(read) as string;
+      path[path.length - 1] = key;
+      if (keys.at(-1)?.has(key) === true) {
+        found.push(`The field ${pointerOf(path)} stands more than once.`);
+      }
+      keys.at(-1)?.add(key);
+    } else if (token !== ",") {
+      read = token;
+    } else if (typeof at === "number") {
+      path[path.length - 1] = at + 1;
+    }
+  }
+  return found;
+}
+
+/** Each number that more than one account has, with the place of each. */
+function repeatedNumbers(accounts: readonly { readonly number: number }[]): string[] {
+  const places = Map.groupBy(accounts.keys(), (index) => accounts[index]?.number);
+  return [...places]
+    .filter(([, indexes]) => indexes.length > 1)
+    .map(([number, indexes]) => `Account ${String(number)} stands more than once: ${indexes.map((index) => `/accounts/${String(index)}`).join(", ")}.`);
+}
+
+/** Throws when there is a problem. */
+function refuseAny(problems: readonly string[]): void {
+  if (problems.length > 0) {
+    throw new ChartFileRefusal(problems);
+  }
+}
+
+/** Reads a template file, for an install whose VAT codes are `vatCodes`. It throws a ChartFileRefusal with every fault that it finds. */
+export function readChartTemplate(file: Uint8Array, vatCodes: readonly string[]): AccountChart {
+  checkFileSize(file);
+  let value: unknown;
+  try {
+    value = parseJsonBytes(file);
+  } catch {
+    // The parser's own message quotes the text around the fault.
+    throw new ChartFileRefusal(["The file is neither a spreadsheet (.xlsx) nor a chart template: it is not JSON in UTF-8."]);
+  }
+  if (!z.looseObject({ format: z.literal(TEMPLATE_FORMAT) }).safeParse(value).success) {
+    throw new ChartFileRefusal([`The file is not a chart template: its format is not "${TEMPLATE_FORMAT}".`]);
+  }
+  refuseAny(repeatedKeys(new TextDecoder().decode(file)));
+  const parsed = templateFile(vatCodes).safeParse(value, { reportInput: true });
+  if (!parsed.success) {
+    throw new ChartFileRefusal(faultsOf(parsed.error, placeIn(value)));
+  }
+  const { name, versionLabel, publisher, sourceAddress, fetchedOn, terms, numbering, accounts, sruSets } = parsed.data;
+  const numbers = new Set(accounts.map((account) => String(account.number)));
+  const sets = TAX_FORMS.flatMap((form) => {
+    const codes = sruSets?.[form];
+    return codes === undefined ? [] : [{ form, codes: Object.entries(codes) }];
+  });
+  refuseAny([
+    ...repeatedNumbers(accounts),
+    ...sets.flatMap(({ form, codes }) => codes.filter(([number]) => !numbers.has(number)).map(([number]) => `The field ${pointerOf(["sruSets", form, number])} names no account of the file.`)),
+  ]);
+  return {
+    source: { name, versionLabel, publisher, sourceAddress, fetchedOn, terms, numbering },
+    accounts: accounts.map(({ sru = null, vatCode = null, notForK2 = false, ...account }) => ({ ...account, sru, vatCode, notForK2 })),
+    sruSets: sets.map(({ form, codes }) => ({ form, codes: codes.map(([number, sru]) => ({ number: Number(number), sru })) })),
+  };
+}
+
+/** A template as far as its accounts and their numbers can be read, whatever else is wrong with it. */
+const ACCOUNTS = z.looseObject({ accounts: z.array(z.unknown()) });
+const NUMBERED = z.looseObject({ number: z.int() });
+
+/** The places of a template: the field's pointer, and the number of its account, but for the number's own field. */
+function placeIn(template: unknown): Place {
+  const accounts = ACCOUNTS.safeParse(template).data?.accounts ?? [];
+  return (path) => {
+    const [list, index, field] = path;
+    const account = list === "accounts" && typeof index === "number" && field !== undefined && field !== "number" ? NUMBERED.safeParse(accounts[index]).data : undefined;
+    return `The field ${pointerOf(path)}${account === undefined ? "" : ` (account ${String(account.number)})`}`;
+  };
+}

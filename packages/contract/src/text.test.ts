@@ -10,7 +10,7 @@ import { bodySchema, querySchema } from "./operation.ts";
 import { completeSetup, loginWithPassword } from "./operations/auth.ts";
 import { createCompany, listCompanies, updateMyMembership } from "./operations/companies.ts";
 import { fieldIssues } from "./problem.ts";
-import { noNul, noOuterSpace, wellFormed } from "./text.ts";
+import { accountCharacters, accountDescription, noNul, noOuterSpace, notBlank, wellFormed } from "./text.ts";
 
 /** The field problems of a body, as code, pointer and text. */
 function problemsOf(schema: z.ZodType, body: unknown): string[][] {
@@ -102,5 +102,130 @@ describe("a stored text", () => {
       ["invalid-value", "/lastName"],
       ["invalid-value", "/email"],
     ]);
+  });
+});
+
+// The characters of an account's texts, as issue #294 lists them ("The
+// account", item 17). Typed by hand from the issue, not read from the code.
+// The letters of any language are the one part that is a property.
+const LISTED = [
+  "\u0308",
+  "\u030A",
+  ...Array.from("0123456789"),
+  " ",
+  "\u00A0",
+  "\n",
+  "\r",
+  "'",
+  '"',
+  "`",
+  "\\",
+  ...Array.from("\u2013:.\u00B4\u2019,;^\u00A4#%\u00A7\u00A3$\u20AC\u00A2\u00A5\u00A9\u2122\u00B0&/()=+-*_!?\u00B2\u00B3\u00AE\u00BD@"),
+];
+
+describe("an account's text", () => {
+  const text = z.strictObject({ note: z.string().check(noNul(), wellFormed(), accountCharacters()) });
+  const REFUSED = ["invalid-value", "/note", "characters-not-allowed"];
+  const BOTH = ["invalid-value", "/note", "angle-brackets"];
+
+  it("takes each character of the issue's list, and a text of them all", () => {
+    expect(new Set(LISTED).size).toBe(LISTED.length);
+    for (const character of LISTED) {
+      expect(problemsOf(text, { note: character }), JSON.stringify(character)).toEqual([]);
+    }
+    expect(problemsOf(text, { note: LISTED.join("") })).toEqual([]);
+    expect(problemsOf(text, { note: "" })).toEqual([]);
+  });
+
+  it("takes every letter of the first plane, and refuses every other character that is not on the list", () => {
+    const listed = new Set(LISTED);
+    const wrong: string[] = [];
+    // U+0000 and the surrogates are the two other checks'.
+    for (let code = 1; code <= 0xffff; code += 1) {
+      const character = String.fromCodePoint(code);
+      if (!character.isWellFormed()) {
+        continue;
+      }
+      const taken = problemsOf(text, { note: `Kassa${character}` }).length === 0;
+      if (taken !== (listed.has(character) || /\p{L}/u.test(character))) {
+        wrong.push(`U+${code.toString(16)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("takes a letter outside the first plane, and refuses an emoji there", () => {
+    expect(problemsOf(text, { note: "\u{10330}\u{20000}" })).toEqual([]);
+    for (const note of ["Kassa \u{1F600}", "\u{1F1F8}\u{1F1EA}", "\u{1D7D8}", "\u{10FFFF}"]) {
+      expect(problemsOf(text, { note }), JSON.stringify(note)).toEqual([REFUSED]);
+    }
+  });
+
+  it.each(["\t", "[", "]", "{", "}", "|", "~", "<", ">", "\u2014", "\u2018", "\u201D", "\u0301", "\u00B9", "\u00BC", "\u0660", "\u202F", "\u200B", "\u0085", "\u2028", "\u001B", "\uFEFF"])(
+    "refuses %j wherever it stands, once",
+    (character) => {
+      for (const note of [character, `${character}Kassa`, `Kassa${character}`, `Kassa ${character}${character} Bank`]) {
+        expect(problemsOf(text, { note }), JSON.stringify(note)).toEqual([REFUSED]);
+      }
+    },
+  );
+
+  it("refuses a text that holds both < and > with a text of its own, whatever else it holds", () => {
+    for (const note of ["<>", "><", "Kassa <b>", "> Kassa <", "<\nKassa\n>", "<[\u{1F600}]>"]) {
+      expect(problemsOf(text, { note }), JSON.stringify(note)).toEqual([BOTH]);
+    }
+  });
+
+  it("leaves U+0000 and a lone surrogate to their own checks, so each gets one problem", () => {
+    expect(problemsOf(text, { note: "Kassa\u0000" })).toEqual([["invalid-value", "/note", "nul"]]);
+    for (const lone of LONE) {
+      expect(problemsOf(text, { note: `Kassa${lone}` })).toEqual([loneSurrogate("/note")]);
+    }
+    expect(problemsOf(text, { note: "\u0000[" })).toEqual([["invalid-value", "/note", "nul"], REFUSED]);
+  });
+
+  it("keeps the text it refused beside the problem, as every check does, so another surface can name it", () => {
+    for (const [note, id] of [
+      ["Kassa [1]", "characters-not-allowed"],
+      ["Kassa <1>", "angle-brackets"],
+    ] as const) {
+      const result = text.safeParse({ note }, { reportInput: true });
+      expect(fieldIssues(result.error?.issues ?? [])).toEqual([{ code: "invalid-value", pointer: "/note", text: id, data: { value: note } }]);
+    }
+  });
+});
+
+describe("a text that is not only white space", () => {
+  const text = z.strictObject({ note: z.string().check(notBlank()) });
+
+  it("refuses a text of Unicode's white space alone, as the database does", () => {
+    for (const note of [" ", "   ", "\u00A0", "\n", "\r\n", "\u00A0\n \r", "\t", "\u0085", "\u1680", "\u2003", "\u2028", "\u2029", "\u202F", "\u205F", "\u3000"]) {
+      expect(problemsOf(text, { note }), JSON.stringify(note)).toEqual([["invalid-value", "/note", "blank"]]);
+    }
+  });
+
+  it("takes a text with one other character, and leaves the empty text to its length", () => {
+    for (const note of ["", "a", " a ", "\u00A0.\n", "\uFEFF", "\u200B"]) {
+      expect(problemsOf(text, { note }), JSON.stringify(note)).toEqual([]);
+    }
+  });
+});
+
+describe("an account's name", () => {
+  const account = z.strictObject({ description: accountDescription() });
+
+  it("is 1 to 200 characters of the set, and not only white space", () => {
+    for (const description of ["K", "a".repeat(200), " Kassa ", "\u00C5rets resultat\n(se not)", "Bo\u0308cker"]) {
+      expect(problemsOf(account, { description }), JSON.stringify(description)).toEqual([]);
+    }
+    expect(problemsOf(account, { description: "" })).toEqual([["too-short", "/description", "too-short-characters"]]);
+    expect(problemsOf(account, { description: "a".repeat(201) })).toEqual([["too-long", "/description", "too-long-characters"]]);
+    expect(problemsOf(account, { description: "\u00A0" })).toEqual([["invalid-value", "/description", "blank"]]);
+    expect(problemsOf(account, { description: "\r\n" })).toEqual([["invalid-value", "/description", "blank"]]);
+    expect(problemsOf(account, { description: "Kassa\t" })).toEqual([["invalid-value", "/description", "characters-not-allowed"]]);
+    expect(problemsOf(account, { description: "<Kassa>" })).toEqual([["invalid-value", "/description", "angle-brackets"]]);
+    expect(problemsOf(account, { description: "Kassa\u0000" })).toEqual([["invalid-value", "/description", "nul"]]);
+    expect(problemsOf(account, { description: "Kassa\uD800" })).toEqual([loneSurrogate("/description")]);
+    expect(problemsOf(account, {})).toEqual([["missing-field", "/description", "missing"]]);
   });
 });

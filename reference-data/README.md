@@ -51,7 +51,7 @@ One JSON file, in UTF-8. `account-charts/made-up.json` is an example of all of i
 | `numbering` | `bas` when the numbers follow the BAS chart's, and `other` when not. With `bas`, an account with no `vatCode` gets the default of its number from the VAT code map when a year is filled |
 | `accounts` | At least one account, each number once |
 | `accounts[].number` | 1 to 9999 |
-| `accounts[].description` | The account's name, 1 to 200 characters, not only white space |
+| `accounts[].description` | The account's name, 1 to 200 characters, not only white space. It holds the characters that an account's name may hold everywhere: letters of any language, the digits 0 to 9, spaces, line breaks, and the signs `'"` `` ` `` `\–:.´’,;^¤#%§£$€¢¥©™°&/()=+-*_!?²³®½@`. The combining diaeresis and ring above are taken too, and no other combining mark |
 | `accounts[].active` | Whether the account starts active |
 | `accounts[].sru` | Its SRU code, a whole number from 1 to 2147483647. May be left out |
 | `accounts[].vatCode` | Its VAT code, one of `vat-codes/<year>.json`. May be left out |
