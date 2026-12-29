@@ -171,7 +171,7 @@ Patterns:
 | The server failed | 5xx, timeout | `--destructive-tint` / `--destructive-ink`, `server-off` icon | What did **not** happen, error id | `Försök igen`, `Kopiera fel-ID` |
 | You are offline | No network | `--warning-tint` / `--warning-ink`, `wifi-off` icon, one bar under the top bar, app-wide | What still works, what will sync | None. Disappears by itself |
 
-Validation errors (422) are none of these; they show on the field (section 3). Actions that need a connection show `Kräver anslutning` as their reason while offline. Where the window is under 12 rem wide, as a phone's is with a font of twice the size, the offline bar has no icon, so its words have the room, and a word that is still longer than its line breaks.
+Validation errors (422) are none of these; they show on the field (section 3). Actions that need a connection show `Kräver anslutning` as their reason while offline. Where the window is under 12 rem wide, as a phone's is with a font of twice the size, the server-failed look has no icon, and the offline bar has none outside the frame and in the idle warning, so their words have the room, and a word that is still longer than its line breaks.
 
 ## 6. Status
 
