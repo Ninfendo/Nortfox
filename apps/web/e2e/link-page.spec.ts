@@ -52,7 +52,7 @@ async function comesBackAndIsRefused(page: Page, someone: Someone): Promise<void
   await offerMethods(page);
   const provider = `${PROVIDER_ORIGIN}/authorize`;
   const back = `${origin()}${BACK}`.replaceAll("&", "&amp;");
-  await page.route(`${PROVIDER_ORIGIN}/**`, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><html lang="sv"><title>Made-up provider</title><link rel="icon" href="data:,"><a href="${back}">Back</a></html>` }));
+  await page.route(`${PROVIDER_ORIGIN}/**`, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><html lang="sv"><title>Made-up provider</title><link rel="icon" href="data:,"><a href="${back}" referrerpolicy="origin">Back</a></html>` }));
   await page.goto(provider);
   const site = new URL(origin()).origin;
   const others: string[] = [];
