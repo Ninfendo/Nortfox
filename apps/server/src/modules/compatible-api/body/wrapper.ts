@@ -33,11 +33,7 @@ const NEUTRAL: Readonly<Record<NeutralValue, (value: unknown) => boolean>> = {
 
 /** Whether `rule` refuses `value` as one that a request may not write. */
 function refusesWrite(rule: FieldRule, value: unknown): boolean {
-  if (rule.readOnly !== true) {
-    return false;
-  }
-  const neutral = "neutral" in rule ? (rule.neutral ?? []) : [];
-  return !neutral.some((name) => NEUTRAL[name](value));
+  return rule.readOnly === true && rule.neutral?.some((name) => NEUTRAL[name](value)) !== true;
 }
 
 /** A plain JSON object: neither null nor an array, nor a number's text. */

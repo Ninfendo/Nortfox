@@ -2,10 +2,10 @@
 
 // The fields of a compatible request's body (issue #14, The body; plan
 // 2.10). A route names its body's wrapper, such as Voucher, and its fields
-// in the order of the endpoint's read answer, each of one kind, and
-// read-only or not. The reader gives each field that the body
-// sets or clears; a field left out, or one whose value changes nothing, is
-// absent, so it stays as it is. On a change, as on a write:
+// in the order of the endpoint's read answer, each of one kind or
+// read-only. The reader gives each field that the body sets or clears; a
+// field left out, or one whose value changes nothing, is absent, so it
+// stays as it is. On a change, as on a write:
 //
 // - a text: an empty string changes nothing; null clears it, and API_BLANK
 //   too where the route says so; any other value is the endpoint's to check;
@@ -50,7 +50,7 @@ interface ReadOnlyField {
 }
 
 /** A field of a body. */
-export type FieldRule = (FieldKind & { readonly readOnly?: boolean }) | ReadOnlyField;
+export type FieldRule = (FieldKind & { readonly readOnly?: boolean; readonly neutral?: never }) | ReadOnlyField;
 
 /** The body a route reads. */
 export interface BodyRules {
