@@ -10,33 +10,49 @@
 // and what stands there when the person has no company are the page's. Focus
 // starts in the search field; Down moves to the first row. Down during the
 // search's pause moves to no row of the last query: it sends the search at
-// once, and moves once its rows have come. A new query that takes away the
-// row with focus gives focus back to the search field. The rows are one Tab
-// stop: Up and Down move between them, Enter chooses, and each row's menu
-// follows its row in the Tab order. The stop stays on the row the person
-// moved to when rows come before it, as when Senaste comes after Alla företag
-// or grows after a leave. "Senaste" hides while a search runs. "Alla företag"
-// loads more as the page scrolls, and starts again from its first page,
-// keeping its rows, when the server refuses a cursor (lists.ts). Its heading
-// row carries the count line while the total is more than the rows shown
-// (D30), in one status that stays while a search loads, so a screen reader
-// reads the new count. A leave takes the row away, and the focus of its menu
-// with it: focus goes to the row now in its place in the same list, or the
-// one before it, or to the search field, or, after the last company, to the
+// once, and moves once its rows have come. The focus may go with what holds
+// it: a row, with its open menu, that a new query or a new read of the lists
+// takes away, or the "Försök igen" of a failure. It then goes to the row's
+// button while the row stays, and else to the search field, but not once the
+// person has put it elsewhere. The rows are one Tab stop: Up and Down move
+// between them, Enter chooses, and each row's menu follows its row in the Tab
+// order. The stop stays on the row the person moved to when rows come
+// before it, as when Senaste comes after Alla företag or grows after a
+// leave. "Senaste" hides while a search runs. "Alla företag" loads more as
+// the page scrolls, and starts again from its first page, keeping its rows,
+// when the server refuses a cursor (lists.ts). Its heading row carries the
+// count line while the total is more than the rows shown (D30), in one
+// status that stays while a search loads, so a screen reader reads the new
+// count. A leave takes the row away, and the focus of its menu with it:
+// focus goes to the row now in its place in the same list, or the one
+// before it, or to the search field, or, after the last company, to the
 // page's heading. A failure of the lists stands in their place, and the
 // search stays; a failure of "Senaste" counts only while it shows. A person
-// with no company sees the page's own empty state, and focus that the search
-// field had goes to the page's heading, unless that state takes it. After a
-// leave during a search with no match left, the whole list's total decides
-// between the empty state and the search's "Inget företag matchar". While the
-// lists load, a skeleton shows after 300 ms, and a thin line above them while
-// they are read again. While the browser is offline, the rows say "Kräver
-// anslutning" and pick nothing, and a read that the network dropped keeps the
-// rows (list-failure.tsx).
+// with no company sees the page's own empty state, and focus that the
+// search field had goes to the page's heading, unless that state takes it.
+// After a leave during a search with no match left, the whole list's total
+// decides between the empty state and the search's "Inget företag matchar".
+// While the lists load, a skeleton shows after 300 ms, and a thin line
+// above them while they are read again. While the browser is offline, the
+// rows say "Kräver anslutning" and pick nothing, and a read that the
+// network dropped keeps the rows (list-failure.tsx).
+// What went wrong with the row that a page says the person used shows under
+// that row (UsedRow). The row may have gone: from Senaste, which a choice
+// moves and a search hides, or from the pages of Alla företag that have
+// come. Then it shows under the company's row in the other list, and above
+// the lists when the page shows no row of the company. It waits until both
+// lists have answered, also when they are read again and its row has gone, and
+// then keeps its place while the place is there, until the person picks a row
+// or searches: a screen reader reads each new place anew, so a list that comes
+// later moves it nowhere. A refusal that says that the person is not in the
+// company any more shows also when its row went before it came. Once it has
+// shown, it ends with the company's rows, since the lists, read again, have
+// none and say the same; and above the lists, where it names no company, with
+// the next leave, whose confirmation stands right there.
 
 import type { CompanyChoice, CompanySummary } from "@nortfox/client";
 import { FieldError, Input, Spinner } from "@nortfox/ui";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Loading, Refreshing } from "../app/loading.tsx";
 import { useOnline } from "../app/online.ts";
 import { useTexts } from "../app/texts.tsx";
@@ -62,6 +78,18 @@ export interface RowParts {
   readonly under: ReactNode;
 }
 
+/** The row that the person picked last, whose pick runs or failed. */
+export interface UsedRow {
+  readonly key: string;
+  readonly companyId: string;
+  /** How many rows the person has picked on the page. Each pick shows at its own row, and a try again where the last one's failure stands. */
+  readonly picks: number;
+  /** What went wrong, for above the lists. */
+  readonly failure: ReactNode;
+  /** Given when what went wrong is that the person is not in the company any more, which lists with no row of it say too: runs once that refusal has shown and is over. None while the pick runs again. */
+  readonly onGone: (() => void) | undefined;
+}
+
 /** A company that the person left on the page, and the row that they left it from. */
 export interface LeftCompany {
   readonly company: CompanySummary;
@@ -79,24 +107,89 @@ export interface CompanyPickerProps {
   readonly above?: ReactNode;
   /** Whether focus starts in the search field: not when the page has a message that takes it. */
   readonly autoFocus?: boolean | undefined;
-  /** What the page adds to each row; without it a row holds its company alone. */
-  readonly partsOf?: ((row: PickerRow) => RowParts) | undefined;
+  /** What the page adds to each row; without it a row holds its company alone. `isUsed` says that the row is the one of `used`, or stands in for it. */
+  readonly partsOf?: ((row: PickerRow, isUsed: boolean) => RowParts) | undefined;
+  /** The row that the person picked last, for what went wrong there: the picker finds its place, also when the row has gone. */
+  readonly used?: UsedRow | undefined;
   /** The companies that the person has left on the page, the last one last: their rows are gone, and a status names the last. None where a person cannot leave one. */
   readonly left?: readonly LeftCompany[] | undefined;
 }
 
-export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, partsOf, left }: CompanyPickerProps) {
+/** The place of a company with no row on the page: no row has this key. */
+const ABOVE_LISTS = "above-lists";
+
+/** The place of a refusal that is over, until the page has let it go (UsedRow.onGone): it shows nowhere, and no row has this key either. */
+const ENDED = "ended";
+
+/** Where the used row's failure stands, and the pick that the place is for. */
+interface Place {
+  /** A row, by its key, or above the lists. At a row that has gone the failure shows nowhere, and so it does with no place, while the lists load. */
+  readonly at: string | undefined;
+  /** The search that the place was found in; none while one loads. */
+  readonly query: string | undefined;
+  readonly key: string;
+  readonly picks: number;
+  /** How many companies the person had left on the page when a refusal with an `onGone` first showed; none while none has. */
+  readonly shownAfter: number | undefined;
+}
+
+/** What the lists show, for the used row's place among them. */
+interface ShownLists {
+  readonly rows: readonly PickerRow[];
+  readonly query: string;
+  /** Whether a list has not answered yet. */
+  readonly loading: boolean;
+  /** Whether a list that has answered is read again. */
+  readonly readAgain: boolean;
+  /** Whether the lists' failure stands in their place, so they show no row. */
+  readonly failed: boolean;
+  /** How many companies the person has left on the page. */
+  readonly leaves: number;
+}
+
+/**
+ * The place for the used row's failure among the rows that the page shows:
+ * `was` while it is there, for the same pick and search; else the used row
+ * itself; else, once the lists have come, the company's row in the other
+ * list, or above them. While a search loads, what stands above the lists
+ * stays, and what stood at a row has gone with it. While the lists are read
+ * again, what stood at a row that has gone waits for the other list. A
+ * refusal that says that the person is not in the company any more ends once
+ * it has shown: when the lists, read again, have no row of the company, for
+ * which it waits for lists that failed too, and above the lists when the
+ * person leaves another company, whose confirmation stands right there.
+ */
+function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, readAgain, failed, leaves }: ShownLists, was: Place | undefined): Place {
+  const has = (at: string | undefined) => rows.some((row) => row.key === at);
+  const kept = was?.key === key && was.picks === picks ? was : undefined;
+  const shown = kept?.shownAfter;
+  const here = kept?.query === query;
+  const loads = !here && loading && !has(key);
+  const next = (): string | undefined => {
+    if (kept?.at === ENDED) {
+      return ENDED;
+    }
+    if (loads) {
+      return kept?.at === ABOVE_LISTS ? ABOVE_LISTS : undefined;
+    }
+    if (here && (kept.at === ABOVE_LISTS || has(kept.at) || loading || readAgain || (shown !== undefined && failed))) {
+      return kept.at;
+    }
+    const row = has(key) ? key : rows.find(({ choice }) => choice.company.id === companyId)?.key;
+    return row ?? (here && shown !== undefined ? ENDED : ABOVE_LISTS);
+  };
+  const found = next();
+  const at = found === ABOVE_LISTS && shown !== undefined && leaves > shown ? ENDED : found;
+  const of = loads ? undefined : query;
+  // The same object while nothing changes, since the picker keeps it as it renders.
+  return kept !== undefined && kept.at === at && kept.query === of ? kept : { at, query: of, key, picks, shownAfter: shown };
+}
+
+export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, partsOf, used, left }: CompanyPickerProps) {
   const texts = useTexts();
   const { t } = texts;
   const { online } = useOnline();
-  // A new query takes the rows away, and the focus of one of them with it:
-  // whether a row had focus is noted while the page still shows them.
-  const rowsBox = useRef<HTMLDivElement>(null);
-  const fromRows = useRef(false);
-  const onQuery = useCallback(() => {
-    fromRows.current = rowsBox.current?.contains(document.activeElement) === true;
-  }, []);
-  const { typed, setTyped, query, flush } = useSearch(onQuery);
+  const { typed, setTyped, query, flush } = useSearch();
   const searching = query !== "";
   const recent = useRecentCompanies(!searching);
   const pages = useCompanyPages(query, PAGE_ROWS);
@@ -147,13 +240,20 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
       (row ?? searchRef.current ?? heading.current)?.focus();
     }
   }, [lastLeft]);
+  // What holds the focus in the lists, or in the failure above them, and the button of the row that it stands in. It may
+  // go with the focus on it. What goes tells no blur.
+  const held = useRef<{ readonly control: Element; readonly row: HTMLButtonElement | null } | undefined>(undefined);
   useEffect(() => {
-    // Focus that the person put elsewhere stays there.
-    if (fromRows.current && document.activeElement === document.body) {
-      searchRef.current?.focus();
+    if (held.current === undefined || held.current.control.isConnected) {
+      return;
     }
-    fromRows.current = false;
-  }, [query]);
+    const { row } = held.current;
+    held.current = undefined;
+    // After a leave, the focus has its new place already (above).
+    if (document.activeElement === document.body) {
+      (row?.isConnected === true ? row : searchRef.current)?.focus();
+    }
+  });
 
   const more = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetchingNextPage, fetchNextPage, dataUpdatedAt } = pages;
@@ -178,6 +278,40 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
 
   const { failure: listFailure, retrying, waits } = useListReads(recent, pages, query);
   const queryProblem = queryProblemOf(listFailure, texts);
+  const [lastPlace, setPlace] = useState<Place | undefined>(undefined);
+  const failed = listFailure !== undefined;
+  const onPage = failed ? [] : rows;
+  const leaves = left?.length ?? 0;
+  const place =
+    used &&
+    placeOf(
+      used,
+      {
+        rows: onPage,
+        query,
+        loading: pages.isPending || (!searching && recent.isPending),
+        readAgain: pages.isRefetching || (!searching && recent.isRefetching),
+        failed,
+        leaves,
+      },
+      lastPlace,
+    );
+  if (place !== lastPlace) {
+    setPlace(place);
+  }
+  // A refusal has shown once the page holds it: a render that React makes again at once, as when a read's failure comes, shows nothing.
+  const showsFirst = used?.onGone !== undefined && place?.shownAfter === undefined && (place?.at === ABOVE_LISTS || onPage.some((row) => row.key === place?.at));
+  useEffect(() => {
+    if (showsFirst) {
+      setPlace((was) => was && { ...was, shownAfter: leaves });
+    }
+  }, [showsFirst]);
+  const ended = place?.at === ENDED;
+  useEffect(() => {
+    if (ended) {
+      used?.onGone?.();
+    }
+  }, [ended]);
   const reason = online ? undefined : t("outside.needs-connection");
   // A search with no match after a leave may hide that the person has no
   // company left: the whole list's total decides, and until it answers the
@@ -227,7 +361,7 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
     <ul className="flex flex-col gap-1">
       {shown.map((row) => {
         const index = offset + row.place;
-        const parts = partsOf?.(row);
+        const parts = partsOf?.(row, row.key === place?.at);
         const tabIndex = index === current ? 0 : -1;
         return (
           <li key={row.key} className="flex flex-col gap-2">
@@ -338,8 +472,23 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
           {reason}
         </span>
       )}
-      <div ref={rowsBox} aria-busy={loading || undefined} className="relative flex flex-col gap-4">
-        {empty ? none : lists}
+      <div
+        className="contents"
+        onFocus={({ target }) => {
+          // Also an open menu of a row: it shows outside the lists, and goes with its row.
+          held.current = { control: target, row: target.closest("li")?.querySelector("button") ?? null };
+        }}
+        onBlur={({ target }) => {
+          // The person has moved on. A control keeps its focus while the window has none.
+          if (target !== document.activeElement) {
+            held.current = undefined;
+          }
+        }}
+      >
+        {!empty && place?.at === ABOVE_LISTS && used?.failure}
+        <div aria-busy={loading || undefined} className="relative flex flex-col gap-4">
+          {empty ? none : lists}
+        </div>
       </div>
     </div>
   );

@@ -11,10 +11,16 @@
 // - a credential that stopped naming an actor while the call ran, which the
 //   runner gives as authentication-required, gets the 401 of a token that
 //   names nothing (plan D57);
-// - a rule's refusal gets the answer that the route names for its code;
+// - a rule's refusal gets the answer that the route names for its code, its
+//   message with the facts that the route names, such as the account's number
+//   and how many vouchers use it;
 // - fields that the operation refuses get the answer that the route names
-//   for the first one's pointer, naming its established field, such as
+//   for the first one's pointer, and for its text where the field has more
+//   than one, naming the established field and the value as sent, such as
 //   2000996 for an amount that the operation cannot keep.
+//
+// A message whose value the refusal does not hold is a fault of the server,
+// which throws.
 //
 // Anything else is a fault of the server, which the answer does not
 // explain: 500 with 1000003. A compatible call never meets most of them:
@@ -27,12 +33,14 @@
 // with a new error id, which the answer does not carry.
 
 import { randomUUID } from "node:crypto";
-import type { FieldIssue } from "@nortfox/contract";
+import type { FieldIssue, JsonValue } from "@nortfox/contract";
 import type { Refusal } from "../../../api/operation.ts";
 import type { Reporter } from "../../../api/problem.ts";
-import type { CompatibleRoute } from "../route.ts";
+import type { BodyValues } from "../body/fields.ts";
+import type { CompatibleRoute, FactPath, RuleAnswer } from "../route.ts";
 import type { CompatibleAnswer } from "../wire/json.ts";
 import { CATALOGUE, UNAUTHORIZED, compatibleError, type CatalogueEntry } from "./catalogue.ts";
+import { valueText } from "./value-text.ts";
 
 /** The row of a refusal and its message's values. */
 interface RowOf {
@@ -40,16 +48,64 @@ interface RowOf {
   readonly values?: Readonly<Record<string, string>>;
 }
 
-/** The answer that the route names for the first field problem, naming its established field. */
-function fieldRowOf(problems: readonly FieldIssue[], route: CompatibleRoute): RowOf | undefined {
+/** The fact at `path` among a refusal's facts, as a message names it, or undefined when there is no number and no text there. */
+function factText(facts: Readonly<Record<string, JsonValue>> | undefined, path: FactPath): string | undefined {
+  let found: unknown = facts;
+  for (const step of path) {
+    if (typeof found !== "object" || found === null || !Object.hasOwn(found, step)) {
+      return undefined;
+    }
+    found = (found as Readonly<Record<string | number, unknown>>)[step];
+  }
+  return typeof found === "number" || typeof found === "string" ? String(found) : undefined;
+}
+
+/** A rule's row, with its message's values from the refusal's facts. A fact that is not there gives no value. */
+function ruleRowOf(answer: CatalogueEntry | RuleAnswer, facts: Readonly<Record<string, JsonValue>> | undefined): RowOf {
+  if (!("entry" in answer)) {
+    return { entry: answer };
+  }
+  const values: Record<string, string> = {};
+  for (const [name, path] of Object.entries(answer.values)) {
+    const text = factText(facts, path);
+    if (text !== undefined) {
+      values[name] = text;
+    }
+  }
+  return { entry: answer.entry, values };
+}
+
+/**
+ * The value that a field's message names: the one that the operation
+ * refused, which a field problem holds when it is a JSON scalar, or else what
+ * the body sent for the field, such as a number in a text's field. The body
+ * has the fields of the wrapper alone, so a problem further in, such as one
+ * of a row's field, gets no value from it: the wrapper may have a field of
+ * the same name, whose value was not refused.
+ */
+function refusedValue(issue: FieldIssue, field: string, body: BodyValues | undefined): string | undefined {
+  if (issue.data["value"] !== undefined) {
+    return valueText(issue.data["value"]);
+  }
+  const sent = issue.pointer.lastIndexOf("/") === 0 ? body?.get(field) : undefined;
+  return sent?.kind === "value" ? valueText(sent.value) : undefined;
+}
+
+/** The answer that the route names for the first field problem, by its pointer and its text, naming its established field and its value. */
+function fieldRowOf(problems: readonly FieldIssue[], route: CompatibleRoute, body: BodyValues | undefined): RowOf | undefined {
   const answers = route.fieldProblems ?? {};
   const [first] = problems;
   const answer = first !== undefined && Object.hasOwn(answers, first.pointer) ? answers[first.pointer] : undefined;
-  return answer === undefined ? undefined : { entry: answer.entry, values: { field: answer.field } };
+  if (first === undefined || answer === undefined) {
+    return undefined;
+  }
+  const entry = answer.texts?.[first.text] ?? answer.entry;
+  const value = refusedValue(first, answer.field, body);
+  return entry === undefined ? undefined : { entry, values: { field: answer.field, ...(value === undefined ? {} : { value }) } };
 }
 
 /** The row of a refusal, or undefined for one that the route does not answer. */
-function rowOf(refusal: Refusal, route: CompatibleRoute): RowOf | undefined {
+function rowOf(refusal: Refusal, route: CompatibleRoute, body: BodyValues | undefined): RowOf | undefined {
   switch (refusal.kind) {
     case "scope-missing":
     case "permission-missing":
@@ -57,13 +113,13 @@ function rowOf(refusal: Refusal, route: CompatibleRoute): RowOf | undefined {
     case "authentication-required":
       return { entry: UNAUTHORIZED };
     case "rule": {
-      const { code } = refusal.refusal;
+      const { code, data } = refusal.refusal;
       const refusals = route.refusals ?? {};
-      const entry = Object.hasOwn(refusals, code) ? refusals[code] : undefined;
-      return entry === undefined ? undefined : { entry };
+      const answer = Object.hasOwn(refusals, code) ? refusals[code] : undefined;
+      return answer === undefined ? undefined : ruleRowOf(answer, data);
     }
     case "invalid":
-      return fieldRowOf(refusal.problems, route);
+      return fieldRowOf(refusal.problems, route, body);
     case "session-required":
     case "company-required":
     case "idempotency-key-in-use":
@@ -88,9 +144,14 @@ export function serverFault(report: Reporter, error: unknown): CompatibleAnswer 
   return compatibleError(CATALOGUE.systemException);
 }
 
-/** The answer of a refusal of `route`'s operation; a refusal that the route does not answer is a fault of the server. */
-export function refusalAnswer(refusal: Refusal, route: CompatibleRoute, report: Reporter): CompatibleAnswer {
-  const row = rowOf(refusal, route);
+/**
+ * The answer of a refusal of `route`'s operation, to a request with the
+ * fields `body` where the route reads one; a refusal that the route does not
+ * answer is a fault of the server. It throws when the answer's message names
+ * a value that the refusal lacks, which is one too.
+ */
+export function refusalAnswer(refusal: Refusal, route: CompatibleRoute, report: Reporter, body?: BodyValues): CompatibleAnswer {
+  const row = rowOf(refusal, route, body);
   if (row === undefined) {
     const { operationId } = route.operation;
     return serverFault(report, new Error(`The compatible route ${route.method} ${route.path} has no answer for the refusal ${refusalName(refusal)} of ${operationId}.`));

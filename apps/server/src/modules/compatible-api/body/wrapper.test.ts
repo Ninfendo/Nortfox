@@ -5,7 +5,9 @@
 // exactly the route's wrapper object, gets 2001392; an unknown field 2001399,
 // naming it; a read-only field 2000321 when creating and 2000320 when
 // changing, naming the first in the order of the endpoint's read answer.
-// Field names are case-sensitive.
+// Field names are case-sensitive. A read-only field may name neutral values,
+// as an account's opening balance does (issue #294, The body 4): the body may
+// hold one, and it changes nothing.
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -15,7 +17,7 @@ import { bearer, testResolver, tokenPrincipalOf } from "../../../../test/api.ts"
 import { BODY_LIMIT } from "../../../api/v1.ts";
 import type { ServerApp } from "../../../app.ts";
 import { JsonNumber } from "../wire/parse.ts";
-import type { BodyRules } from "./fields.ts";
+import { readFields, type BodyRules } from "./fields.ts";
 import { wrappedFields } from "./wrapper.ts";
 
 const FIELDS: BodyRules["fields"] = {
@@ -127,6 +129,68 @@ describe("the body's fields", () => {
   it("refuses a read-only field whatever it holds, null and an empty text too", () => {
     expect(wrappedFields({ TestThing: { Number: null } }, CREATE)).toEqual(refusal(2000321, "Fältet Number är endast läsbart."));
     expect(wrappedFields({ TestThing: { "@url": "" } }, CHANGE)).toEqual(refusal(2000320, "Fältet @url är endast läsbart."));
+  });
+});
+
+describe("a read-only field with neutral values", () => {
+  const RULES: BodyRules = {
+    wrapper: "TestCard",
+    mode: "change",
+    fields: {
+      "@url": { readOnly: true },
+      Balance: { readOnly: true, neutral: ["zero"] },
+      Name: { kind: "text" },
+      Lots: { readOnly: true, neutral: ["empty-list", "null"] },
+    },
+  };
+
+  const readOnly = (field: string): unknown => refusal(2000320, `Fältet ${field} är endast läsbart.`);
+
+  function wrapped(fields: Readonly<Record<string, unknown>>, rules = RULES): unknown {
+    const checked = wrappedFields({ TestCard: fields }, rules);
+    const read = checked.ok ? readFields(checked.value, rules) : checked;
+    return read.ok ? Object.fromEntries(read.value) : read;
+  }
+
+  it("takes a neutral value, and gives no value for it", () => {
+    for (const zero of ["0", "-0", "0.00", "0e5"]) {
+      expect(wrapped({ Balance: new JsonNumber(zero), Name: "Bank" }), zero).toEqual({ Name: { kind: "value", value: "Bank" } });
+    }
+    expect(wrapped({ Lots: [] })).toEqual({});
+    expect(wrapped({ Lots: null })).toEqual({});
+    expect(wrapped({ Balance: new JsonNumber("0"), Lots: [], Name: null })).toEqual({ Name: { kind: "clear" } });
+  });
+
+  it.each<[string, unknown]>([
+    ["1", new JsonNumber("1")],
+    ["0.001", new JsonNumber("0.001")],
+    ["a number past the bounds, whatever its value", new JsonNumber("0e999999999")],
+    ["the string 0", "0"],
+    ["null", null],
+    ["an empty string", ""],
+    ["API_BLANK", "API_BLANK"],
+    ["false", false],
+    ["an empty list", []],
+  ])("refuses %s where only zero is neutral", (_case, value) => {
+    expect(wrapped({ Balance: value })).toEqual(readOnly("Balance"));
+  });
+
+  it.each<[string, unknown]>([
+    ["a list with an entry", [null]],
+    ["a list in a list", [[]]],
+    ["an empty object", {}],
+    ["0", new JsonNumber("0")],
+    ["an empty string", ""],
+    ["false", false],
+  ])("refuses %s where an empty list and null are neutral", (_case, value) => {
+    expect(wrapped({ Lots: value })).toEqual(readOnly("Lots"));
+  });
+
+  it("names the first field in the read answer's order that holds no neutral value, with the create's code on a create", () => {
+    expect(wrapped({ Lots: [null], Balance: new JsonNumber("1") })).toEqual(readOnly("Balance"));
+    expect(wrapped({ Lots: [null], Balance: new JsonNumber("0") })).toEqual(readOnly("Lots"));
+    expect(wrapped({ Lots: [], Balance: new JsonNumber("0"), "@url": "x" })).toEqual(readOnly("@url"));
+    expect(wrapped({ Lots: [null], Balance: new JsonNumber("0") }, { ...RULES, mode: "create" })).toEqual(refusal(2000321, "Fältet Lots är endast läsbart."));
   });
 });
 

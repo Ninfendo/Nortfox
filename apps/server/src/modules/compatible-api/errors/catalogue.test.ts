@@ -3,11 +3,11 @@
 // The compatible surface's error catalogue (issue #14, Errors; plan 2.4):
 // each code of the slice with its status, shape and message, as the
 // established API gives them. A 400 and the 500 have lower-case keys inside
-// ErrorInformation, the routing and path-id errors are bare, a 404 and the
-// 403 of a request with no token are capitalised, and the 401 of a token
-// that names nothing is {"message":"unauthorized"}. The messages are fixed
-// texts, the same for every person's language, and never packages/i18n's
-// (plan D8).
+// ErrorInformation, the routing errors and the one of a path id that is not
+// an integer are bare, a 404 and the 403 of a request with no token are
+// capitalised, and the 401 of a token that names nothing is
+// {"message":"unauthorized"}. The messages are fixed texts, the same for
+// every person's language, and never packages/i18n's (plan D8).
 
 import { describe, expect, it } from "vitest";
 import { bearer, buildTestApp, testResolver, tokenPrincipalOf, untouchedDatabase } from "../../../../test/api.ts";
@@ -23,7 +23,7 @@ async function wired(entry: Parameters<typeof compatibleError>[0], values?: Read
   return { status: response.status, text: await response.text() };
 }
 
-/** Each code of the slice: its status, shape and message (issue #14, the table of errors; plan D40). */
+/** Each code: its status, shape and message (issue #14, the table of errors; plan D40), and after them those of later slices. */
 const ROWS: readonly (readonly [code: number, status: number, shape: CodedEntry["shape"], message: string])[] = [
   [2000764, 400, "bare", "No such route.(method: {method}, path: {path})"],
   [2004968, 400, "bare", "Fältet id är inte ett heltal"],
@@ -52,6 +52,15 @@ const ROWS: readonly (readonly [code: number, status: number, shape: CodedEntry[
   [1000030, 400, "lower", "Invalid response type"],
   [1000031, 400, "lower", "Invalid content type"],
   [1000003, 500, "lower", "System exception"],
+  // Slice 3a, the shared rules (issue #294, The new codes).
+  [2001452, 400, "lower", "Kontot måste vara numeriskt och mellan ett till fyra tecken långt."],
+  [2000342, 400, "lower", "Nyckelfältet {field} får inte ändras."],
+  [2000995, 400, "lower", "Fältet får endast innehålla numeriska värden utan decimaler. ({field})"],
+  [2000134, 400, "lower", "Värdet måste vara en boolean ({value})"],
+  [0, 400, "lower", "Fältet {field} saknas"],
+  [2000107, 400, "lower", "Värdet är för långt ({value})"],
+  [2000359, 400, "lower", "Värdet innehåller ej tillåtna tecken. ({value})"],
+  [1000002, 400, "lower", "Ett av fälten innehåller ej tillåtna tecken eller klassas som riskfylld."],
 ];
 
 /** A not-found refusal's row that a test passes in, with a code seen live (plan D44): 3b ships it with the year's read. */
@@ -95,7 +104,7 @@ describe("compatibleError", () => {
     });
   });
 
-  it("writes the path-id error bare", async () => {
+  it("writes the error of a path id that is not an integer bare", async () => {
     expect(await wired(CATALOGUE.idNotInteger)).toEqual({ status: 400, text: `{"error":1,"message":"F${U}00e4ltet id ${U}00e4r inte ett heltal","code":2004968}` });
   });
 
@@ -137,6 +146,27 @@ describe("compatibleError", () => {
     expect(await wired(CATALOGUE.readOnlyOnCreate, { field: "VoucherNumber" })).toEqual({
       status: 400,
       text: `{"ErrorInformation":{"error":1,"message":"F${U}00e4ltet VoucherNumber ${U}00e4r endast l${U}00e4sbart.","code":2000321}}`,
+    });
+  });
+
+  it("picks a counted message's words by its count: one for 1, and the other for every other count", async () => {
+    const counted: CodedEntry = { code: 2001251, status: 400, shape: "lower", message: { one: "{count} verifikation", other: "{count} verifikationer" } };
+    for (const [count, told] of [
+      ["0", "0 verifikationer"],
+      ["1", "1 verifikation"],
+      ["2", "2 verifikationer"],
+      ["11", "11 verifikationer"],
+      ["21", "21 verifikationer"],
+    ] as const) {
+      expect((await wired(counted, { count })).text).toBe(`{"ErrorInformation":{"error":1,"message":"${told}","code":2001251}}`);
+    }
+    expect(() => compatibleError(counted)).toThrow("The message of 2001251 needs the value count, and the call gave none.");
+  });
+
+  it("writes code 0 as a number, naming the field that is missing", async () => {
+    expect(await wired(CATALOGUE.missingField, { field: "Description" })).toEqual({
+      status: 400,
+      text: `{"ErrorInformation":{"error":1,"message":"F${U}00e4ltet Description saknas","code":0}}`,
     });
   });
 
