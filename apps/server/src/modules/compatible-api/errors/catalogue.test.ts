@@ -53,6 +53,7 @@ const ROWS: readonly (readonly [code: number, status: number, shape: CodedEntry[
   [1000031, 400, "lower", "Invalid content type"],
   [1000003, 500, "lower", "System exception"],
   // Slice 3a, the shared rules (issue #294, The new codes).
+  [2001452, 400, "lower", "Kontot måste vara numeriskt och mellan ett till fyra tecken långt."],
   [2000342, 400, "lower", "Nyckelfältet {field} får inte ändras."],
   [2000995, 400, "lower", "Fältet får endast innehålla numeriska värden utan decimaler. ({field})"],
   [2000134, 400, "lower", "Värdet måste vara en boolean ({value})"],

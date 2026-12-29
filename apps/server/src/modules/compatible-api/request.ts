@@ -19,7 +19,8 @@
 // 4. The Accept and the Content-Type (wire/format.ts).
 // 5. The query's names: one that the route neither reads nor ignores gets
 //    2000588 (query/names.ts).
-// 6. The query's values, in their order (query/read.ts).
+// 6. The query's values, in their order, the shared names' and then the
+//    route's own (query/read.ts).
 // 7. The fiscal year that the query names: it must be one of the company's,
 //    which a short read transaction of its own checks (query/year.ts).
 // 8. The body, for a route that reads one: its size, its JSON, its wrapper,
@@ -28,7 +29,11 @@
 // 9. A path id past PostgreSQL's integer gets the route's answer for an id
 //    that names nothing, and never reaches the operation (plan D52): after
 //    every check of the request, since it stands for the endpoint's own
-//    answer.
+//    answer. So does the length of a path number, on a route that names the
+//    most characters it takes: a longer one, sign and leading zeros
+//    included, gets the route's answer for that, whatever its size, and a
+//    negative one names nothing, since the operation takes digits alone
+//    (issue #294, The answers 7).
 // 10. The runner, with the route's input, no idempotency key ("none": a
 //     compatible write runs on every call), and the channel compatible; a
 //     list by the offset of its page, with its MetaInformation
@@ -68,9 +73,10 @@ export interface ServedRoute {
   readonly unknownId: CatalogueEntry;
 }
 
-/** A path id of the request: its name, and its number, whatever its size. */
+/** A path id of the request: its name, its text as sent, and its number, whatever its size. */
 interface PathId {
   readonly name: string;
+  readonly text: string;
   readonly value: bigint;
 }
 
@@ -109,14 +115,18 @@ function match(table: readonly ServedRoute[], method: string, path: string): Mat
     if (!INTEGER.test(text)) {
       return { kind: "not-integer" };
     }
-    ids.push({ name: segment.name, value: BigInt(text) });
+    ids.push({ name: segment.name, text, value: BigInt(text) });
   }
   return { kind: "route", served, ids };
 }
 
-/** The answer of the first path id that the operation never gets: one past PostgreSQL's integer names nothing. */
-function idProblem(served: ServedRoute, ids: readonly PathId[]): CatalogueEntry | undefined {
-  return ids.some(({ value }) => value < INTEGER_MIN || value > INTEGER_MAX) ? served.unknownId : undefined;
+/** The answer of path ids that the operation never gets: one longer than the route takes, then one that names nothing. */
+function idProblem({ route: { idLength }, unknownId }: ServedRoute, ids: readonly PathId[]): CatalogueEntry | undefined {
+  if (idLength !== undefined && ids.some(({ text }) => text.length > idLength.most)) {
+    return idLength.longer;
+  }
+  const least = idLength === undefined ? INTEGER_MIN : 0n;
+  return ids.some(({ value }) => value < least || value > INTEGER_MAX) ? unknownId : undefined;
 }
 
 /**
@@ -174,9 +184,9 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
   if (!body.ok) {
     return body.answer;
   }
-  const unknown = idProblem(found.served, found.ids);
-  if (unknown !== undefined) {
-    return compatibleError(unknown);
+  const badId = idProblem(found.served, found.ids);
+  if (badId !== undefined) {
+    return compatibleError(badId);
   }
   const ids = Object.fromEntries(found.ids.map(({ name, value }) => [name, Number(value)]));
   const batch = deps.afterAnswer.batch();

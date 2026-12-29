@@ -6,8 +6,9 @@
 // established answer. A path id is an integer, which the router reads: one
 // that is not gets 2004968, and one past PostgreSQL's integer gets the
 // route's answer for an id that names nothing, and never reaches the
-// operation. The route names the shared query names whose values it checks
-// (query/names.ts), a list's paging variant (query/paging.ts), the body it
+// operation. A route may also name the most characters that its path number
+// takes. The route names the shared query names whose values it checks, and
+// its own (query/names.ts), a list's paging variant (query/paging.ts), the body it
 // reads (body/fields.ts), and the answer of each rule code and each field
 // problem that its operation can refuse with. The table of the routes that
 // the server serves is routes.ts.
@@ -56,6 +57,12 @@ export interface FieldAnswer {
   readonly texts?: Readonly<Partial<Record<FieldText, CodedEntry>>>;
 }
 
+/** The length of a path number: the most characters it takes as sent, sign and leading zeros included, and the answer for a longer one. Its operation takes digits alone, so a negative number names nothing. */
+export interface IdLength {
+  readonly most: number;
+  readonly longer: CatalogueEntry;
+}
+
 /** What a route's output mapper gets besides the output: a list's MetaInformation, and the install's origin, for an item's @url. */
 export interface AnswerFacts {
   /** A list's MetaInformation; undefined for a route that is no list. */
@@ -72,9 +79,11 @@ export interface CompatibleRoute<Op extends Operation = Operation> {
   readonly operation: Op;
   /** The answer for a path id that names nothing: a route with a path id has one. */
   readonly unknownId?: CatalogueEntry;
+  /** The length that the route's path number takes; without it, any number within PostgreSQL's integer reaches the operation. */
+  readonly idLength?: IdLength;
   /** The answer of each rule code that the operation can refuse with, with the facts that its message names. */
   readonly refusals?: Readonly<Record<string, CatalogueEntry | RuleAnswer>>;
-  /** The shared names whose values the route checks, and what it does with any other name (plan 2.9). */
+  /** The shared names whose values the route checks, those of its own, and what it does with any other name (plan 2.9). */
   readonly query: QueryRules;
   /** The body that the route reads: its wrapper, its fields in the read answer's order, and whether it creates or changes (plan 2.10). */
   readonly body?: BodyRules;

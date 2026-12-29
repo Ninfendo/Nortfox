@@ -67,11 +67,13 @@ export const CATALOGUE = {
   noSuchRoute: row(2000764, "No such route.(method: {method}, path: {path})", "bare"),
   /** A path id that must be an integer and is not. */
   idNotInteger: row(2004968, "Fältet id är inte ett heltal", "bare"),
+  /** A path number of more characters than its route takes, as an account's four. */
+  numberLength: row(2001452, "Kontot måste vara numeriskt och mellan ett till fyra tecken långt."),
   /** An unknown query parameter, or one in another case. */
   unknownParameter: row(2000588, "Ogiltig parameter i anropet."),
-  /** A limit, page or offset that is not an integer. */
+  /** A limit, page or offset that is not an integer, and a route's own whole number. */
   notAnInteger: row(2002585, "Värdet måste vara ett heltal ({value})."),
-  /** A limit, page or offset past PostgreSQL's bigint. */
+  /** A limit, page or offset past PostgreSQL's bigint, and a route's own whole number. */
   tooLarge: row(2001357, "Värdet har ett för stort värde (9223372036854775807)"),
   badSortOrder: row(2000866, "Felaktig sorteringsordning har angivits."),
   badSortField: row(2000865, "Ett felaktigt fält för sortering har använts."),

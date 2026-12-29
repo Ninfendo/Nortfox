@@ -106,6 +106,7 @@ const CASES: Readonly<Record<keyof typeof CATALOGUE, Case>> = {
   invalidResponseType: lower(1000030, "Invalid response type", "/3/testaccounts", { headers: { accept: "application/xml" } }),
   invalidContentType: lower(1000031, "Invalid content type", "/3/testthings", { method: "POST", headers: { "content-type": "application/xml", "content-length": "2" }, body: "<a" }),
   notWhole: lower(2000995, `F${U}00e4ltet f${U}00e5r endast inneh${U}00e5lla numeriska v${U}00e4rden utan decimaler. (Number)`, "/3/testcards", card('{"Number":"12a4"}')),
+  numberLength: lower(2001452, `Kontot m${U}00e5ste vara numeriskt och mellan ett till fyra tecken l${U}00e5ngt.`, "/3/testcards/01930", { ...card("{}"), method: "PUT" }),
   keyChanged: lower(2000342, `Nyckelf${U}00e4ltet Number f${U}00e5r inte ${U}00e4ndras.`, "/3/testcards/1097", { ...card('{"Number":1098}'), method: "PUT" }),
   notABoolean: lower(2000134, `V${U}00e4rdet m${U}00e5ste vara en boolean (true)`, "/3/testcards", card('{"Active":"true"}')),
   missingField: lower(0, `F${U}00e4ltet Name saknas`, "/3/testcards", card('{"Number":1097}')),

@@ -16,8 +16,8 @@
 //   input they got: the body's amounts, rates, texts and dates as the
 //   compatible reader read them.
 // - The list of a company's accounts reads a real database, by the offset
-//   of its page, on two routes: one answers a page past the last with page
-//   1 again, the other refuses it.
+//   of its page, on three routes: one answers a page past the last with
+//   page 1 again, one refuses it, and one filters by a name of its own.
 // - The operations over cards, for the rules that the accounts' endpoints
 //   need, are in compatible-cards.ts.
 
@@ -28,9 +28,10 @@ import { handleData, handleList, ok, refused, type Handler } from "../src/api/op
 import type { AppOptions, ServerApp } from "../src/app.ts";
 import type { BodyRules, BodyValues } from "../src/modules/compatible-api/body/fields.ts";
 import { CATALOGUE, type CodedEntry } from "../src/modules/compatible-api/errors/catalogue.ts";
-import { compatibleRoute, type CompatibleRoute } from "../src/modules/compatible-api/route.ts";
-import { COMPATIBLE_ROUTES } from "../src/modules/compatible-api/routes.ts";
+import type { QueryRules } from "../src/modules/compatible-api/query/names.ts";
 import { itemUrl } from "../src/modules/compatible-api/query/year.ts";
+import { compatibleRoute, type CompatibleRoute, type RouteRequest } from "../src/modules/compatible-api/route.ts";
+import { COMPATIBLE_ROUTES } from "../src/modules/compatible-api/routes.ts";
 import { ExactDecimal } from "../src/modules/compatible-api/wire/decimal.ts";
 import { TEST_REGISTRY, buildTestApp, testBookVoucher, testHandlers } from "./api.ts";
 import { CARD_OPERATIONS, CARD_ROUTES, cardHandlers, cardStore, type CardStore } from "./compatible-cards.ts";
@@ -121,11 +122,15 @@ export const TestYearAccount = z.strictObject({
   yearNumber: z.int().meta({ description: "The number of the account's fiscal year in its company." }),
 });
 
+/** PostgreSQL's integer. */
+const INTEGER_MAX = 2 ** 31 - 1;
+
 /**
  * A list of the company's accounts, only for the tests: by the year's number
  * and the account's, or by the field that sortBy names, the other way for
  * descending; only active or inactive ones by filter; only those changed at
- * or after modifiedSince, to the whole second; only those of one year.
+ * or after modifiedSince, to the whole second; only those of one year; only
+ * those with one number, from 0 to PostgreSQL's integer.
  */
 export const testListYearAccounts = defineListOperation({
   id: "testListYearAccounts",
@@ -140,6 +145,7 @@ export const testListYearAccounts = defineListOperation({
     sortOrder: z.enum(["ascending", "descending"]).optional().meta({ description: "The order." }),
     modifiedSince: z.iso.datetime().optional().meta({ description: "Only accounts changed at or after this instant, to the whole second." }),
     yearId: z.uuid().optional().meta({ description: "Only the accounts of this fiscal year." }),
+    accountNumber: z.int().min(0).max(INTEGER_MAX).optional().meta({ description: "Only the accounts with this number." }),
   }),
   item: TestYearAccount,
   permission: "test:read",
@@ -165,12 +171,13 @@ export const testListYearAccountsHandler = handleList(
       .join(", ");
     const where = `($1::text IS NULL OR a.active = ($1::text = 'active'))
       AND ($2::timestamptz IS NULL OR pg_catalog.date_trunc('second', a.modified_at) >= $2::timestamptz)
-      AND ($3::uuid IS NULL OR a.fiscal_year_id = $3::uuid)`;
-    const values = [query.filter ?? null, query.modifiedSince ?? null, query.yearId ?? null];
+      AND ($3::uuid IS NULL OR a.fiscal_year_id = $3::uuid)
+      AND ($4::integer IS NULL OR a.number = $4::integer)`;
+    const values = [query.filter ?? null, query.modifiedSince ?? null, query.yearId ?? null, query.accountNumber ?? null];
     const found = await tx.query<{ number: number; description: string; active: boolean; yearNumber: number }>(
       `SELECT a.number, a.description, a.active, y.year_number AS "yearNumber"
        FROM ledger.accounts AS a JOIN ledger.fiscal_years AS y ON y.id = a.fiscal_year_id
-       WHERE ${where} ORDER BY ${order} OFFSET $4::bigint LIMIT $5`,
+       WHERE ${where} ORDER BY ${order} OFFSET $5::bigint LIMIT $6`,
       [...values, page.offset ?? 0n, page.limit],
     );
     const counted = await tx.query<{ total: string }>(`SELECT count(*)::text AS total FROM ledger.accounts AS a WHERE ${where}`, values);
@@ -179,29 +186,34 @@ export const testListYearAccountsHandler = handleList(
   { offset: true },
 );
 
+/** The rules of the test-only list's query: every shared name. */
+const LIST_QUERY: QueryRules = {
+  names: ["limit", "page", "offset", "filter", "sortby", "sortorder", "lastmodified", "financialyeardate", "financialyear"],
+  others: "refuse",
+  filters: ["active", "inactive"],
+  sortFields: ["number", "description"],
+};
+
+/** The test-only list's query, from a request's. */
+function listQuery({ query, year }: RouteRequest): Record<string, unknown> {
+  return {
+    limit: query.limit,
+    ...(year === undefined ? {} : { yearId: year.id }),
+    ...(query.filter === undefined ? {} : { filter: query.filter }),
+    ...(query.sortBy === undefined ? {} : { sortBy: query.sortBy }),
+    ...(query.sortOrder === undefined ? {} : { sortOrder: query.sortOrder }),
+    ...(query.modifiedSince === undefined ? {} : { modifiedSince: query.modifiedSince.toISOString() }),
+  };
+}
+
 /** The test-only list's route: GET /3/testaccounts, a page past the last giving page 1 again. */
 export const TEST_LIST_ROUTE: CompatibleRoute = compatibleRoute({
   method: "GET",
   path: "/3/testaccounts",
   operation: testListYearAccounts,
   paging: "first-page",
-  query: {
-    names: ["limit", "page", "offset", "filter", "sortby", "sortorder", "lastmodified", "financialyeardate", "financialyear"],
-    others: "refuse",
-    filters: ["active", "inactive"],
-    sortFields: ["number", "description"],
-  },
-  input: ({ query, year }) => ({
-    query: {
-      limit: query.limit,
-      ...(year === undefined ? {} : { yearId: year.id }),
-      ...(query.filter === undefined ? {} : { filter: query.filter }),
-      ...(query.sortBy === undefined ? {} : { sortBy: query.sortBy }),
-      ...(query.sortOrder === undefined ? {} : { sortOrder: query.sortOrder }),
-      ...(query.modifiedSince === undefined ? {} : { modifiedSince: query.modifiedSince.toISOString() }),
-    },
-    body: undefined,
-  }),
+  query: LIST_QUERY,
+  input: (request) => ({ query: listQuery(request), body: undefined }),
   output: (page, { meta, origin }) => ({
     MetaInformation: meta,
     TestAccounts: page.items.map((account) => ({
@@ -216,6 +228,18 @@ export const TEST_LIST_ROUTE: CompatibleRoute = compatibleRoute({
 
 /** The same list on a route that refuses a page past the last with 2001889. */
 export const TEST_LIST_REFUSING_ROUTE: CompatibleRoute = { ...TEST_LIST_ROUTE, path: "/3/testpagedaccounts", paging: "refuse" };
+
+/** The same list on a route that filters it by a name of its own. The operation does not take a number past its bounds, which no account has, so the route asks for 0 then, which none has either. */
+export const TEST_LIST_NUMBERED_ROUTE: CompatibleRoute = {
+  ...TEST_LIST_ROUTE,
+  path: "/3/testnumberedaccounts",
+  query: { ...LIST_QUERY, integers: ["accountnumber"] },
+  input: (request) => {
+    const number = request.query.integers?.get("accountnumber");
+    const asked = number === undefined ? {} : { accountNumber: number < 0n || number > BigInt(INTEGER_MAX) ? 0 : Number(number) };
+    return { query: { ...listQuery(request), ...asked }, body: undefined };
+  },
+};
 
 /** An exact decimal as the test-only things' operations take and give it: the JSON number grammar with no exponent. */
 const Decimal = z.string().regex(/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/);
@@ -408,6 +432,7 @@ export const COMPATIBLE_TEST_ROUTES: readonly CompatibleRoute[] = [
   TEST_NUMBERED_ROUTE,
   TEST_LIST_ROUTE,
   TEST_LIST_REFUSING_ROUTE,
+  TEST_LIST_NUMBERED_ROUTE,
   TEST_CREATE_ROUTE,
   TEST_CHANGE_ROUTE,
   TEST_YEAR_CREATE_ROUTE,

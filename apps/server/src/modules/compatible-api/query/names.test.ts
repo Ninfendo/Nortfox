@@ -5,7 +5,9 @@
 // names, and refuses or ignores every other name, also a known name in
 // another case: a refusal is 2000588. A name sent twice counts with its last
 // value, and only that value is read. An empty value is checked like any
-// other. The names come before the values.
+// other. The names come before the values. A route may read names of its
+// own, each a whole number as limit is (issue #294, Compatible endpoints): it
+// knows them too, and reads them after every shared name's value.
 
 import { describe, expect, it } from "vitest";
 import { queryOf, type QueryRules } from "./names.ts";
@@ -39,6 +41,9 @@ const UNKNOWN_NAME = refusal(2000588, "Ogiltig parameter i anropet.");
 function notAnInteger(value: string): unknown {
   return refusal(2002585, `Värdet måste vara ett heltal (${value}).`);
 }
+
+/** A list with two names of its own. */
+const OWN: QueryRules = { ...WITH_YEAR, integers: ["accountnumber", "size"] };
 
 describe("a query's names", () => {
   it("keeps each name in its exact case, with the last value sent for it, decoded as a form is", () => {
@@ -130,5 +135,50 @@ describe("a query's names", () => {
     }
     expect(read("?financialyeardate=abc", WITH_YEAR)).toEqual(refusal(2000302, "Failed to format date. Not given in any of the valid formats."));
     expect(read("?financialyear=abc", WITH_YEAR)).toEqual(refusal(2000647, "Endast numeriskt id är tillåtet."));
+  });
+});
+
+describe("a route's own names, each a whole number", () => {
+  /** The values of the own names, or the answer of the query's first problem. */
+  function own(search: string, rules = OWN): unknown {
+    const result = read(search, rules);
+    return result.ok ? result.value.integers && Object.fromEntries(result.value.integers) : result;
+  }
+
+  it("gives each name that the query holds its exact number, in any size up to PostgreSQL's bigint, and nothing when it holds none", () => {
+    expect(own("?accountnumber=7281")).toEqual({ accountnumber: 7281n });
+    expect(own("?size=0&accountnumber=-1")).toEqual({ accountnumber: -1n, size: 0n });
+    expect(own("?accountnumber=0007281")).toEqual({ accountnumber: 7281n });
+    expect(own("?accountnumber=2147483648")).toEqual({ accountnumber: 2147483648n });
+    expect(own("?accountnumber=9223372036854775807")).toEqual({ accountnumber: 9223372036854775807n });
+    expect(own("?accountnumber=1&accountnumber=2")).toEqual({ accountnumber: 2n });
+    expect(own("?limit=5")).toBeUndefined();
+    expect(own("")).toBeUndefined();
+  });
+
+  it.each(["abc", "", " 1", "1.0", "1e3", "+1", "0x10", "true"])("refuses the value '%s' with 2002585, naming it as sent", (value) => {
+    expect(own(`?accountnumber=${encodeURIComponent(value)}`)).toEqual(notAnInteger(value));
+  });
+
+  it("refuses a number past PostgreSQL's bigint, either way, with 2001357", () => {
+    const TOO_LARGE = refusal(2001357, "Värdet har ett för stort värde (9223372036854775807)");
+    expect(own("?accountnumber=9223372036854775808")).toEqual(TOO_LARGE);
+    expect(own("?accountnumber=-9223372036854775809")).toEqual(TOO_LARGE);
+  });
+
+  it("knows an own name in its exact letter case alone, and only on the route that has it", () => {
+    expect(own("?AccountNumber=1")).toEqual(UNKNOWN_NAME);
+    expect(own("?accountnumber=1", WITH_YEAR)).toEqual(UNKNOWN_NAME);
+    expect(own("?accountnumber=abc&foo=bar")).toEqual(UNKNOWN_NAME);
+    // A route that ignores other names reads its own all the same.
+    expect(own("?accountnumber=abc&foo=bar", { ...IGNORING, integers: ["accountnumber"] })).toEqual(notAnInteger("abc"));
+  });
+
+  it("reads the own names after every shared name's value, in the route's order", () => {
+    expect(own("?accountnumber=abc&limit=x")).toEqual(notAnInteger("x"));
+    expect(own("?accountnumber=abc&financialyear=x")).toEqual(refusal(2000647, "Endast numeriskt id är tillåtet."));
+    expect(own("?accountnumber=abc&financialyeardate=x")).toEqual(refusal(2000302, "Failed to format date. Not given in any of the valid formats."));
+    expect(own("?size=x&accountnumber=abc")).toEqual(notAnInteger("abc"));
+    expect(own("?size=x&accountnumber=1")).toEqual(notAnInteger("x"));
   });
 });

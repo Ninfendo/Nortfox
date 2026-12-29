@@ -286,6 +286,7 @@ export const TEST_CHANGE_CARD_ROUTE: CompatibleRoute = compatibleRoute({
   path: "/3/testcards/{number}",
   operation: testChangeCard,
   unknownId: CARD_ROWS.notFound,
+  idLength: { most: 4, longer: CATALOGUE.numberLength },
   query: { names: [], others: "refuse" },
   body: { wrapper: "TestCard", fields: CARD_CHANGE, mode: "change" },
   refusals: CARD_REFUSALS,
