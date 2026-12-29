@@ -22,6 +22,7 @@
 // numbers and never prints an account's name. The provenance stands in
 // quotes as JSON writes a text, so its line breaks never start a line.
 
+import { createHash } from "node:crypto";
 import { argumentOf, type ChartOrder } from "./account-chart-arguments.ts";
 import { ChartSource, TAX_FORMS, faultsOf, readChartTemplate, type AccountChart, type ChartAccount, type TaxForm } from "./account-chart-format.ts";
 import { readChartRows, type SpreadsheetChart } from "./account-chart-spreadsheet.ts";
@@ -31,7 +32,6 @@ import { commit, rollBack, type Database, type Queryable } from "./db/database.t
 import { readRefusal } from "./db/refusals.ts";
 import { isZip, readSpreadsheet } from "./spreadsheet.ts";
 import { counted, inWords } from "./words.ts";
-import { createHash } from "node:crypto";
 
 /** The role that the command runs as: the owner, as the migrate step does. */
 const OWNER = "nortfox_owner";

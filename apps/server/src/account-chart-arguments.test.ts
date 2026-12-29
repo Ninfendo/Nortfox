@@ -87,7 +87,8 @@ describe("the command's arguments", () => {
   });
 
   it("are refused when the command does not know one, by its place and not by its text", () => {
-    expect(problemsOf(["chart.json", `--${ESCAPE}`, "-x", "--no-store"])).toEqual(
+    // The parser takes -xy for two options, and it is one argument.
+    expect(problemsOf(["chart.json", `--${ESCAPE}`, "-xy", "--no-store"])).toEqual(
       [2, 3, 4].map(
         (place) =>
           `Argument ${String(place)} is none of the command's: --name, --version-label, --publisher, --source-address, --fetched-on, --terms, --numbering, --use-row, --active-numbers and --store.`,
@@ -141,6 +142,7 @@ describe("the file of the numbers that start active", () => {
     expect(activeProblemsOf(`1930\nBankkontot Eken\n0\n01930\n19300\n1930,2222\n19.5\n-1\n${ESCAPE}\n1930 #\n2222`)).toEqual(
       [2, 3, 4, 5, 6, 7, 8, 9, 10].map((line) => `Line ${String(line)} of the file of --active-numbers is no account number, 1 to 9999 alone on its line.`),
     );
+    expect(activeProblemsOf("Bankkontot Eken")).toEqual(["Line 1 of the file of --active-numbers is no account number, 1 to 9999 alone on its line."]);
   });
 
   it("is refused for a number that stands twice, with its lines", () => {
