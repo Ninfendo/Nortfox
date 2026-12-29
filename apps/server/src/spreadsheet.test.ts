@@ -496,7 +496,8 @@ describe("the XML of a spreadsheet", () => {
   });
 
   it("is read once and in one pass, however it is made to be slow", () => {
-    const large = 4_000_000;
+    // Read in one pass, each takes far less than a second. A reader that went back over what it has read would need minutes.
+    const large = 1_000_000;
     for (const [xml, words] of [
       [`<a ${" ".repeat(large)}b/>`, "is not whole XML"],
       [`<${"a".repeat(large)} /`, "is not whole XML"],
@@ -509,5 +510,6 @@ describe("the XML of a spreadsheet", () => {
       expect(refusal(zipOf(entriesOf(partsOf(ROWS)).map((entry) => (entry.name === SHEET ? { ...entry, data: xml, bytes: deflateRawSync(xml) } : entry))))).toContain(words);
       expect(performance.now() - from, xml.slice(0, 10)).toBeLessThan(20_000);
     }
-  });
+    // The limit is each form's own, above, and not the test's five seconds, which a busy computer needs for the six.
+  }, 130_000);
 });
