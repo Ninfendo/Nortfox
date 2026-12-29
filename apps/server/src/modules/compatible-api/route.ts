@@ -8,10 +8,10 @@
 // route's answer for an id that names nothing, and never reaches the
 // operation. A route may also name the most characters that its path number
 // takes. The route names the shared query names whose values it checks, and
-// its own (query/names.ts), a list's paging variant (query/paging.ts), the body it
-// reads (body/fields.ts), and the answer of each rule code and each field
-// problem that its operation can refuse with. The table of the routes that
-// the server serves is routes.ts.
+// its own (query/names.ts), a list's paging variant (query/paging.ts), the
+// body it reads (body/fields.ts), and the answer of each rule code and each
+// field problem that its operation can refuse with. The table of the routes
+// that the server serves is routes.ts.
 
 import type { FieldText, Operation } from "@nortfox/contract";
 import type { OperationCall, OutputOf } from "../../api/operation.ts";
@@ -69,7 +69,7 @@ export interface AnswerFacts {
   readonly meta: MetaInformation | undefined;
   /** The install's public origin, such as https://nortfox.example, with no trailing slash. */
   readonly origin: string;
-  /** The fields that the request's body cleared, by their established names: an answer may give one another value than a field that was empty before. Empty for a route that reads no body. */
+  /** The fields that the request's body cleared, by their established names, since the answer to a change may write such a field otherwise than one that was empty before. Empty for a route that reads no body. */
   readonly cleared: ReadonlySet<string>;
 }
 

@@ -2,10 +2,10 @@
 
 // The compatible surface's writer (issue #14, Answers on the wire; plan 2.5).
 // Every answer on /3 but a 204 is application/json, with no charset, and
-// every one carries Cache-Control: no-store, as every answer on /v1 does, since it may hold
-// the request's own data (plan D11). It sets no other header: no ETag,
-// Last-Modified, Retry-After or rate-limit header, and none that names
-// another system. Caddy adds its five headers to every answer.
+// every one carries Cache-Control: no-store, as every answer on /v1 does,
+// since it may hold the request's own data (plan D11). It sets no other
+// header: no ETag, Last-Modified, Retry-After or rate-limit header, and none
+// that names another system. Caddy adds its five headers to every answer.
 //
 // The body is compact JSON from JSON.stringify, with each exact decimal
 // written as a number from its own text (JSON.rawJSON), so it keeps every
