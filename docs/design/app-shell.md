@@ -79,7 +79,7 @@ Opens a popover (300 px, never wider than the screen less 32 px):
 - Offline, the rows and the footer are `aria-disabled` and show `Kräver anslutning` (rules.md, section 5): a switch and the company picker page need the server.
 - Up/Down moves, Enter switches, Esc closes and returns focus to the switcher.
 
-Switching company reloads data, not the app: route and filters are kept where they exist in the new company, otherwise the user lands on Startsida.
+Switching company reloads data, not the app: route and filters are kept where they exist in the new company, otherwise the user lands on Startsida. A switch whose answer does not come follows [the company picker's rule](screens/login.md#5-the-company-picker-companies).
 
 API: `listCompanies` (`GET /v1/companies?query=&cursor=`), `listRecentCompanies`, `selectCompany`.
 
