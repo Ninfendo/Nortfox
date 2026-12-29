@@ -844,6 +844,27 @@ describe("a person who is back on Säkerhet after a try that got no answer", () 
     expect(allStatuses()).toBe(NOT_CHANGED);
   });
 
+  it("reads it still when a second change got no answer either, and that same one is refused: the first may be made", async () => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await losesAnswer(client({ changePassword: (_body, options) => out.call(options) }), () => {
+      out.answer().reject(dropped());
+    });
+    await type(PASSWORD, "another-made-up-new-password");
+    await userEvent.click(send());
+    await expect.poll(() => out.keys).toHaveLength(2);
+    out.answer().reject(dropped());
+    await userEvent.click(retry());
+    await expect.poll(() => out.keys).toHaveLength(3);
+    expect(out.keys[2]).toBe(out.keys[1]);
+    await toAbout();
+    out.answer().reject(wrong());
+    await aWhile();
+    expect(allStatuses()).toBe(UNSURE);
+    await toSecurity();
+    await expect.element(status(UNSURE)).toBeVisible();
+  });
+
   it("is told in the card, and not in the page's notice too, when they are back before the try is lost", async () => {
     const { client } = securityServer();
     const out = held<undefined>();

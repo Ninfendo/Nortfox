@@ -27,10 +27,11 @@
 // settles it, with the same key. A person who gives up on it closes the view
 // instead, and the page then reads the person's data again, so it shows what
 // the server has: at once, and once more after five seconds, since the
-// server may have made the change only then. A change that no answer of the
-// server's shows, such as another authenticator app, tells its caller too,
-// which says it in words. A view that stays, such as "Byt lösenord", asks
-// `unsure`, which outlives the failure's look and the change's key.
+// server may have made the change only then. The caller of a change that no
+// read shows, such as another authenticator app, or whose place shows no
+// difference, such as the two-step choice, hears of it too, and says it in
+// words. A view that stays, such as "Byt lösenord", asks `unsure`, which
+// outlives the failure's look and the change's key.
 //
 // An answer settles it, and so does a 422 to the next try with the same key:
 // the server looks for the key's answer before it checks the change, so it

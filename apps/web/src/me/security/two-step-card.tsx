@@ -27,8 +27,9 @@
 // come back.
 //
 // "Spara" has the focus once the dialog has closed, and is unavailable again:
-// nothing is changed since. While the card says that the choice is saved, or
-// may be, that reason has no tip, which would seem to deny it.
+// nothing is changed since. While the card says that the choice is saved, that
+// reason has no tip, which would seem to deny it. While the choice may be
+// saved, "Spara" sends it again.
 
 import type { Me, Session } from "@nortfox/client";
 import { message, type AnyTextKey, type Message } from "@nortfox/i18n";
@@ -75,8 +76,6 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
   // What the person has chosen and not saved.
   const [chosen, setChosen] = useState<TwoStep | undefined>(undefined);
   const [asks, setAsks] = useState(false);
-  // The choice that was sent last.
-  const sent = useRef<TwoStep | undefined>(undefined);
   // The choice that may be saved though no answer came, once the person has given up on it.
   const [lost, setLost] = useState<TwoStep | undefined>(undefined);
   const shown = chosen ?? twoStep;
@@ -133,7 +132,7 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
         variant="outline"
         className={CARD_BUTTON}
         disabledReason={online ? (shown === twoStep ? t("recovery.not-changed") : undefined) : t("outside.needs-connection")}
-        withoutTip={online && says !== undefined}
+        withoutTip={online && told !== undefined}
         onClick={() => {
           setAsks(true);
         }}
@@ -147,7 +146,6 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
           open={asks}
           change={{ twoStep: shown }}
           send={async (change, verification, options) => {
-            sent.current = change.twoStep;
             await client.updateTwoStep({ ...change, verification }, options);
             return change.twoStep;
           }}
@@ -158,7 +156,8 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
             if (closed()) {
               tell(UNSURE.words, UNSURE.look);
             } else {
-              setLost(sent.current);
+              // What the card showed as the dialog was open last, so what was sent, whatever the person has chosen since.
+              setLost(shown);
             }
           }}
           onClose={() => {

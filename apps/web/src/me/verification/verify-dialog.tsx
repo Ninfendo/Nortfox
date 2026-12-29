@@ -87,7 +87,7 @@ export interface VerifyDialogProps<B extends object, T, H = undefined> {
   readonly onDone: (answer: T, had: H, late: boolean) => void;
   /** Whether the opener shows this refusal itself, on a field of its page. The dialog then closes. */
   readonly onRefused?: ((problem: Problem) => boolean) | undefined;
-  /** The person gave up on the change after a try that got no answer, so it may be made: for an opener whose page cannot read what became of it (use-change.ts). */
+  /** The person gave up on the change after a try that got no answer, so it may be made: for an opener that says so, as no read tells what became of it, or none has yet (use-change.ts). */
   readonly onUnsure?: (() => void) | undefined;
   /** Closes the dialog. */
   readonly onClose: () => void;

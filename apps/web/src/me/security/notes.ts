@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // What a card of Säkerhet keeps of a person that must outlive it: that a call
-// of theirs runs, or that a code or an app of theirs may have stopped working
-// (docs/design/screens/profile.md, section 2). No read of the server's tells
-// the second, and the person may close the card's dialog, go to another
-// section, leave /me or be signed out before the page knows. So it is kept
-// by the person's user id, in the page's memory alone and with nothing of a
-// secret, until the page is loaded anew. Another person who signs in in the
+// of theirs runs, or that a password, a code or an app of theirs may have
+// stopped working (docs/design/screens/profile.md, section 2). No read of the
+// server's tells the second, and the person may close the card's dialog, go to
+// another section, leave /me or be signed out before the page knows. So it is
+// kept by the person's user id, in the page's memory alone and with nothing of
+// a secret, until the page is loaded anew. Another person who signs in in the
 // tab hears nothing of it.
 
 import { useSyncExternalStore } from "react";

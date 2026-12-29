@@ -317,8 +317,8 @@ describe("a changed choice", () => {
 
 describe("a person who gives up on a choice whose answer is lost", () => {
   /** The server hears of the choice, and its answer is lost. It saves the choice, or not, and getMe waits until `tells` lets it answer. */
-  function losesAnswer(saves: boolean) {
-    const server = securityServer();
+  function losesAnswer(saves: boolean, session: Session = SESSION) {
+    const server = securityServer(session);
     server.updateTwoStep.mockImplementationOnce(() => {
       if (saves) {
         server.becomes({ ...server.me(), ...asEveryLogin });
@@ -441,7 +441,35 @@ describe("a person who gives up on a choice whose answer is lost", () => {
     await expect.poll(chosen).toEqual([NEW_DEVICE]);
   });
 
-  it("while it still runs reads the same once it is lost", async () => {
+  it("and who then saves the other choice reads nothing more of the lost one, also while another tab's news has emptied getMe's answer", async () => {
+    const server = losesAnswer(true, SESSION_IN_COMPANY);
+    await showSecurity(server.client());
+    await asks(EVERY_LOGIN);
+    server.holdsReads();
+    await verify();
+    await expect.element(lost()).toBeVisible();
+    await userEvent.click(cancel());
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await userEvent.click(radio(NEW_DEVICE));
+    server.tells();
+    await expect.poll(reason).toBeUndefined();
+    await userEvent.click(save());
+    await expect.element(password()).toHaveFocus();
+    server.holdsReads();
+    const reads = server.getMe.mock.calls.length;
+    server.getSession.mockImplementation(() => Promise.resolve(SESSION_IN_B));
+    anotherTabTells("company");
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(reads + 1);
+    await verify();
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await userEvent.click(radio(EVERY_LOGIN));
+    await aWhile();
+    expect(allStatuses()).toBe("");
+    expect(reason()).toBeUndefined();
+  });
+
+  it("while it still runs reads the same once it is lost, for the choice that was sent alone", async () => {
     const server = securityServer();
     const out = held<undefined>();
     await showSecurity(server.client({ updateTwoStep: (_, options) => out.call(options) }));
@@ -451,7 +479,11 @@ describe("a person who gives up on a choice whose answer is lost", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(allStatuses()).toBe("");
+    await userEvent.click(radio(NEW_DEVICE));
     out.answer().reject(dropped());
+    await aWhile();
+    expect(allStatuses()).toBe("");
+    await userEvent.click(radio(EVERY_LOGIN));
     await expect.element(status(UNSURE)).toBeVisible();
     server.becomes({ ...server.me(), ...asEveryLogin });
     window.dispatchEvent(new Event("focus"));
