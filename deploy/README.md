@@ -249,6 +249,8 @@ docker compose run --rm --no-deps \
 
 It stores nothing. It prints what the template would be: where it comes from, how many accounts it has, and the number of every row that it changed or left out. It prints no account's name, so look the rows up in the file. When the file gives one number two names, the command stops and names both rows. Give the one that counts, such as `--use-row 1930=12`.
 
+**When the publisher states no terms,** say so in `--terms`, and where you looked: `--terms "The publisher's page states no terms for the file."` The argument may not be left out or be empty. Do not give the terms of another of the publisher's files, since the text stays with the chart for good. The BAS chart's page states no terms for its free spreadsheet, and the terms that it has are for another file ([reference-data/bas-chart.md](../reference-data/bas-chart.md)).
+
 **Which accounts start active.** The publisher's spreadsheet does not say it, so every account starts active. To start only some of them active, write their numbers in a file, one on each line, and give it to the container with a second `--volume`, such as `--volume "$HOME/active.txt:/run/active:ro"`, and `--active-numbers /run/active`. The rest of the accounts then start inactive.
 
 **Then, store.** Run the same command again with `--store` at its end. It stores the template whole, or not at all, and says "The template is stored." A stored template can never be changed or removed, since a company's year may name it, so read the first run's lines with care. A wrong template stays unused, and the right one gets another name. So does a new version of the chart.

@@ -47,7 +47,7 @@ One JSON file, in UTF-8. `account-charts/made-up.json` is an example of all of i
 | `publisher` | Who publishes the chart |
 | `sourceAddress` | Where the file was fetched |
 | `fetchedOn` | The day it was fetched, `YYYY-MM-DD` |
-| `terms` | The terms that the chart may be used under. It may have several lines |
+| `terms` | The terms that the chart may be used under. It may have several lines. When the publisher states none, it says so, and where that was read |
 | `numbering` | `bas` when the numbers follow the BAS chart's, and `other` when not. With `bas`, an account with no `vatCode` gets the default of its number from the VAT code map when a year is filled |
 | `accounts` | At least one account, each number once |
 | `accounts[].number` | 1 to 9999 |
@@ -64,7 +64,7 @@ The name, the version, the publisher and the address each stand on one line, wit
 
 [deploy/README.md](../deploy/README.md#the-chart-templates) says how an operator runs it. It tells the two kinds of file apart by their first bytes, not by their name. A file is at most 5 MB.
 
-Without `--store` the command reads, checks and shows, and stores nothing. It prints the numbers of accounts and rows, and never an account's name. Of a file with many faults it prints the first 100, and how many more there are.
+Without `--store` the command reads, checks and shows, and stores nothing. It prints the numbers of accounts and rows, and never an account's name. So a key of a template file that the format does not have shows as `?`. Of a file with many faults it prints the first 100, and how many more there are.
 
 | Argument | What it is |
 | --- | --- |
@@ -82,8 +82,9 @@ The template keeps the SHA-256 of its file, and what the operator chose: each `-
 - An account is four digits, and the first is not 0. A `#` after them marks it as not for a company under K2 (`notForK2`).
 - A row with two digits in column A is an account group. The groups, and the rows above the first one, are left out.
 - White space that holds a line break becomes one space in a name. Nothing else in a name is changed.
-- An account that stands more than once with one name is one account. With two names it is refused, until `--use-row` says which row counts.
-- A row with nothing in it is skipped. Any other row is refused, with its number. So are a second sheet, a formula, a hidden row, and a cell that holds a date, a truth value or an error.
+- An account that stands more than once with one name is one account. When only some of its places have the `#`, it has the mark, and the command says in which cells. With two names it is refused, until `--use-row` says which row counts.
+- A row with nothing in it is skipped. Any other row is refused, with its number. So are a second sheet, a formula, a hidden row, a hidden column that holds a value, and a cell that holds a date, a truth value or an error.
+- A file with a password and a file in the old `.xls` form are refused, and so is a form of `.xlsx` that the command does not read. The refusal then says how to save the file again in a spreadsheet program.
 - The spreadsheet has no VAT codes and no SRU codes. An account gets its VAT code from the VAT code map when a year is filled, with `--numbering bas`. Every account starts active, unless `--active-numbers` is given.
 
 ## What may not be here
