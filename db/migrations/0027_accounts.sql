@@ -407,6 +407,14 @@ BEGIN
 END
 $rules$;
 
+-- The index of an account's rows (0004) with each row's voucher in it. A
+-- refusal counts an account's vouchers, and one that takes many accounts
+-- counts them for each. With the voucher last in the key, the count reads the
+-- index alone, in order: no row of the table, and nothing to sort. Over a
+-- year with 1,000,000 rows that took a tenth of the time.
+DROP INDEX ledger.voucher_rows_by_account;
+CREATE INDEX voucher_rows_by_account ON ledger.voucher_rows (company_id, fiscal_year_id, account_number, voucher_id);
+
 -- A year's template --------------------------------------------------------------------------
 --
 -- account_chart_id: the template that the year's accounts were filled from,

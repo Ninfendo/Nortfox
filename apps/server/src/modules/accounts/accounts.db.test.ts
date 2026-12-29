@@ -556,6 +556,33 @@ describe("accounts", () => {
     });
   });
 
+  it("counts the vouchers of many accounts at once from an index alone, already in the order of the accounts and their vouchers", async () => {
+    const { company, year } = await addBooks(app, who);
+    for (const rows of [balanced(), balanced(), balanced(2000n, 3001, 1930), [...balanced(), ...balanced(3000n)]]) {
+      await bookVoucher(app, company, { year: year.id, series: "A", date: "2090-03-15", rows }, who);
+    }
+    const count = `SELECT r.account_number AS number, pg_catalog.count(DISTINCT r.voucher_id)::integer AS count FROM ledger.voucher_rows AS r
+      WHERE r.fiscal_year_id = $1 AND r.account_number = ANY ($2) GROUP BY r.account_number ORDER BY r.account_number`;
+    const params = [year.id, [1930, 3001, 6110]];
+    const { counts, plan } = await inTransaction(app, { company }, async () => {
+      // A handful of rows is read faster in other ways, which a year's rows are not.
+      await app.query("SET LOCAL enable_seqscan = off");
+      await app.query("SET LOCAL enable_bitmapscan = off");
+      return {
+        counts: (await app.query<{ number: number; count: number }>(count, params)).rows,
+        plan: (await app.query<{ "QUERY PLAN": string }>(`EXPLAIN (COSTS OFF) ${count}`, params)).rows.map((row) => row["QUERY PLAN"].trim()),
+      };
+    });
+    expect(counts).toEqual([
+      { number: 1930, count: 4 },
+      { number: 3001, count: 1 },
+      { number: 6110, count: 3 },
+    ]);
+    expect(plan[0]).toBe("GroupAggregate");
+    expect(plan).toContain("->  Index Only Scan using voucher_rows_by_account on voucher_rows r");
+    expect(plan.filter((line) => line.includes("Sort"))).toEqual([]);
+  });
+
   it("counts only the rows of the account's own fiscal year", async () => {
     const books = await addBooks(app, who);
     const next = await addFiscalYear(app, books.company, { from: "2091-01-01", to: "2091-12-31" }, who);
