@@ -178,7 +178,8 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
     { how: "higher than the dialog alone", more: 10 },
     { how: "lower than the dialog", more: 200 },
   ])("why the server gave no answer, over the fields, from its start: a look that is $how", async ({ more }) => {
-    await page.viewport(360, 500);
+    // Lower than the look, which has no icon in a window this narrow (offline-bar.tsx).
+    await page.viewport(360, 400);
     await setDefaultFontSize(32);
     const { client, updateMe } = personServer();
     updateMe.mockImplementation(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
@@ -219,7 +220,7 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
   ])("a text %s, higher than its dialog and lower than the window, shows from its start", (_, scrolled) => {
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
-    dialog.style.cssText = "position: fixed; top: 0; height: 200px; overflow-y: auto";
+    dialog.style.cssText = "position: fixed; top: 0; width: 200px; height: 200px; overflow-y: auto";
     const text = document.createElement("p");
     text.tabIndex = -1;
     text.style.cssText = "height: 220px; margin-bottom: 1000px";
@@ -229,6 +230,7 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
       dialog.remove();
     });
     dialog.scrollTop = scrolled;
+    expect(dialog.scrollTop).toBe(scrolled);
     focusText(text);
     expect(document.activeElement).toBe(text);
     expect(text.getBoundingClientRect().top).toBe(0);
