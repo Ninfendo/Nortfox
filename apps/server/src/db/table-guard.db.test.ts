@@ -61,6 +61,9 @@ describe("the table guard", () => {
 
   it("lists every table and view, and keeps exactly the pinned exceptions", async () => {
     expect(await guardedRelations(owner)).toEqual([
+      "access.account_chart_accounts",
+      "access.account_chart_srus",
+      "access.account_charts",
       "access.account_events",
       "access.api_tokens",
       "access.appearances",
@@ -106,6 +109,8 @@ describe("the table guard", () => {
       "access.sessions",
       "access.setup_tokens",
       "access.totp_secrets",
+      "access.vat_code_defaults",
+      "access.vat_codes",
       "audit.history",
       "ledger.accounts",
       "ledger.automatic_locks",
@@ -618,6 +623,9 @@ describe("the table guard", () => {
 
     it("pins the install-wide tables, each with its class and its reason", () => {
       expect([...INSTALL_TABLES.keys()].sort()).toEqual([
+        "access.account_chart_accounts",
+        "access.account_chart_srus",
+        "access.account_charts",
         "access.account_events",
         "access.api_tokens",
         "access.appearances",
@@ -658,6 +666,8 @@ describe("the table guard", () => {
         "access.sessions",
         "access.setup_tokens",
         "access.totp_secrets",
+        "access.vat_code_defaults",
+        "access.vat_codes",
       ]);
       for (const [table, entry] of INSTALL_TABLES) {
         expect(entry.why, table).toMatch(/^[A-Z].*\.$/);
@@ -698,7 +708,18 @@ describe("the table guard", () => {
       expect(INSTALL_TABLES.get("access.compatible_clients")).toMatchObject({ class: "company", column: "client_company_id", commands: ["SELECT", "INSERT", "UPDATE"] });
       expect(INSTALL_TABLES.get("access.compatible_consents")).toMatchObject({ class: "company", column: "consent_company_id", commands: ["SELECT", "INSERT", "UPDATE"] });
       expect(INSTALL_TABLES.get("access.service_accounts")).toMatchObject({ class: "company", column: "account_company_id", commands: ["SELECT"] });
-      for (const table of ["access.catalogue_programs", "access.catalogue_groups", "access.catalogue_permissions", "access.catalogue_program_permissions", "access.oauth_clients"]) {
+      for (const table of [
+        "access.account_charts",
+        "access.account_chart_accounts",
+        "access.account_chart_srus",
+        "access.catalogue_programs",
+        "access.catalogue_groups",
+        "access.catalogue_permissions",
+        "access.catalogue_program_permissions",
+        "access.oauth_clients",
+        "access.vat_code_defaults",
+        "access.vat_codes",
+      ]) {
         expect(INSTALL_TABLES.get(table), table).toMatchObject({ class: "public" });
       }
       for (const table of [

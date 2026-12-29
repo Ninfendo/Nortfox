@@ -35,6 +35,7 @@ export const REFUSALS = [
   { reason: "view_permission_missing", code: "NF023" },
   { reason: "not_in_program", code: "NF024" },
   { reason: "identity_has_memberships", code: "NF025" },
+  { reason: "account_used", code: "NF026" },
   { reason: "actor_missing", code: "NF050" },
   { reason: "append_only", code: "NF051" },
   { reason: "internal_only", code: "NF052" },

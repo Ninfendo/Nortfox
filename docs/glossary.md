@@ -35,6 +35,26 @@ Pinned by slice 2a, the ledger core in PostgreSQL.
 
 Where the established API has no name for a term, the code name here is proposed: `book`, `alter`, the links `reverses` and `reversedBy`, `DeletedVoucher`, `VoidRange`, the automatic lock, `created` and `altered`. The owner may change them.
 
+## Kontoplan
+
+Pinned by slice 3a, the kontoplan, as each of its parts adds them. The names here are the database's, from its first part ([db/README.md](../db/README.md#accounts)). The names in `/v1` come with the operations.
+
+| Term (sv / en) | What the law means | Name in /v1 and the code | Note |
+|---|---|---|---|
+| Kontoplan / chart of accounts | A list of the company's accounts with their names and, where used, their numbers. It is part of the systemdokumentation (BFL 5 kap. 11 §; BFNAR 2013:2 punkt 9.2 a and 9.3). No law says which chart a company uses. | the accounts of one fiscal year, `ledger.accounts`; module `accounts` | Each fiscal year has its own. |
+| Kontonummer / account number | Numbers are used where there are any (punkt 9.3). Four digits is the BAS chart's rule, not the law's. | `number` | A whole number from 1 to 9999. It never changes. |
+| Benämning / description | The account's name (punkt 9.3), in Swedish, Danish, Norwegian or English (BFL 1 kap. 4 §). | `description` | 1 to 200 characters. |
+| Aktivt / active | None. | `active` | An inactive account stays in the chart, and no new voucher row can use it. |
+| Använd / used | None. | the refusals `account-has-rows` and `account-used` | An account is used when a voucher of its fiscal year holds a row on it, a struck row included, whether or not the period is locked. It can then neither be deleted nor be made inactive. This is not the law's "bokförd". |
+| Momskod (momsruta) / VAT code | The VAT return is given on Skatteverket's fixed form (SFL 38 kap. 1 §). | `vat_code`; the list `access.vat_codes` | A box of the return sums the accounts that carry its codes. It is no part of the BAS chart. |
+| SRU / SRU code | No law asks for it on an account. The income tax return is given on Skatteverket's fixed form (SFL 38 kap. 1 §), and the code ties an account to a field of it. | `sru` | None, or a whole number from 1 to 2147483647. |
+| Föreslå debet/kredit / default side | None. | `default_side`: `debit` or `credit`, or none | The side that a new voucher row on the account starts on. An account from a chart template starts with `debit`. |
+| Transaktionsinfo / row text rule | None. | `transaction_information_settings`: `allowed`, `mandatory` or `not-allowed` | Whether a voucher row on the account may, must or must not carry a text. |
+| Föreslå transaktionsinfo / proposed row text | None. | `transaction_information` | At most 100 characters. |
+| Kostnadsställe, Projekt / cost-centre rule, project rule | None. | `cost_center_settings`, `project_settings`: the same three values | Whether a voucher row on the account may, must or must not carry a cost centre or a project. |
+| BAS-kontoplan / BAS chart | A standard, not law. | none | NortFox ships none of it ([reference-data/bas-chart.md](../reference-data/bas-chart.md)). |
+| (no screen word) / chart template | A standard chart or a vendor's chart that a company refers to is a part of its systemdokumentation and its räkenskapsinformation (BFN's commentary to punkt 9.2 a). | `access.account_charts`: `name`, `version_label`, `publisher`, `numbering`; `account_chart_id` on a fiscal year | A named, versioned set of accounts that a new year's chart is filled from. An install loads its own, and nobody changes one that is loaded ([the format](../reference-data/README.md#the-template-format)). |
+
 ## Platform
 
 Pinned by slice 2b, the API and MCP spine. [docs/api.md](api.md) gives the API's rules.

@@ -563,7 +563,7 @@ describe("booking a voucher", () => {
   // flag until they commit.
   describe("while its series or its account changes", () => {
     const UNMARK_A = "UPDATE ledger.voucher_series SET manual = false WHERE fiscal_year_id = $1 AND code = 'A'";
-    const DEACTIVATE_3001 = "UPDATE ledger.accounts SET active = false WHERE fiscal_year_id = $1 AND number = 3001 RETURNING modified_at::text AS modified_at";
+    const DEACTIVATE_3001 = "UPDATE ledger.accounts SET active = false WHERE fiscal_year_id = $1 AND number = 3001";
 
     it("holds a MANUAL voucher until a change that makes its series not manual commits, and then refuses it", async () => {
       const books = await addBooks(app);
@@ -625,21 +625,22 @@ describe("booking a voucher", () => {
       expect((await rowsOf(app, books.company, voucher.id)).length).toBe(2);
     });
 
-    it("holds a change that makes an account inactive until a new row on it commits", async () => {
+    it("holds a change that makes an account inactive until a new row on it commits, and then refuses it", async () => {
       const books = await addBooks(app);
       const voucher = await book(books);
       const other = await db.connect("app");
       const otherPid = await backendPid(other);
       await begin(app, { company: books.company, ...who });
       try {
-        const row = await writeRow(app, books.company, voucher.id, { account: 3001 });
-        const deactivated = inTransaction(other, { company: books.company, ...someUser() }, () =>
-          other.query<{ modified_at: string }>(DEACTIVATE_3001, [books.year.id]),
+        await writeRow(app, books.company, voucher.id, { account: 3001 });
+        const deactivated = expectRefusal(
+          inTransaction(other, { company: books.company, ...someUser() }, () => other.query(DEACTIVATE_3001, [books.year.id])),
+          "account_used",
+          { number: 3001, count: 1 },
         );
         await untilWaitingForLock(app, otherPid);
         await app.query("COMMIT");
-        const account = (await deactivated).rows[0];
-        expect(await isAfter(app, account?.modified_at ?? "", row.created_at)).toBe(true);
+        await deactivated;
       } finally {
         await app.query("ROLLBACK");
       }

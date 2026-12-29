@@ -280,15 +280,17 @@ describe("the row locks without the company's turn", () => {
     expect((await rowsOf(app, books.company, voucher.id)).length).toBe(2);
   });
 
-  it("holds making an account inactive while a new row on it is open", async () => {
+  // ledger.accounts_rules looks for the account's rows once it has the account's row for itself.
+  it("holds making an account inactive while a new row on it is open, and then refuses it", async () => {
     const { books, voucher } = await oneVoucher();
-    expect(
+    expectRefused(
       await holds(
         books,
         (client) => writeRow(client, books.company, voucher.id, { account: 3001 }),
         sql("UPDATE ledger.accounts SET active = false WHERE fiscal_year_id = $1 AND number = 3001", [books.year.id]),
       ),
-    ).toBeUndefined();
+      "account_used",
+    );
     expect((await rowsOf(app, books.company, voucher.id)).map((row) => row.account_number)).toEqual([6110, 1930, 3001]);
   });
 
