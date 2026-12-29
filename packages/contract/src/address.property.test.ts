@@ -7,7 +7,7 @@
 // that the mapping changes is refused, and so is an A-label and a domain
 // that ends in a number, which the URL Standard reads as an IPv4 address.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { domainToASCII, domainToUnicode } from "node:url";
 import { describe, expect, it } from "vitest";
 import { writtenAsMailed } from "./address.ts";
@@ -51,8 +51,8 @@ function mappedAsWritten(name: string): boolean {
 }
 
 describe("a domain as it is mailed", () => {
-  it("is taken when the mapping gives back its labels, and it is no A-label and ends in no number", () => {
-    fc.assert(
+  it("is taken when the mapping gives back its labels, and it is no A-label and ends in no number", async () => {
+    await fc.assert(
       fc.property(domain, (name) => {
         const labels = name.split(".");
         const aLabel = labels.some((part) => part.toLowerCase().startsWith("xn--"));

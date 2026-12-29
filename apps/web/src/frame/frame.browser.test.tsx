@@ -125,6 +125,17 @@ function rechoiceClient(before: readonly string[], after: readonly string[]) {
   return { client, getMe, takeAnew };
 }
 
+/** The lines of the tooltip that shows, such as the two names of a button of the collapsed sidebar; none while no tooltip shows. */
+const tooltipLines = () => [...(document.querySelector("[data-slot=tooltip-content]")?.querySelectorAll("span") ?? [])].map((line) => line.textContent);
+
+/** Shows the app with its sidebar collapsed to its icons. */
+async function renderCollapsed() {
+  await page.viewport(1280, 800);
+  await renderApp(rechoiceClient([], []).client, "/");
+  await toggle(t("frame.menu")).click();
+  await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+}
+
 const toggle = (name: string) => page.getByRole("button", { name, exact: true });
 const switcher = () => page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) });
 const menu = () => page.getByRole("navigation", { name: t("frame.menu") });
@@ -390,6 +401,90 @@ describe("the frame", () => {
     await control().hover();
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(tooltip()).toBeNull();
+  });
+
+  it.each([
+    ["the company switcher", () => switcher(), "dialog", [COMPANY.name, COMPANY.organizationNumber]],
+    ["the user menu", () => userMenuButton(), "menu", [SESSION.user.name, COMPANY.name]],
+  ] as const)("shows the names of %s's button again when Esc closes what it opened, by a click and by Enter: focus is back on it (app-shell.md)", async (_which, control, opens, names) => {
+    await renderCollapsed();
+    for (const open of [() => control().click(), () => userEvent.keyboard("{Enter}")]) {
+      await open();
+      await expect.element(page.getByRole(opens)).toBeVisible();
+      await expect.poll(tooltipLines).toEqual([]);
+      await userEvent.keyboard("{Escape}");
+      await expect.element(control()).toHaveFocus();
+      await expect.poll(tooltipLines).toEqual(names);
+    }
+  });
+
+  it("shows the names of the user menu's button again when Shift+Tab closes the menu, by a click, Enter and ArrowDown: focus is on the button before the menu has closed (app-shell.md)", async () => {
+    await renderCollapsed();
+    for (const open of [() => userMenuButton().click(), () => userEvent.keyboard("{Enter}"), () => userEvent.keyboard("{ArrowDown}")]) {
+      await open();
+      await expect.element(page.getByRole("menu")).toBeVisible();
+      await expect.poll(tooltipLines).toEqual([]);
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+      await expect.element(userMenuButton()).toHaveFocus();
+      await expect.poll(tooltipLines).toEqual([SESSION.user.name, COMPANY.name]);
+    }
+  });
+
+  it.each([
+    ["Esc", () => userEvent.keyboard("{Escape}")],
+    ["Enter", () => userEvent.keyboard("{Enter}")],
+    ["a click on the button", () => switcher().click()],
+  ] as const)("shows the names of the company switcher's button once %s has closed the switcher, when Shift+Tab took focus to the button before that (app-shell.md)", async (_how, closes) => {
+    await renderCollapsed();
+    for (const open of [() => switcher().click(), () => userEvent.keyboard("{Enter}")]) {
+      await open();
+      await expect.element(page.getByRole("dialog")).toBeVisible();
+      await expect.poll(tooltipLines).toEqual([]);
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      await expect.element(switcher()).toHaveFocus();
+      // The switcher is still open, and names the company: no tooltip beside it.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await expect.element(page.getByRole("dialog")).toBeVisible();
+      expect(tooltipLines()).toEqual([]);
+      await closes();
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      await expect.element(switcher()).toHaveFocus();
+      await expect.poll(tooltipLines).toEqual([COMPANY.name, COMPANY.organizationNumber]);
+    }
+  });
+
+  it("leaves no names standing when ArrowDown opened the user menu from its button, whose names showed, and Tab took focus on to Meny", async () => {
+    await renderCollapsed();
+    await userMenuButton().click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    await page.getByRole("heading", { name: t("start.title"), level: 1 }).hover({ force: true });
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(tooltipLines).toEqual([SESSION.user.name, COMPANY.name]);
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    await expect.poll(tooltipLines).toEqual([]);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await expect.element(toggle(t("frame.menu"))).toHaveFocus();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tooltipLines()).toEqual([]);
+  });
+
+  it.each([
+    ["the company switcher", () => switcher(), "dialog"],
+    ["the user menu", () => userMenuButton(), "menu"],
+  ] as const)("shows no names when a click on %s's button closes what it opened, though the pointer is on the button: a press takes a tooltip away", async (_which, control, opens) => {
+    await renderCollapsed();
+    await control().click();
+    await expect.element(page.getByRole(opens)).toBeVisible();
+    // The pointer comes to the button while what it opened is open.
+    await page.getByRole(opens).hover();
+    await control().hover({ force: true });
+    await control().click({ force: true });
+    await expect.element(page.getByRole(opens)).not.toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tooltipLines()).toEqual([]);
   });
 
   // The switcher's tooltip lies over Meny, which stands beside the collapsed sidebar.

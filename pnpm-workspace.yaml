@@ -21,7 +21,7 @@ allowBuilds: {}
 
 catalog:
   "@axe-core/playwright": 4.14.1
-  "@base-ui/react": 1.9.0
+  "@base-ui/react": 1.10.0
   "@changesets/cli": 3.2.0
   "@eslint/js": 10.0.1
   "@fontsource-variable/dm-sans": 5.3.1
@@ -45,17 +45,17 @@ catalog:
   "@fontsource-variable/space-grotesk": 5.3.1
   "@fontsource/instrument-serif": 5.3.1
   "@hono/node-server": 2.1.13
-  "@hono/zod-openapi": 1.6.4
-  "@modelcontextprotocol/client": 2.4.0
-  "@modelcontextprotocol/server": 2.4.0
-  "@playwright/test": 1.66.0
-  "@tanstack/react-query": 5.108.7
+  "@hono/zod-openapi": 1.6.5
+  "@modelcontextprotocol/client": 2.6.0
+  "@modelcontextprotocol/server": 2.6.0
+  "@playwright/test": 1.66.1
+  "@tanstack/react-query": 5.108.9
   "@tailwindcss/vite": 4.3.5
   "@types/node": 24.19.5
   "@types/pg": 8.23.1
   "@types/react": 19.3.4
   "@types/react-dom": 19.3.0
-  "@typescript/native": npm:typescript@7.0.2
+  "@typescript/native": npm:typescript@7.1.2
   "@vitejs/plugin-react": 6.3.1
   "@vitest/browser-playwright": 5.1.2
   "@vitest/coverage-v8": 5.1.2
@@ -64,34 +64,36 @@ catalog:
   clsx: 2.1.1
   colorjs.io: 0.7.1
   eslint: 10.17.0
-  fast-check: 4.11.0
-  globals: 17.15.0
-  hono: 5.0.3
-  lucide-react: 1.92.0
-  nodemailer: 10.6.7
-  oidc-provider: 9.16.1
+  fast-check: 5.0.1
+  globals: 17.15.1
+  hono: 5.0.4
+  lucide-react: 1.94.0
+  nodemailer: 10.6.10
+  oidc-provider: 9.16.2
   openid-client: 6.9.1
   pg: 8.23.1
-  playwright: 1.66.0
+  playwright: 1.66.1
   react: 19.3.1
   react-dom: 19.3.1
-  react-router: 8.5.4
+  react-router: 8.5.5
   tailwind-merge: 3.7.3
   tailwindcss: 4.3.5
-  turbo: 2.11.15
+  turbo: 2.11.17
   tw-animate-css: 1.5.0
-  typescript: 7.0.2
-  typescript-eslint: 8.76.0
+  typescript: 7.1.2
+  typescript-eslint: 8.77.0
   uqr: 0.1.3
-  vite: 8.4.4
+  vite: 8.4.5
   vitest: 5.1.2
   vitest-browser-react: 2.3.0
   zod: 4.6.7
 
 catalogs:
-  # typescript-eslint drives the compiler through its API, which TypeScript 7
-  # does not ship yet. It gets TypeScript 6 under the name "typescript"; every
-  # tsc run uses TypeScript 7. The membership guard parses the catalogues of
-  # packages/i18n with the same API (scripts/guards/membership.ts).
+  # typescript-eslint drives the compiler through the API of TypeScript 6. Its
+  # support for TypeScript 7.1 is experimental and off by default, and needs
+  # TypeScript 6 beside it. So it gets TypeScript 6 under the name
+  # "typescript"; every tsc run uses TypeScript 7, which "@typescript/native"
+  # is at the root. The membership guard parses the catalogues of packages/i18n
+  # with the same API as typescript-eslint (scripts/guards/membership.ts).
   ts-api:
     typescript: npm:@typescript/typescript6@6.0.2

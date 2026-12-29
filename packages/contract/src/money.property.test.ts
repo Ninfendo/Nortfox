@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { formatWire, ore } from "@nortfox/engine";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { Money, ORE_MAX, ORE_MIN, moneyToOre, oreToMoney } from "./money.ts";
 import { fieldIssues } from "./problem.ts";
@@ -19,8 +19,8 @@ const pastRange = fc.oneof(
 );
 
 describe("money on the wire", () => {
-  it("random öre round-trip through the wire form and the schema", () => {
-    fc.assert(
+  it("random öre round-trip through the wire form and the schema", async () => {
+    await fc.assert(
       fc.property(inRange, (value) => {
         const money = oreToMoney(ore(value), "SEK");
         expect(money.amount).toMatch(/^-?(0|[1-9][0-9]*)\.[0-9]{2}$/);
@@ -31,8 +31,8 @@ describe("money on the wire", () => {
     );
   });
 
-  it("an amount with fewer decimals reads as the same öre", () => {
-    fc.assert(
+  it("an amount with fewer decimals reads as the same öre", async () => {
+    await fc.assert(
       fc.property(inRange.filter((value) => value % 100n === 0n), (value) => {
         const whole = formatWire(ore(value)).replace(/\.00$/, "");
         expect(moneyToOre(Money.parse({ amount: whole, currency: "SEK" }))).toBe(value);
@@ -40,8 +40,8 @@ describe("money on the wire", () => {
     );
   });
 
-  it("an amount past the bigint range is refused with out-of-range at /amount, never taken", () => {
-    fc.assert(
+  it("an amount past the bigint range is refused with out-of-range at /amount, never taken", async () => {
+    await fc.assert(
       fc.property(pastRange, (value) => {
         const amount = formatWire(ore(value));
         const result = Money.safeParse({ amount, currency: "SEK" }, { reportInput: true });
@@ -53,8 +53,8 @@ describe("money on the wire", () => {
     );
   });
 
-  it("an amount with a third decimal is refused, whatever its size", () => {
-    fc.assert(
+  it("an amount with a third decimal is refused, whatever its size", async () => {
+    await fc.assert(
       fc.property(inRange, fc.integer({ min: 1, max: 9 }), (value, digit) => {
         const amount = `${formatWire(ore(value))}${String(digit)}`;
         const result = Money.safeParse({ amount, currency: "SEK" }, { reportInput: true });

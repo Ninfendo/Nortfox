@@ -4,7 +4,8 @@
 // app-shell.md, Kortkommandon; rules.md, section 9; D29 and D33). ? and
 // "Kortkommandon" in the user menu open a dialog that lists the keys the
 // current page serves, with focus on "Stäng"; Esc closes it, and focus goes
-// back to the opener. ? does nothing with Ctrl, Alt or Meta, in a field, on
+// back to the opener. Over the open company switcher, Esc and "Stäng" both
+// leave the switcher open. ? does nothing with Ctrl, Alt or Meta, in a field, on
 // a page that lists no ?, while the switch "Kortkommandon med en tangent" is
 // off, and until getMyAppearance has given the switch's value, whose place
 // is busy meanwhile, with a skeleton after 300 ms. A failed read shows its
@@ -194,6 +195,37 @@ describe("Kortkommandon", () => {
     await close().click();
     await expect.element(dialog()).not.toBeInTheDocument();
     await expect.element(userMenuButton()).toHaveFocus();
+  });
+
+  it.each([
+    ["a click on Stäng", () => close().click()],
+    ["Enter on Stäng", () => userEvent.keyboard("{Enter}")],
+    ["Esc", () => userEvent.keyboard("{Escape}")],
+    [
+      "Esc after a click in the dialog",
+      async () => {
+        await dialog().getByRole("heading", { name: t("shortcuts.title") }).click();
+        await userEvent.keyboard("{Escape}");
+      },
+    ],
+  ] as const)("leaves the company switcher open when it came over it and %s closes it, with focus back on the link that had it", async (_how, closes) => {
+    await page.viewport(1280, 800);
+    const { client } = shortcutsClient();
+    await frameAt("/", client);
+    await page.getByRole("button", { name: startOfCompany(COMPANY.name) }).click();
+    const switcher = page.getByRole("dialog", { name: t("companies.switch"), exact: true });
+    await expect.element(page.getByRole("combobox", { name: t("companies.search") })).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    const link = switcher.getByRole("link", { name: t("companies.all") });
+    await expect.element(link).toHaveFocus();
+    await userEvent.keyboard("?");
+    await expect.element(close()).toHaveFocus();
+    await closes();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(link).toHaveFocus();
+    await pause(100);
+    await expect.element(switcher).toBeVisible();
+    await expect.element(link).toHaveFocus();
   });
 
   it("does nothing on ? in a field, and on a page whose keys list no ?", async () => {

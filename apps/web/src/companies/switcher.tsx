@@ -41,7 +41,7 @@
 // it has no row at all (list-failure.tsx).
 
 import type { Company, CompanyChoice } from "@nortfox/client";
-import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger, Spinner, Tooltip, TooltipTrigger, useSidebar } from "@nortfox/ui";
+import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger, Spinner, TooltipTrigger } from "@nortfox/ui";
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
@@ -52,7 +52,7 @@ import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
 import { ListFailure, ListsOffline, queryProblemOf, useListReads } from "./list-failure.tsx";
 import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
-import { NamesTip } from "./names-tip.tsx";
+import { NamesTip, NamesTooltip } from "./names-tip.tsx";
 import { RowFailure } from "./row-failure.tsx";
 
 export interface CompanySwitcherProps extends Chooser {
@@ -64,7 +64,6 @@ export interface CompanySwitcherProps extends Chooser {
 
 export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanySwitcherProps) {
   const { t } = useTexts();
-  const { state, narrow } = useSidebar();
   const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const close = useCallback(() => {
@@ -72,7 +71,7 @@ export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanyS
   }, []);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip disabled={open || state === "expanded" || narrow} disableHoverablePopup>
+      <NamesTooltip open={open}>
         <PopoverTrigger
           ref={buttonRef}
           render={
@@ -96,7 +95,7 @@ export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanyS
           <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
         </PopoverTrigger>
         <NamesTip name={company.name} more={company.organizationNumber} />
-      </Tooltip>
+      </NamesTooltip>
       <PopoverContent
         align="start"
         initialFocus={search}

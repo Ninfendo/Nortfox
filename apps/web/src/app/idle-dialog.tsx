@@ -24,9 +24,11 @@
 // second Esc. A press starts as the pointer goes down: in a window without
 // focus that is the tab's return too, which reads the session, and the
 // answer can come before the click. As the dialog closes, focus goes back to
-// where it was. A click closes the open list of a select behind the dialog,
-// and an option that had focus goes with it, so focus goes to the select
-// then.
+// where it was. A click closes the menu, the select's list or the popover
+// that focus was in behind the dialog, as a click beside one does, and what
+// had focus goes with it, so focus goes to its control then: the menu's
+// button, or the select. Base UI leaves it open, so the dialog closes it. A
+// key leaves it open.
 
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@nortfox/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -49,11 +51,20 @@ export interface IdleDialogProps {
 /** How long the dialog stays after a press at the least, in milliseconds: the second half of a double-click comes within that time. */
 export const STAYS_MS = SECOND_CLICK_MS;
 
-/** The control of the open list that `element` is in, such as a select's; null outside one. */
+/**
+ * The control of the open menu, list or popover that `element` is in, such as
+ * a menu's button; null outside one. A select's list lies in a box, which has
+ * focus itself once the pointer has left the list, and the select names the
+ * list, not the box.
+ */
 function controlOf(element: Element | null): HTMLElement | null {
-  const list = element?.closest("[role=listbox]");
-  return list ? document.querySelector<HTMLElement>(`[aria-controls="${list.id}"]`) : null;
+  const box = element?.closest("[data-slot=select-content]");
+  const popup = box ? box.querySelector("[role=listbox]") : element?.closest("[role=menu], [data-slot=popover-content]");
+  return popup ? document.querySelector<HTMLElement>(`[aria-controls="${popup.id}"]`) : null;
 }
+
+/** Whether what `control` opens is open. */
+const isOpen = (control: HTMLElement): boolean => control.getAttribute("aria-expanded") === "true";
 
 interface WarningProps extends IdleDialogProps {
   readonly left: number;
@@ -146,7 +157,7 @@ export function IdleDialog({ left, onKeep }: IdleDialogProps) {
       pressed();
     }
   };
-  // The control of the list that focus was in as the dialog opened.
+  // The control of the menu, list or popover that focus was in as the dialog opened.
   const [control, setControl] = useState<HTMLElement | null>(null);
   // The time that the dialog keeps while it closes.
   const [shown, setShown] = useState(left ?? 0);
@@ -163,10 +174,17 @@ export function IdleDialog({ left, onKeep }: IdleDialogProps) {
           setControl(controlOf(document.activeElement));
           return button.current;
         }}
-        finalFocus={control === null ? undefined : () => control.getAttribute("aria-expanded") === "true" || control}
+        finalFocus={control === null ? undefined : () => isOpen(control) || control}
         className="w-[420px] max-w-[calc(100%-2rem)] grid-cols-1"
         onPointerDown={touched}
         onPointerUp={touched}
+        onClick={(event) => {
+          // A key's click has no count.
+          if (event.detail > 0 && control !== null && isOpen(control)) {
+            // Not control.click(), which Base UI takes for a key's: the control would get focus with the ring that a key brings.
+            control.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, detail: 1, pointerType: "mouse" }));
+          }
+        }}
         onKeyDown={(event) => {
           // Base UI stops Esc alone: any other key would go on to the page's own listeners, such as ?'s of Kortkommandon.
           event.stopPropagation();

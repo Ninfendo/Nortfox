@@ -6,7 +6,7 @@
 // finds in any letter case. Every identifier is counted under the HMAC of
 // its normalised form, with the key's id, whether it names an identity or not.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { TEST_INSTALL_KEY } from "../../../test/api.ts";
 import { formSubject, readIdentifier } from "./identifier.ts";
@@ -57,8 +57,8 @@ const RING = String.fromCodePoint(0x30a);
 const ACUTE = String.fromCodePoint(0x301);
 
 describe("readIdentifier's forms", () => {
-  it("reads every spelling of a personnummer to one form: 12 or 10 digits, with or without the hyphen, with spaces around", () => {
-    fc.assert(
+  it("reads every spelling of a personnummer to one form: 12 or 10 digits, with or without the hyphen, with spaces around", async () => {
+    await fc.assert(
       fc.property(fc.constantFrom(...NUMBERS), fc.boolean(), fc.boolean(), fc.string({ unit: fc.constantFrom(" ", "\t"), maxLength: 3 }), (number, short, hyphen, space) => {
         const digits = number.replace("-", "");
         const date = short ? digits.slice(2, 8) : digits.slice(0, 8);
@@ -68,8 +68,8 @@ describe("readIdentifier's forms", () => {
     );
   });
 
-  it("reads an e-mail address to its NFC form, whatever form it came in", () => {
-    fc.assert(
+  it("reads an e-mail address to its NFC form, whatever form it came in", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: fc.constantFrom("a", "Å", `A${RING}`, `e${ACUTE}`, "é", ".", "-"), minLength: 1, maxLength: 12 }), (local) => {
         const address = `${local}@example.com`;
         const read = readIdentifier(address, TODAY);

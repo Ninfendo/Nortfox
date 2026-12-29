@@ -4,7 +4,7 @@
 // the server's time. The database keeps the counters; these rules say how
 // long an attempt must wait, in whole seconds, or that it may run.
 
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { PASSWORD_CAP, PASSWORD_WINDOW_MS, TOTP_CAP, TOTP_LOCK_MS, TOTP_WINDOW_MS, lockWait, passwordCapWait, passwordCapped, passwordLockEnd, passwordWait, totpWait, type AttemptCounter } from "./limits.ts";
 
@@ -80,8 +80,8 @@ describe("the password step's wait", () => {
     expect(passwordCapWait(counter(1, 3700, { started: 3700, lockedUntil: 4000 }), at(3900))).toBe(100);
   });
 
-  it("never waits less after one more failure, inside a window", () => {
-    fc.assert(
+  it("never waits less after one more failure, inside a window", async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 0, max: 150 }), fc.integer({ min: 0, max: 3599 }), fc.integer({ min: 0, max: 3599 }), (failures, last, since) => {
         const now = at(Math.min(last + since, 3599));
         const before = passwordWait(counter(failures, last), now) ?? 0;
