@@ -202,16 +202,22 @@ const CARD_FIELD_PROBLEMS: NonNullable<CompatibleRoute["fieldProblems"]> = {
   "/size": { field: "Size", entry: CATALOGUE.missingField },
 };
 
-/** The fields of a card's body, in the order of its read answer. */
+/** The fields of a card's body, in the order of its read answer. Balance and Lots take the neutral values that a read gives. */
 const CARD_BODY: BodyRules["fields"] = {
-  "@url": { kind: "text", readOnly: true },
+  "@url": { readOnly: true },
   Active: { kind: "boolean" },
+  Balance: { readOnly: true, neutral: ["zero"] },
   Name: { kind: "text" },
   Number: { kind: "integer" },
   Rule: { kind: "one-of", values: ["ALLOWED", "MANDATORY", "NOTALLOWED"] },
   Size: { kind: "integer", blankClears: true },
   VATCode: { kind: "text", blankClears: true },
+  Year: { readOnly: true },
+  Lots: { readOnly: true, neutral: ["empty-list", "null"] },
 };
+
+/** The same on a change, where the card's number is the key that the path holds. */
+const CARD_CHANGE: BodyRules["fields"] = { ...CARD_BODY, Number: { kind: "integer", key: "number" } };
 
 /** The operation's name of each writable field. */
 const CARD_KEYS: Readonly<Record<string, string>> = { Active: "active", Name: "name", Number: "number", Rule: "rule", Size: "size", VATCode: "vatCode" };
@@ -249,11 +255,14 @@ function cardAnswer(card: Card, origin: string): unknown {
     TestCard: {
       "@url": `${origin}/3/testcards/${String(card.number)}`,
       Active: card.active,
+      Balance: 0,
       Name: card.name,
       Number: card.number,
       Rule: RULES[card.rule],
       Size: card.size ?? 0,
       VATCode: card.vatCode,
+      Year: 1,
+      Lots: [],
     },
   };
 }
@@ -278,7 +287,7 @@ export const TEST_CHANGE_CARD_ROUTE: CompatibleRoute = compatibleRoute({
   operation: testChangeCard,
   unknownId: CARD_ROWS.notFound,
   query: { names: [], others: "refuse" },
-  body: { wrapper: "TestCard", fields: CARD_BODY, mode: "change" },
+  body: { wrapper: "TestCard", fields: CARD_CHANGE, mode: "change" },
   refusals: CARD_REFUSALS,
   fieldProblems: CARD_FIELD_PROBLEMS,
   input: ({ ids, body }) => ({ params: { number: String(ids["number"]) }, query: {}, body: cardInput(body) }),

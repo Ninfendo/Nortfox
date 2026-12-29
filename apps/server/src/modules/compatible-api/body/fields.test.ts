@@ -8,7 +8,8 @@
 // naming it. clearing.test.ts and money.test.ts show the same through a
 // test-only write. The kinds that slice 3a adds (issue #294, The body): a
 // whole number, else 2000995; a boolean, else 2000134; one of a list, else
-// code 0; and a text that API_BLANK clears too. kinds.test.ts shows them
+// code 0; and a text that API_BLANK clears too. A key field takes the
+// number that the path has, and changes nothing. kinds.test.ts shows them
 // through the test-only cards.
 
 import { describe, expect, it } from "vitest";
@@ -208,6 +209,41 @@ describe("a text that API_BLANK clears too", () => {
     expect(readAccount({ VATCode: "MP1" })).toEqual({ VATCode: { kind: "value", value: "MP1" } });
     // Only the exact text clears it.
     expect(readAccount({ VATCode: "api_blank" })).toEqual({ VATCode: { kind: "value", value: "api_blank" } });
+  });
+});
+
+describe("a key field", () => {
+  const KEYED: BodyRules = { wrapper: "TestCard", mode: "change", fields: { Name: { kind: "text" }, Number: { kind: "integer", key: "number" }, SRU: { kind: "integer" } } };
+
+  /** The fields read for the path id `number`. */
+  function readKeyed(fields: Readonly<Record<string, unknown>>, number: bigint): unknown {
+    const result = readFields(fields, KEYED, new Map([["number", number]]));
+    return result.ok ? Object.fromEntries(result.value) : result;
+  }
+
+  const CHANGED = refusal(2000342, "Nyckelfältet Number får inte ändras.");
+
+  it("takes the path's number in every form of a whole number, and changes nothing", () => {
+    for (const value of [new JsonNumber("1097"), new JsonNumber("1097.0"), new JsonNumber("1.097e3"), "1097", "01097"]) {
+      expect(readKeyed({ Number: value, Name: "Bank" }, 1097n)).toEqual({ Name: { kind: "value", value: "Bank" } });
+    }
+    expect(readKeyed({ Number: null }, 1097n)).toEqual({});
+    expect(readKeyed({ Number: "" }, 1097n)).toEqual({});
+  });
+
+  it("refuses any other whole number with 2000342, naming the field, and compares both to the last digit", () => {
+    expect(readKeyed({ Number: new JsonNumber("1098") }, 1097n)).toEqual(CHANGED);
+    expect(readKeyed({ Number: new JsonNumber("-1097") }, 1097n)).toEqual(CHANGED);
+    expect(readKeyed({ Number: new JsonNumber("9007199254740992") }, 9007199254740993n)).toEqual(CHANGED);
+    expect(readKeyed({ Number: new JsonNumber("9007199254740993") }, 9007199254740993n)).toEqual({});
+    // A path without the id that the rule names has no number to compare with.
+    expect(readFields({ Number: new JsonNumber("1097") }, KEYED)).toEqual(CHANGED);
+  });
+
+  it("refuses a value that is no whole number with 2000995, API_BLANK too", () => {
+    for (const value of ["API_BLANK", "12a4", new JsonNumber("1097.5"), true]) {
+      expect(readKeyed({ Number: value }, 1097n)).toEqual(refusal(2000995, "Fältet får endast innehålla numeriska värden utan decimaler. (Number)"));
+    }
   });
 });
 

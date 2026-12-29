@@ -103,6 +103,8 @@ export const CATALOGUE = {
   notAFloat: row(2000996, "Fältet är av typen float. ({field})"),
   readOnlyOnCreate: row(2000321, "Fältet {field} är endast läsbart."),
   readOnlyOnChange: row(2000320, "Fältet {field} är endast läsbart."),
+  /** A key field with another number than the path's. */
+  keyChanged: row(2000342, "Nyckelfältet {field} får inte ändras."),
   /** A whole number that is not one, in a field that takes one. */
   notWhole: row(2000995, "Fältet får endast innehålla numeriska värden utan decimaler. ({field})"),
   /** A value that is no boolean, in a field that takes one. */

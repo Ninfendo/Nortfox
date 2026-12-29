@@ -8,7 +8,9 @@
 // API_BLANK clears a field that can be empty, and is a wrong value in any
 // other. A whole number outside what the operation takes gets the
 // operation's own answer, however large it is. fields.test.ts has every
-// form of each kind.
+// form of each kind. The card's number is the key of a change, which takes
+// the path's and no other, and two read-only fields take the neutral values
+// that a read gives (wrapper.test.ts).
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bearer, testResolver, tokenPrincipalOf } from "../../../../test/api.ts";
@@ -44,15 +46,17 @@ describe("the kinds of an account's fields", () => {
     expect(reports).toEqual([]);
   });
 
-  /** Sends a card's fields, written as JSON text: the error, as status, code and message, or else the status and the card's fields. */
+  /** Sends a card's fields, written as JSON text: the error, as status, code and message, whose keys come in two letter cases, or else the status and the card's fields. */
   async function send(method: string, path: string, fields: string): Promise<unknown> {
     const answer = await app.hono.request(path, { method, headers: { ...bearer("writer"), "content-type": "application/json" }, body: `{"TestCard":{${fields}}}` });
-    const read = (await answer.json()) as { TestCard?: Readonly<Record<string, unknown>>; ErrorInformation?: { code: number; message: string } };
+    const read = (await answer.json()) as { TestCard?: Readonly<Record<string, unknown>>; ErrorInformation?: { code: number; message: string } | { Code: number; Message: string } };
     if (read.ErrorInformation !== undefined) {
-      return `${String(answer.status)} ${String(read.ErrorInformation.code)} ${read.ErrorInformation.message}`;
+      const [code, message] = "code" in read.ErrorInformation ? [read.ErrorInformation.code, read.ErrorInformation.message] : [read.ErrorInformation.Code, read.ErrorInformation.Message];
+      return `${String(answer.status)} ${String(code)} ${message}`;
     }
-    const { "@url": url, ...card } = read.TestCard ?? {};
+    const { "@url": url, Balance, Lots, Year, ...card } = read.TestCard ?? {};
     expect(url).toMatch(/^https:\/\/nortfox\.example\/3\/testcards\/[0-9]+$/);
+    expect({ Balance, Lots, Year }).toEqual({ Balance: 0, Lots: [], Year: 1 });
     return { status: answer.status, ...card };
   }
 
@@ -134,6 +138,40 @@ describe("the kinds of an account's fields", () => {
   it.each(["-1", "2147483648", "9223372036854775808", "1e33"])("answers the size %s, which the operation does not take, with code 0, as its default", async (size) => {
     expect(await send("POST", "/3/testcards", `"Name":"Bank","Number":1097,"Size":${size}`)).toBe(MISSING("Size"));
     expect(cards.inputs).toEqual([]);
+  });
+
+  it("takes the path's own number on a change, and refuses another with 2000342 before the operation runs", async () => {
+    const card = await filled();
+    for (const number of ["1097", '"1097"', "1097.0", '"01097"', '""', "null"]) {
+      expect(await send("PUT", "/3/testcards/1097", `"Number":${number}`), number).toEqual({ status: 200, ...card });
+      expect(cards.inputs.at(-1), number).toEqual({});
+    }
+    const before = cards.inputs.length;
+    expect(await send("PUT", "/3/testcards/1097", '"Number":1098')).toBe("400 2000342 Nyckelfältet Number får inte ändras.");
+    expect(await send("PUT", "/3/testcards/1097", '"Number":"API_BLANK"')).toBe(NOT_WHOLE("Number"));
+    // The path's number counts, not its text.
+    expect(await send("PUT", "/3/testcards/097", '"Number":97')).toBe("404 2000423 Kan inte hitta kontot.");
+    expect(cards.inputs).toHaveLength(before + 1);
+  });
+
+  it("refuses what a read gave with 2000320 for its first read-only field, and takes it without them, changing nothing", async () => {
+    const card = await filled();
+    const answer = await app.hono.request("/3/testcards/1097", { method: "PUT", headers: { ...bearer("writer"), "content-type": "application/json" }, body: '{"TestCard":{}}' });
+    const { TestCard: read } = (await answer.json()) as { TestCard: Readonly<Record<string, unknown>> };
+    expect(Object.keys(read)).toEqual(["@url", "Active", "Balance", "Name", "Number", "Rule", "Size", "VATCode", "Year", "Lots"]);
+    const text = (fields: Readonly<Record<string, unknown>>): string => JSON.stringify(fields).slice(1, -1);
+    expect(await send("PUT", "/3/testcards/1097", text(read))).toBe("400 2000320 Fältet @url är endast läsbart.");
+    const { "@url": url, ...rest } = read;
+    expect(url).toBe("https://nortfox.example/3/testcards/1097");
+    expect(await send("PUT", "/3/testcards/1097", text(rest))).toBe("400 2000320 Fältet Year är endast läsbart.");
+    const { Year, ...writable } = rest;
+    expect(Year).toBe(1);
+    expect(writable).toMatchObject({ Balance: 0, Lots: [] });
+    expect(await send("PUT", "/3/testcards/1097", text(writable))).toEqual({ status: 200, ...card });
+    // On a create, the same fields have the create's code, and the neutral values are taken.
+    expect(await send("POST", "/3/testcards", '"Name":"Bank","Number":1098,"Year":1')).toBe("400 2000321 Fältet Year är endast läsbart.");
+    expect(await send("POST", "/3/testcards", '"Name":"Bank","Number":1098,"Balance":1')).toBe("400 2000321 Fältet Balance är endast läsbart.");
+    expect(await send("POST", "/3/testcards", '"Name":"Bank","Number":1098,"Balance":0,"Lots":null')).toEqual({ status: 201, ...CARD, Number: 1098 });
   });
 
   it("takes 1.0 and 1e3 as the whole numbers they are", async () => {

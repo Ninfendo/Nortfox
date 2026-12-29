@@ -68,12 +68,18 @@ export interface ServedRoute {
   readonly unknownId: CatalogueEntry;
 }
 
+/** A path id of the request: its name, and its number, whatever its size. */
+interface PathId {
+  readonly name: string;
+  readonly value: bigint;
+}
+
 /** How a request's method and path match the table. */
 type Match =
   | { readonly kind: "none" }
   | { readonly kind: "not-integer" }
-  /** The row, and each path id by its name, or undefined when one is past PostgreSQL's integer. */
-  | { readonly kind: "route"; readonly served: ServedRoute; readonly ids: Readonly<Record<string, number>> | undefined };
+  /** The row, and its path ids. */
+  | { readonly kind: "route"; readonly served: ServedRoute; readonly ids: readonly PathId[] };
 
 /** An integer, as a path id must be one. */
 const INTEGER = /^-?[0-9]+$/;
@@ -94,8 +100,7 @@ function match(table: readonly ServedRoute[], method: string, path: string): Mat
   if (served === undefined) {
     return { kind: "none" };
   }
-  const ids: Record<string, number> = {};
-  let inRange = true;
+  const ids: PathId[] = [];
   for (const [index, segment] of served.segments.entries()) {
     if (!segment.id) {
       continue;
@@ -104,13 +109,14 @@ function match(table: readonly ServedRoute[], method: string, path: string): Mat
     if (!INTEGER.test(text)) {
       return { kind: "not-integer" };
     }
-    const value = BigInt(text);
-    if (value < INTEGER_MIN || value > INTEGER_MAX) {
-      inRange = false;
-    }
-    ids[segment.name] = Number(value);
+    ids.push({ name: segment.name, value: BigInt(text) });
   }
-  return { kind: "route", served, ids: inRange ? ids : undefined };
+  return { kind: "route", served, ids };
+}
+
+/** The answer of the first path id that the operation never gets: one past PostgreSQL's integer names nothing. */
+function idProblem(served: ServedRoute, ids: readonly PathId[]): CatalogueEntry | undefined {
+  return ids.some(({ value }) => value < INTEGER_MIN || value > INTEGER_MAX) ? served.unknownId : undefined;
 }
 
 /**
@@ -147,7 +153,7 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
   if (principal === undefined) {
     return compatibleError(UNAUTHORIZED);
   }
-  const { route, handler, unknownId } = found.served;
+  const { route, handler } = found.served;
   const denied = authorize(route.operation, principal);
   if (denied !== undefined) {
     return refusalAnswer(denied, route, deps.report);
@@ -164,14 +170,15 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
   if (!year.ok) {
     return year.answer;
   }
-  const body = route.body === undefined ? passes(undefined) : await readBody(request, route.body);
+  const body = route.body === undefined ? passes(undefined) : await readBody(request, route.body, new Map(found.ids.map(({ name, value }) => [name, value])));
   if (!body.ok) {
     return body.answer;
   }
-  if (found.ids === undefined) {
-    return compatibleError(unknownId);
+  const unknown = idProblem(found.served, found.ids);
+  if (unknown !== undefined) {
+    return compatibleError(unknown);
   }
-  const { ids } = found;
+  const ids = Object.fromEntries(found.ids.map(({ name, value }) => [name, Number(value)]));
   const batch = deps.afterAnswer.batch();
   const run = (offset?: bigint): Promise<Outcome> =>
     runOperation(
