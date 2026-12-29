@@ -20,11 +20,11 @@ import { PROFILE_SECTIONS, meTexts, showsSection } from "./profile.ts";
 const { t } = meTexts;
 
 /** Säkerhet's address. */
-const PATH = "/me/security";
+export const SECURITY_PATH = "/me/security";
 
 /** Waits until Säkerhet shows, with its cards. */
 export async function showsSecurity(page: Page): Promise<void> {
-  const security = PROFILE_SECTIONS.find(({ path }) => path === PATH);
+  const security = PROFILE_SECTIONS.find(({ path }) => path === SECURITY_PATH);
   if (security === undefined) {
     throw new Error("Hantera NortFox ID has no Säkerhet.");
   }
@@ -33,12 +33,12 @@ export async function showsSecurity(page: Page): Promise<void> {
 
 /** Opens Säkerhet by its address, and waits for its cards. */
 export async function openSecurity(page: Page): Promise<void> {
-  await page.goto(PATH);
+  await page.goto(SECURITY_PATH);
   await showsSecurity(page);
 }
 
 /** A card of Säkerhet, by its heading. */
-const cardOf = (page: Page, title: string): Locator => page.getByRole("main").getByRole("region", { name: title, exact: true });
+export const cardOf = (page: Page, title: string): Locator => page.getByRole("main").getByRole("region", { name: title, exact: true });
 
 const passwordCard = (page: Page): Locator => cardOf(page, t("me.security.password"));
 
@@ -180,7 +180,7 @@ export async function signedOut(elsewhere: Page): Promise<void> {
 export const SECURITY_OPENINGS: readonly Opening[] = [
   {
     what: "Byt lösenord with nothing in its fields",
-    path: PATH,
+    path: SECURITY_PATH,
     open: async (page) => {
       await changePasswordOf(page).click();
       await expect(oldPasswordOf(page)).toHaveAccessibleDescription(t("me.security.old-password-missing"));
@@ -189,7 +189,7 @@ export const SECURITY_OPENINGS: readonly Opening[] = [
   },
   {
     what: "the verification dialog of Tvåstegsverifiering",
-    path: PATH,
+    path: SECURITY_PATH,
     open: async (page) => {
       await choiceOf(page, "every_login").click();
       await saveChoiceOf(page).click();
@@ -200,7 +200,7 @@ export const SECURITY_OPENINGS: readonly Opening[] = [
   },
   {
     what: "the new authenticator app's secret",
-    path: PATH,
+    path: SECURITY_PATH,
     open: async (page) => {
       await showMadeUpSecret(page);
       await expect(verification(page)).toHaveCount(0);
@@ -210,7 +210,7 @@ export const SECURITY_OPENINGS: readonly Opening[] = [
   },
   {
     what: "the new recovery code",
-    path: PATH,
+    path: SECURITY_PATH,
     open: async (page) => {
       await showMadeUpCode(page);
       await continueOf(page).click();

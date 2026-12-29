@@ -19,7 +19,8 @@
 // and its dialogs, where Tab stays; Esc closes each, and focus goes back to
 // what opened it; and so do the cards of Säkerhet, the dialog of its
 // choice, the new authenticator app's secret, and the dialog of the new
-// recovery code, which Esc closes only once its box is ticked. The link to the
+// recovery code, which Esc closes only once its box is ticked, and the rows
+// of Kopplade konton, with a made-up provider. The link to the
 // operator's site is the last stop of the two sections that have one, and of
 // the login page and the invitation page, also at phone width (issue #245).
 
@@ -28,11 +29,12 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { startOf, userMenuButton } from "./support/frame.ts";
 import { invite, newAddress, ownerClient } from "./support/invite.ts";
+import { BRAND, OWN, answerLinks, linkOf, offerProviders, unlinkOf } from "./support/linked-accounts.ts";
 import { motionEnded } from "./support/motion.ts";
 import { noticeLink } from "./support/operator.ts";
 import { roomFor } from "./support/pace.ts";
 import { signIn, world } from "./support/people.ts";
-import { MOBILE, addPinOf, changeOf, fieldOf, offerBankId, passwordOf, pinDialog, pinOf, saveOf, showsPersonal, verification } from "./support/personal.ts";
+import { MOBILE, addPinOf, changeOf, fieldOf, offerBankId, passwordOf, pinDialog, pinOf, saveOf, showsPersonal, statusOf, verification } from "./support/personal.ts";
 import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu, wholeSideMenu, type ProfileSection } from "./support/profile.ts";
 import { appCodeOf, cancelAppOf, changeAppOf, choiceOf, codeDialog, continueOf, copyCodeOf, makeCodeOf, newAppOf, newPasswordOf, oldPasswordOf, openSecurity, saveChoiceOf, savedOf, showMadeUpCode, showMadeUpSecret } from "./support/security.ts";
 import { gotoAppearance, panel, setting, signInStylist } from "./support/switcher.ts";
@@ -606,6 +608,41 @@ test("the new recovery code's dialog with the keyboard alone, in the issue's ord
   await page.keyboard.press("Escape");
   await expect(codeDialog(page)).toHaveCount(0);
   await expect(makeCodeOf(page)).toBeFocused();
+});
+
+test("the rows of Kopplade konton with the keyboard alone, in the issue's order and focus moves, with that ring (X6)", async ({ page }) => {
+  // A window so low that the page scrolls under the keys.
+  await page.setViewportSize({ width: 1280, height: 240 });
+  await signIn(page, "owner");
+  await answerLinks(page, await offerProviders(page));
+  await openSecurity(page);
+  const p = meTexts.t;
+
+  // The card is the section's last: Tab goes from "Återställning" to one button for each row.
+  await makeCodeOf(page).focus();
+  await page.keyboard.press("Tab");
+  await expect(linkOf(page, BRAND)).toBeFocused();
+  expect(await stopsIn(page, page.getByRole("main"))).toEqual({ stops: [`button ${p("me.security.link-named", { name: BRAND })}`, `button ${p("me.security.unlink-named", { name: OWN })}`], wrong: [] });
+
+  // Enter on "Koppla bort" opens the dialog on "Lösenord". Tab goes round in it, and Esc closes it, with focus back on the row's button.
+  await unlinkOf(page, OWN).focus();
+  await page.keyboard.press("Enter");
+  await expect(passwordOf(page)).toBeFocused();
+  const stops = [`input ${t("login.password")}`, `button ${t("login.show-password")}`, `button ${p("me.verify.cancel")}`, `button ${t("recovery.verify")}`];
+  expect(await stopsIn(page, verification(page))).toEqual({ stops, wrong: [] });
+  await expect(passwordOf(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(verification(page)).toHaveCount(0);
+  await expect(unlinkOf(page, OWN)).toBeFocused();
+
+  // Enter in the field sends the unlink, which the spec answers. The row's button has the focus then too, with its new words.
+  await page.keyboard.press("Enter");
+  await expect(passwordOf(page)).toBeFocused();
+  await page.keyboard.type("a made-up password of nobody's");
+  await page.keyboard.press("Enter");
+  await expect(statusOf(page, p("me.notice.unlinked", { name: OWN }))).toBeVisible();
+  await expect(verification(page)).toHaveCount(0);
+  await expect(linkOf(page, OWN)).toBeFocused();
 });
 
 test("a section that the keys choose on the profile page gives its heading focus, from the side menu and from Avsnitt (X6)", async ({ page }) => {
