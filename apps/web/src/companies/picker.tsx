@@ -312,7 +312,7 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
   const showsFirst = used?.onGone !== undefined && place?.shownAfter === undefined && (place?.at === ABOVE_LISTS || onPage.some((row) => row.key === place?.at));
   useEffect(() => {
     if (showsFirst) {
-      setPlace((was) => was && { ...was, shownAfter: used?.leaves });
+      setPlace((was) => was && { ...was, shownAfter: used.leaves });
     }
   }, [showsFirst]);
   const ended = place?.at === ENDED;

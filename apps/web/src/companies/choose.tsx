@@ -148,7 +148,7 @@ type KeptChoices = Readonly<Record<ChooserName, Kept | undefined>>;
 interface TabChoices {
   readonly kept: KeptChoices;
   /** The choices that the server may take: those whose calls run, and those that got no answer. A new one for each person and after each logout. */
-  readonly open: Set<Started>;
+  readonly live: Set<Started>;
   /** Keeps the choice that started last of a kind of list, made from the one before it. */
   readonly keep: (name: ChooserName, make: (was: Kept | undefined) => Kept) => void;
   /** Changes the kind's kept choice while it is this one: only the state of the choice that started last shows. */
@@ -186,18 +186,18 @@ function eachKept(kept: KeptChoices, which: (one: Kept) => boolean, update: (one
 export function ChoicesProvider({ children }: { readonly children: ReactNode }) {
   const { state, logouts } = useSession();
   const company = state.status === "signed-in" ? state.session.company?.id : undefined;
-  const open = useMemo(() => new Set<Started>(), [personOf(state), logouts]);
+  const live = useMemo(() => new Set<Started>(), [personOf(state), logouts]);
   const [kept, setKept] = useState<KeptChoices>(NONE);
   // How many lists the page holds. The app stays at its address when the tab moves, or goes to Startsida, in the frame,
   // which has a list. So a move brings a list when the page held one. A page that held none has none after the move, or
   // is a picker's page whose file has never come, so no choice was made on one.
   const [lists, setLists] = useState(0);
   // React renders again at once with the new state, before the lists render.
-  const [seen, setSeen] = useState({ open, company });
-  if (seen.open !== open || seen.company !== company) {
-    setSeen({ open, company });
+  const [seen, setSeen] = useState({ live, company });
+  if (seen.live !== live || seen.company !== company) {
+    setSeen({ live, company });
     setKept((was) =>
-      seen.open === open
+      seen.live === live
         ? eachKept(
             was,
             () => true,
@@ -251,8 +251,8 @@ export function ChoicesProvider({ children }: { readonly children: ReactNode }) 
     }));
   }, []);
   const value = useMemo(
-    () => ({ kept, open, keep, change, mounted, replace, forget }),
-    [kept, open, keep, change, mounted, replace, forget],
+    () => ({ kept, live, keep, change, mounted, replace, forget }),
+    [kept, live, keep, change, mounted, replace, forget],
   );
   return <ChoicesContext value={value}>{children}</ChoicesContext>;
 }
@@ -273,7 +273,7 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
   if (tab === undefined) {
     throw new Error("useChoose needs a ChoicesProvider.");
   }
-  const { open, keep, change, mounted, replace: replaceOf, forget } = tab;
+  const { live, keep, change, mounted, replace: replaceOf, forget } = tab;
   const kept = tab.kept[name];
   // This mount of the list.
   const [owner] = useState(() => ({}));
@@ -282,7 +282,7 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
   // the choices that the tab drops: one of them that still runs holds up no new choice, and gives it no key.
   const { lists, companies, writes } = useMemo(
     () => ({ lists: new Set<ChoiceList | undefined>(), companies: new Set<string>(), writes: new Map<string, KeyedWrite<Session>>() }),
-    [open],
+    [live],
   );
   // The tab's own earlier choice moved it here: this mount takes the choice over, and its key for "Försök igen" once it
   // has failed. While it runs, its key is in flight, so a choice of its company from this mount takes a key of its own.
@@ -303,8 +303,8 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
       lists.add(list);
       companies.add(companyId);
       const mine: Started = { to: companyId };
-      const earlier = [...open];
-      open.add(mine);
+      const earlier = [...live];
+      live.add(mine);
       const sent = writes.get(companyId);
       const write = sent ?? keyedWrite((options) => client.selectCompany({ companyId }, options));
       writes.set(companyId, write);
@@ -320,12 +320,12 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
       };
       /** The server took the choice, as its answer says, or a read of the session after a call with no answer. */
       const taken = (session: Session) => {
-        open.delete(mine);
+        live.delete(mine);
         writes.delete(companyId);
         change(name, mine, () => undefined);
         if (started.current()) {
           // The move is this choice's, and not that of an earlier one of the company that got no answer.
-          for (const one of open) {
+          for (const one of live) {
             if (one.unanswered === true && one.to === companyId) {
               one.to = "";
             }
@@ -356,7 +356,7 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
       );
       return true;
     },
-    [client, onChosen, choosing, open, keep, change, name, owner, lists, companies, writes],
+    [client, onChosen, choosing, live, keep, change, name, owner, lists, companies, writes],
   );
   return { choice: shown, choose, replace, forget };
 }
