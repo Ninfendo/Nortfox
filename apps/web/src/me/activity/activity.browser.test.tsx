@@ -316,7 +316,7 @@ describe("a name that somebody else wrote", () => {
     // Signs that are drawn as « and » are.
     ...Array.from("\u1809\u226A\u226B\u27EA\u27EB\u2AA1\u2AA2\u300A\u300B"),
     // Two of a small raised stroke that is no quotation mark, and one beside a single quote.
-    ...Array.from("\u02BF\u02C8\u02CA\u02CB\u02D1\u02D2\u02D3\u02D9\u02E1\u02F4\u02F9\u02FA\u0374\u0384\u0559\u055C\u05F3\u06E5\u07F4\u07F5\u0824\u0828\u0971\u1C78\u1C7E\u1D35\u1DA5\u1DA6\u1FBD\u1FEF\u1FFD\u1FFE\u2035\u207D\u207E\u275B\u275C\u275F\u2CFF\u2E22\u2E23\u2E2F\u2E59\u2E5A\uA67F\uA717\uA718\uA719\uA71A\uA720\uA724\uA725\uA78B\uA78C\uFBB2\uFE10\uFE11\uFE45\uFE46\uFF07\u{10107}\u{1056F}\u{10782}\u{107B6}\u{10A50}\u{10EAD}\u{11A41}\u{11C43}\u{1D105}\u{1D112}\u{1D13E}\u{1D18C}\u{1D19B}\u{1D19E}\u{1D19F}\u{1D1A0}\u{1D1A5}\u{1D1A8}\u{1D1B4}\u{1D1B5}\u{1D1C1}\u{1D1C2}\u{1D1C3}\u{1E94B}", (stroke) => [stroke + stroke, `\u2019${stroke}`]).flat(),
+    ...Array.from("\u02BF\u02C8\u02CA\u02CB\u02D1\u02D2\u02D3\u02E1\u02F4\u02F9\u02FA\u0374\u0384\u0559\u055C\u05F3\u07F4\u07F5\u0824\u0828\u0971\u1C78\u1C7E\u1D35\u1DA5\u1DA6\u1FBD\u1FEF\u1FFD\u1FFE\u2035\u207D\u207E\u275B\u275C\u275F\u2CFF\u2E22\u2E23\u2E2F\u2E59\u2E5A\uA67F\uA717\uA718\uA719\uA71A\uA720\uA724\uA725\uA78B\uA78C\uFBB2\uFE10\uFE11\uFE45\uFE46\uFF07\u{10107}\u{1056F}\u{10782}\u{107B6}\u{10A50}\u{10EAD}\u{11A41}\u{11C43}\u{1D105}\u{1D112}\u{1D13E}\u{1D18C}\u{1D19B}\u{1D19E}\u{1D19F}\u{1D1A0}\u{1D1A5}\u{1D1A8}\u{1D1B4}\u{1D1B5}\u{1D1C1}\u{1D1C2}\u{1D1C3}\u{1E94B}", (stroke) => [stroke + stroke, `\u2019${stroke}`]).flat(),
     // Two of a sign that is drawn as ‹ or › is, and one beside a single quote.
     ...Array.from("\u02C2\u02C3\u1808\u2039\u203A\u2329\u232A\u276E\u276F\u27E8\u27E9\u3008\u3009", (angle) => [angle + angle, `\u2019${angle}`]).flat(),
     "''",
@@ -334,8 +334,8 @@ describe("a name that somebody else wrote", () => {
     // Signs that take no width, so the two quotes stand as close as with nothing between them.
     ...Array.from("\u0605\u070F\u23E1\u2E0F\u2E10\u2E11\uA721\uA8FA", (sign) => `\u2019${sign}\u2019`),
     "\u2019\u200A\u200B\u200A\u2019",
-    // Small raised letters of other scripts with no letter of their own beside them: two, and one beside a single quote.
-    ...Array.from("\u0674\u1449\u1483\u1484\u14A1\u14A2\u1505\u1506\u1507\u1508\u1509\u150A\u153E\u15AE\u16CC\u16CD\u1843\u18D6\u18D7\u18D8\u18D9\u18DA\u18DE\u18DF\u2801\u2808\u2809\u2D6F\uFC5E\uFC63\uFE70\uFE72\uFE74\uFE76\uFE78\uFE7A\uFE7C\uFE7E\u{109F6}\u{109F7}\u{10FE9}\u{1BC80}\u{1BC82}\u{1BC84}\u{1BC88}", (letter) => [letter + letter, `\u2019${letter}`, `${letter}\u200B${letter}`]).flat(),
+    // Small raised letters and signs of other scripts with no letter of their own beside them: two, and one beside a single quote.
+    ...Array.from("\u02D9\u0674\u06E5\u1449\u1483\u1484\u14A1\u14A2\u1505\u1506\u1507\u1508\u1509\u150A\u153E\u15AE\u16CC\u16CD\u1843\u18D6\u18D7\u18D8\u18D9\u18DA\u18DE\u18DF\u2801\u2808\u2809\u2D6F\uFC5E\uFC63\uFE70\uFE72\uFE74\uFE76\uFE78\uFE7A\uFE7C\uFE7E\u{109F6}\u{109F7}\u{10FE9}\u{1BC80}\u{1BC82}\u{1BC84}\u{1BC88}", (letter) => [letter + letter, `\u2019${letter}`, `${letter}\u200B${letter}`]).flat(),
     "\u2019\u0315",
     "\u2019\u0313",
     "\u2019\u200A\u0301",
@@ -443,6 +443,8 @@ describe("a name that somebody else wrote", () => {
     // The letters that end a word of Cree are small raised strokes.
     ["U+1425 on a Latin letter", "\u1425", "’"],
     ["U+1426 on a Latin letter", "\u1426", "’"],
+    ["U+02D9, Bopomofo's light tone, on a Latin letter", "\u02D9", "’"],
+    ["U+06E5, a small raised letter of Arabic, on a Latin letter", "\u06E5", "’"],
     ["two of U+141F on a Latin letter", "\u141F\u141F", "’"],
     ["two of U+144A with U+200B between them", "\u144A\u200B\u144A", "’"],
     ["a single quote and U+1420", "\u2019\u1420", "’"],
@@ -465,6 +467,8 @@ describe("a name that somebody else wrote", () => {
     ["two of U+05D9 on a Latin letter, with U+200B between them", "\u05D9\u200B\u05D9", "’"],
     ["U+05D9 on a Latin letter, and a quote", "\u05D9\u2019", "’"],
     ["a quote and U+05D9", "\u2019\u05D9", "’"],
+    ["Hebrew's own quote and U+05D9", "\u05F3\u05D9", "’"],
+    ["U+05F2, a quote and U+05D9", "\u05F2\u2019\u05D9", "’"],
     ["U+05F2, two of them in one character", "\u05F2", "’"],
     ["U+05F2 and U+05D9", "\u05F2\u05D9", "’"],
     ["two of U+05F2", "\u05F2\u05F2", "’"],
@@ -484,9 +488,31 @@ describe("a name that somebody else wrote", () => {
     ["U+030E", "\u030E", "’"],
     ["U+200B and U+030E", "\u200B\u030E", "\u200B’"],
     ["U+0313 and a quote", "\u0313\u2019", "’"],
+    ["U+05A8, an accent of Hebrew", "\u05A8", "’"],
+    ["U+1CDA, two strokes of Vedic", "\u1CDA", "’"],
   ])("a mark at the start of a name, which has no letter under it, shows as a single quote, so the name never reads as an empty one: %s (#249)", async (_mark, mark, shown) => {
     await show([event("consent-given", { ...CLIENT, clientName: `${mark} och bokföring` })]);
     await expect.poll(lines).toEqual([`Program fick åtkomst - ”${shown} och bokföring”`]);
+  });
+
+  it.each([
+    ["Hebrew's short form of a name, whose last letter is a yod", "\u05E8\u05E9\u05F4\u05D9", "\u05E8\u05E9’\u05D9"],
+    ["the same with two single quotes", "\u05E8\u05E9''\u05D9", "\u05E8\u05E9’\u05D9"],
+    ["the same with a mark of direction, which shows nothing, before a double one", "\u05E8\u05E9\u200F\"\u05D9", "\u05E8\u05E9\u200F’\u05D9"],
+    ["a Hebrew word with a yod on both sides of its quote", "\u05E8\u05D1\u05D9\u05F4\u05D9", "\u05E8\u05D1\u05D9’\u05D9"],
+    ["a Yiddish word that ends with two yods in one character, a quote and a yod", "\u05D3\u05E8\u05F2\"\u05D9", "\u05D3\u05E8\u05F2’\u05D9"],
+    ["a yod in quotes after a Hebrew word, as in the name of a class", "\u05DB\u05D9\u05EA\u05D4 \"\u05D9\"", "\u05DB\u05D9\u05EA\u05D4 ’\u05D9’"],
+    ["a yod in quotes before a Hebrew word", "\"\u05D9\" \u05D1\u05E9\u05D1\u05D8", "’\u05D9’ \u05D1\u05E9\u05D1\u05D8"],
+    ["a word of Cree that begins with a small raised stroke, in quotes", "\"\u1426\u140B\u1424\"", "’\u1426\u140B\u1424’"],
+    ["a word in syllabics with a quote before its last letter", "\u140A\"\u141F", "\u140A’\u141F"],
+  ])("a double quote in or round a word of another script takes none of its letters with it: %s (#249)", async (_word, clientName, shown) => {
+    await show([event("consent-given", { ...CLIENT, clientName })]);
+    await expect.poll(lines).toEqual([`Program fick åtkomst - ”${shown}”`]);
+  });
+
+  it("a quote of any kind before the last yod of a Hebrew word leaves the yod (#249)", () => {
+    const quotes = Array.from("\"'`\u00B4\u05F3\u05F4\u2018\u2019\u201A\u201B\u201C\u201D\u201E\u201F\u2032\u2033");
+    expect(quotes.filter((quote) => !/^\u05E8\u05E9.\u05D9$/u.test(asQuoted(`\u05E8\u05E9${quote}\u05D9`)))).toEqual([]);
   });
 
   it.each([
@@ -611,11 +637,16 @@ describe("a name that somebody else wrote", () => {
     ["an emoji of two with a joiner", "Resor \u{1F3F4}\u200D\u2620\uFE0F"],
     ["Bengali with a joiner before its own mark", "\u09B0\u200D\u09CD\u09AF\u09BE\u09AA"],
     ["Persian with a joiner that parts two letters", "\u0645\u06CC\u200C\u0631\u0648\u0645"],
-    ["Japanese with its voiced marks apart", "か\u3099いけい \uFF76\uFF9E\uFF72\uFF79\uFF72 あ\u309B"],
+    ["Japanese with its voiced marks apart", "か\u3099いけい \uFF76\uFF9E\uFF72\uFF79\uFF72 あ\u309B あー\u309B ｱｰ\uFF9E"],
     ["an accent on a sign, with no quote beside it", "Bokslut (.\u0301) klart"],
     ["two accents on a sign, with no quote beside them", "Bokslut (.\u0301\u0323) klart"],
     ["a note with its stem", "\u{1D158}\u{1D165} Noter"],
     ["Cree, whose words end in small strokes", "\u14C0\u1426\u1403\u152D\u1401\u1427\u1403\u1423 \u1401\u1426 \u14AA\u1422\u144A"],
+    ["a name in Cree that begins with a small stroke", "\u1426\u1404\u144A\u1551\u1405\u1424"],
+    ["a word of Cree that begins with one, after a Latin word", "Bot \u1426\u140B\u1424"],
+    ["syllabics with a quote before the last letter, which is one", "\u140A'\u141F"],
+    ["syllabics with a character that shows nothing before the last letter", "\u140A\u200D\u141F"],
+    ["Bopomofo with its light tone after another tone", "\u3105\u311A\u02CB\u02D9\u3105\u311A"],
     ["Slovak, with a caron that is drawn as an apostrophe", "Loď, deväť a soľ"],
     ["a transcription of Arabic, with one raised half ring in each word", "ʿAbd al-Raḥmān, ʿUmar"],
     ["Hawaiian", "Hawaiʻi Moʻolelo"],
@@ -623,6 +654,10 @@ describe("a name that somebody else wrote", () => {
     ["a runic word that ends with two of them", "\u16A2\u16BE\u16CC\u16CC"],
     ["Hebrew words that begin with two yods, and end with them", "\u05D9\u05D9\u05E2\u05D5\u05E5 \u05D1\u05D9\u05EA \u05D9\u05D9"],
     ["a Hebrew word that begins with a yod, in quotes", "‘\u05D9\u05D5\u05DD’"],
+    ["Hebrew's word for an emoji, which ends with a quote and a yod", "\u05D0\u05DE\u05D5\u05D2\u05F3\u05D9"],
+    ["Hebrew's word for a DJ, which ends with a quote and two yods", "\u05D3\u05D9\u05D2'\u05D9\u05D9"],
+    ["a name in Hebrew whose last word ends with a quote and a yod, before a number", "\u05D0\u05DC \u05D2'\u05D9 7"],
+    ["a Hebrew letter with its point, a quote and a yod", "\u05D2\u05BC\u05F3\u05D9"],
     ["a Latin word with a Hebrew ending", "SMS\u05D9\u05DD \u05D5-PDF\u05D9"],
     ["a Latin word with a Hebrew ending that has its point", "PDF\u05D9\u05BC\u05D5\u05EA"],
     ["Yiddish, with two yods in one character, also in the ending of a Latin word", "\u05D3\u05E8\u05F2 PDF\u05F2\u05DF"],
@@ -632,8 +667,11 @@ describe("a name that somebody else wrote", () => {
     ["Tifinagh with its raised sign after a letter", "\u2D30\u2D33\u2D6F\u2D30\u2D39"],
     ["Inuktitut, a word that ends with a small raised angle", "\u1403\u14C4\u1483\u1449"],
     ["a number of Meroitic with two raised dots", "\u{109C0}\u{109F7}"],
+    ["Hebrew with its double accent, as the Torah is written", "\u05D5\u05B7\u05D9\u05B9\u05BC\u059E\u05D0\u05DE\u05B6\u05E8"],
+    ["Vedic Sanskrit with its double accent", "\u0928\u092E\u094B\u1CDA"],
     ["Hebrew with its points", "\u05E9\u05C1\u05B8\u05DC\u05D5\u05B9\u05DD"],
     ["Arabic with its vowel signs, also on a stretched line", "\u0633\u064E\u0644\u0640\u064E\u0627\u0645"],
+    ["an Arabic word that ends with a small raised letter and its mark", "\u0644\u064E\u0647\u064F\u06E5\u0653"],
     ["Thai with its tone marks", "\u0E1A\u0E49\u0E32\u0E19\u0E19\u0E35\u0E48"],
     ["Thaana with its vowel signs", "\u078B\u07A8\u0788\u07AC\u0780\u07A8"],
     ["a Latin word with a Hindi ending", "PDF\u094B\u0902 \u0915\u093E"],
