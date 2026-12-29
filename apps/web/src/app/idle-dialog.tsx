@@ -17,6 +17,10 @@
 // the window has the room, since the bar stands right above it.
 // With a large font in a narrow window the dialog's column gets narrower
 // than the button's words and padding, and the words go over the padding.
+// The dialog is as high as the window there and scrolls, so while the reason
+// shows it leaves the reason its room under the button. Neither that room nor
+// the dialog's height moves by a transition, which each style gives every
+// value: the part that shows is right at once, and what has focus stays in it.
 //
 // "Fortsätt" can lie over a control of the page, such as a company of the
 // picker. So the dialog stays half a second after a press, busy, also when
@@ -95,11 +99,25 @@ function Warning({ left, open, kept, onPress, onKeep, popup, button }: WarningPr
     setFailure((shown) => failed && failureAfter(shown, failed));
     recheck();
   }, [busy, online, open, onPress, onKeep, recheck]);
+  // Brings what has focus back into the part of the dialog that shows: the bar or a failure comes above it, or the window gets lower, and the dialog has no more room to grow in.
+  const showFocused = useCallback(() => {
+    const focused = document.activeElement;
+    if (popup.current?.contains(focused) === true) {
+      focused?.scrollIntoView({ block: "nearest" });
+    }
+  }, [popup]);
   useLayoutEffect(() => {
     if (failure !== undefined && document.activeElement === document.body) {
       button.current?.focus();
     }
-  }, [failure, button]);
+    showFocused();
+  }, [online, failure, button, showFocused]);
+  useEffect(() => {
+    window.addEventListener("resize", showFocused);
+    return () => {
+      window.removeEventListener("resize", showFocused);
+    };
+  }, [showFocused]);
   useEffect(() => {
     if (!open) {
       return undefined;
@@ -128,7 +146,15 @@ function Warning({ left, open, kept, onPress, onKeep, popup, button }: WarningPr
       {!online && <OfflineBar text={t("idle.offline")} />}
       {failure !== undefined && <RowFailure failure={failure} failedText={t("idle.failed")} onRetry={() => void press()} inForm busy={busy} />}
       <DialogFooter>
-        <Button ref={button} type="button" busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")} reasonUnder onClick={() => void press()}>
+        <Button
+          ref={button}
+          type="button"
+          busy={busy}
+          disabledReason={online ? undefined : t("outside.needs-connection")}
+          reasonUnder
+          onClick={() => void press()}
+          className={online ? undefined : "max-[12rem]:mb-4 max-[12rem]:scroll-mb-8 max-[12rem]:transition-none"}
+        >
           {t("idle.continue")}
         </Button>
       </DialogFooter>
@@ -175,7 +201,7 @@ export function IdleDialog({ left, onKeep }: IdleDialogProps) {
           return button.current;
         }}
         finalFocus={control === null ? undefined : () => isOpen(control) || control}
-        className="w-[420px] max-w-[calc(100%-2rem)] grid-cols-1"
+        className="w-[420px] max-w-[calc(100%-2rem)] grid-cols-1 transition-none"
         onPointerDown={touched}
         onPointerUp={touched}
         onClick={(event) => {
