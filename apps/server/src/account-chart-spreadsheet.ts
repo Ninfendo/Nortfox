@@ -15,6 +15,7 @@ import { accountDescription } from "@nortfox/contract";
 import { faultsOf, type ChartAccount } from "./account-chart-format.ts";
 import { ChartFileRefusal } from "./chart-file.ts";
 import type { SheetRow } from "./spreadsheet.ts";
+import { inWords } from "./words.ts";
 
 /** The accounts of a spreadsheet, and what the operator is told about how its rows were read. */
 export interface SpreadsheetChart {
@@ -100,8 +101,7 @@ function placeIn(row: number, cells: Cells, [numberColumn, nameColumn]: (typeof 
 
 /** "row 7", "the rows 7 and 8", "the rows 7, 8 and 9". */
 function rowsInWords(rows: readonly number[]): string {
-  const last = String(rows.at(-1));
-  return rows.length === 1 ? `row ${last}` : `the rows ${rows.slice(0, -1).join(", ")} and ${last}`;
+  return `${rows.length === 1 ? "row" : "the rows"} ${inWords(rows)}`;
 }
 
 /** The rows of these places, each once. */
