@@ -575,7 +575,7 @@ describe("a try that got no answer", () => {
 
   it.each([
     { width: 320, height: 568, font: 32, how: "a press" },
-    { width: 360, height: 640, font: 32, how: "a press" },
+    { width: 360, height: 560, font: 32, how: "a press" },
     { width: 320, height: 568, font: 32, how: "Enter on the button" },
     { width: 768, height: 900, font: 32, how: "a press" },
     { width: 1280, height: 800, font: 32, how: "a press" },
