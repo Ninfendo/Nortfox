@@ -363,6 +363,8 @@ describe("a new tab that the BankID app opens", () => {
     await renderAppInHistory(loginClient(server, browser.methods), `/login${RETURNED}`);
     await expect.element(alert()).toHaveFocus();
     expect(alert().element().textContent).toBe(FAILED);
+    // The first tab hears of the nonce in a task of its own, which may come after the message shows.
+    await expect.poll(() => server.calls.at(-1)).toBe(WITH_NONCE);
     expect(server.newCalls()).toEqual([WITH_NONCE]);
     browser.complete();
     await clock.pass(SECOND);
