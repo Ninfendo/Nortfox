@@ -12,7 +12,7 @@
 // problem that its operation can refuse with. The table of the routes that
 // the server serves is routes.ts.
 
-import type { Operation } from "@nortfox/contract";
+import type { FieldText, Operation } from "@nortfox/contract";
 import type { OperationCall, OutputOf } from "../../api/operation.ts";
 import type { BodyRules, BodyValues } from "./body/fields.ts";
 import type { CatalogueEntry, CodedEntry } from "./errors/catalogue.ts";
@@ -34,10 +34,26 @@ export interface RouteRequest {
   readonly body: BodyValues | undefined;
 }
 
-/** The answer of a field problem of the operation: the row, such as 2000996, and the established field it names. */
-export interface FieldAnswer {
+/** Where a fact stands among a refusal's facts: each key and each index on the way to it, such as ["accounts", 0, "number"]. */
+export type FactPath = readonly (string | number)[];
+
+/** The answer of a rule whose message names facts of the refusal: the row, and where each of the message's values stands among them. A fact that is not there is a fault of the server. */
+export interface RuleAnswer {
   readonly entry: CodedEntry;
+  readonly values: Readonly<Record<string, FactPath>>;
+}
+
+/**
+ * The answer of the operation's problems with one field: the established
+ * field that the message names, and the row, such as 2000996. A field whose
+ * problems have more than one answer names the row of a problem by its text,
+ * since two problems may have one code; `entry` is then the row of every
+ * other text, and without it such a problem is a fault of the server.
+ */
+export interface FieldAnswer {
   readonly field: string;
+  readonly entry?: CodedEntry;
+  readonly texts?: Readonly<Partial<Record<FieldText, CodedEntry>>>;
 }
 
 /** What a route's output mapper gets besides the output: a list's MetaInformation, and the install's origin, for an item's @url. */
@@ -56,8 +72,8 @@ export interface CompatibleRoute<Op extends Operation = Operation> {
   readonly operation: Op;
   /** The answer for a path id that names nothing: a route with a path id has one. */
   readonly unknownId?: CatalogueEntry;
-  /** The answer of each rule code that the operation can refuse with. */
-  readonly refusals?: Readonly<Record<string, CatalogueEntry>>;
+  /** The answer of each rule code that the operation can refuse with, with the facts that its message names. */
+  readonly refusals?: Readonly<Record<string, CatalogueEntry | RuleAnswer>>;
   /** The shared names whose values the route checks, and what it does with any other name (plan 2.9). */
   readonly query: QueryRules;
   /** The body that the route reads: its wrapper, its fields in the read answer's order, and whether it creates or changes (plan 2.10). */

@@ -72,6 +72,11 @@ function lower(code: number, message: string, path: string, more: Omit<Case, "pa
 
 const JSON_BODY = { "content-type": "application/json" };
 
+/** A request that makes a test-only card with `fields`, written as JSON text. */
+function card(fields: string): Omit<Case, "path" | "status" | "text"> {
+  return { method: "POST", headers: JSON_BODY, body: `{"TestCard":${fields}}` };
+}
+
 /** The request that gives each code of the catalogue. */
 const CASES: Readonly<Record<keyof typeof CATALOGUE, Case>> = {
   noSuchRoute: { path: "/3/nosuch", token: null, status: 400, text: '{"error":1,"message":"No such route.(method: GET, path: 3\\/nosuch)","code":2000764}' },
@@ -100,6 +105,10 @@ const CASES: Readonly<Record<keyof typeof CATALOGUE, Case>> = {
   notJson: lower(2002115, "Error deserializing JSON: JSON_ERROR_SYNTAX", "/3/testthings", { method: "POST", headers: JSON_BODY, body: '{"TestThing":' }),
   invalidResponseType: lower(1000030, "Invalid response type", "/3/testaccounts", { headers: { accept: "application/xml" } }),
   invalidContentType: lower(1000031, "Invalid content type", "/3/testthings", { method: "POST", headers: { "content-type": "application/xml", "content-length": "2" }, body: "<a" }),
+  missingField: lower(0, `F${U}00e4ltet Name saknas`, "/3/testcards", card('{"Number":1097}')),
+  valueTooLong: lower(2000107, `V${U}00e4rdet ${U}00e4r f${U}00f6r l${U}00e5ngt (Kontorsmaterial och 1)`, "/3/testcards", card('{"Number":1097,"Name":"Kontorsmaterial och 1"}')),
+  badCharacters: lower(2000359, `V${U}00e4rdet inneh${U}00e5ller ej till${U}00e5tna tecken. ( Bank)`, "/3/testcards", card('{"Number":1097,"Name":" Bank"}')),
+  riskyCharacters: lower(1000002, `Ett av f${U}00e4lten inneh${U}00e5ller ej till${U}00e5tna tecken eller klassas som riskfylld.`, "/3/testcards", card(String.raw`{"Number":1097,"Name":"a\tb"}`)),
   systemException: { path: `/3/testthings/${String(FAILING_NUMBER)}`, status: 500, text: '{"ErrorInformation":{"error":1,"message":"System exception","code":1000003}}' },
 };
 

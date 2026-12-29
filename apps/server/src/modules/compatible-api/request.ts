@@ -186,7 +186,7 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
       deps,
     );
   const answerOf = (outcome: Outcome, meta: MetaInformation | undefined): CompatibleAnswer =>
-    outcome.ok ? { status: outcome.status, body: route.output(outcome.output, { meta, origin: deps.services.publicOrigin }) } : refusalAnswer(outcome.refusal, route, deps.report);
+    outcome.ok ? { status: outcome.status, body: route.output(outcome.output, { meta, origin: deps.services.publicOrigin }) } : refusalAnswer(outcome.refusal, route, deps.report, body.value);
   try {
     if (route.paging === undefined) {
       return answerOf(await run(), undefined);

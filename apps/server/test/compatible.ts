@@ -18,6 +18,8 @@
 // - The list of a company's accounts reads a real database, by the offset
 //   of its page, on two routes: one answers a page past the last with page
 //   1 again, the other refuses it.
+// - The operations over cards, for the rules that the accounts' endpoints
+//   need, are in compatible-cards.ts.
 
 import { Money, defineListOperation, defineOperation, moneyToOre, type Operation } from "@nortfox/contract";
 import { message } from "@nortfox/i18n";
@@ -31,6 +33,7 @@ import { COMPATIBLE_ROUTES } from "../src/modules/compatible-api/routes.ts";
 import { itemUrl } from "../src/modules/compatible-api/query/year.ts";
 import { ExactDecimal } from "../src/modules/compatible-api/wire/decimal.ts";
 import { TEST_REGISTRY, buildTestApp, testBookVoucher, testHandlers } from "./api.ts";
+import { CARD_OPERATIONS, CARD_ROUTES, cardHandlers, cardStore, type CardStore } from "./compatible-cards.ts";
 import { fakeDatabase } from "./shapes.ts";
 
 /** A numbered thing as the test-only read gives it. */
@@ -392,11 +395,11 @@ export const TEST_YEAR_CREATE_ROUTE: CompatibleRoute = {
 };
 
 /** The registry of the compatible tests' app: the test registry and the test-only operations. */
-export const COMPATIBLE_TEST_REGISTRY: readonly Operation[] = [...TEST_REGISTRY, testReadNumbered, testListYearAccounts, testCreateThing, testChangeThing];
+export const COMPATIBLE_TEST_REGISTRY: readonly Operation[] = [...TEST_REGISTRY, testReadNumbered, testListYearAccounts, testCreateThing, testChangeThing, ...CARD_OPERATIONS];
 
-/** The handlers of the compatible tests' app: the test handlers and the test-only ones, with the things in `store`. */
-export function compatibleTestHandlers(log: NumberedLog = { asked: [] }, store: ThingStore = thingStore()): Handler[] {
-  return [...testHandlers(), testReadNumberedHandler(log), testListYearAccountsHandler, ...thingHandlers(store)];
+/** The handlers of the compatible tests' app: the test handlers and the test-only ones, with the things in `store` and the cards in `cards`. */
+export function compatibleTestHandlers(log: NumberedLog = { asked: [] }, store: ThingStore = thingStore(), cards: CardStore = cardStore()): Handler[] {
+  return [...testHandlers(), testReadNumberedHandler(log), testListYearAccountsHandler, ...thingHandlers(store), ...cardHandlers(cards)];
 }
 
 /** The routes of the compatible tests' app: the shipped ones and the test-only ones. */
@@ -408,18 +411,25 @@ export const COMPATIBLE_TEST_ROUTES: readonly CompatibleRoute[] = [
   TEST_CREATE_ROUTE,
   TEST_CHANGE_ROUTE,
   TEST_YEAR_CREATE_ROUTE,
+  ...CARD_ROUTES,
 ];
 
 /**
  * The test app with the shipped routes and the test-only ones, on the fake
  * database unless the options give another. `log` records what the
- * test-only read was asked, and `store` keeps the test-only things.
+ * test-only read was asked, and `store` and `cards` keep the test-only
+ * things and cards.
  */
-export function compatibleTestApp(options: Pick<AppOptions, "resolve"> & Partial<AppOptions>, log: NumberedLog = { asked: [] }, store: ThingStore = thingStore()): ServerApp {
+export function compatibleTestApp(
+  options: Pick<AppOptions, "resolve"> & Partial<AppOptions>,
+  log: NumberedLog = { asked: [] },
+  store: ThingStore = thingStore(),
+  cards: CardStore = cardStore(),
+): ServerApp {
   return buildTestApp({
     database: fakeDatabase(),
     registry: COMPATIBLE_TEST_REGISTRY,
-    handlers: compatibleTestHandlers(log, store),
+    handlers: compatibleTestHandlers(log, store, cards),
     compatibleRoutes: COMPATIBLE_TEST_ROUTES,
     ...options,
   });

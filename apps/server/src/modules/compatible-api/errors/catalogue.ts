@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The compatible surface's errors (issue #14, Errors; plan 2.4): each code of
-// slice 2e with its status, its shape and its message, as the established
-// API gives them. There are four shapes:
+// slice 2e, and each that slice 3a's shared rules add (issue #294, The new
+// codes), with its status, its shape and its message, as the established API
+// gives them. There are four shapes:
 //
 // - upper: a 404, and the 403 of a request with no token,
 //   {"ErrorInformation":{"Error":1,"Message":...,"Code":...}};
@@ -18,20 +19,29 @@
 // it writes each one. They are the same whatever the person's language, and
 // never the texts of packages/i18n, which /v1 writes in the person's
 // language (plan D8). A message names a value of the request in braces, such
-// as {value}, which the answer fills in. Each later slice adds the codes of
-// its endpoints, and a test may pass in a row of its own (plan D44).
+// as {value}, which the answer fills in, whole and as it is: the writer
+// escapes it (wire/json.ts), and nothing cuts it. A message that counts, such
+// as an account's vouchers, has one text for 1 and one for every other count,
+// as Swedish does. Each later slice adds the codes of its endpoints, and a
+// test may pass in a row of its own (plan D44).
 
 import type { CompatibleAnswer } from "../wire/json.ts";
 
 /** The shapes of an error that has a code. */
 export type ErrorShape = "bare" | "lower" | "upper";
 
+/** A message whose words follow its value count: the text for 1, and the text for every other count. */
+export interface CountedMessage {
+  readonly one: string;
+  readonly other: string;
+}
+
 /** An error with a code: its status, its shape and its message, with a {name} for each value of the request it names. */
 export interface CodedEntry {
   readonly code: number;
   readonly status: number;
   readonly shape: ErrorShape;
-  readonly message: string;
+  readonly message: string | CountedMessage;
 }
 
 /** The 401 of a token that names nothing: no code, and the gateway's own body. */
@@ -51,7 +61,7 @@ function row(code: number, message: string, shape: ErrorShape = "lower", status 
   return { code, status, shape, message };
 }
 
-/** The codes of slice 2e (issue #14, the table of errors; plan D40). */
+/** The codes of slice 2e (issue #14, the table of errors; plan D40), and those of slice 3a's shared rules (issue #294, The new codes). */
 export const CATALOGUE = {
   /** No route, a path in the wrong case, or a method the path does not take. */
   noSuchRoute: row(2000764, "No such route.(method: {method}, path: {path})", "bare"),
@@ -93,6 +103,14 @@ export const CATALOGUE = {
   notAFloat: row(2000996, "Fältet är av typen float. ({field})"),
   readOnlyOnCreate: row(2000321, "Fältet {field} är endast läsbart."),
   readOnlyOnChange: row(2000320, "Fältet {field} är endast läsbart."),
+  /** A field that the endpoint needs and the body lacks. It stands for a wrong value too, where the established answer was not seen (issue #294, To check 13). */
+  missingField: row(0, "Fältet {field} saknas"),
+  /** A text that is longer than its field takes. */
+  valueTooLong: row(2000107, "Värdet är för långt ({value})"),
+  /** A text with a character that its field does not take. */
+  badCharacters: row(2000359, "Värdet innehåller ej tillåtna tecken. ({value})"),
+  /** A text with both < and >. */
+  riskyCharacters: row(1000002, "Ett av fälten innehåller ej tillåtna tecken eller klassas som riskfylld."),
   /** A body that is not JSON. */
   notJson: row(2002115, "Error deserializing JSON: JSON_ERROR_SYNTAX"),
   /** An Accept that allows no JSON. */
@@ -106,9 +124,17 @@ export const CATALOGUE = {
 /** A {name} in a message. */
 const PLACEHOLDER = /\{([a-z]+)\}/g;
 
+/** The message's text: a counted one's by its value count, where any other value than 1, and none, takes the text for the others. */
+function textOf(message: string | CountedMessage, values: Readonly<Record<string, string>>): string {
+  if (typeof message === "string") {
+    return message;
+  }
+  return values["count"] === "1" ? message.one : message.other;
+}
+
 /** The message with each {name} filled with its value, once. A name with no value is a fault of the server. */
 function filled(entry: CodedEntry, values: Readonly<Record<string, string>>): string {
-  return entry.message.replace(PLACEHOLDER, (_whole, name: string) => {
+  return textOf(entry.message, values).replace(PLACEHOLDER, (_whole, name: string) => {
     if (!Object.hasOwn(values, name)) {
       throw new Error(`The message of ${String(entry.code)} needs the value ${name}, and the call gave none.`);
     }
