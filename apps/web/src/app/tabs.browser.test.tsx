@@ -13,7 +13,8 @@
 // the tab's own logout or the end of its session. A new person in the same
 // company drops the cache too. A read whose answer comes while the tab's own
 // choice runs is read again once the choice has ended, since the choice may
-// fail. A read or a choice that runs while the person's own data changes,
+// fail, and a choice that got no answer brings one read of its own
+// (companies/unanswered.browser.test.tsx). A read or a choice that runs while the person's own data changes,
 // such as the language, may answer with the person as they were: the read
 // is made again as it was asked; the tab keeps the person as it has them
 // when it takes the choice's answer, and reads the session after it, so
@@ -364,7 +365,8 @@ describe("the other tabs", () => {
     expect(shownStatus()).toBe("signed-out");
     expect(seenCaches.at(-1)).toBe(signedOut);
     expect(other.heard).toEqual(how === "logout" ? [{ news: "signed-out" }] : []);
-    expect(getSession).toHaveBeenCalledTimes(1);
+    // The first try got no answer, and brought a read before the end (issue #208).
+    expect(getSession).toHaveBeenCalledTimes(which === "a first try" ? 1 : 2);
     other.close();
   });
 
@@ -720,17 +722,40 @@ describe("the other tabs", () => {
     await pause();
     choose?.(COMPANY_B.id);
     await pause();
-    // Two tries that failed gave no session to read again.
-    expect(getSession).toHaveBeenCalledTimes(1);
+    // Each try with no answer brought one read, which found the old company (issue #208).
+    expect(getSession).toHaveBeenCalledTimes(3);
     read = () => Promise.reject(refusal(500, "internal-error", "Made-up detail of internal-error."));
     choose?.(COMPANY_B.id);
-    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    await expect.poll(() => getSession.mock.calls.length).toBe(4);
     await pause();
     expect(api?.state).toEqual({ status: "signed-in", session: SESSION_IN_B });
     // The next choice of the company is a first try, with a key of its own.
     choose?.(COMPANY_B.id);
     await pause();
-    expect(getSession).toHaveBeenCalledTimes(2);
+    expect(getSession).toHaveBeenCalledTimes(4);
+  });
+
+  it("makes a read again that began before a choice got no answer, since it may be older than what the server did, and tells the other tabs of the choice once (issue #208)", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const chosen = deferred<Session>();
+    const { getSession } = await renderTab(answer, () => chosen.promise);
+    const other = anotherTab();
+    choose?.(COMPANY_B.id);
+    // "Fortsätt" of the idle warning reads at once, also while a choice runs.
+    const kept = api?.keep();
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    chosen.reject(refusal(500, "internal-error", "Made-up detail of internal-error."));
+    await pause();
+    held[0]?.resolve(SESSION_IN_COMPANY);
+    expect(await kept).toBeUndefined();
+    await expect.poll(() => getSession.mock.calls.length).toBe(3);
+    expect(other.heard).toEqual([]);
+    held[1]?.resolve(SESSION_IN_B);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: SESSION_IN_B });
+    await expect.poll(() => other.heard).toEqual([{ news: "company" }]);
+    await pause();
+    expect(getSession).toHaveBeenCalledTimes(3);
+    other.close();
   });
 
   it("tells the other tabs of a sign-in, a choice and a logout, and never hears its own news", async () => {

@@ -1,0 +1,591 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// A choice of company that got no answer, while the server may have taken
+// it (issue #208; choose.tsx, session.tsx; login.md, section 5): a timeout,
+// the network, or a 5xx. The failure shows at once, and the tab reads the
+// session once behind it. When the session works in the company chosen, the
+// company opens as if the answer had come: from the switcher in its frame,
+// and from the picker's page on Startsida; no failure of the choice is left
+// or carried, and the other tabs hear of it once. When the session works
+// where it did, or cannot be read, the failure stays with its "Försök igen",
+// which sends the same key, and the tab reads nothing more by itself. A
+// refusal needs no read. A read that answers from before the server took the
+// choice says the old company, and the tab's next read, such as the one on
+// its return, puts it right. A read that failed tells the choice nothing, so
+// the next one does: once the browser, which was offline, is online again, or
+// on the tab's return. A logout, of this tab or another, ends that. The other
+// page that shows the picker, the consent of a client of the compatible API,
+// chooses no company (oauth/compatible-consent.browser.test.tsx). The
+// companies and the server are made up.
+
+import { ApiError, type Company, type Session } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import {
+  COMPANY,
+  COMPANY_B,
+  MY_APPEARANCE,
+  NO_LINKS,
+  NO_METHODS,
+  SESSION,
+  SESSION_IN_COMPANY,
+  SIGNED_OUT,
+  companiesPage,
+  deferred,
+  fakeClient,
+  madeUpCompanies,
+  meIn,
+  refusal,
+} from "../../test/fake-client.ts";
+import { dropped, goOffline, goOnline } from "../../test/online.ts";
+import { renderApp } from "../../test/render-app.tsx";
+import { isNews } from "../../test/tab-news.ts";
+import { CallFailed } from "../api/call.ts";
+import { TAB_CHANNEL } from "../app/tabs.ts";
+// The file of the pages of /me is there before the first test, so no test's wait holds its load.
+import "../me/routes.tsx";
+
+const { t } = translator("sv", sv);
+
+/** A third made-up company of the person's. */
+const [COMPANY_C] = madeUpCompanies(1) as [Company];
+
+const FAILED = () => refusal(500, "internal-error", t("problem.internal-error"));
+const NOT_AVAILABLE = () => refusal(422, "company-not-available", t("problem.company-not-available", { field: "companyId" }), { pointer: "/companyId" });
+
+/** Each end of a call that tells nothing of what the server did. */
+const NO_ANSWER = {
+  "no answer in 30 seconds": () => new CallFailed({ kind: "timeout" }),
+  "a network failure": dropped,
+  "a 500": FAILED,
+  "a 502 of a proxy": () => new ApiError(502, "answered 502."),
+  "a 503 of a busy server": () => refusal(503, "server-busy", t("problem.server-busy"), {}, 1),
+} as const;
+type NoAnswer = keyof typeof NO_ANSWER;
+const ENDS = Object.keys(NO_ANSWER) as NoAnswer[];
+
+/** A choice that the server holds. `take` moves its session, and tells the tab nothing; `answer` and `fail` end the call. */
+interface HeldChoice {
+  readonly company: string;
+  readonly key: string;
+  readonly take: () => void;
+  readonly answer: () => void;
+  readonly fail: (error: unknown) => void;
+}
+
+/** A made-up server with three companies of the person's, whose session starts as given. */
+function madeUpServer(start: Session) {
+  let session = start;
+  const companies = [COMPANY, COMPANY_B, COMPANY_C];
+  const choices: HeldChoice[] = [];
+  const holds: ReturnType<typeof deferred<Session>>[] = [];
+  const getSession = vi.fn(() => holds.shift()?.promise ?? Promise.resolve(session));
+  const getMe = vi.fn(() => Promise.resolve(meIn(session, [])));
+  const client = fakeClient({
+    getSession,
+    getMe,
+    getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
+    getLoginMethods: () => Promise.resolve(NO_METHODS),
+    getOperatorLinks: () => Promise.resolve(NO_LINKS),
+    logout: () => Promise.resolve(),
+    listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    listCompanies: ({ query = "" } = {}) => Promise.resolve(companiesPage(companies.filter(({ name }) => name.includes(query)))),
+    selectCompany: ({ companyId }, { idempotencyKey }) => {
+      const answer = deferred<Session>();
+      const company = companies.find((one) => one.id === companyId) ?? COMPANY;
+      choices.push({
+        company: company.name,
+        key: idempotencyKey,
+        take: () => {
+          session = { ...session, company };
+        },
+        answer: () => {
+          answer.resolve({ ...session, company });
+        },
+        fail: answer.reject,
+      });
+      return answer.promise;
+    },
+  });
+  return {
+    client,
+    choices,
+    getSession,
+    getMe,
+    /** Holds the next read of the session, which the test answers. */
+    holdRead: () => {
+      const hold = deferred<Session>();
+      holds.push(hold);
+      return hold;
+    },
+    /** The server's session as it is now. */
+    now: () => session,
+    /** Moves the server's session, as another tab does. */
+    move: (company: Company) => {
+      session = { ...session, company };
+    },
+  };
+}
+
+type Server = ReturnType<typeof madeUpServer>;
+
+const starting = (company: Company) => new RegExp(`^${company.name}`, "u");
+const switcherOf = (company: Company) => page.getByRole("button", { name: starting(company) });
+const popover = () => page.getByRole("dialog", { name: t("companies.switch") });
+const all = () => page.getByRole("region", { name: t("companies.all") });
+const search = () => page.getByRole("searchbox", { name: t("companies.search") });
+const alerts = () => page.getByRole("alert").elements();
+const failure = () => page.getByRole("alert");
+const retry = () => failure().getByRole("button", { name: t("outside.retry") });
+const settle = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The places where a person chooses a company, and the session that each starts in. */
+const PLACES = {
+  "the switcher": { path: "/", start: SESSION_IN_COMPANY },
+  "Välj företag, with no company yet": { path: "/companies", start: SESSION },
+  "Välj företag, from another company": { path: "/companies", start: SESSION_IN_COMPANY },
+} as const;
+type PlaceName = keyof typeof PLACES;
+const PLACE_NAMES = Object.keys(PLACES) as PlaceName[];
+
+/** Opens the switcher of the company that the frame shows. */
+async function openSwitcher(company: Company) {
+  await switcherOf(company).click();
+  await expect.element(popover().getByRole("combobox")).toHaveFocus();
+  await expect.element(popover().getByRole("option", { name: starting(COMPANY_C) })).toBeVisible();
+}
+
+/** Chooses a company in the place that the app shows. */
+async function choose(place: PlaceName, company: Company) {
+  if (place === "the switcher") {
+    await openSwitcher(COMPANY);
+    await popover().getByRole("option", { name: starting(company) }).click();
+  } else {
+    await all().getByRole("button", { name: starting(company) }).click();
+  }
+}
+
+/** The app in a place, with the focus in the test's frame, whose read of the session has ended; how many reads there were; and what another tab hears. */
+async function open(place: PlaceName) {
+  await page.viewport(1280, 800);
+  const { path, start } = PLACES[place];
+  const server = madeUpServer(start);
+  const { location } = await renderApp(server.client, path);
+  if (path === "/") {
+    await expect.element(switcherOf(COMPANY)).toBeVisible();
+    await page.getByRole("main").click();
+  } else {
+    await expect.element(search()).toHaveFocus();
+  }
+  await expect.poll(() => document.hasFocus()).toBe(true);
+  await settle();
+  const other = new BroadcastChannel(TAB_CHANNEL);
+  const heard: unknown[] = [];
+  other.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+    if (isNews(data)) {
+      heard.push(data);
+    }
+  });
+  onTestFinished(() => {
+    other.close();
+  });
+  const before = server.getSession.mock.calls.length;
+  return { server, location, heard, other, reads: () => server.getSession.mock.calls.length - before };
+}
+
+/** Each alert that comes on the page from now on: what a screen reader says. */
+function said(): Element[] {
+  const heard: Element[] = [];
+  const watch = new MutationObserver((changes) => {
+    for (const node of changes.flatMap((change) => [...change.addedNodes])) {
+      if (node instanceof Element) {
+        heard.push(...(node.matches("[role=alert]") ? [node] : []), ...node.querySelectorAll("[role=alert]"));
+      }
+    }
+  });
+  watch.observe(document.body, { childList: true, subtree: true });
+  onTestFinished(() => {
+    watch.disconnect();
+  });
+  return heard;
+}
+
+/** B is chosen in the place, and the server takes it, but the call gets no answer: the failure shows, and the read behind it waits for the test. */
+async function loseAnswer(server: Server, place: PlaceName, end: NoAnswer = "no answer in 30 seconds") {
+  await choose(place, COMPANY_B);
+  await expect.poll(() => server.choices.length).toBe(1);
+  const read = server.holdRead();
+  server.choices[0]?.take();
+  server.choices[0]?.fail(NO_ANSWER[end]());
+  await expect.element(failure()).toBeVisible();
+  return read;
+}
+
+/** The tab works in B, in a frame whose switcher shows no failure. */
+async function worksInB(location: () => string) {
+  await expect.element(switcherOf(COMPANY_B)).toBeVisible();
+  await expect.poll(location).toBe("/");
+  await settle();
+  expect(page.getByRole("dialog").elements()).toEqual([]);
+  expect(alerts()).toEqual([]);
+}
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
+  await page.viewport(1280, 800);
+});
+
+describe("a choice of company that got no answer, and that the server took (#208)", () => {
+  it.each([...ENDS.map((end) => ["the switcher", end] as const), ...PLACE_NAMES.slice(1).map((place) => [place, "no answer in 30 seconds"] as const), ["Välj företag, from another company", "a 500"] as const])(
+    "shows its failure in %s at once, after %s, and opens the company once the tab has read the session: no failure is left, and the other tabs hear of it once",
+    async (place, end) => {
+      const { server, location, heard, reads } = await open(place);
+      const read = await loseAnswer(server, place, end);
+      const heardAlerts = said();
+      await settle();
+      // The tab stays where it is until the read has answered.
+      expect(reads()).toBe(1);
+      expect(location()).toBe(PLACES[place].path);
+      expect(heard).toEqual([]);
+      read.resolve(server.now());
+      await worksInB(location);
+      if (place === "the switcher") {
+        // The tab's own switch, so the focus goes to the new switcher.
+        await expect.element(switcherOf(COMPANY_B)).toHaveFocus();
+      }
+      await openSwitcher(COMPANY_B);
+      expect(alerts()).toEqual([]);
+      expect(heardAlerts).toEqual([]);
+      expect(heard).toEqual([{ news: "company" }]);
+      expect(reads()).toBe(1);
+      // A choice of another company and back is a new one, with a key of its own.
+      await popover().getByRole("option", { name: starting(COMPANY_B) }).click();
+      await expect.poll(() => server.choices.length).toBe(2);
+      expect(server.choices[1]?.key).not.toBe(server.choices[0]?.key);
+    },
+  );
+
+  it("moves the person nowhere when they have gone to Hantera NortFox ID, and the company is chosen", async () => {
+    const { server, location, heard } = await open("Välj företag, from another company");
+    const read = await loseAnswer(server, "Välj företag, from another company");
+    await page.getByRole("link", { name: t("user-menu.nortfox-id"), exact: true }).click();
+    await expect.poll(location).toBe("/me");
+    read.resolve(server.now());
+    await expect.element(page.getByRole("link", { name: `Tillbaka till ${COMPANY_B.name}`, exact: true })).toBeVisible();
+    await settle();
+    expect(location()).toBe("/me");
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("closes the switcher after a choice of the frame's own company, and reads the person's permissions again, since the server took them anew", async () => {
+    const { server, reads } = await open("the switcher");
+    await choose("the switcher", COMPANY);
+    await expect.poll(() => server.choices.length).toBe(1);
+    const me = server.getMe.mock.calls.length;
+    server.choices[0]?.take();
+    server.choices[0]?.fail(FAILED());
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await expect.poll(() => server.getMe.mock.calls.length).toBe(me + 1);
+    await openSwitcher(COMPANY);
+    expect(alerts()).toEqual([]);
+    expect(reads()).toBe(1);
+  });
+
+  it("opens the company by the answer of Försök igen, when it comes before the read's, whose answer changes nothing then: the other tabs hear of it once", async () => {
+    const { server, location, heard } = await open("Välj företag, from another company");
+    const read = await loseAnswer(server, "Välj företag, from another company");
+    await retry().click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    expect(server.choices[1]?.key).toBe(server.choices[0]?.key);
+    server.choices[1]?.answer();
+    await worksInB(location);
+    read.resolve(SESSION_IN_COMPANY);
+    await settle();
+    await worksInB(location);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("is read again after Försök igen when the read answers while that try runs, and opens the company when it gets no answer either", async () => {
+    const { server, location, heard, reads } = await open("Välj företag, from another company");
+    const read = await loseAnswer(server, "Välj företag, from another company");
+    await retry().click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    read.resolve(server.now());
+    await settle();
+    // What the read says is older than the try that runs.
+    expect(location()).toBe("/companies");
+    expect(reads()).toBe(1);
+    server.choices[1]?.fail(FAILED());
+    await worksInB(location);
+    expect(reads()).toBe(2);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+});
+
+describe("a choice of company that got no answer, when the read does not say that the server took it (#208)", () => {
+  it.each(
+    PLACE_NAMES.flatMap((place) => (["says the company from before", "fails too"] as const).map((what) => [place, what] as const)),
+  )("keeps its failure in %s, once the read %s, with the focus on Försök igen, which sends the same key; the tab reads nothing more by itself", async (place, what) => {
+    const { server, location, heard, reads } = await open(place);
+    await choose(place, COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    const read = server.holdRead();
+    server.choices[0]?.fail(NO_ANSWER["no answer in 30 seconds"]());
+    await expect.element(failure()).toBeVisible();
+    const [shown] = alerts();
+    const heardAlerts = said();
+    (retry().element() as HTMLElement).focus();
+    if (what === "fails too") {
+      read.reject(NO_ANSWER["no answer in 30 seconds"]());
+    } else {
+      read.resolve(server.now());
+    }
+    await settle(200);
+    expect(alerts()).toEqual([shown]);
+    expect(alerts()[0]).toBe(shown);
+    expect(heardAlerts).toEqual([]);
+    await expect.element(retry()).toHaveFocus();
+    expect(location()).toBe(PLACES[place].path);
+    expect(reads()).toBe(1);
+    // A read that failed has told nothing, so the network's return brings one more; one that answered has.
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    expect(reads()).toBe(what === "fails too" ? 2 : 1);
+    expect(alerts()[0]).toBe(shown);
+    expect(heard).toEqual([]);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.choices.length).toBe(2);
+    expect(server.choices[1]?.key).toBe(server.choices[0]?.key);
+    server.choices[1]?.take();
+    server.choices[1]?.answer();
+    await worksInB(location);
+  });
+
+  it.each([
+    ["the tab's return", "focus"],
+    ["another tab's news", "news"],
+  ] as const)("shows the old company when the read answers from before the server took it, and opens the new one by the read that %s brings, with no failure there", async (_how, how) => {
+    const { server, location, heard, other, reads } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    server.choices[0]?.fail(NO_ANSWER["no answer in 30 seconds"]());
+    await expect.element(failure()).toBeVisible();
+    await expect.poll(reads).toBe(1);
+    await settle();
+    // The server takes it only now. The tab shows the failure in the old company.
+    server.choices[0]?.take();
+    await settle();
+    await expect.element(retry()).toBeVisible();
+    await expect.element(switcherOf(COMPANY)).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    if (how === "focus") {
+      window.dispatchEvent(new Event("focus"));
+    } else {
+      other.postMessage({ news: "company" });
+    }
+    await worksInB(location);
+    expect(reads()).toBe(2);
+    await openSwitcher(COMPANY_B);
+    expect(alerts()).toEqual([]);
+    expect(heard).toEqual([]);
+  });
+
+  it.each([
+    ["the person is not in the company any more", NOT_AVAILABLE],
+    ["a 403", () => refusal(403, "permission-missing", "Made-up detail of permission-missing.", { permission: "made-up" })],
+    ["the key is in use", () => refusal(409, "idempotency-key-in-use", t("problem.idempotency-key-in-use"))],
+    ["too many requests", () => refusal(429, "too-many-requests", t("problem.too-many-requests"), {}, 1)],
+  ] as const)("reads nothing after a refusal, which says that the server did not take the choice: %s", async (_why, refuse) => {
+    const { server, reads } = await open("Välj företag, from another company");
+    await choose("Välj företag, from another company", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    server.choices[0]?.fail(refuse());
+    await expect.element(failure()).toBeVisible();
+    window.dispatchEvent(new Event("online"));
+    await settle(200);
+    expect(reads()).toBe(0);
+    expect(alerts()).toHaveLength(1);
+  });
+
+  it("opens the company when the read has failed, and the one on the tab's return finds it there: the other tabs hear of it once", async () => {
+    const { server, location, heard, reads } = await open("Välj företag, from another company");
+    const read = await loseAnswer(server, "Välj företag, from another company");
+    read.reject(NO_ANSWER["a network failure"]());
+    await settle();
+    await expect.element(retry()).toBeVisible();
+    window.dispatchEvent(new Event("focus"));
+    await worksInB(location);
+    expect(reads()).toBe(2);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("reads again when the browser is online again after a choice that failed offline, once, also when the tab came back meanwhile", async () => {
+    const { server, location, heard, reads } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    goOffline();
+    server.getSession.mockImplementation(() => Promise.reject(dropped()));
+    server.choices[0]?.take();
+    server.choices[0]?.fail(dropped());
+    await settle();
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    // The bar says it, and the tab stays in the old company.
+    expect(alerts()).toEqual([]);
+    await expect.element(switcherOf(COMPANY)).toBeInTheDocument();
+    server.getSession.mockImplementation(() => Promise.resolve(server.now()));
+    const before = reads();
+    goOnline();
+    await worksInB(location);
+    expect(reads()).toBe(before + 1);
+    expect(heard).toEqual([{ news: "company" }]);
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    expect(reads()).toBe(before + 1);
+  });
+
+  it.each(["this tab's logout", "another tab's logout and sign-in"] as const)("tells the choice nothing after %s, though the session works in its company then", async (how) => {
+    const { server, location, heard, other, reads } = await open("Välj företag, from another company");
+    const read = await loseAnswer(server, "Välj företag, from another company");
+    if (how === "this tab's logout") {
+      await page.getByRole("button", { name: t("session.logout") }).click();
+      await expect.poll(location).toBe("/login");
+      read.resolve(server.now());
+      await settle();
+      expect(location()).toBe("/login");
+      expect(heard).toEqual([{ news: "signed-out" }]);
+      // Nothing waits for the network either.
+      const before = reads();
+      window.dispatchEvent(new Event("online"));
+      await settle();
+      expect(reads()).toBe(before);
+    } else {
+      other.postMessage({ news: "signed-out" });
+      other.postMessage({ news: "signed-in" });
+      await settle();
+      read.resolve(server.now());
+      // The tab takes the new session's company, and stays on the page.
+      await expect.poll(reads).toBe(2);
+      await settle();
+      expect(location()).toBe("/companies");
+      expect(alerts()).toEqual([]);
+      expect(heard).toEqual([]);
+    }
+  });
+
+  it("shows the login page when the read finds that the session has ended", async () => {
+    const { server, location } = await open("the switcher");
+    const read = await loseAnswer(server, "the switcher");
+    read.reject(SIGNED_OUT());
+    await expect.poll(location).toBe("/login");
+  });
+});
+
+describe("two choices of company at once, of which one got no answer (#208)", () => {
+  /** B in the switcher, which runs, and then C from the switcher opened again. */
+  async function chooseBThenC(server: Server) {
+    await choose("the switcher", COMPANY_B);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await choose("the switcher", COMPANY_C);
+    await expect.poll(() => server.choices.length).toBe(2);
+  }
+
+  /** The tab works in B, and its switcher shows C's failure. */
+  async function showsCsFailureInB() {
+    await expect.element(switcherOf(COMPANY_B)).toBeVisible();
+    await settle();
+    await openSwitcher(COMPANY_B);
+    await expect.element(popover().getByRole("alert")).toBeVisible();
+  }
+
+  it.each([
+    ["B gets no answer, then C is refused", ["B", "C"]],
+    ["C is refused, then B gets no answer", ["C", "B"]],
+  ] as const)("opens the earlier one's company, which the server took, with the later one's refusal, and tells the other tabs once: %s", async (_case, order) => {
+    const { server, heard } = await open("the switcher");
+    await chooseBThenC(server);
+    server.choices[0]?.take();
+    for (const which of order) {
+      server.choices[which === "B" ? 0 : 1]?.fail(which === "B" ? FAILED() : NOT_AVAILABLE());
+      await settle();
+    }
+    await showsCsFailureInB();
+    await expect.element(popover().getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("opens the later one's company, which the server took last, with no failure of either", async () => {
+    const { server, location, heard } = await open("the switcher");
+    await chooseBThenC(server);
+    server.choices[0]?.fail(FAILED());
+    server.choices[1]?.take();
+    server.choices[1]?.fail(FAILED());
+    await expect.element(switcherOf(COMPANY_C)).toBeVisible();
+    await expect.poll(location).toBe("/");
+    await settle();
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    await switcherOf(COMPANY_C).click();
+    await expect.element(popover().getByRole("option", { name: starting(COMPANY_B) })).toBeVisible();
+    expect(alerts()).toEqual([]);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("shows the later one's failure where its own read brings the tab, when the server took the earlier one after that one's read", async () => {
+    const { server } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    server.choices[0]?.fail(NO_ANSWER["no answer in 30 seconds"]());
+    await expect.element(failure()).toBeVisible();
+    await settle();
+    // The read said the old company. The server takes B only now, and then fails C.
+    server.choices[0]?.take();
+    await popover().getByRole("option", { name: starting(COMPANY_C) }).click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    server.choices[1]?.fail(FAILED());
+    await showsCsFailureInB();
+    await popover().getByRole("alert").getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => server.choices.length).toBe(3);
+    expect(server.choices[2]?.key).toBe(server.choices[1]?.key);
+    expect(server.choices[2]?.company).toBe(COMPANY_C.name);
+  });
+
+  it("leaves the later one's failure behind when the person chooses the earlier one's company again, though the server may have taken that choice late", async () => {
+    const { server, location } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    server.choices[0]?.fail(FAILED());
+    await expect.element(failure()).toBeVisible();
+    await popover().getByRole("option", { name: starting(COMPANY_C) }).click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    server.choices[1]?.fail(FAILED());
+    await settle();
+    await popover().getByRole("link", { name: t("companies.all") }).click();
+    await expect.poll(location).toBe("/companies");
+    await all().getByRole("button", { name: starting(COMPANY_B) }).click();
+    await expect.poll(() => server.choices.length).toBe(3);
+    server.choices[2]?.take();
+    server.choices[2]?.answer();
+    await worksInB(location);
+    await openSwitcher(COMPANY_B);
+    expect(alerts()).toEqual([]);
+  });
+
+  it("tells nothing of an earlier choice whose company the session does not work in, and leaves its failure behind", async () => {
+    const { server, heard } = await open("the switcher");
+    await chooseBThenC(server);
+    server.choices[0]?.fail(FAILED());
+    server.choices[1]?.take();
+    server.choices[1]?.answer();
+    await expect.element(switcherOf(COMPANY_C)).toBeVisible();
+    await settle();
+    expect(heard).toEqual([{ news: "company" }]);
+    await switcherOf(COMPANY_C).click();
+    await expect.element(popover().getByRole("option", { name: starting(COMPANY_B) })).toBeVisible();
+    expect(alerts()).toEqual([]);
+  });
+});
