@@ -52,8 +52,8 @@ test("opens B by itself when the server took the switch and the connection broke
   const { alfa, beta } = world();
   await signIn(page, "owner");
   await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: new RegExp(`^${alfa.name}`) }).click();
-  const switcher = page.getByRole("button", { name: new RegExp(`^${alfa.name}`) });
-  await expect(switcher).toBeVisible();
+  // The rows of the company picker carry the name too, until Startsida shows.
+  await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
   let choices = 0;
   await page.route(
     ({ pathname }) => pathname === "/v1/session/company",
@@ -64,7 +64,7 @@ test("opens B by itself when the server took the switch and the connection broke
     },
   );
 
-  await switcher.click();
+  await page.getByRole("button", { name: new RegExp(`^${alfa.name}`) }).click();
   await page.getByRole("option", { name: new RegExp(`^${beta.name}`) }).first().click();
   await expect(page.getByRole("button", { name: new RegExp(`^${beta.name}`) })).toBeVisible();
 
