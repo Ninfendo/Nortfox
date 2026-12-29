@@ -13,8 +13,8 @@
 // The secret shows once, and lives in this card's state alone, never in a
 // cache, an address or storage. It goes when its view closes, which empties
 // the box that it is in (shared/secret-views.ts): with "Avbryt", once the
-// code has confirmed it, with the card, and when the browser leaves the
-// page, which it may keep as it stands. An answer that comes once the person
+// code has confirmed it, with the card, also while a code is checked, and when
+// the browser leaves the page, which it may keep as it stands. An answer that comes once the person
 // has closed the dialog, or has left the section, is dropped before it gets
 // into any state. While the view shows, a file of the app that fails does not
 // reload the page (app/chunk-reload.tsx): a reload would not bring the secret
@@ -53,10 +53,11 @@ import { useOnline } from "../../app/online.ts";
 import { authenticatorKeyOf } from "../../shared/authenticator-key.ts";
 import { CodeField } from "../../shared/fields.tsx";
 import { QrCode } from "../../shared/qr-code.tsx";
+import { SecretText } from "../../shared/secret-text.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
 import { focusWrong } from "../shared/in-view.ts";
 import { useMeCache } from "../shared/me-cache.ts";
-import { useSecretView, type SecretBox } from "../shared/secret-views.ts";
+import { useSecretBox, useSecretView, type SecretBox } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure, saysNotDone } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
@@ -217,6 +218,7 @@ function NewApp({ made, heading, send, onClose, toButton, doubts, onEnded }: New
     onClose();
   }, [made, onClose]);
   useSecretView(drop);
+  useSecretBox(made, NONE);
   useHoldsReload(true);
   const uri = made.secret.otpauthUri;
   const { key, grouped } = authenticatorKeyOf(uri);
@@ -269,7 +271,7 @@ function NewApp({ made, heading, send, onClose, toButton, doubts, onEnded }: New
         <>
           <div className="flex flex-col gap-1">
             <p className="font-medium">{t("invitation.key")}</p>
-            <p className="font-num tabular-nums tracking-wider">{grouped}</p>
+            <SecretText>{grouped}</SecretText>
           </div>
           <CopyButton name={t("me.security.app-copy")} text={key} />
         </>

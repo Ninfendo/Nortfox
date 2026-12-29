@@ -13,17 +13,20 @@
 // A secret that an answer brings is gone from the page's memory by then too.
 // React keeps the state from before a change until it draws the view's place
 // again, and on a page that the browser keeps nothing does. So the state
-// holds the answer in a box, and the view's close empties the box. What the
+// holds the answer in a box, and the view's close empties the box. A view
+// that goes with its section, or with the session, does not close. A call of
+// its own that runs then, such as the check of a code, holds what the view
+// held until it has its answer. So the box is emptied then too. What the
 // person has typed is a text, which no box empties. So closeAll closes twice:
 // React keeps two copies of a form that stays on the page, such as "Byt
 // lösenord", and writes one of them at a time. It also keeps the last text
 // field that had the focus, though it has gone from the page, so such a field
 // is emptied as it goes (shared/fields.tsx).
 
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 
-/** What an answer brought that an open view shows: the view's close puts an empty one in its place. */
+/** What an answer brought that an open view shows: the view's close puts an empty one in its place, and so does useSecretBox. */
 export interface SecretBox<T> {
   secret: T;
 }
@@ -64,4 +67,25 @@ function opened(close: () => void): () => void {
 /** A view that holds a secret while it is open: `close` closes it and drops what it holds, and is undefined while it is closed. */
 export function useSecretView(close: (() => void) | undefined): void {
   useLayoutEffect(() => (close === undefined ? undefined : opened(close)), [close]);
+}
+
+/**
+ * Empties the box of the view that calls this as the view leaves the page,
+ * whatever holds the box still. React's StrictMode, in development, takes the
+ * effects of a view that stays away too, and gives them back at once: the box
+ * is emptied only when they have not come back.
+ */
+export function useSecretBox<T>(box: SecretBox<T>, empty: T): void {
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      queueMicrotask(() => {
+        if (!here.current) {
+          box.secret = empty;
+        }
+      });
+    };
+  }, [box, empty]);
 }

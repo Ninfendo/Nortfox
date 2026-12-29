@@ -13,7 +13,7 @@ import type { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { takeClipboard } from "../../../test/clipboard.ts";
-import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, refusal } from "../../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { held } from "../../../test/held.ts";
 import { heldByReact, inMemory } from "../../../test/in-memory.ts";
@@ -28,6 +28,7 @@ import { CallFailed } from "../../api/call.ts";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
 import { bringIntoView } from "../shared/in-view.ts";
+import { forgetNotes } from "./notes.ts";
 
 const { t } = ME_TEXTS.sv;
 
@@ -54,6 +55,13 @@ const toAbout = async () => {
   await page.getByRole("link", { name: "Om NortFox ID", exact: true }).click();
   await expect.element(page.getByRole("heading", { level: 2, name: "Om NortFox ID", exact: true })).toHaveFocus();
 };
+const toSecurity = async () => {
+  await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
+  await expect.element(card(CARD)).toBeVisible();
+};
+/** What every status of the page says. */
+const allStatuses = () => page.getByRole("status").elements().map((one) => one.textContent).join("");
+const aWhile = () => new Promise((resolve) => setTimeout(resolve, 100));
 const atTop = () => [...card(CARD).element().querySelectorAll("form > [tabindex='-1']")];
 const typed = () => [oldField(), newField()].map((one) => (one.element() as HTMLInputElement).value);
 /** The "Visa lösenord" of each field. */
@@ -88,6 +96,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  forgetNotes();
   vi.restoreAllMocks();
   window.dispatchEvent(new Event("online"));
   document.documentElement.lang = "sv";
@@ -568,6 +577,7 @@ describe("a try that got no answer", () => {
     { width: 320, height: 568, font: 32, how: "a press" },
     { width: 360, height: 640, font: 32, how: "a press" },
     { width: 320, height: 568, font: 32, how: "Enter on the button" },
+    { width: 768, height: 900, font: 32, how: "a press" },
     { width: 1280, height: 800, font: 32, how: "a press" },
     { width: 360, height: 640, font: 16, how: "a press" },
   ])("shows from its start, also where it is higher than the window: $width x $height, a font of $font px, with $how", async ({ width, height, font, how }) => {
@@ -589,12 +599,33 @@ describe("a try that got no answer", () => {
     await expect.poll(() => document.activeElement).toBe(look);
     const { top, height: high } = look.getBoundingClientRect();
     // On a phone with a large font it is higher than the window: else the test shows nothing.
-    expect(high > height).toBe(font === 32 && width < 1280);
+    expect(high > height).toBe(font === 32 && width < 768);
     expect(top).toBeGreaterThanOrEqual(0);
     expect(top).toBeLessThan(height / 4 + (high > height ? 0 : height));
     if (high <= height) {
       expect(inWindow(look)).toBe(true);
     }
+  });
+
+  it.each([
+    { width: 768, font: 32 },
+    { width: 959, font: 32 },
+    { width: 960, font: 32 },
+    { width: 1280, font: 32 },
+    { width: 768, font: 24 },
+    { width: 768, font: 16 },
+  ])("has lines of some words in a window that is no phone's: $width px, with a font of $font px", async ({ width, font }) => {
+    await page.viewport(width, 900);
+    await setDefaultFontSize(font);
+    const { client, changePassword } = securityServer();
+    changePassword.mockRejectedValueOnce(refusal(500, "internal-error", DETAIL));
+    await showSecurity(client());
+    await type();
+    await userEvent.click(send());
+    await expect.element(retry()).toBeInTheDocument();
+    // About twelve letters at least: the longest word of the text has nine.
+    expect(said().getByText(t("outside.server-failed-then", { what: UNSURE }), { exact: true }).element().getBoundingClientRect().width).toBeGreaterThan(6 * font);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   });
 
   it("Försök igen with an emptied field sends nothing, and says so on the field alone", async () => {
@@ -736,6 +767,113 @@ describe("a person who has gone on while it runs", () => {
     await expect.element(notice(DONE)).toBeVisible();
     await expect.poll(() => getMe.mock.calls.length).toBeGreaterThan(reads);
     await expect.element(page.getByRole("heading", { level: 2, name: t("me.personal.title"), exact: true })).toHaveFocus();
+  });
+});
+
+describe("a person who is back on Säkerhet after a try that got no answer", () => {
+  /** A change gets no answer, and the person goes to another section and back. */
+  async function losesAnswer(client: Operations, fails: () => void = () => undefined) {
+    const app = await showSecurity(client);
+    await type();
+    await userEvent.click(send());
+    fails();
+    await expect.element(retry()).toBeVisible();
+    await toAbout();
+    await expect.element(notice(UNSURE)).toBeVisible();
+    await toSecurity();
+    return app;
+  }
+
+  it("reads in the card still that either password may count, until a change is answered as made", async () => {
+    const { client, changePassword } = securityServer();
+    changePassword.mockRejectedValueOnce(dropped()).mockRejectedValueOnce(wrong());
+    await losesAnswer(client());
+    await expect.element(status(UNSURE)).toBeVisible();
+    expect(allStatuses()).toBe(UNSURE);
+    // A refusal of another change tells nothing of the first one.
+    await type(PASSWORD, "another-made-up-new-password");
+    await userEvent.click(send());
+    await expect.element(oldField()).toHaveAccessibleDescription(WRONG);
+    await expect.element(status(UNSURE)).toBeVisible();
+    await userEvent.fill(oldField(), NEW_PASSWORD);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status(DONE)).toBeVisible();
+    expect(allStatuses()).toBe(DONE);
+    await toAbout();
+    expect(allStatuses()).toBe("");
+    await toSecurity();
+    expect(allStatuses()).toBe("");
+  });
+
+  it("and who has gone on again when a second change is refused is told there that it is uncertain, and not that the password is not changed", async () => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await losesAnswer(client({ changePassword: (_body, options) => out.call(options) }), () => {
+      out.answer().reject(dropped());
+    });
+    await type(PASSWORD, "another-made-up-new-password");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => out.keys).toHaveLength(2);
+    await toAbout();
+    expect(allStatuses()).toBe("");
+    out.answer().reject(wrong());
+    await expect.element(notice(UNSURE)).toBeVisible();
+    expect(allStatuses()).toBe(UNSURE);
+    expect(notice(NOT_CHANGED).elements()).toEqual([]);
+    await toSecurity();
+    await expect.element(status(UNSURE)).toBeVisible();
+  });
+
+  it("reads it no more once the same change is refused, which tells that the first try made nothing", async () => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await userEvent.click(send());
+    await expect.poll(() => out.keys).toHaveLength(1);
+    out.answer().reject(dropped());
+    await userEvent.click(retry());
+    await expect.poll(() => out.keys).toHaveLength(2);
+    expect(new Set(out.keys).size).toBe(1);
+    await toAbout();
+    await expect.element(notice(UNSURE)).toBeVisible();
+    await toSecurity();
+    await expect.element(status(UNSURE)).toBeVisible();
+    out.answer().reject(wrong());
+    await expect.element(notice(NOT_CHANGED)).toBeVisible();
+    expect(allStatuses()).toBe(NOT_CHANGED);
+  });
+
+  it("is told in the card, and not in the page's notice too, when they are back before the try is lost", async () => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await userEvent.click(send());
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await toAbout();
+    await toSecurity();
+    expect(allStatuses()).toBe("");
+    out.answer().reject(dropped());
+    await expect.element(status(UNSURE)).toBeVisible();
+    await aWhile();
+    expect(allStatuses()).toBe(UNSURE);
+  });
+
+  it("and who then signs in again with the password has found out which one counts, and one who signs in in another way has not; another person hears nothing", async () => {
+    const { client, changePassword } = securityServer();
+    changePassword.mockRejectedValueOnce(dropped());
+    const first = await losesAnswer(client());
+    await first.shown.unmount();
+    const another = await showSecurity(securityServer(ANOTHER_IN_COMPANY).client());
+    expect(allStatuses()).toBe("");
+    await another.shown.unmount();
+    for (const [method, says] of [["bankid", UNSURE], ["oidc", UNSURE], ["password-email", ""], ["password-personnummer", ""]] as const) {
+      const { shown } = await showSecurity(securityServer({ ...SESSION, method }).client());
+      await aWhile();
+      expect(allStatuses(), method).toBe(says);
+      await shown.unmount();
+    }
   });
 });
 

@@ -477,6 +477,29 @@ describe("Avsnitt, under 768 px", () => {
     expect(select().elements()).toEqual([]);
   });
 
+  it.each([
+    [959, 32, true],
+    [960, 32, false],
+    [768, 24, false],
+    [839, 28, true],
+    [840, 28, false],
+  ])("stands there in a wider window too where a large font in the browser leaves the section too little room beside the side menu: at %i px, with a font of %i px: %s", async (width, font, isSelect) => {
+    await setDefaultFontSize(font);
+    await page.viewport(width, 800);
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
+    await expect.element(heading(2, t("me.personal.title"))).toBeVisible();
+    expect(select().elements()).toHaveLength(isSelect ? 1 : 0);
+    expect(menu().getByRole("link").elements()).toHaveLength(isSelect ? 0 : NAMES.length);
+    // The section is as wide as the page then, less its two gutters, and else thirteen letters' height at least.
+    const { width: room } = document.querySelector("#content")?.getBoundingClientRect() ?? { width: 0 };
+    if (isSelect) {
+      expect(room).toBeCloseTo(width - 2 * font, 0);
+    } else {
+      expect(room).toBeGreaterThanOrEqual(13 * font - 1);
+    }
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  });
+
   it("focus in the side menu goes to Avsnitt when the window goes under 768 px, and from Avsnitt, closed or open, to the current section's link from 768 px", async () => {
     await page.viewport(768, 800);
     await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/about");

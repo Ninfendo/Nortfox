@@ -99,6 +99,7 @@ import { FocusedHeading } from "../shared/focused-heading.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
 import { PrivacyNotice } from "../shared/privacy-notice.tsx";
 import { QrCode } from "../shared/qr-code.tsx";
+import { SecretText } from "../shared/secret-text.tsx";
 import { fieldSaid, type Said } from "../shared/said.ts";
 import { SignInAgain } from "../shared/sign-in-again.tsx";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
@@ -504,7 +505,7 @@ function SecretShownOnce({ uri, logsOut, onLand }: { readonly uri: string; reado
         <>
           <div className="flex flex-col gap-1">
             <p className="font-medium">{t("invitation.key")}</p>
-            <p className="font-num tabular-nums tracking-wider">{grouped}</p>
+            <SecretText>{grouped}</SecretText>
           </div>
           <Button type="button" variant="outline" className="h-10 self-start" onClick={() => void navigator.clipboard.writeText(key)}>
             {t("invitation.copy")}

@@ -26,7 +26,7 @@ export function SecurityPage({ session }: { readonly session: Session }) {
     <ReadPlace read={me} failedText={t("me.page.section-failed")}>
       {({ user, twoStep, personalIdentityNumber }, showMeanwhile) => (
         <>
-          <PasswordCard email={user.email} />
+          <PasswordCard session={session} email={user.email} />
           <TwoStepCard session={session} twoStep={twoStep} showMeanwhile={showMeanwhile} />
           <AuthenticatorCard session={session} />
           <RecoveryCard session={session} personalIdentityNumber={personalIdentityNumber} />

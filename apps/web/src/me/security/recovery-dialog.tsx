@@ -29,9 +29,10 @@ import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFoote
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
+import { SecretText } from "../../shared/secret-text.tsx";
 import { bringsFocusIntoView, focusWrong } from "../shared/in-view.ts";
 import { useDialogOver } from "../shared/over-page.ts";
-import { useSecretView, type SecretBox } from "../shared/secret-views.ts";
+import { useSecretBox, useSecretView, type SecretBox } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { CopyButton } from "./card.tsx";
 import { CodeFileButton } from "./code-file.tsx";
@@ -80,6 +81,7 @@ export function RecoveryDialog({ made, heading, onClose, onUnsaved, finalFocus }
     [],
   );
   useSecretView(open ? drop : undefined);
+  useSecretBox(made, NONE);
   useHoldsReload(open);
   // The code and its box are in the state here and in the card, so the dialog need not stay in the document while the page is covered.
   const { shows } = useDialogOver(open);
@@ -145,7 +147,7 @@ function CodeOnce({ made, heading, tick, onTick, onClose }: CodeOnceProps) {
       </DialogHeader>
       <p className="font-medium">{t("me.security.recovery-important")}</p>
       <p>{t("me.security.recovery-tip")}</p>
-      <p className="font-num tabular-nums tracking-wider">{code}</p>
+      <SecretText>{code}</SecretText>
       <div className="flex flex-wrap gap-2">
         <CopyButton name={t("me.security.recovery-copy")} text={code} />
         <CodeFileButton code={code} />

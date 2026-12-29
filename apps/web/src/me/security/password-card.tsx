@@ -24,6 +24,16 @@
 // change is made, or refused: this card has no dialog, whose closing would
 // be giving up on it.
 //
+// The next card, when the person comes back, knows nothing of that change's
+// key, so no refusal that it gets settles it. It says still that either
+// password may count, until a change is answered as made, and a refusal that
+// comes once the person has gone from it says the same, not that the password
+// is not changed. Each card that has gone with such a change is noted by the
+// person's id (notes.ts), until the change has its answer. A person who has
+// signed in with the password since has found out which one counts, and one
+// who came in with BankID or another account has not. So each note is a weak
+// reference to the sign-in that the change was sent in.
+//
 // The two passwords live in this card's state. They go once the password is
 // changed, with the card, and when the browser leaves the page, which it may
 // keep as it stands (shared/secret-views.ts). An answer that comes once the
@@ -49,12 +59,14 @@
 // then finds no new password, and does nothing: else it would put an error in
 // the place of the success.
 
+import type { Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useClient } from "../../api/client.ts";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
+import { useSession } from "../../app/session.tsx";
 import { ToggledPasswordField } from "../../shared/fields.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
 import { focusWrong } from "../shared/in-view.ts";
@@ -66,6 +78,7 @@ import { ChangeFailure, saysNotDone } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange, useClosed } from "../verification/use-change.ts";
 import { CARD_BUTTON, Card, CardStatus, WAITS, useTold, type Told } from "./card.tsx";
+import { notes, useNoted } from "./notes.ts";
 
 /** One thing for each password, by the name that changePassword gives it. */
 type OfEach<T> = Readonly<Record<"oldPassword" | "newPassword", T>>;
@@ -75,6 +88,9 @@ const NEITHER: OfEach<boolean> = { oldPassword: false, newPassword: false };
 
 const UNSURE: Told = { words: message("me.security.password-unsure"), look: "unsure" };
 
+/** The cards that have gone with a change that may be made, each by its own reference to its sign-in (personKey, app/session.tsx). */
+const doubting = notes<readonly WeakRef<object>[]>();
+
 /** Takes from the browser what its undo would bring back in the field, which is empty and hides what is typed. The history is of the field's own editor, and the browser makes another one with each type. */
 function forgetTyped(field: HTMLInputElement | null): void {
   for (const type of ["text", "password"]) {
@@ -83,11 +99,12 @@ function forgetTyped(field: HTMLInputElement | null): void {
 }
 
 export interface PasswordCardProps {
+  readonly session: Session;
   /** The person's e-mail address, as getMe gives it. */
   readonly email: string;
 }
 
-export function PasswordCard({ email }: PasswordCardProps) {
+export function PasswordCard({ session, email }: PasswordCardProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
@@ -107,8 +124,24 @@ export function PasswordCard({ email }: PasswordCardProps) {
   const hides = !shown.oldPassword && !shown.newPassword;
   // Which fields were empty as the person sent the form last.
   const [missing, setMissing] = useState(NEITHER);
+  const person = session.user.id;
+  const { personKey } = useSession();
+  const [own] = useState(() => new WeakRef(personKey()));
+  /** Those of the cards noted that tell the person something still. */
+  const still = (cards: readonly WeakRef<object>[] = []) => (session.method.startsWith("password") ? cards.filter((signIn) => signIn.deref() === own.deref()) : cards);
+  // It stands before the change, so a card that goes is not here any more as its change is noted.
+  const doubts = still(useNoted(doubting, person)).length > 0;
+  /** Notes that this card's change may be made, or that it is not. Says whether another card may have one, and whether one is on the page. */
+  const noted = (mayBeMade: boolean) => {
+    const others = still(doubting.of(person)).filter((card) => card !== own);
+    const all = mayBeMade ? [...others, own] : others;
+    return { others: others.length > 0, shows: doubting.note(person, all.length === 0 ? undefined : all) };
+  };
   const { run, busy, waits, failure, unsure, online, clear, reset } = useChange((typed: OfEach<string>, options) => client.changePassword(typed, options), undefined, () => {
-    tell(UNSURE.words, UNSURE.look);
+    // A person who is back on Säkerhet already has another card, which says it.
+    if (!noted(true).shows) {
+      say(UNSURE.words);
+    }
   });
   const empty = useCallback(() => {
     // Another object, so React writes the card anew each time (closeAll).
@@ -128,7 +161,7 @@ export function PasswordCard({ email }: PasswordCardProps) {
   }, [emptied]);
   useHoldsReload(passwords.oldPassword !== "" || passwords.newPassword !== "");
 
-  const saysUnsure = unsure && !busy && !saysNotDone(failure);
+  const saysUnsure = (unsure || doubts) && !busy && !saysNotDone(failure);
 
   const problem = failure?.kind === "refused" ? failure.problem : undefined;
   const ofOld = problem && fieldText(problem, "/oldPassword");
@@ -163,13 +196,14 @@ export function PasswordCard({ email }: PasswordCardProps) {
       if (!closed()) {
         empty();
       }
+      doubting.note(person, undefined);
       tell(message("me.notice.password"), "done");
       void readAgain();
       if (!goneFrom(form.current)) {
         button.current?.focus();
       }
     } else if (outcome.notMade === true) {
-      say(message("reset.not-changed"));
+      say(noted(false).others ? UNSURE.words : message("reset.not-changed"));
     }
   };
 

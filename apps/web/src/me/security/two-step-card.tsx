@@ -19,22 +19,30 @@
 // card says so then too, or the notice of the section that the person has
 // gone to, and the card shows what is saved.
 //
+// So may a change that got no answer and that the person gave up on. The card
+// says that it is uncertain while the choice that was sent shows, and that the
+// choice is saved once getMe tells it: the page reads that again
+// (verification/use-change.ts). A person who has gone to another section is
+// told there that it is uncertain, and the card shows what is saved when they
+// come back.
+//
 // "Spara" has the focus once the dialog has closed, and is unavailable again:
-// nothing is changed since. While the card says that the choice is saved, that
-// reason has no tip, which would seem to deny it.
+// nothing is changed since. While the card says that the choice is saved, or
+// may be, that reason has no tip, which would seem to deny it.
 
 import type { Me, Session } from "@nortfox/client";
 import { message, type AnyTextKey, type Message } from "@nortfox/i18n";
 import { Button, RadioGroup, RadioOption } from "@nortfox/ui";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useClient } from "../../api/client.ts";
 import { useOnline } from "../../app/online.ts";
 import { ME_QUERY_KEY } from "../../app/session.tsx";
 import { useMeCache } from "../shared/me-cache.ts";
 import type { ShowMeanwhile } from "../shared/read-place.tsx";
 import { useMeTexts } from "../texts.ts";
+import { useClosed } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
-import { CARD_BUTTON, Card, CardStatus, useTold } from "./card.tsx";
+import { CARD_BUTTON, Card, CardStatus, useTold, type Told } from "./card.tsx";
 
 type TwoStep = NonNullable<Me["twoStep"]>;
 
@@ -43,6 +51,9 @@ const CHOICES = [
   ["new_device_90_days", message("me.security.two-step.new_device_90_days")],
   ["every_login", message("me.security.two-step.every_login")],
 ] as const satisfies readonly (readonly [TwoStep, Message<AnyTextKey>])[];
+
+const SAVED: Told = { words: message("me.notice.two-step"), look: "done" };
+const UNSURE: Told = { words: message("me.security.two-step-unsure"), look: "unsure" };
 
 export interface TwoStepCardProps {
   readonly session: Session;
@@ -57,13 +68,27 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
   const client = useClient();
   const { online } = useOnline();
   const { told, tell, forget } = useTold();
+  const closed = useClosed();
   const { now, readAgain } = useMeCache();
   const button = useRef<HTMLButtonElement>(null);
   const legendId = useId();
   // What the person has chosen and not saved.
   const [chosen, setChosen] = useState<TwoStep | undefined>(undefined);
   const [asks, setAsks] = useState(false);
+  // The choice that was sent last.
+  const sent = useRef<TwoStep | undefined>(undefined);
+  // The choice that may be saved though no answer came, once the person has given up on it.
+  const [lost, setLost] = useState<TwoStep | undefined>(undefined);
   const shown = chosen ?? twoStep;
+  const says = told ?? (lost !== undefined && lost === shown && !asks ? UNSURE : undefined);
+  useEffect(() => {
+    // getMe tells what the lost answer would have. A person who has made the other choice since hears it when they come back to this one.
+    if (lost !== undefined && lost === shown && lost === twoStep) {
+      setLost(undefined);
+      setChosen(undefined);
+      tell(SAVED.words, SAVED.look);
+    }
+  }, [lost, shown, twoStep, tell]);
   /** The change is made, and the server has this choice. */
   const saved = (choice: TwoStep) => {
     const withChoice = (me: Me): Me => ({ ...me, twoStep: choice });
@@ -76,8 +101,9 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
       cache.setQueryData<Me>(ME_QUERY_KEY, withChoice(known));
     }
     void readAgain();
+    setLost(undefined);
     setChosen(undefined);
-    tell(message("me.notice.two-step"), "done");
+    tell(SAVED.words, SAVED.look);
   };
   return (
     <Card title={t("me.security.two-step-title")}>
@@ -107,26 +133,34 @@ export function TwoStepCard({ session, twoStep, showMeanwhile }: TwoStepCardProp
         variant="outline"
         className={CARD_BUTTON}
         disabledReason={online ? (shown === twoStep ? t("recovery.not-changed") : undefined) : t("outside.needs-connection")}
-        withoutTip={online && told !== undefined}
+        withoutTip={online && says !== undefined}
         onClick={() => {
           setAsks(true);
         }}
       >
         {t("me.personal.save")}
       </Button>
-      <CardStatus told={told} />
+      <CardStatus told={says} />
       {shown !== undefined && (
         <VerifyDialog
           session={session}
           open={asks}
           change={{ twoStep: shown }}
           send={async (change, verification, options) => {
+            sent.current = change.twoStep;
             await client.updateTwoStep({ ...change, verification }, options);
             return change.twoStep;
           }}
-          notDone={t("me.security.two-step-unsure")}
+          notDone={texts.text(UNSURE.words)}
           mayBeMade
           onDone={saved}
+          onUnsure={() => {
+            if (closed()) {
+              tell(UNSURE.words, UNSURE.look);
+            } else {
+              setLost(sent.current);
+            }
+          }}
           onClose={() => {
             setAsks(false);
           }}

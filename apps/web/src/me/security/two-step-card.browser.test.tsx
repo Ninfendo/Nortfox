@@ -17,6 +17,7 @@ import { RING, inWindow, placeLow } from "../../../test/in-window.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, cancel, dialog, notice, password, save, verify } from "../../../test/personal-rows.ts";
 import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
+import { renderAppInHistory } from "../../../test/render-app.tsx";
 import { card, securityServer, showSecurity } from "../../../test/security-cards.ts";
 
 const { t } = ME_TEXTS.sv;
@@ -26,6 +27,7 @@ const NEW_DEVICE = "På nya enheter och var 90:e dag på en känd enhet";
 const EVERY_LOGIN = "Vid varje inloggning";
 const UNCHANGED = "Inget är ändrat.";
 const DONE = "Tvåstegsverifieringen är sparad.";
+const UNSURE = "Det är inte säkert att valet är sparat.";
 const DETAIL = "Made-up detail of the server.";
 
 /** The person's choice before a test changes it. */
@@ -48,6 +50,9 @@ const reason = () => {
 const focus = (control: { readonly element: () => Element }) => {
   (control.element() as HTMLElement).focus();
 };
+/** What every status of the page says. */
+const allStatuses = () => page.getByRole("status").elements().map((one) => one.textContent).join("");
+const aWhile = () => new Promise((resolve) => setTimeout(resolve, 100));
 const wrong = () => refusal(422, "verification-failed", DETAIL, { pointer: "/verification" });
 
 /** Chooses, and opens the dialog with "Spara". */
@@ -307,6 +312,166 @@ describe("a changed choice", () => {
     await expect.element(group()).toBeVisible();
     await expect.poll(chosen).toEqual([EVERY_LOGIN]);
     expect(reason()).toBe(UNCHANGED);
+  });
+});
+
+describe("a person who gives up on a choice whose answer is lost", () => {
+  /** The server hears of the choice, and its answer is lost. It saves the choice, or not, and getMe waits until `tells` lets it answer. */
+  function losesAnswer(saves: boolean) {
+    const server = securityServer();
+    server.updateTwoStep.mockImplementationOnce(() => {
+      if (saves) {
+        server.becomes({ ...server.me(), ...asEveryLogin });
+      }
+      return Promise.reject(dropped());
+    });
+    const reads: (() => void)[] = [];
+    const holdsReads = () => {
+      server.getMe.mockImplementation(() => new Promise((resolve) => {
+        reads.push(() => {
+          resolve(server.me());
+        });
+      }));
+    };
+    return {
+      ...server,
+      holdsReads,
+      /** Answers the reads of getMe that wait, and those that come. */
+      tells: () => {
+        server.getMe.mockImplementation(() => Promise.resolve(server.me()));
+        for (const read of reads.splice(0)) {
+          read();
+        }
+      },
+    };
+  }
+  const lost = () => page.getByRole("button", { name: t("outside.retry"), exact: true });
+  const ways = [
+    ["Avbryt", () => userEvent.click(cancel()), 1280, 800],
+    ["Esc", () => userEvent.keyboard("{Escape}"), 1280, 800],
+    ["Avbryt", () => userEvent.click(cancel()), 320, 640],
+    ["Esc", () => userEvent.keyboard("{Escape}"), 320, 640],
+  ] as const satisfies readonly (readonly [string, () => Promise<void>, number, number])[];
+
+  it.each(ways)("with %s reads under Spara that it may be saved, and that it is as soon as getMe tells, and no tip says that nothing is changed", async (_, closes, width, height) => {
+    await page.viewport(width, height);
+    const server = losesAnswer(true);
+    await showSecurity(server.client());
+    await asks(EVERY_LOGIN);
+    server.holdsReads();
+    await verify();
+    await expect.element(lost()).toBeVisible();
+    await closes();
+    await expect.element(status(UNSURE)).toBeVisible();
+    await expect.element(status(UNSURE)).toHaveAttribute("aria-live", "polite");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(save()).toHaveFocus();
+    await expect.poll(() => inWindow(save().element(), RING)).toBe(true);
+    expect(inWindow(status(UNSURE).element())).toBe(true);
+    server.tells();
+    await expect.element(status(DONE)).toBeVisible();
+    expect(allStatuses()).toBe(DONE);
+    expect(chosen()).toEqual([EVERY_LOGIN]);
+    await expect.element(save()).toHaveFocus();
+    await expect.poll(() => inWindow(save().element(), RING)).toBe(true);
+    expect(inWindow(status(DONE).element())).toBe(true);
+    // Its description says it still, for a screen reader.
+    expect(reason()).toBe(UNCHANGED);
+    await aWhile();
+    expect(tip()).toBeUndefined();
+    // It is over with the next choice, as after any saved one.
+    await userEvent.click(radio(NEW_DEVICE));
+    expect(allStatuses()).toBe("");
+    await userEvent.click(radio(EVERY_LOGIN));
+    expect(allStatuses()).toBe("");
+  });
+
+  it("that the server has not saved reads that it may be, until an answer tells: also once a second dialog is closed with nothing sent, but not while one is open or while the other choice shows", async () => {
+    const server = losesAnswer(false);
+    await showSecurity(server.client());
+    await asks(EVERY_LOGIN);
+    await verify();
+    await expect.element(lost()).toBeVisible();
+    await userEvent.click(cancel());
+    await expect.element(status(UNSURE)).toBeVisible();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await aWhile();
+    expect(allStatuses()).toBe(UNSURE);
+    // Spara sends it again.
+    expect(reason()).toBeUndefined();
+    await userEvent.click(save());
+    await expect.element(password()).toHaveFocus();
+    expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(status(UNSURE)).toBeVisible();
+    await userEvent.click(radio(NEW_DEVICE));
+    expect(allStatuses()).toBe("");
+    await userEvent.click(radio(EVERY_LOGIN));
+    await expect.element(status(UNSURE)).toBeVisible();
+    await userEvent.click(save());
+    await verify();
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(allStatuses()).toBe(DONE);
+    await userEvent.click(radio(NEW_DEVICE));
+    await userEvent.click(radio(EVERY_LOGIN));
+    expect(allStatuses()).toBe("");
+  });
+
+  it("and who makes the other choice before getMe tells that the lost one is saved can save that one, and reads that the lost one is saved once they go back to it", async () => {
+    const server = losesAnswer(true);
+    await showSecurity(server.client());
+    await asks(EVERY_LOGIN);
+    server.holdsReads();
+    await verify();
+    await expect.element(lost()).toBeVisible();
+    await userEvent.click(cancel());
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await userEvent.click(radio(NEW_DEVICE));
+    server.tells();
+    await expect.poll(reason).toBeUndefined();
+    expect(allStatuses()).toBe("");
+    expect(chosen()).toEqual([NEW_DEVICE]);
+    await userEvent.click(radio(EVERY_LOGIN));
+    await expect.element(status(DONE)).toBeVisible();
+    expect(reason()).toBe(UNCHANGED);
+    // What another tab saves since shows: the card has no choice of its own left.
+    server.becomes({ ...server.me(), twoStep: "new_device_90_days" });
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(chosen).toEqual([NEW_DEVICE]);
+  });
+
+  it("while it still runs reads the same once it is lost", async () => {
+    const server = securityServer();
+    const out = held<undefined>();
+    await showSecurity(server.client({ updateTwoStep: (_, options) => out.call(options) }));
+    await asks(EVERY_LOGIN);
+    await verify();
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(allStatuses()).toBe("");
+    out.answer().reject(dropped());
+    await expect.element(status(UNSURE)).toBeVisible();
+    server.becomes({ ...server.me(), ...asEveryLogin });
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(status(DONE)).toBeVisible();
+  });
+
+  it("by going to another section is told there, and the card shows what is saved on the next visit", async () => {
+    const server = losesAnswer(true);
+    await renderAppInHistory(server.client(), "/me/about");
+    await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
+    await asks(EVERY_LOGIN);
+    await verify();
+    await expect.element(lost()).toBeVisible();
+    history.back();
+    await expect.element(page.getByRole("heading", { level: 2, name: "Om NortFox ID", exact: true })).toBeVisible();
+    await expect.element(notice(UNSURE)).toBeVisible();
+    expect(allStatuses()).toBe(UNSURE);
+    await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
+    await expect.poll(chosen).toEqual([EVERY_LOGIN]);
+    expect(allStatuses()).toBe("");
   });
 });
 

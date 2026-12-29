@@ -26,6 +26,7 @@ import { CODE, PASSWORD, WRONG_CODE, button, cancel, dialog, field, notice, pass
 import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderAppInHistory } from "../../../test/render-app.tsx";
 import { GROUPED_KEY, KEYS, card, securityServer, showSecurity, uriOf } from "../../../test/security-cards.ts";
+import { textsToTranslate } from "../../../test/translation.ts";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
 import { qrPath } from "../../shared/qr-code.tsx";
@@ -229,6 +230,16 @@ describe("the new app's secret", () => {
     // The address itself stands nowhere on the page, and the key only as the text to copy by hand.
     expect(onPage()).not.toContain(URI);
     expect(onPage()).not.toContain(KEYS[0]);
+  });
+
+  it("does not go with the page's other texts when the browser translates the page", async () => {
+    await showSecurity(securityServer().client());
+    await asks();
+    await shows();
+    expect(textsToTranslate()).toContain(ONCE);
+    for (const part of [KEYS[0], ...GROUPED_KEY.split(" ")]) {
+      expect(textsToTranslate()).not.toContain(part);
+    }
   });
 
   it("Kopiera nyckeln gives the clipboard the key without its spaces", async () => {
@@ -1102,6 +1113,24 @@ describe("what the page keeps of the secret (O1, O3 and O5's halves)", () => {
     await closes();
     await expect.poll(made.alive).toBe(0);
     expectGone();
+  });
+
+  it.each<readonly [string, () => Promise<void>]>([
+    ["a move to another section", goesBack],
+    ["the logout", logsOut],
+  ])("is not in the tab's memory after %s while a code is checked, before that has its answer", async (_, leaves) => {
+    const made = watched<TotpEnrolment>(() => ({ otpauthUri: URI }));
+    const out = held<undefined>();
+    await fromAnotherSection(securityServer().client({ enrolTotp: made.call, confirmTotp: (_code, options) => out.call(options), logout: () => Promise.resolve() }));
+    await asks();
+    await shows();
+    await confirms();
+    await expect.poll(() => out.keys).toHaveLength(1);
+    expect(await made.alive()).toBe(1);
+    await leaves();
+    await expect.poll(made.alive).toBe(0);
+    expectGone();
+    out.answer().reject(wrongCode());
   });
 
   it("goes from the tab's memory as the browser leaves the page, which nothing draws again while the browser keeps it", async () => {

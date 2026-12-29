@@ -28,6 +28,7 @@ import { renderAppInHistory } from "../../../test/render-app.tsx";
 import { CODES, card, securityServer, showSecurity } from "../../../test/security-cards.ts";
 import { clickAt, placeIn } from "../../../test/still-press.ts";
 import { renderInLanguage } from "../../../test/texts.tsx";
+import { textsToTranslate } from "../../../test/translation.ts";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
 import type { SecretBox } from "../shared/secret-views.ts";
@@ -294,6 +295,16 @@ describe("the code's dialog", () => {
     await expect.element(box()).not.toBeChecked();
     // The text that says that the code shows once is the dialog's description.
     await expect.element(codeDialog()).toHaveAccessibleDescription(ONCE);
+  });
+
+  it("does not give the code away with the page's other texts when the browser translates the page", async () => {
+    await showSecurity(securityServer().client());
+    await asks();
+    await shows();
+    expect(textsToTranslate()).toContain(ONCE);
+    for (const part of [CODE, ...CODE.split("-")]) {
+      expect(textsToTranslate()).not.toContain(part);
+    }
   });
 
   it("leaves the focus where the person has gone in it while the dialog before it fades", async () => {
@@ -1120,6 +1131,14 @@ describe("what the page keeps of the code (O1, O3 and O5's halves)", () => {
     expect(made.secret).toEqual({ code: "" });
     expect(closes).toHaveBeenCalled();
     expect(tells).toHaveBeenCalled();
+  });
+
+  it("goes from that box too as the dialog goes with its section, whatever holds the box still", async () => {
+    const made: SecretBox<RecoveryCode> = { secret: { code: CODE } };
+    const shown = await renderInLanguage("sv", <RecoveryDialog made={made} heading={{ current: null }} onClose={vi.fn()} onUnsaved={vi.fn()} finalFocus={() => null} />);
+    await expect.element(codeDialog().getByText(CODE, { exact: true })).toBeVisible();
+    await shown.unmount();
+    expect(made.secret).toEqual({ code: "" });
   });
 
   it.each([
