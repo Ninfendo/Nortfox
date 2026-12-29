@@ -13,12 +13,15 @@
 // page, whether or not the box is ticked: the browser may keep the page as
 // it stands. The browser's Back takes the dialog with its section too. When
 // it goes before the box is ticked, the card is told, since the person may
-// have no code that works: also when it goes with the session. What the dialog holds gets the box, not the code
-// as a text: React keeps what it got last for longer.
+// have no code that works: also when it goes with the session. What the
+// dialog holds gets the box, not the code as a text: React keeps what it got
+// last for longer.
 //
 // The dialog leaves the screen, and comes back with its code, while the
-// session cannot be read after another tab's news (shared/over-page.ts), and
-// a file of the app that fails reloads the page only once it has closed
+// session cannot be read after another tab's news (shared/over-page.ts). The
+// code goes from its elements then too: Base UI holds those of a dialog that
+// has left the screen, for as long as the section shows. And a file of the
+// app that fails reloads the page only once the dialog has closed
 // (app/chunk-reload.tsx): a reload would not bring the code back.
 
 import type { RecoveryCode } from "@nortfox/client";
@@ -98,8 +101,8 @@ export function RecoveryDialog({ made, heading, onClose, onUnsaved, finalFocus }
         finalFocus={finalFocus}
         className="w-[440px] max-w-[calc(100%-2rem)]"
       >
-        {/* The key takes the code, and the address of its file, from the document as the dialog closes, not when it has faded. */}
-        <CodeOnce key={open ? "open" : "closed"} made={made} heading={heading} tick={tick} onTick={setTick} onClose={drop} />
+        {/* The key takes the code, and the address of its file, from the document as the dialog closes or leaves the screen, not when it has faded. */}
+        <CodeOnce key={shows ? "open" : "closed"} made={shows ? made : CLOSED} heading={heading} tick={tick} onTick={setTick} onClose={drop} />
       </DialogContent>
     </Dialog>
   );

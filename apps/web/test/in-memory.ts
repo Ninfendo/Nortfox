@@ -52,6 +52,12 @@ export function watchedLater<T extends object>(give: () => T) {
   };
 }
 
+/** Whether something holds the object still, such as what a form sent. The test has the weak reference alone. */
+export async function inMemory(ref: WeakRef<object>): Promise<boolean> {
+  await cdp().send("HeapProfiler.collectGarbage", {});
+  return ref.deref() !== undefined;
+}
+
 /**
  * Whether the tab's memory has the element still that `find` gives now, such
  * as a field with what was typed in it. The test keeps no reference of its
@@ -64,10 +70,7 @@ export function watchedLater<T extends object>(give: () => T) {
  */
 export function watchedElement(find: () => Element): () => Promise<boolean> {
   const ref = new WeakRef(find());
-  return async () => {
-    await cdp().send("HeapProfiler.collectGarbage", {});
-    return ref.deref() !== undefined;
-  };
+  return () => inMemory(ref);
 }
 
 /**

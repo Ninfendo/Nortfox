@@ -51,6 +51,12 @@
 // hears (readPersonAgain and personNews, app/session.tsx), since it outlives
 // the view, and the company that the page shows then.
 //
+// A refusal that comes once the view has closed shows nowhere, and most
+// callers say nothing of it: closing a dialog is giving up on its change.
+// But a person may leave a form of a page while its change runs, and take it
+// for made. So the caller of `run` hears that it is `notMade`, unless a try
+// before it, of the same change or of another one of the view, may be made.
+//
 // The state is the component's own. No change goes through TanStack Query's
 // mutations, whose cache would keep the password.
 
@@ -77,8 +83,8 @@ export interface ChangeOptions {
   readonly idempotencyKey: string;
 }
 
-/** How a try of a change ended: its answer, with what the page had before the change, or why there is none. No failure is given when the view closed first, or when the same change ran already. */
-export type Outcome<T, H = undefined> = { readonly done: true; readonly answer: T; readonly had: H } | { readonly done: false; readonly failure: Failure | undefined };
+/** How a try of a change ended: its answer, with what the page had before the change, or why there is none. No failure is given when the view closed first, or when the same change ran already; `notMade` says that the view closed first, and that the change was then refused. */
+export type Outcome<T, H = undefined> = { readonly done: true; readonly answer: T; readonly had: H } | { readonly done: false; readonly failure: Failure | undefined; readonly notMade?: boolean };
 
 export interface Change<I, T, H = undefined> {
   /** Sends the change; `again` from "Försök igen", whose failure stays shown while it runs. A change that runs takes no other. */
@@ -110,6 +116,7 @@ interface Kept<H> {
 }
 
 const NOTHING = { done: false, failure: undefined } as const;
+const NOT_MADE = { ...NOTHING, notMade: true } as const;
 
 /** How many changes of the tab's have had their answer. */
 let answers = 0;
@@ -158,14 +165,16 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
   const { readPersonAgain, personNews } = useSession();
   // The keys of the changes that may be made: a try got no answer, and none has told since.
   const open = useRef(new Set<string>());
+  // Whether one of them came since the caller heard of it last.
+  const untold = useRef(false);
   const [unsure, setUnsure] = useState(false);
   const tellsUnsure = useRef(onUnsure);
   useLayoutEffect(() => {
     tellsUnsure.current = onUnsure;
   });
   const settle = useCallback(() => {
-    if (open.current.size > 0) {
-      open.current.clear();
+    if (untold.current && open.current.size > 0) {
+      untold.current = false;
       tellsUnsure.current?.();
       readPersonAgain();
       setTimeout(readPersonAgain, READ_LATER_MS);
@@ -212,6 +221,7 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
           const left = MOST_RETRIES - retries;
           if (UNANSWERED.has(failed.kind) || inUse) {
             open.current.add(change.key);
+            untold.current = true;
             change.unanswered = true;
           } else if (settles(failed)) {
             open.current.delete(change.key);
@@ -219,7 +229,7 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
           setUnsure(open.current.size > 0);
           if (closed()) {
             settle();
-            return NOTHING;
+            return open.current.size > 0 ? NOTHING : NOT_MADE;
           }
           if (!inUse || left === 0) {
             const shown: Failure = inUse ? { kind: "server-failed" } : failed;

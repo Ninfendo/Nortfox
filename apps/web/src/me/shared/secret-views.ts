@@ -35,8 +35,9 @@ interface View {
 
 const views = new Set<View>();
 
-/** Closes every open view that holds a secret, and takes what they show from the page, and from both of React's copies of it, before it returns. A view that stays on the page is told twice. */
+/** Closes every open view that holds a secret, and takes what they show from the page, and from both of React's copies of it, before it returns. A view that stays on the page is told twice. The page stands where it stood, for a person who comes back to it, whatever has the focus then. */
 export function closeAll(): void {
+  const top = window.scrollY;
   for (let copy = 0; copy < 2; copy += 1) {
     flushSync(() => {
       for (const { close } of [...views]) {
@@ -44,6 +45,8 @@ export function closeAll(): void {
       }
     });
   }
+  // The browser moves to a field that has the focus as it lays the page out anew. A call that names one side alone waits for that, and one to the page's corner does not.
+  window.scrollTo({ top });
 }
 
 // The browser leaves the page: this file loads with the pages of /me, and listens from then on.

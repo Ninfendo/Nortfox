@@ -27,10 +27,16 @@
 // so until an answer tells: in the failure's look, whose "Försök igen"
 // settles it, and under its buttons while there is none, as when the
 // connection went with the answer. A person who leaves the view instead is
-// told to keep both apps: which of them counts shows at the next sign-in. The
-// card says that, and that the new app counts, under "Byt autentiseringsapp",
-// until the next press on it. The second half of an Enter that is pressed
-// twice, in "Kod" or on "Avbryt", falls on that button, and is no such press.
+// told to keep both apps: which of them counts shows at the next sign-in.
+// From then on, until a confirmation has its answer, nothing here says that
+// the old app works, in this load of the page: not the next secret's view,
+// nor its dialog when it fails, also after a visit to another section, and
+// for the same person once they have signed in again (notes.ts). The card
+// says that it is uncertain, under "Byt autentiseringsapp", and that the new
+// app counts, until the next press on it. The second half of an Enter that is
+// pressed twice, in "Kod" or on "Avbryt", falls on that button, and is no such
+// press. A person may go to another section while a code is checked, and take
+// it for right: when it is refused, that section says that the old app counts.
 //
 // The server knows one waiting secret, so the card has one call on its way at
 // a time: after a view that closed while its call ran, "Byt
@@ -56,12 +62,16 @@ import { ChangeFailure, saysNotDone } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
 import { useChange, useClosed, type ChangeOptions } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
-import { AnswerLost, CARD_BUTTON, Card, CardStatus, CopyButton, WAITS, useTold, type Tell, type Told } from "./card.tsx";
+import { AnswerLost, CARD_BUTTON, Card, CardStatus, CopyButton, WAITS, useTold, type Told } from "./card.tsx";
+import { notes, useNoted } from "./notes.ts";
 
 /** What the box holds once the view of the secret has closed. */
 const NONE: TotpEnrolment = { otpauthUri: "" };
 
 const UNSURE: Told = { words: message("me.security.app-unsure"), look: "unsure" };
+
+/** Whose new app may count though no answer has said so. */
+const doubting = notes<true>();
 
 export interface AuthenticatorCardProps {
   readonly session: Session;
@@ -81,6 +91,24 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
   const [lost, setLost] = useState(false);
   const [runs, setRuns] = useState(false);
   const { told, tell, forget, justTold } = useTold();
+  const closed = useClosed();
+  const person = session.user.id;
+  const doubts = useNoted(doubting, person) === true;
+  /** Says what became of a confirmation. */
+  const ended = (how: Ended) => {
+    if (how === "made") {
+      doubting.note(person, undefined);
+      tell(message("me.notice.app"), "done");
+    } else if (how === "refused") {
+      // Avbryt is giving up on the code, and another section is not.
+      if (closed()) {
+        tell(doubting.of(person) === true ? UNSURE.words : message("me.security.app-not-made"), "unsure");
+      }
+    } else if (!doubting.note(person, true) || !closed()) {
+      // A person who is back on Säkerhet already has another card, which says it.
+      tell(UNSURE.words, UNSURE.look);
+    }
+  };
   /** Says that a call of the card's runs, until it ends. */
   const tracked = async <T,>(sends: () => Promise<T>): Promise<T> => {
     setRuns(true);
@@ -98,7 +126,7 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
       {made === undefined ? (
         <>
           <p>{t("me.security.app-intro")}</p>
-          {lost && <AnswerLost place={lostText}>{t("me.security.app-lost")}</AnswerLost>}
+          {lost && <AnswerLost place={lostText}>{doubts ? t("me.security.app-lost-unsure") : t("me.security.app-lost")}</AnswerLost>}
           <Button
             ref={button}
             type="button"
@@ -120,16 +148,16 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
           </Button>
         </>
       ) : (
-        <NewApp made={made} heading={heading} send={(body, options) => tracked(() => client.confirmTotp(body, options))} onClose={close} toButton={() => button.current?.focus()} tell={tell} />
+        <NewApp made={made} heading={heading} send={(body, options) => tracked(() => client.confirmTotp(body, options))} onClose={close} toButton={() => button.current?.focus()} doubts={doubts} onEnded={ended} />
       )}
-      <CardStatus told={told} />
+      <CardStatus told={told ?? (doubts && !asks && made === undefined ? UNSURE : undefined)} />
       {/* It stands beside what the answer replaces, so it can give the focus to the secret's heading. */}
       <VerifyDialog
         session={session}
         open={asks}
         change={{}}
         send={(_, verification, options) => tracked(() => client.enrolTotp({ verification }, options))}
-        notDone={t("me.security.app-not-made")}
+        notDone={doubts ? t("me.security.app-unsure") : t("me.security.app-not-made")}
         onDone={(answer, _, late) => {
           if (!late) {
             setMade({ secret: answer });
@@ -151,6 +179,9 @@ export function AuthenticatorCard({ session }: AuthenticatorCardProps) {
   );
 }
 
+/** How a confirmation ended: made, refused once its view had closed, or given up on after a try that got no answer. */
+type Ended = "made" | "refused" | "unsure";
+
 interface NewAppProps {
   readonly made: SecretBox<TotpEnrolment>;
   /** The view's heading, which has the focus as the view opens. */
@@ -161,12 +192,13 @@ interface NewAppProps {
   readonly onClose: () => void;
   /** Gives the focus to the button that stands there once the view has closed. */
   readonly toButton: () => void;
-  /** Says in the card what the change did, or may have done. */
-  readonly tell: Tell;
+  /** Whether another app than the old one may count already. */
+  readonly doubts: boolean;
+  readonly onEnded: (how: Ended) => void;
 }
 
 /** The new app's secret, with the code that confirms it. */
-function NewApp({ made, heading, send, onClose, toButton, tell }: NewAppProps) {
+function NewApp({ made, heading, send, onClose, toButton, doubts, onEnded }: NewAppProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const { readAgain } = useMeCache();
@@ -176,7 +208,7 @@ function NewApp({ made, heading, send, onClose, toButton, tell }: NewAppProps) {
   const [code, setCode] = useState("");
   const [short, setShort] = useState(false);
   const { run, busy, waits, failure, unsure, online, clear } = useChange(send, undefined, () => {
-    tell(UNSURE.words, UNSURE.look);
+    onEnded("unsure");
   });
   const saysUnsure = unsure && !busy && !saysNotDone(failure);
   const closed = useClosed();
@@ -209,8 +241,8 @@ function NewApp({ made, heading, send, onClose, toButton, tell }: NewAppProps) {
       focusWrong(field.current);
       return;
     }
-    const { done } = await run({ code }, again);
-    if (done) {
+    const outcome = await run({ code }, again);
+    if (outcome.done) {
       if (!closed()) {
         const gone = goneFrom(view.current);
         flushSync(drop);
@@ -218,8 +250,10 @@ function NewApp({ made, heading, send, onClose, toButton, tell }: NewAppProps) {
           toButton();
         }
       }
-      tell(message("me.notice.app"), "done");
+      onEnded("made");
       void readAgain();
+    } else if (outcome.notMade === true) {
+      onEnded("refused");
     }
   };
 
@@ -228,7 +262,8 @@ function NewApp({ made, heading, send, onClose, toButton, tell }: NewAppProps) {
       <h4 ref={heading} tabIndex={-1} className="font-medium outline-none">
         {t("me.security.app-add")}
       </h4>
-      <p>{t("me.security.app-old-works")}</p>
+      {/* The failure of a code that may have confirmed the app says what is uncertain. */}
+      {!unsure && <p>{doubts ? t("me.security.app-unsure") : t("me.security.app-old-works")}</p>}
       <QrCode text={uri} label={t("invitation.qr-code")} />
       {key !== "" && (
         <>

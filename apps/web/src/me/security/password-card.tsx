@@ -20,23 +20,34 @@
 // that counts: in the failure's look, and in the card's status where there is
 // none, as while the browser is offline or once the person types another new
 // password. It says so until an answer tells, and a person who goes to
-// another section is told there.
+// another section is told there. So is one who has gone there before the
+// change is made, or refused: this card has no dialog, whose closing would
+// be giving up on it.
 //
 // The two passwords live in this card's state. They go once the password is
 // changed, with the card, and when the browser leaves the page, which it may
-// keep as it stands (shared/secret-views.ts). The browser's own undo would
-// bring them back in a field that is emptied, so each time two new fields
-// take the place of the two. While a field holds one, a file of the app that
-// fails does not reload the page (app/chunk-reload.tsx).
+// keep as it stands (shared/secret-views.ts). An answer that comes once the
+// card has gone sets nothing in it: React would keep the state from before,
+// with both, until it draws something. The browser's own undo would bring
+// them back in a field that is emptied, so the field's history goes too
+// (forgetTyped). While a field holds one, a file of the app that fails does
+// not reload the page (app/chunk-reload.tsx).
+//
 // A password manager keeps the new password by the person's e-mail address,
 // which stands before the two, hidden and read-only, as in the dialog of the
-// personnummer (personal/pin-dialog.tsx).
+// personnummer (personal/pin-dialog.tsx). The two fields stay the same ones
+// for as long as the card shows. When a form that Chromium knows is emptied,
+// it asks to save the new password. Two new fields are another form to it: it
+// fills the password that it has saved, which no longer counts, and asks
+// nothing before the person goes to another section. A browser may fill
+// "Nuvarande lösenord" at any time, so only a new password that is typed ends
+// what the card says of the change before.
 //
 // The change ends every other session of the person, and this one stays. The
 // page then reads getMe again. The focus goes to the button, or stays where
 // the person has gone while the change ran. The second half of a double press
-// then finds two empty fields, and does nothing: else it would put two errors
-// in the place of the success.
+// then finds no new password, and does nothing: else it would put an error in
+// the place of the success.
 
 import { message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
@@ -44,24 +55,32 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { flushSync } from "react-dom";
 import { useClient } from "../../api/client.ts";
 import { useHoldsReload } from "../../app/chunk-reload.tsx";
-import { PasswordField } from "../../shared/fields.tsx";
+import { ToggledPasswordField } from "../../shared/fields.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
 import { focusWrong } from "../shared/in-view.ts";
 import { useMeCache } from "../shared/me-cache.ts";
+import { useNotices } from "../shared/notices.tsx";
 import { useSecretView } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure, saysNotDone } from "../verification/change-failure.tsx";
 import { fieldText } from "../verification/refusal-texts.ts";
-import { useChange } from "../verification/use-change.ts";
+import { useChange, useClosed } from "../verification/use-change.ts";
 import { CARD_BUTTON, Card, CardStatus, WAITS, useTold, type Told } from "./card.tsx";
 
 /** One thing for each password, by the name that changePassword gives it. */
 type OfEach<T> = Readonly<Record<"oldPassword" | "newPassword", T>>;
 
 const NONE: OfEach<string> = { oldPassword: "", newPassword: "" };
-const ALL_THERE: OfEach<boolean> = { oldPassword: false, newPassword: false };
+const NEITHER: OfEach<boolean> = { oldPassword: false, newPassword: false };
 
 const UNSURE: Told = { words: message("me.security.password-unsure"), look: "unsure" };
+
+/** Takes from the browser what its undo would bring back in the field, which is empty and hides what is typed. The history is of the field's own editor, and the browser makes another one with each type. */
+function forgetTyped(field: HTMLInputElement | null): void {
+  for (const type of ["text", "password"]) {
+    field?.setAttribute("type", type);
+  }
+}
 
 export interface PasswordCardProps {
   /** The person's e-mail address, as getMe gives it. */
@@ -73,43 +92,39 @@ export function PasswordCard({ email }: PasswordCardProps) {
   const { t } = texts;
   const client = useClient();
   const { told, tell, forget, justTold } = useTold();
+  const { say } = useNotices();
+  const closed = useClosed();
   const { readAgain } = useMeCache();
   const form = useRef<HTMLFormElement>(null);
   const oldField = useRef<HTMLInputElement>(null);
   const newField = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [passwords, setPasswords] = useState(NONE);
-  // How many times the fields have been emptied, and made anew.
+  // How many times the fields have been emptied.
   const [emptied, setEmptied] = useState(0);
-  // What had the focus as the browser left the page: its place among the form's controls, counted from the last, since "Försök igen" goes from their start.
-  const hadFocus = useRef(-1);
+  // Which fields show their password.
+  const [shown, setShown] = useState(NEITHER);
+  const hides = !shown.oldPassword && !shown.newPassword;
   // Which fields were empty as the person sent the form last.
-  const [missing, setMissing] = useState(ALL_THERE);
+  const [missing, setMissing] = useState(NEITHER);
   const { run, busy, waits, failure, unsure, online, clear, reset } = useChange((typed: OfEach<string>, options) => client.changePassword(typed, options), undefined, () => {
     tell(UNSURE.words, UNSURE.look);
   });
   const empty = useCallback(() => {
     // Another object, so React writes the card anew each time (closeAll).
     setPasswords({ ...NONE });
+    setShown(NEITHER);
     setEmptied((times) => times + 1);
   }, []);
-  /** The form's controls, from the last to the first. */
-  const controls = () => form.current && ([...form.current.elements].reverse() as HTMLElement[]);
   const leaves = useCallback(() => {
-    controls()?.forEach((one, place) => {
-      if (one === document.activeElement) {
-        hadFocus.current = place;
-      }
-    });
     empty();
-    setMissing(ALL_THERE);
+    setMissing(NEITHER);
     reset();
   }, [empty, reset]);
   useSecretView(leaves);
   useLayoutEffect(() => {
-    // The page may show again, and the new field then has the focus that the old one had.
-    controls()?.[hadFocus.current]?.focus({ preventScroll: true });
-    hadFocus.current = -1;
+    forgetTyped(oldField.current);
+    forgetTyped(newField.current);
   }, [emptied]);
   useHoldsReload(passwords.oldPassword !== "" || passwords.newPassword !== "");
 
@@ -125,15 +140,9 @@ export function PasswordCard({ email }: PasswordCardProps) {
     }
   }, [failure]);
 
-  /** Takes what the person types in one of the fields: what the card said of the change before is over. */
-  const types = (typed: Partial<OfEach<string>>) => {
-    setPasswords((before) => ({ ...before, ...typed }));
-    forget();
-  };
-
   const submit = async (again: boolean) => {
     const lacks = { oldPassword: passwords.oldPassword === "", newPassword: passwords.newPassword === "" };
-    if (lacks.oldPassword && lacks.newPassword && justTold()) {
+    if (lacks.newPassword && justTold()) {
       return;
     }
     const first = lacks.oldPassword ? oldField : lacks.newPassword ? newField : undefined;
@@ -149,14 +158,18 @@ export function PasswordCard({ email }: PasswordCardProps) {
       focusWrong(first.current);
       return;
     }
-    const { done } = await run(passwords, again);
-    if (done) {
-      empty();
+    const outcome = await run(passwords, again);
+    if (outcome.done) {
+      if (!closed()) {
+        empty();
+      }
       tell(message("me.notice.password"), "done");
       void readAgain();
       if (!goneFrom(form.current)) {
         button.current?.focus();
       }
+    } else if (outcome.notMade === true) {
+      say(message("reset.not-changed"));
     }
   };
 
@@ -173,27 +186,36 @@ export function PasswordCard({ email }: PasswordCardProps) {
       >
         <ChangeFailure failure={wrong === undefined ? failure : undefined} notDone={t("me.security.password-unsure")} busy={busy} onRetry={() => void submit(true)} />
         <input type="text" autoComplete="username" readOnly hidden value={email} />
-        <PasswordField
-          key={`old-${String(emptied)}`}
+        <ToggledPasswordField
           label={t("me.security.old-password")}
           autoComplete="current-password"
           inputRef={oldField}
           value={passwords.oldPassword}
           readOnly={busy}
+          shown={shown.oldPassword}
+          hides={hides}
+          onShown={(oldPassword) => {
+            setShown((before) => ({ ...before, oldPassword }));
+          }}
           onChange={(oldPassword) => {
-            types({ oldPassword });
+            setPasswords((before) => ({ ...before, oldPassword }));
           }}
           error={missing.oldPassword ? t("me.security.old-password-missing") : ofOld && texts.text(ofOld)}
         />
-        <PasswordField
-          key={`new-${String(emptied)}`}
+        <ToggledPasswordField
           label={t("reset.new-password")}
           autoComplete="new-password"
           inputRef={newField}
           value={passwords.newPassword}
           readOnly={busy}
+          shown={shown.newPassword}
+          hides={hides}
+          onShown={(newPassword) => {
+            setShown((before) => ({ ...before, newPassword }));
+          }}
           onChange={(newPassword) => {
-            types({ newPassword });
+            setPasswords((before) => ({ ...before, newPassword }));
+            forget();
             reset();
           }}
           hint={t("invitation.password-hint")}

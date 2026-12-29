@@ -23,7 +23,7 @@ import { RING, inWindow, placeLow } from "../../../test/in-window.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { PASSWORD, button, cancel, dialog, field, notice, password, verify } from "../../../test/personal-rows.ts";
-import { ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
+import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells } from "../../../test/profile.ts";
 import { renderAppInHistory } from "../../../test/render-app.tsx";
 import { CODES, card, securityServer, showSecurity } from "../../../test/security-cards.ts";
 import { clickAt, placeIn } from "../../../test/still-press.ts";
@@ -31,7 +31,7 @@ import { renderInLanguage } from "../../../test/texts.tsx";
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
 import type { SecretBox } from "../shared/secret-views.ts";
-import { forgetCodes } from "./recovery-card.tsx";
+import { forgetNotes } from "./notes.ts";
 import { RecoveryDialog } from "./recovery-dialog.tsx";
 
 const { t } = ME_TEXTS.sv;
@@ -121,7 +121,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  forgetCodes();
+  forgetNotes();
   vi.restoreAllMocks();
   window.dispatchEvent(new Event("online"));
   document.documentElement.lang = "sv";
@@ -448,9 +448,19 @@ describe("the code's dialog", () => {
     await userEvent.click(box());
     const reads = server.getSession.getMockImplementation();
     server.getSession.mockImplementation(() => Promise.reject(refusal(500, "internal-error", DETAIL)));
+    // Whether the document has the code, each time it changes while the page is covered: the code goes at once, and the dialog fades without it.
+    const hasCode: boolean[] = [];
+    const watches = new MutationObserver(() => {
+      if (document.body.textContent.includes(t("app.session-failed"))) {
+        hasCode.push(onPage().includes(CODE));
+      }
+    });
+    watches.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
     anotherTabTells("company");
     await expect.element(page.getByRole("alert").filter({ hasText: t("app.session-failed") })).toBeVisible();
     await expect.poll(() => page.getByRole("dialog").elements()).toEqual([]);
+    watches.disconnect();
+    expect(new Set(hasCode)).toEqual(new Set([false]));
     server.getSession.mockImplementation(() => reads?.() ?? Promise.reject(new Error("The made-up server gives a session.")));
     await userEvent.click(retry());
     await expect.element(codeDialog().getByText(CODE, { exact: true })).toBeVisible();
@@ -600,7 +610,7 @@ describe("a code whose answer is lost (O6's half)", () => {
     expect(new Set(keysOf(server)).size).toBe(1);
   });
 
-  it("what the card says of it is over at the next press, also for a person who closes that dialog: the focus is then on Skapa en ny återställningskod", async () => {
+  it("what the card says of it is over at the next press, but not that the old code is dead: for a person who closes that dialog, and after a visit to another section, the card says it still, with the focus on Skapa en ny återställningskod", async () => {
     await showSecurity(losing().client());
     await asks();
     await userEvent.click(retry());
@@ -612,11 +622,27 @@ describe("a code whose answer is lost (O6's half)", () => {
     await expect.element(make()).toHaveFocus();
     expect(card(CARD).element().textContent).not.toContain(LOST);
     expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    await expect.element(unsaved()).toBeVisible();
+    await toAbout();
+    await toSecurity();
+    await expect.element(unsaved()).toBeVisible();
+    expect(allStatuses()).toBe(UNSAVED);
+  });
+
+  it("and it says so to a person who goes to another section with the text in the card, once they are back", async () => {
+    await showSecurity(losing().client());
+    await asks();
+    await userEvent.click(retry());
+    await expect.element(card(CARD).getByRole("alert")).toHaveTextContent(LOST);
+    await toAbout();
+    await toSecurity();
+    await expect.element(unsaved()).toBeVisible();
+    expect(card(CARD).getByRole("alert").elements()).toEqual([]);
   });
 });
 
 describe("a person who gives up on the code while it is made", () => {
-  it("after a try that got no answer, the card says that the old code may have stopped working, the next press takes that away, and a second try with no answer brings it back", async () => {
+  it("after a try that got no answer, the card says that the old code may have stopped working, but while its dialog is open: also once a second one is closed with nothing sent, after another section, and after a second try with no answer, until a code shows", async () => {
     const server = securityServer();
     server.createRecoveryCode.mockRejectedValueOnce(dropped()).mockRejectedValueOnce(dropped());
     await showSecurity(server.client());
@@ -632,10 +658,21 @@ describe("a person who gives up on the code while it is made", () => {
     await userEvent.click(make());
     await expect.element(password()).toHaveFocus();
     expect(card(CARD).element().textContent).not.toContain(UNSURE);
-    await verify();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(unsure()).toBeVisible();
+    await toAbout();
+    await toSecurity();
+    await expect.element(unsure()).toBeVisible();
+    await asks();
     await expect.element(dialog().getByRole("alert")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(unsure()).toBeVisible();
+    await asks();
+    await shows();
+    expect(document.body.textContent).not.toContain(UNSURE);
+    await closes();
+    await aWhile();
+    expect(allStatuses()).toBe("");
   });
 
   it("with Enter on Avbryt, pressed twice, keeps what the card says of it: the second one opens no dialog, and a later one does", async () => {
@@ -660,7 +697,7 @@ describe("a person who gives up on the code while it is made", () => {
     expect(card(CARD).element().textContent).not.toContain(UNSURE);
   });
 
-  it("an answer that comes once the dialog has closed is not shown: the card says that the old code may have stopped working, takes no focus from where the person has gone, and Skapa en ny återställningskod is busy until then, so two codes are never on their way at once", async () => {
+  it("an answer that comes once the dialog has closed is not shown: the card says that the old code is dead, as the answer tells, takes no focus from where the person has gone, and Skapa en ny återställningskod is busy until then, so two codes are never on their way at once", async () => {
     const late = watchedLater<RecoveryCode>(() => ({ code: CODE }));
     let calls = 0;
     await showSecurity(securityServer().client({
@@ -683,7 +720,8 @@ describe("a person who gives up on the code while it is made", () => {
     const elsewhere = field("Nuvarande lösenord");
     await userEvent.click(elsewhere);
     late.answer();
-    await expect.element(unsure()).toBeVisible();
+    await expect.element(unsaved()).toBeVisible();
+    expect(allStatuses()).toBe(UNSAVED);
     await expect.element(make()).not.toHaveAttribute("aria-busy");
     await aWhile();
     expect(page.getByRole("dialog").elements()).toEqual([]);
@@ -756,7 +794,7 @@ describe("a person who gives up on the code while it is made", () => {
     expect(card(CARD).getByRole("alert").elements()).toEqual([]);
   });
 
-  it("in another section, a notice says so there, once; and back on Säkerhet the button is busy until the call has ended", async () => {
+  it("in another section, a notice says so there, once, and that the old code is dead once an answer tells it; and back on Säkerhet the button is busy until the call has ended", async () => {
     const out = held<RecoveryCode>();
     await showSecurity(securityServer().client({ createRecoveryCode: (_, options) => out.call(options) }));
     await asks();
@@ -780,14 +818,114 @@ describe("a person who gives up on the code while it is made", () => {
     });
     watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
     out.answer().resolve({ code: CODE });
+    await expect.element(notice(UNSAVED)).toBeVisible();
     await aWhile();
     watcher.disconnect();
     expect(said.join("")).not.toContain(UNSURE);
+    expect(allStatuses()).toBe(UNSAVED);
     await toSecurity();
+    await expect.element(unsaved()).toBeVisible();
+    expect(allStatuses()).toBe(UNSAVED);
     await expect.element(make()).not.toHaveAttribute("aria-busy");
     expect(page.getByRole("dialog").elements()).toEqual([]);
     expect(out.keys).toHaveLength(2);
     expectGone();
+  });
+});
+
+describe("a person who has left the page of the code that they asked for is told in the card, in this load of the page", () => {
+  /** The answers to the call that the person leaves, and what the card then says. */
+  const ENDS = [
+    ["the server makes the code", UNSAVED, (out: ReturnType<typeof held<RecoveryCode>>) => {
+      out.answer().resolve({ code: CODE });
+    }],
+    ["no answer comes", UNSURE, (out: ReturnType<typeof held<RecoveryCode>>) => {
+      out.answer().reject(dropped());
+    }],
+  ] as const;
+
+  it.each(ENDS)("whose session ends while the call runs, once they have signed in again: %s", async (_, says, ends) => {
+    const out = held<RecoveryCode>();
+    const server = securityServer();
+    const { shown } = await showSecurity(server.client({ createRecoveryCode: (_body, options) => out.call(options) }));
+    await asks();
+    await expect.poll(() => out.keys).toHaveLength(1);
+    server.getSession.mockImplementation(() => Promise.reject(SIGNED_OUT()));
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(button(t("login.submit"))).toBeVisible();
+    ends(out);
+    await aWhile();
+    expect(document.body.textContent).not.toContain(says);
+    await shown.unmount();
+    const another = await showSecurity(securityServer(ANOTHER_IN_COMPANY).client());
+    await expect.element(make()).toBeVisible();
+    expect(allStatuses()).toBe("");
+    await another.shown.unmount();
+    await showSecurity(securityServer().client());
+    await expect.element(card(CARD).getByRole("status").filter({ hasText: says })).toBeVisible();
+    expect(allStatuses()).toBe(says);
+    expectGone();
+  });
+
+  it("whose session ends after a try that got no answer, with the dialog open", async () => {
+    const server = securityServer();
+    server.createRecoveryCode.mockRejectedValueOnce(dropped());
+    const { shown } = await showSecurity(server.client());
+    await asks();
+    await expect.element(dialog().getByRole("alert")).toBeVisible();
+    server.getSession.mockImplementation(() => Promise.reject(SIGNED_OUT()));
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(button(t("login.submit"))).toBeVisible();
+    await shown.unmount();
+    await showSecurity(securityServer().client());
+    await expect.element(unsure()).toBeVisible();
+  });
+
+  it.each(ENDS.flatMap(([how, says, ends]) => (["before", "after"] as const).map((order) => [how, order, says, ends] as const)))(
+    "who presses the browser's Back out of Hantera NortFox ID while the call runs, as they come back: %s, %s that",
+    async (_, order, says, ends) => {
+      const out = held<RecoveryCode>();
+      await renderAppInHistory(securityServer().client({ ...BESIDE_THE_PROFILE, createRecoveryCode: (_body, options) => out.call(options) }), "/companies");
+      await expect.element(page.getByRole("heading", { level: 1 })).toBeVisible();
+      history.pushState(null, "", "/me/security");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await expect.element(card(CARD)).toBeVisible();
+      await asks();
+      await expect.poll(() => out.keys).toHaveLength(1);
+      history.back();
+      await expect.poll(() => location.pathname).toBe("/companies");
+      await expect.poll(() => card(CARD).elements()).toEqual([]);
+      if (order === "before") {
+        ends(out);
+        await aWhile();
+      }
+      history.forward();
+      await expect.element(card(CARD)).toBeVisible();
+      if (order === "after") {
+        await expect.element(make()).toHaveAttribute("aria-busy", "true");
+        expect(allStatuses()).toBe("");
+        ends(out);
+      }
+      await expect.element(card(CARD).getByRole("status").filter({ hasText: says })).toBeVisible();
+      await expect.element(make()).not.toHaveAttribute("aria-busy");
+      expect(allStatuses()).toBe(says);
+      expectGone();
+    },
+  );
+
+  it.each(ENDS)("who is back on Säkerhet from another section as the call ends, and not in the page's notice too: %s", async (_, says, ends) => {
+    const out = held<RecoveryCode>();
+    await showSecurity(securityServer().client({ createRecoveryCode: (_body, options) => out.call(options) }));
+    await asks();
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await userEvent.keyboard("{Escape}");
+    await toAbout();
+    await toSecurity();
+    await expect.element(make()).toHaveAttribute("aria-busy", "true");
+    ends(out);
+    await expect.element(card(CARD).getByRole("status").filter({ hasText: says })).toBeVisible();
+    await aWhile();
+    expect(allStatuses()).toBe(says);
   });
 });
 
@@ -855,6 +993,39 @@ describe("what the page keeps of the code (O1, O3 and O5's halves)", () => {
     leavePage();
     expect(heldByReact(CODE)).toEqual([]);
     expectGone();
+  });
+
+  it.each<readonly [string, () => Promise<void>]>([
+    ["as the browser leaves the page then", async () => {
+      leavePage();
+      await aWhile();
+    }],
+    ["once the session has been read, and another dialog shows the code", async () => {
+      await userEvent.click(retry());
+      await expect.poll(() => document.querySelector("[role=dialog]")?.textContent).toContain(CODE);
+    }],
+  ])("the dialog that leaves the screen while the session cannot be read takes the code from the elements that showed it, which the page may hold for longer: %s", async (_, goesOn) => {
+    const server = securityServer(SESSION_IN_COMPANY);
+    await showSecurity(server.client());
+    await asks();
+    // No locator looks for anything while the dialog is open (test/in-memory.ts).
+    await expect.poll(() => document.activeElement?.textContent).toBe("Återställningskod");
+    const kept = watchedElement(() => {
+      const shown = [...document.querySelectorAll("[role=dialog] p")].find(({ textContent }) => textContent === CODE);
+      if (shown === undefined) {
+        throw new Error("The dialog shows no code.");
+      }
+      return shown;
+    });
+    expect(await kept()).toBe(true);
+    const reads = server.getSession.getMockImplementation();
+    server.getSession.mockImplementation(() => Promise.reject(refusal(500, "internal-error", DETAIL)));
+    anotherTabTells("company");
+    await expect.poll(() => document.querySelector("[role=dialog]")).toBeNull();
+    await expect.element(page.getByRole("alert").filter({ hasText: t("app.session-failed") })).toBeVisible();
+    server.getSession.mockImplementation(() => reads?.() ?? Promise.reject(new Error("The made-up server gives a session.")));
+    await goesOn();
+    await expect.poll(kept).toBe(false);
   });
 
   it("the password that verified it has gone from the tab's memory while the code shows", async () => {
@@ -1042,18 +1213,26 @@ describe("what the page keeps of the code (O1, O3 and O5's halves)", () => {
     await toSecurity();
     await expect.element(unsaved()).toBeVisible();
     expect(notice(UNSAVED).elements()).toHaveLength(1);
-    server.createRecoveryCode.mockRejectedValueOnce(dropped()).mockRejectedValueOnce(refusal(409, "answer-shown-once", DETAIL));
-    await asks();
-    await userEvent.click(retry());
-    await expect.element(card(CARD).getByRole("alert")).toHaveTextContent(LOST);
-    expect(document.body.textContent).not.toContain(UNSAVED);
-    // One that may have been made is what the card says then.
+    // One that may have been made since: the code that they saw, and may have saved, may be dead too.
     server.createRecoveryCode.mockRejectedValueOnce(dropped());
     await asks();
     await expect.element(retry()).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(unsure()).toBeVisible();
     expect(document.body.textContent).not.toContain(UNSAVED);
+    server.createRecoveryCode.mockRejectedValueOnce(dropped()).mockRejectedValueOnce(refusal(409, "answer-shown-once", DETAIL));
+    await asks();
+    await userEvent.click(retry());
+    await expect.element(card(CARD).getByRole("alert")).toHaveTextContent(LOST);
+    expect(document.body.textContent).not.toContain(UNSAVED);
+    expect(document.body.textContent).not.toContain(UNSURE);
+    // That the one before was made is certain, whatever becomes of the next: nobody has seen a code since.
+    server.createRecoveryCode.mockRejectedValueOnce(dropped());
+    await asks();
+    await expect.element(retry()).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(unsaved()).toBeVisible();
+    expect(document.body.textContent).not.toContain(UNSURE);
   });
 
   it("a code that goes with its section once the person has a personnummer says nothing: no code counts any more", async () => {

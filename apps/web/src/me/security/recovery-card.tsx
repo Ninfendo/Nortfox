@@ -9,23 +9,24 @@
 // the lock and the reason, and nothing to press.
 //
 // The server drops the old code as it makes the new one, and no later read
-// says that it did. So a person who never saw the new one is told. "Försök
-// igen" after an answer that got lost brings answer-shown-once: the old code
-// is replaced for certain, and the card says so. A person who closes the
-// dialog while the code is made, or after a try that got no answer, may have
-// no code that works: the card says that, or the notice of the section that
-// they have gone to. An answer that comes that late is dropped before it gets
-// into any state.
-//
-// A code that goes from the screen before the person has said that it is
-// saved may be lost to them, and the old one is dead. It goes so with the
-// browser's Back, as the browser leaves the page, and when the session ends.
-// The next section says it after Back, and the card says it from then on, in
-// this load of the page: also when the browser brings the page back as it
-// was, and to the same person once they have signed in again. It says so
-// until another code shows. After a reload, or in another tab, nothing says
-// it. Nor does anything once there is a personnummer, since no code counts
-// then.
+// says that it did. So a person who may have no code that works is told
+// (Lack, below):
+// - "Försök igen" after an answer that got lost brings answer-shown-once: the
+//   old code is replaced for certain, and the card says so, with the focus.
+// - An answer that comes once the person has closed the dialog, or has gone,
+//   tells the same. It is dropped before it gets into any state.
+// - A try that got no answer, and that the person gave up on, may have made a
+//   code.
+// - A code may go from the screen before the person has said that it is
+//   saved: with the browser's Back, as the browser leaves the page, and when
+//   the session ends.
+// The card says it from then on, in this load of the page, until another code
+// shows: also after the next press, when that dialog closes with no code,
+// after a visit to another section or out of /me, when the browser brings the
+// page back as it was, and to the same person once they have signed in again
+// (notes.ts). The section that the person has gone to says it once. After a
+// reload, or in another tab, nothing says it. Nor does anything once there is
+// a personnummer, since no code counts then.
 //
 // One call for a code is on its way at a time. The server may end two in
 // another order than they were sent, and the code on the screen would then
@@ -37,58 +38,42 @@ import type { RecoveryCode, Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { Lock } from "lucide-react";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useClient } from "../../api/client.ts";
 import { useOnline } from "../../app/online.ts";
 import { useMeCache } from "../shared/me-cache.ts";
 import { useRowFocus } from "../shared/row-focus.ts";
 import type { SecretBox } from "../shared/secret-views.ts";
 import { useMeTexts } from "../texts.ts";
+import { useClosed } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
 import { AnswerLost, CARD_BUTTON, Card, CardStatus, useTold, type Told } from "./card.tsx";
+import { notes, useNoted } from "./notes.ts";
 import { CLOSED, RecoveryDialog } from "./recovery-dialog.tsx";
 
-/** The people whose call for a code runs, by user id. The call outlives the card, and so does this. */
-const making = new Set<string>();
-/** The people whose last code went before they had said that it was saved, by user id, and nothing of the code. It outlives the card and the session. */
-const unsaved = new Set<string>();
-const listeners = new Set<() => void>();
+/**
+ * Why the person may have no code that works: the server has made one that
+ * nobody saw, one that they saw went before they had said that it was saved,
+ * or one may have been made.
+ */
+type Lack = "unseen" | "unsaved" | "unsure";
 
-function onNoted(changed: () => void): () => void {
-  listeners.add(changed);
-  return () => {
-    listeners.delete(changed);
-  };
-}
-
-/** Notes whether the person is one of `people`, and tells every card. */
-function note(people: Set<string>, person: string, is: boolean): void {
-  if (is) {
-    people.add(person);
-  } else {
-    people.delete(person);
-  }
-  for (const changed of listeners) {
-    changed();
-  }
-}
+/** Whose call for a code runs. The call outlives the card, and so does this. */
+const making = notes<true>();
+const lacking = notes<Lack>();
 
 /** Notes that a call of the person's runs, until it ends. */
 async function whileMaking<T>(person: string, sends: () => Promise<T>): Promise<T> {
-  note(making, person, true);
+  making.note(person, true);
   try {
     return await sends();
   } finally {
-    note(making, person, false);
+    making.note(person, undefined);
   }
 }
 
-/** The tests of a file share one load of the page: the person of the next one has lost no code. The app never calls it. */
-export function forgetCodes(): void {
-  unsaved.clear();
-}
-
-const UNSAVED: Told = { words: message("me.security.recovery-unsaved"), look: "unsure" };
+const DEAD: Told = { words: message("me.security.recovery-unsaved"), look: "unsure" };
+const SAYS: Readonly<Record<Lack, Told>> = { unseen: DEAD, unsaved: DEAD, unsure: { words: message("me.security.recovery-unsure"), look: "unsure" } };
 
 export interface RecoveryCardProps {
   readonly session: Session;
@@ -101,10 +86,11 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
   const client = useClient();
   const { online } = useOnline();
   const { readAgain } = useMeCache();
-  const { told, tell, forget, justTold } = useTold();
+  const { tell, justTold } = useTold();
+  const closed = useClosed();
   const person = session.user.id;
-  const runs = useSyncExternalStore(onNoted, () => making.has(person));
-  const lacksCode = useSyncExternalStore(onNoted, () => unsaved.has(person));
+  const runs = useNoted(making, person) === true;
+  const lack = useNoted(lacking, person);
   const { row, first, onFocus, onBlur } = useRowFocus("button, [tabindex]");
   const heading = useRef<HTMLHeadingElement>(null);
   const [asks, setAsks] = useState(false);
@@ -115,17 +101,21 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
   // Whether the server has said that there is a personnummer, before getMe did.
   const [refused, setRefused] = useState(false);
   const locked = refused || personalIdentityNumber !== undefined;
-  // Whether the person knows what became of the code that they asked for last.
-  const knows = useRef(false);
   const close = useCallback(() => {
     setMade(CLOSED);
   }, []);
-  /** The person has gone from a code that the server has made, or may have. */
-  const gaveUp = () => {
-    if (!knows.current) {
-      knows.current = true;
-      tell(message("me.security.recovery-unsure"), "unsure");
+  /** The person may have no code that works: the card says why from now on, and the section that they have gone to does. */
+  const lacks = (why: Lack) => {
+    if (locked) {
+      return;
     }
+    // That the old one is dead stays certain when another may have been made, and nobody has seen a code since.
+    const now = why === "unsure" && lacking.of(person) === "unseen" ? "unseen" : why;
+    // A person who is back on Säkerhet already has another card, which says it.
+    if (lacking.note(person, now) && closed()) {
+      return;
+    }
+    tell(SAYS[now].words, SAYS[now].look);
   };
   return (
     <Card title={t("me.security.recovery")}>
@@ -151,15 +141,13 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
                 if (detail === 0 && justTold()) {
                   return;
                 }
-                knows.current = false;
                 setLost(false);
-                forget();
                 setAsks(true);
               }}
             >
               {t("me.security.recovery-new")}
             </Button>
-            <CardStatus told={told ?? (lacksCode && !asks && !lost ? UNSAVED : undefined)} />
+            <CardStatus told={lack === undefined || asks || lost ? undefined : SAYS[lack]} />
           </>
         )}
       </div>
@@ -172,14 +160,15 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
         mayBeMade
         onDone={(answer, _, late) => {
           if (late) {
-            gaveUp();
+            lacks("unseen");
           } else {
-            note(unsaved, person, false);
+            lacking.note(person, undefined);
             setMade({ secret: answer });
           }
         }}
         onRefused={({ code }) => {
           if (code === "answer-shown-once") {
+            lacking.note(person, "unseen");
             setLost(true);
           } else if (code === "personal-identity-number-set") {
             setRefused(true);
@@ -187,10 +176,11 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
           } else {
             return false;
           }
-          knows.current = true;
           return true;
         }}
-        onUnsure={gaveUp}
+        onUnsure={() => {
+          lacks("unsure");
+        }}
         onClose={() => {
           setAsks(false);
         }}
@@ -206,10 +196,7 @@ export function RecoveryCard({ session, personalIdentityNumber }: RecoveryCardPr
         heading={heading}
         onClose={close}
         onUnsaved={() => {
-          if (!locked) {
-            note(unsaved, person, true);
-            tell(UNSAVED.words, UNSAVED.look);
-          }
+          lacks("unsaved");
         }}
         finalFocus={first}
       />

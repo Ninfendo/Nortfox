@@ -4,7 +4,7 @@
 // card (docs/design/rules.md, section 5; plan 2.19, G24; issue #148): the
 // looks of RowFailure (companies/row-failure.tsx), with these pages' own
 // text of a refusal (refusal-texts.ts), and in the server-failed look what
-// did not happen. The focus moves to it as it shows, but stays on its
+// did not happen. The focus moves to it as it shows, from its start, but stays on its
 // "Försök igen" while that tries again and fails, and where the person has
 // gone from the change's form while it ran (shared/gone-from.ts). A failure
 // that a field shows is not given here, and one whose look is another's, the
@@ -16,6 +16,7 @@ import { useEffect, useRef } from "react";
 import type { Failure } from "../../api/call.ts";
 import { RowFailure } from "../../companies/row-failure.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
+import { focusText } from "../shared/in-view.ts";
 import { useMeTexts } from "../texts.ts";
 import { refusalText } from "./refusal-texts.ts";
 
@@ -41,7 +42,7 @@ export function ChangeFailure({ failure, notDone, onRetry, busy }: ChangeFailure
   useEffect(() => {
     const look = place.current;
     if (look !== null && !look.contains(document.activeElement) && !goneFrom(look.closest("form"))) {
-      look.focus();
+      focusText(look);
     }
   }, [failure]);
   if (failure === undefined || failure.kind === "signed-out" || failure.kind === "offline") {

@@ -357,10 +357,13 @@ describe("a change whose key the server still works on", () => {
 });
 
 describe("a change that ends after its view has closed", () => {
-  it("gives its answer still, since the change is made, and no failure", async () => {
+  it("gives its answer still, since the change is made, and no failure, but says that a refused one is not made", async () => {
     for (const [settle, ended] of [
       [(answer: Answer) => { answer.resolve(SAVED); }, { done: true, answer: SAVED }],
-      [(answer: Answer) => { answer.reject(wrong()); }, { done: false, failure: undefined }],
+      [(answer: Answer) => { answer.reject(wrong()); }, { done: false, failure: undefined, notMade: true }],
+      [(answer: Answer) => { answer.reject(refusal(429, "too-many-attempts", "Made-up.")); }, { done: false, failure: undefined, notMade: true }],
+      [(answer: Answer) => { answer.reject(dropped()); }, { done: false, failure: undefined }],
+      [(answer: Answer) => { answer.reject(inUse()); }, { done: false, failure: undefined }],
     ] as const) {
       const write = held<typeof SAVED>();
       const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
@@ -370,6 +373,46 @@ describe("a change that ends after its view has closed", () => {
       settle(write.answer());
       expect(await outcome).toEqual(ended);
     }
+  });
+
+  it.each([
+    { how: "after one with no answer, a 422 tells that neither was made", tries: [dropped()], last: wrong(), notMade: true },
+    { how: "after one with no answer, a 429 tells nothing", tries: [dropped()], last: refusal(429, "too-many-attempts", "Made-up."), notMade: undefined },
+    { how: "after one with no answer that a 422 settled, a 429 tells that none was made", tries: [dropped(), wrong()], last: refusal(429, "too-many-attempts", "Made-up."), notMade: true },
+  ])("of a try again whose view has closed: $how", async ({ tries, last, notMade }) => {
+    const write = held<typeof SAVED>();
+    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
+    for (const [index, failure] of tries.entries()) {
+      await hook.act(async () => {
+        const outcome = hook.result.current.run(NAME, true);
+        await expect.poll(() => write.keys).toHaveLength(index + 1);
+        write.answer().reject(failure);
+        await outcome;
+      });
+    }
+    const outcome = hook.result.current.run(NAME, true);
+    await expect.poll(() => write.keys).toHaveLength(tries.length + 1);
+    await hook.unmount();
+    write.answer().reject(last);
+    expect(await outcome).toEqual({ done: false, failure: undefined, notMade });
+    expect(new Set(write.keys).size).toBe(1);
+  });
+
+  it("says nothing of another change of its view that was refused, while the one before it may be made", async () => {
+    const write = held<typeof SAVED>();
+    const hook = await hookOf<Named, typeof SAVED>((_, options) => write.call(options));
+    await hook.act(async () => {
+      const first = hook.result.current.run(NAME);
+      await expect.poll(() => write.keys).toHaveLength(1);
+      write.answer().reject(dropped());
+      await first;
+    });
+    const outcome = hook.result.current.run({ ...NAME, name: "Vera Strand" });
+    await expect.poll(() => write.keys).toHaveLength(2);
+    await hook.unmount();
+    write.answer().reject(wrong());
+    expect(await outcome).toEqual({ done: false, failure: undefined });
+    expect(new Set(write.keys).size).toBe(2);
   });
 });
 
@@ -562,10 +605,10 @@ describe("a change that may be made though no answer came (issue #148)", () => {
 
   it("a try that ends without an answer after its view has closed reads it again too, at once and once more after five seconds, and a refused one does not", async () => {
     holdTimers();
-    for (const [failure, reads, later] of [
-      [dropped(), EACH_ONCE, EACH_TWICE],
-      [inUse(), EACH_ONCE, EACH_TWICE],
-      [wrong(), NOTHING_READ, NOTHING_READ],
+    for (const [failure, reads, later, notMade] of [
+      [dropped(), EACH_ONCE, EACH_TWICE, undefined],
+      [inUse(), EACH_ONCE, EACH_TWICE, undefined],
+      [wrong(), NOTHING_READ, NOTHING_READ, true],
     ] as const) {
       getSession.mockClear();
       const write = held<typeof SAVED>();
@@ -576,7 +619,7 @@ describe("a change that may be made though no answer came (issue #148)", () => {
       await hook.unmount();
       expect(read()).toEqual(NOTHING_READ);
       write.answer().reject(failure);
-      expect(await outcome).toEqual({ done: false, failure: undefined });
+      expect(await outcome).toEqual({ done: false, failure: undefined, notMade });
       expect(read()).toEqual(reads);
       await vi.advanceTimersByTimeAsync(4990);
       expect(read()).toEqual(reads);

@@ -14,8 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { takeClipboard } from "../../../test/clipboard.ts";
 import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, refusal } from "../../../test/fake-client.ts";
+import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { held } from "../../../test/held.ts";
-import { heldByReact } from "../../../test/in-memory.ts";
+import { heldByReact, inMemory } from "../../../test/in-memory.ts";
 import { RING, inWindow, placeAt, placeLow } from "../../../test/in-window.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
@@ -38,6 +39,7 @@ const OLD_MISSING = "Ange ditt nuvarande lösenord.";
 const NEW_MISSING = "Ange ett nytt lösenord.";
 const LENGTH = "Ange ett lösenord på 12 till 1024 tecken.";
 const UNSURE = "Det är inte säkert vilket lösenord som gäller. Behåll båda tills du har loggat in nästa gång.";
+const NOT_CHANGED = "Lösenordet är inte ändrat.";
 const DETAIL = "Made-up detail of the server.";
 
 const oldField = () => field("Nuvarande lösenord");
@@ -69,6 +71,13 @@ async function type(old: string = PASSWORD, next: string = NEW_PASSWORD) {
   await userEvent.fill(newField(), next);
 }
 
+/** Fills a field as the browser does with a password that it has saved: the page hears an input event that no key made. */
+function fills(at: { readonly element: () => Element }, password: string) {
+  const input = at.element() as HTMLInputElement;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, password);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 const wrong = () => refusal(422, "verification-failed", DETAIL, { pointer: "/oldPassword" });
 const invalid = (code: string) => refusal(400, "invalid-request", DETAIL, { errors: [{ code, detail: DETAIL, pointer: "/newPassword" }] });
 /** The keys of a write's calls. */
@@ -78,10 +87,11 @@ beforeEach(async () => {
   await page.viewport(1280, 800);
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   window.dispatchEvent(new Event("online"));
   document.documentElement.lang = "sv";
+  await setDefaultFontSize(16);
 });
 
 describe("the card", () => {
@@ -112,6 +122,23 @@ describe("the card", () => {
     await userEvent.click(first ?? send());
     await userEvent.click(second ?? send());
     expect(types()).toEqual(["password", "text"]);
+  });
+
+  it("while either password shows, both fields say autocomplete off: a password manager that finds the hidden one alone takes it for the only password, and never hears of the new one", async () => {
+    await showSecurity(securityServer().client());
+    const says = () => [oldField(), newField()].map((one) => one.element().getAttribute("autocomplete"));
+    const OWN = ["current-password", "new-password"];
+    for (const index of [0, 1]) {
+      expect(says()).toEqual(OWN);
+      await userEvent.click(toggles().nth(index));
+      expect(says()).toEqual(["off", "off"]);
+      await userEvent.click(toggles().nth(1 - index));
+      expect(says()).toEqual(["off", "off"]);
+      await userEvent.click(toggles().nth(index));
+      expect(says()).toEqual(["off", "off"]);
+      await userEvent.click(toggles().nth(1 - index));
+    }
+    expect(says()).toEqual(OWN);
   });
 
   it("each field takes a paste (X4's half)", async () => {
@@ -231,7 +258,6 @@ describe("a new password", () => {
   });
 
   it.each([
-    ["types in Nuvarande lösenord again", () => userEvent.fill(oldField(), "a")],
     ["types in Nytt lösenord again", () => userEvent.fill(newField(), "a")],
     ["presses Byt lösenord again, later than the second half of a double press comes", () => {
       const now = performance.now();
@@ -271,17 +297,52 @@ describe("a new password", () => {
     expect(out.keys).toHaveLength(1);
   });
 
-  it("a press right after it that finds something typed is one of its own", async () => {
+  it("stays when the browser fills Nuvarande lösenord with the password that it has saved, and so it does after the second half of a double press", async () => {
+    const { client, changePassword } = securityServer();
+    await showSecurity(client());
+    await type();
+    vi.spyOn(performance, "now").mockReturnValue(performance.now());
+    await userEvent.keyboard("{Enter}");
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(send()).toHaveFocus();
+    fills(oldField(), PASSWORD);
+    await expect.poll(typed).toEqual([PASSWORD, ""]);
+    await expect.element(status(DONE)).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(status(DONE)).toBeVisible();
+    await expect.element(newField()).toHaveAttribute("aria-invalid", "false");
+    await expect.element(send()).toHaveFocus();
+    expect(changePassword).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the password is changed", async () => {
+      await userEvent.keyboard("{Enter}");
+      await expect.element(status(DONE)).toBeVisible();
+    }],
+    ["the browser has left the page", leavePage],
+  ] as const)("the two fields are the same ones once %s: to the browser two new ones are another form, which it fills with the password that no longer counts", async (_, goes) => {
+    await showSecurity(securityServer().client());
+    await type();
+    const before = [oldField(), newField()].map((one) => one.element());
+    await goes();
+    expect(typed()).toEqual(["", ""]);
+    expect([oldField(), newField()].map((one) => one.element())).toEqual(before);
+    expect(before.map((one) => one.isConnected)).toEqual([true, true]);
+  });
+
+  it("a press right after it that finds a new password typed is one of its own", async () => {
     const { client, changePassword } = securityServer();
     vi.spyOn(performance, "now").mockReturnValue(performance.now());
     await showSecurity(client());
     await type();
     await userEvent.keyboard("{Enter}");
     await expect.element(status(DONE)).toBeVisible();
-    await userEvent.fill(oldField(), NEW_PASSWORD);
+    await userEvent.fill(newField(), NEW_PASSWORD);
     await userEvent.keyboard("{Enter}");
-    await expect.element(newField()).toHaveAccessibleDescription(NEW_MISSING);
-    await expect.element(newField()).toHaveFocus();
+    await expect.element(oldField()).toHaveAccessibleDescription(OLD_MISSING);
+    await expect.element(oldField()).toHaveFocus();
     expect(changePassword).toHaveBeenCalledTimes(1);
   });
 
@@ -503,6 +564,39 @@ describe("a try that got no answer", () => {
     expect(onPage()).not.toContain(NEW_PASSWORD);
   });
 
+  it.each([
+    { width: 320, height: 568, font: 32, how: "a press" },
+    { width: 360, height: 640, font: 32, how: "a press" },
+    { width: 320, height: 568, font: 32, how: "Enter on the button" },
+    { width: 1280, height: 800, font: 32, how: "a press" },
+    { width: 360, height: 640, font: 16, how: "a press" },
+  ])("shows from its start, also where it is higher than the window: $width x $height, a font of $font px, with $how", async ({ width, height, font, how }) => {
+    await page.viewport(width, height);
+    await setDefaultFontSize(font);
+    const { client, changePassword } = securityServer();
+    changePassword.mockRejectedValueOnce(refusal(500, "internal-error", DETAIL));
+    await showSecurity(client());
+    await type();
+    placeLow(send().element());
+    if (how === "a press") {
+      await userEvent.click(send());
+    } else {
+      focus(send());
+      await userEvent.keyboard("{Enter}");
+    }
+    await expect.element(retry()).toBeInTheDocument();
+    const look = atTop()[0] ?? document.body;
+    await expect.poll(() => document.activeElement).toBe(look);
+    const { top, height: high } = look.getBoundingClientRect();
+    // On a phone with a large font it is higher than the window: else the test shows nothing.
+    expect(high > height).toBe(font === 32 && width < 1280);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top).toBeLessThan(height / 4 + (high > height ? 0 : height));
+    if (high <= height) {
+      expect(inWindow(look)).toBe(true);
+    }
+  });
+
   it("Försök igen with an emptied field sends nothing, and says so on the field alone", async () => {
     const { client, changePassword } = securityServer();
     changePassword.mockRejectedValueOnce(refusal(500, "internal-error", DETAIL));
@@ -567,6 +661,63 @@ describe("a person who has gone on while it runs", () => {
     await expect.element(button(t("me.page.logout"))).toHaveFocus();
   });
 
+  it.each([
+    ["the current password is wrong", wrong],
+    ["too many tries have been made", () => refusal(429, "too-many-attempts", DETAIL)],
+    ["the server is busy", () => refusal(503, "server-busy", DETAIL)],
+  ])("is told in another section, once, that the password is not changed, as %s", async (_, refused) => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await userEvent.click(send());
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await toAbout();
+    expect(notice(NOT_CHANGED).elements()).toEqual([]);
+    out.answer().reject(refused());
+    await expect.element(notice(NOT_CHANGED)).toBeVisible();
+    expect(notice(NOT_CHANGED).elements()).toHaveLength(1);
+    expect(onPage()).not.toContain(DETAIL);
+  });
+
+  it("is told in another section that either password may count, and not that it is not changed, when a try after one with no answer meets too many tries", async () => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await userEvent.click(send());
+    await expect.poll(() => out.keys).toHaveLength(1);
+    out.answer().reject(dropped());
+    await userEvent.click(retry());
+    await expect.poll(() => out.keys).toHaveLength(2);
+    await toAbout();
+    await expect.element(notice(UNSURE)).toBeVisible();
+    out.answer().reject(refusal(429, "too-many-attempts", DETAIL));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(notice(UNSURE)).toBeVisible();
+    expect(notice(NOT_CHANGED).elements()).toEqual([]);
+  });
+
+  it("is told the same in another section when a second new password is refused after a first that got no answer", async () => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    await showSecurity(client({ changePassword: (_body, options) => out.call(options) }));
+    await type();
+    await userEvent.click(send());
+    await expect.poll(() => out.keys).toHaveLength(1);
+    out.answer().reject(dropped());
+    await expect.element(retry()).toBeVisible();
+    await userEvent.fill(newField(), "another-new-made-up-password");
+    await userEvent.click(send());
+    await expect.poll(() => out.keys).toHaveLength(2);
+    await toAbout();
+    await expect.element(notice(UNSURE)).toBeVisible();
+    out.answer().reject(wrong());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(notice(UNSURE)).toBeVisible();
+    expect(notice(NOT_CHANGED).elements()).toEqual([]);
+  });
+
   it("is told of it in another section too, and getMe is read again there", async () => {
     const { client, getMe } = securityServer();
     const out = held<undefined>();
@@ -618,6 +769,36 @@ describe("what the card holds", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(status(DONE)).toBeVisible();
     await expect.poll(() => [PASSWORD, NEW_PASSWORD].map(heldByReact)).toEqual([[], []]);
+  });
+
+  it.each<readonly [string, () => Promise<void>]>([
+    ["the person has logged out", async () => {
+      await userEvent.click(button(t("me.page.logout")));
+      await expect.element(button(t("login.submit"))).toBeVisible();
+    }],
+    ["the section has changed", toAbout],
+  ])("is not in the tab's memory when the answer comes once %s", async (_, leaves) => {
+    const { client } = securityServer();
+    const out = held<undefined>();
+    let sent: WeakRef<object> | undefined;
+    await showSecurity(
+      client({
+        changePassword: (body, options) => {
+          sent = new WeakRef(body);
+          return out.call(options);
+        },
+        logout: () => Promise.resolve(),
+      }),
+    );
+    await type();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await leaves();
+    // Until the page that shows then has drawn all that it draws: another drawing of it would take what React keeps too.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    out.answer().resolve(undefined);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sent && (await inMemory(sent))).toBe(false);
   });
 
   const ENDS = [

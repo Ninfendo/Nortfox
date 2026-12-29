@@ -25,7 +25,9 @@
 // is opened again, and the password would stay there after the sign-out. It
 // leaves out a field that says autocomplete="off". So the password's field
 // says that while it shows its text, and else what a password manager knows
-// it by.
+// it by. In a form with two passwords both say it while either shows: a
+// browser that finds one of them by its name takes that one for the only
+// password, and asks for no more (me/security/password-card.tsx).
 
 import { Button, Field, FieldDescription, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { Eye, EyeOff } from "lucide-react";
@@ -177,13 +179,26 @@ export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "af
 
 /** A password, with "Visa lösenord" inside the field on its right (rules.md, section 3). */
 export function PasswordField(props: PasswordFieldProps) {
-  const { t } = useTexts();
   const [shown, setShown] = useState(false);
+  return <ToggledPasswordField {...props} hides={!shown} shown={shown} onShown={setShown} />;
+}
+
+export type ToggledPasswordFieldProps = PasswordFieldProps & {
+  readonly shown: boolean;
+  /** The person has pressed "Visa lösenord". */
+  readonly onShown: (shown: boolean) => void;
+  /** Whether it says its autoComplete: every password of its form is hidden. */
+  readonly hides: boolean;
+};
+
+/** The same for a form that keeps whether it shows, since it has two passwords, or empties the field and hides what is typed next. */
+export function ToggledPasswordField({ shown, onShown, hides, autoComplete, ...props }: ToggledPasswordFieldProps) {
+  const { t } = useTexts();
   return (
     <TextField
       {...props}
       type={shown ? "text" : "password"}
-      autoComplete={shown ? "off" : props.autoComplete}
+      autoComplete={hides ? autoComplete : "off"}
       secret
       spellCheck={false}
       className="h-10 pe-10"
@@ -196,7 +211,7 @@ export function PasswordField(props: PasswordFieldProps) {
           aria-label={t("login.show-password")}
           aria-pressed={shown}
           onClick={() => {
-            setShown(!shown);
+            onShown(!shown);
           }}
         >
           {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}

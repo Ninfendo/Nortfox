@@ -112,6 +112,7 @@ export const meEn = {
   "me.security.app-shown-once": "The key is shown only once.",
   "me.security.app-confirm": "Confirm",
   "me.security.app-lost": "The key cannot be shown again. The old app still works. Choose Change authenticator app to get a new key.",
+  "me.security.app-lost-unsure": "The key cannot be shown again. Choose Change authenticator app to get a new key.",
   "me.security.app-not-made": "The old app still works.",
   "me.security.app-unsure": "It is not certain which app is in use. Keep NortFox in both apps until you have signed in once more.",
   "me.security.recovery": "Recovery",

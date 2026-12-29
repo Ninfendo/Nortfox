@@ -15,7 +15,7 @@ import { encode } from "uqr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { takeClipboard } from "../../../test/clipboard.ts";
-import { SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, refusal } from "../../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, refusal } from "../../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { held } from "../../../test/held.ts";
 import { heldByReact, watched, watchedElement, watchedLater } from "../../../test/in-memory.ts";
@@ -29,6 +29,7 @@ import { GROUPED_KEY, KEYS, card, securityServer, showSecurity, uriOf } from "..
 import { CHUNK_FLAG, forgetReload, pageLoad, reloading } from "../../app/chunk-reload.tsx";
 import { englishFile } from "../../app/texts.tsx";
 import { qrPath } from "../../shared/qr-code.tsx";
+import { forgetNotes } from "./notes.ts";
 
 const { t } = ME_TEXTS.sv;
 
@@ -40,6 +41,7 @@ const OLD_WORKS = "Den gamla appen fungerar tills du har bekräftat med en kod f
 const ONCE = "Nyckeln visas bara en gång.";
 const DONE = "Den nya appen gäller nu. Dina andra inloggningar har avslutats.";
 const LOST = "Nyckeln kan inte visas igen. Den gamla appen gäller fortfarande. Välj Byt autentiseringsapp för att få en ny nyckel.";
+const LOST_UNSURE = "Nyckeln kan inte visas igen. Välj Byt autentiseringsapp för att få en ny nyckel.";
 const NOT_MADE = "Den gamla appen gäller fortfarande.";
 const UNSURE = "Det är inte säkert vilken app som gäller. Behåll NortFox i båda apparna tills du har loggat in nästa gång.";
 const DETAIL = "Made-up detail of the server.";
@@ -59,6 +61,16 @@ const retry = () => page.getByRole("button", { name: t("outside.retry"), exact: 
 /** What the page and its fields hold. */
 const onPage = () => [document.documentElement.outerHTML, ...[...document.querySelectorAll("input")].map(({ value }) => value)].join("\n");
 const leavePage = () => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+/** What every status of the page says. */
+const allStatuses = () => page.getByRole("status").elements().map((one) => one.textContent).join("");
+const toAbout = async () => {
+  await page.getByRole("link", { name: "Om NortFox ID", exact: true }).click();
+  await expect.element(page.getByRole("heading", { level: 2, name: "Om NortFox ID", exact: true })).toHaveFocus();
+};
+const toSecurity = async () => {
+  await page.getByRole("link", { name: "Säkerhet", exact: true }).click();
+  await expect.element(card(CARD)).toBeVisible();
+};
 const aWhile = () => new Promise((resolve) => setTimeout(resolve, 100));
 const wrongPassword = () => refusal(422, "verification-failed", DETAIL, { pointer: "/verification" });
 const wrongCode = () => refusal(422, "verification-failed", DETAIL, { pointer: "/code" });
@@ -98,6 +110,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  forgetNotes();
   vi.restoreAllMocks();
   window.dispatchEvent(new Event("online"));
   document.documentElement.lang = "sv";
@@ -517,6 +530,8 @@ describe("the code of the new app", () => {
     out.answer().reject(refusal(500, "internal-error", DETAIL));
     const said = t("outside.server-failed-then", { what: UNSURE });
     await expect.poll(() => atTop().join("")).toContain(said);
+    // The view does not say that the old app works beside it, which nobody knows.
+    expect(card(CARD).element().textContent).not.toContain(OLD_WORKS);
     await userEvent.click(retry());
     await expect.element(retry()).toHaveAttribute("aria-busy", "true");
     await expect.element(retry()).toHaveFocus();
@@ -545,6 +560,7 @@ describe("a code that may have confirmed the app", () => {
     await expect.element(confirm()).toHaveAccessibleDescription("Kräver anslutning");
     await expect.element(status(UNSURE)).toBeVisible();
     await expect.element(status(UNSURE)).toHaveAttribute("aria-live", "polite");
+    expect(card(CARD).element().textContent).not.toContain(OLD_WORKS);
     expect(atTop()).toEqual([]);
     expect(notice(UNSURE).elements()).toHaveLength(1);
     // The field with the focus, its buttons and the text all stand in the window.
@@ -562,6 +578,7 @@ describe("a code that may have confirmed the app", () => {
     next.reject(wrongCode());
     await expect.element(code()).toHaveAccessibleDescription("Koden stämmer inte.");
     expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    expect(card(CARD).element().textContent).toContain(OLD_WORKS);
     expect(new Set(keysOf(confirmTotp)).size).toBe(1);
   });
 
@@ -724,7 +741,7 @@ describe("Avbryt on the secret", () => {
   it.each([
     [360, 640],
     [1280, 800],
-  ])("the card says it under Byt autentiseringsapp, inside a window of %i x %i, and the next press takes it away", async (width, height) => {
+  ])("the card says it under Byt autentiseringsapp, inside a window of %i x %i, and it goes only while the dialog of the next press is open", async (width, height) => {
     await page.viewport(width, height);
     await showSecurity(securityServer().client({ confirmTotp: () => Promise.reject(dropped()) }));
     await asks();
@@ -740,6 +757,10 @@ describe("Avbryt on the secret", () => {
     await userEvent.click(change());
     await expect.element(password()).toHaveFocus();
     expect(card(CARD).element().textContent).not.toContain(UNSURE);
+    // It is as uncertain as before for a person who closes the dialog.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(status(UNSURE)).toBeVisible();
   });
 
   it("after a code that got no answer, whose next try is refused, says nothing: the server would have told that the first one was made, so the old app counts", async () => {
@@ -757,6 +778,24 @@ describe("Avbryt on the secret", () => {
     expect(page.getByRole("status").elements().map((one) => one.textContent).join("")).toBe("");
   });
 
+  it.each([
+    ["is wrong", wrongCode],
+    ["meets too many tries", () => refusal(429, "too-many-attempts", DETAIL)],
+  ])("a person who goes to another section while a code is checked that %s is told there that the old app still counts", async (_, refused) => {
+    const out = held<undefined>();
+    await showSecurity(securityServer().client({ confirmTotp: (_code, options) => out.call(options) }));
+    await asks();
+    await shows();
+    await confirms(WRONG_CODE);
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await toAbout();
+    expect(allStatuses()).toBe("");
+    out.answer().reject(refused());
+    await expect.element(notice(NOT_MADE)).toBeVisible();
+    expect(allStatuses()).toBe(NOT_MADE);
+    expect(onPage()).not.toContain(DETAIL);
+  });
+
   it("so does another section, for a person who leaves after a code that got no answer", async () => {
     await showSecurity(securityServer().client({ confirmTotp: () => Promise.reject(dropped()) }));
     await asks();
@@ -767,6 +806,131 @@ describe("Avbryt on the secret", () => {
     await expect.element(page.getByRole("heading", { level: 2, name: "Om NortFox ID", exact: true })).toHaveFocus();
     await expect.element(notice(UNSURE)).toBeVisible();
     expectGone();
+  });
+});
+
+describe("a person who starts again after a confirmation that got no answer", () => {
+  /** Nothing on the page says that the old app works. */
+  const expectNoPromise = () => {
+    for (const promise of [OLD_WORKS, NOT_MADE]) {
+      expect(document.body.textContent).not.toContain(promise);
+    }
+  };
+  /** A confirmation gets no answer, and the person gives up on it. */
+  async function losesConfirmation(server: ReturnType<typeof securityServer>) {
+    server.confirmTotp.mockRejectedValueOnce(dropped());
+    await showSecurity(server.client());
+    await asks();
+    await shows();
+    await confirms();
+    await expect.element(retry()).toBeVisible();
+    expectNoPromise();
+  }
+
+  it("reads nowhere that the old app works, whatever becomes of the next secret, until a confirmation has its answer", async () => {
+    const server = securityServer();
+    await losesConfirmation(server);
+    await userEvent.click(cancel());
+    await expect.element(status(UNSURE)).toBeVisible();
+    // The next secret's answer is lost.
+    server.enrolTotp.mockRejectedValueOnce(refusal(500, "internal-error", DETAIL)).mockRejectedValueOnce(refusal(409, "answer-shown-once", DETAIL));
+    await asks();
+    await expect.element(page.getByRole("dialog").getByRole("alert").getByText(t("outside.server-failed-then", { what: UNSURE }), { exact: true })).toBeVisible();
+    expectNoPromise();
+    await userEvent.click(retry());
+    await expect.element(card(CARD).getByRole("alert")).toHaveTextContent(LOST_UNSURE);
+    await expect.element(card(CARD).getByRole("alert")).toHaveFocus();
+    await expect.element(status(UNSURE)).toBeVisible();
+    expectNoPromise();
+    // The one after it shows.
+    await asks();
+    await shows();
+    await expect.element(card(CARD).getByText(UNSURE, { exact: true })).toBeVisible();
+    expect(allStatuses()).toBe("");
+    expectNoPromise();
+    await userEvent.click(cancel());
+    await expect.element(status(UNSURE)).toBeVisible();
+    await expect.element(change()).toHaveFocus();
+    // A confirmation that has its answer ends it.
+    await asks();
+    await shows();
+    await confirms();
+    await expect.element(status(DONE)).toBeVisible();
+    expect(allStatuses()).toBe(DONE);
+    await asks();
+    await shows();
+    await expect.element(card(CARD).getByText(OLD_WORKS, { exact: true })).toBeVisible();
+    expect(document.body.textContent).not.toContain(UNSURE);
+  });
+
+  it("by way of another section, and once they have signed in again in the tab, reads the same; another person does not", async () => {
+    const server = securityServer();
+    server.confirmTotp.mockRejectedValueOnce(dropped());
+    const { shown } = await showSecurity(server.client());
+    await asks();
+    await shows();
+    await confirms();
+    await expect.element(retry()).toBeVisible();
+    await toAbout();
+    await expect.element(notice(UNSURE)).toBeVisible();
+    await toSecurity();
+    await expect.element(status(UNSURE)).toBeVisible();
+    expect(allStatuses()).toBe(UNSURE);
+    await asks();
+    await shows();
+    await expect.element(card(CARD).getByText(UNSURE, { exact: true })).toBeVisible();
+    expectNoPromise();
+    await shown.unmount();
+    const another = await showSecurity(securityServer(ANOTHER_IN_COMPANY).client());
+    expect(allStatuses()).toBe("");
+    await asks();
+    await shows();
+    await expect.element(card(CARD).getByText(OLD_WORKS, { exact: true })).toBeVisible();
+    await another.shown.unmount();
+    await showSecurity(securityServer().client());
+    await expect.element(status(UNSURE)).toBeVisible();
+  });
+
+  it("and who goes to another section while the next code is checked, which is then refused, is told there that it is uncertain", async () => {
+    const server = securityServer();
+    await losesConfirmation(server);
+    await userEvent.click(cancel());
+    await asks();
+    await shows();
+    const next = deferred<undefined>();
+    server.confirmTotp.mockReturnValueOnce(next.promise);
+    await confirms(WRONG_CODE);
+    await expect.element(confirm()).toHaveAttribute("aria-busy", "true");
+    await toAbout();
+    expect(allStatuses()).toBe("");
+    next.reject(wrongCode());
+    await expect.element(notice(UNSURE)).toBeVisible();
+    expectNoPromise();
+  });
+
+  it("who is back on Säkerhet from another section as the confirmation ends without an answer is told in the card, and not in the page's notice too; a late answer ends it", async () => {
+    const out = held<undefined>();
+    await showSecurity(securityServer().client({ confirmTotp: (_code, options) => out.call(options) }));
+    await asks();
+    await shows();
+    await confirms();
+    await expect.poll(() => out.keys).toHaveLength(1);
+    await toAbout();
+    await toSecurity();
+    out.answer().reject(dropped());
+    await expect.element(status(UNSURE)).toBeVisible();
+    await aWhile();
+    expect(allStatuses()).toBe(UNSURE);
+    await asks();
+    await shows();
+    await confirms();
+    await expect.poll(() => out.keys).toHaveLength(2);
+    await toAbout();
+    out.answer().resolve(undefined);
+    await expect.element(notice(DONE)).toBeVisible();
+    await toSecurity();
+    await aWhile();
+    expect(allStatuses()).toBe("");
   });
 });
 
@@ -950,6 +1114,21 @@ describe("what the page keeps of the secret (O1, O3 and O5's halves)", () => {
     leavePage();
     expect(await made.alive()).toBe(0);
     expect([URI, KEYS[0], GROUPED_KEY, CODE].map(heldByReact)).toEqual([[], [], [], []]);
+  });
+
+  it("leaves the tab's memory with the elements that showed it as the browser leaves the page while the session cannot be read, though the page gives the focus back to what had it once it shows again", async () => {
+    const server = securityServer(SESSION_IN_COMPANY);
+    await showSecurity(server.client());
+    await asks();
+    await expect.poll(() => document.activeElement?.textContent).toBe(ADD);
+    // The element that has the focus, in the view, not given to expect.element (test/in-memory.ts).
+    const kept = watchedElement(() => document.activeElement ?? document.body);
+    server.getSession.mockImplementation(() => Promise.reject(refusal(500, "internal-error", DETAIL)));
+    anotherTabTells("company");
+    await expect.element(page.getByRole("alert").filter({ hasText: t("app.session-failed") })).toBeVisible();
+    expect(await kept()).toBe(true);
+    leavePage();
+    await expect.poll(kept).toBe(false);
   });
 
   it.each<readonly [string, () => Promise<void> | boolean]>([

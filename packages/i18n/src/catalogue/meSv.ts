@@ -147,9 +147,10 @@ export const meSv = {
   "me.security.two-step.every_login": "Vid varje inloggning",
   // "Autentiseringsapp" is a block of NortFox's own, and all its words are
   // provisional: the card's text and its button, and then the new app's
-  // secret, with the whole name of its "Kopiera". The last three say what a
-  // failure left: the key was made and its answer lost, no key was made, and
-  // a confirmation got no answer, so either app may be the one that counts.
+  // secret, with the whole name of its "Kopiera". The last four say what a
+  // failure left: the key was made and its answer lost, the same while it is
+  // uncertain which app counts, no key was made, and a confirmation got no
+  // answer, so either app may be the one that counts.
   // "Nyckel", "Kopiera", the QR code's name and "Kod" are the invitation
   // page's and the login page's.
   "me.security.app": "Autentiseringsapp",
@@ -161,6 +162,7 @@ export const meSv = {
   "me.security.app-shown-once": "Nyckeln visas bara en gång.",
   "me.security.app-confirm": "Bekräfta",
   "me.security.app-lost": "Nyckeln kan inte visas igen. Den gamla appen gäller fortfarande. Välj Byt autentiseringsapp för att få en ny nyckel.",
+  "me.security.app-lost-unsure": "Nyckeln kan inte visas igen. Välj Byt autentiseringsapp för att få en ny nyckel.",
   "me.security.app-not-made": "Den gamla appen gäller fortfarande.",
   "me.security.app-unsure": "Det är inte säkert vilken app som gäller. Behåll NortFox i båda apparna tills du har loggat in nästa gång.",
   // "Återställning", its button, "Viktig att spara!", the tip, "Ladda ner
