@@ -13,9 +13,8 @@
 // memory, so the app runs them on the fake database, and record the input
 // they got. They refuse as the operations of the accounts will: with the
 // request's own value as a fact, or with the number of a card and how many
-// vouchers use it. The rows of these refusals have
-// the codes and the texts of issue #294's table, which ships them with the
-// accounts' endpoints.
+// vouchers use it. The rows of these refusals have the codes and the texts
+// of issue #294's table, which ships them with the accounts' endpoints.
 
 import { NoBody, defineOperation, type Operation } from "@nortfox/contract";
 import { message } from "@nortfox/i18n";
