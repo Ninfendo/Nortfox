@@ -8,7 +8,7 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
 
 ## 1. What holds for every page
 
-- **Standalone.** No app frame. The default look: Nova, Neutral, Inter with headings inherited, compact, with the mode System: each page follows the browser's dark setting, light or dark, and changes with it, with no reload. The owner chose this on 2026-12-05. Both modes hold AA's pairs in [../theming.md](../theming.md#aa-adjustments). Two gaps are known, both under the 3:1 of [README.md](../README.md) rule 5, since `input` and `ring` are adjusted against `background` alone: in dark mode a field's border is 2.76:1 on the card and on a popover, and in light mode the focus ring is 2.55:1 on the server-failed look's tint.
+- **Standalone.** No app frame. The default look: Nova, Neutral, Inter with headings inherited, compact, with the mode System: each page follows the browser's dark setting, light or dark, and changes with it, with no reload. The owner chose this on 2026-12-05. Both modes hold AA's pairs in [../theming.md](../theming.md#aa-adjustments).
 - **Swedish** until the person has signed in, and then the person's language, also on the pages of sections 6 to 9 when the person signs in in another tab. The language follows the session as the page last read it, so the invitation page keeps its language after its own sign-in, until it reads the session again (section 7). No language control for now.
 - **Layout.** The word `NortFox` centred at the top (text, not a link). Below it one column:
 

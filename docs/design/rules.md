@@ -29,7 +29,7 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 - Dates: `2026-11-01`. Whether a date field also accepts shorthands such as `20261101`, `261101` and `1101` follows the screen spec. The voucher screens accept ISO dates only.
 - Amounts in the Swedish form: `1234,5`, `1234.5`, `1 234,50` all become `1 234,50`. In the English form: `1234.5` and `1,234.50` both become `1,234.50`, and `1234,5` gets an inline error.
 - Invalid input stays in the field as typed and gets an inline error.
-- While an amount input has focus, it holds the digits with no group sign, `-1234,50` in the Swedish form and `-1234.50` in the English one. Without focus it shows the amount as every amount on a screen, with the gap from the layout or the comma; a click or Tab opens it. The digits keep their place but for the gaps, so a click opens the text where the person clicked. Where the currency's code follows the amount, it stays beside the text while the person types. Enter reads the text too, and keeps focus.
+- While an amount input has focus, it holds the digits with no group sign, `-1234,50` in the Swedish form and `-1234.50` in the English one. Without focus it shows the amount as every amount on a screen, with the gap from the layout or the comma; a click or Tab opens it. The digits keep their place but for the gaps or the commas, and a click puts the caret beside the digit that the person clicked, on the side that was clicked. Where the currency's code follows the amount, it stays beside the text while the person types. Enter reads the text too, and keeps focus.
 - An amount on a screen is `Amount`, and an input for one is `AmountField`, both in `packages/ui`. No other component formats or reads an amount.
 - Amount inputs read the person's Talformat only. Text that the two forms would read as two different amounts is refused with its own error, for example `1,234` in a currency with three decimals.
 
@@ -171,7 +171,7 @@ Patterns:
 | The server failed | 5xx, timeout | `--destructive-tint` / `--destructive-ink`, `server-off` icon | What did **not** happen, error id | `Försök igen`, `Kopiera fel-ID` |
 | You are offline | No network | `--warning-tint` / `--warning-ink`, `wifi-off` icon, one bar under the top bar, app-wide | What still works, what will sync | None. Disappears by itself |
 
-Validation errors (422) are none of these; they show on the field (section 3). Actions that need a connection show `Kräver anslutning` as their reason while offline.
+Validation errors (422) are none of these; they show on the field (section 3). Actions that need a connection show `Kräver anslutning` as their reason while offline. Where the window is under 12 rem wide, as a phone's is with a font of twice the size, the server-failed look has no icon, and the offline bar has none outside the frame and in the idle warning. The look has less padding there too. So their words have the room, those of a button inside the button, and a word that is still longer than its line breaks.
 
 ## 6. Status
 
@@ -197,7 +197,7 @@ Variants: primary (`--primary`), secondary (`--secondary`), outline (`--border` 
   - Dialog: footer, right-aligned, `Avbryt` left of the primary.
 - **Labels** start with a verb and say what happens: `Bokför`, `Attestera`, `Lås perioden`. Never `Ja`. Where NortFox follows an established accounting workflow, that workflow's own labels and messages are kept as they are, including `OK` in the delete confirmation.
 - **Destructive colour** only on the button that confirms a destructive action, inside the dialog. On the page the same action is an outline button.
-- **Unavailable:** prefer an enabled button that explains on click. If disabled (`aria-disabled`), the reason shows as a tooltip on hover and on focus and is the button's accessible description. By default it stays focusable; whether it is a Tab stop follows the screen spec.
+- **Unavailable:** prefer an enabled button that explains on click. If disabled (`aria-disabled`), the reason shows as a tooltip on hover and on focus and is the button's accessible description. The tooltip stands over the button, clear of its focus ring where the window has the room. A screen can put it under, as the idle warning does, whose offline text stands right above ([app-shell.md](app-shell.md)). By default it stays focusable; whether it is a Tab stop follows the screen spec.
 - **Icon-only** buttons have `aria-label` and a tooltip. Shortcuts show in the tooltip. Whether a view also shows them on screen follows its screen spec; the voucher screens show none.
 
 ### A link to another site
@@ -223,7 +223,7 @@ Dialogs never stack, but for the warning before the idle sign-out, which comes o
 
 ## 9. Keyboard and focus
 
-- **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against the background. Global `:focus-visible` rule. Never removed.
+- **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against each surface that a control sits on: the page, a card, a popover, the muted and the tinted surfaces, the sidebar, and, for a control inside a field, the field's own fill and the one that Chrome and Edge give a field that they have filled in ([theming.md](theming.md#aa-adjustments)). One colour in the whole app, but for the white of BankID's full screen, which has a fixed one ([screens/login.md](screens/login.md#2-brand-buttons-and-qr-codes)). The style Lyra has it inside an entry of a menu or of an open list, whose popup would cut it off ([theming.md](theming.md#styles)). Global `:focus-visible` rule. Never removed. A box that scrolls, such as the page's content or a side panel's, leaves room for the ring of a control that Tab scrolls to, which its edge would cut off.
 - Every page starts with a `Hoppa till innehållet` skip link.
 - Tab order equals visual order, unless the screen spec gives a measured Tab path.
 - One-key shortcuts (one character with no modifier: `?`, `/`, `N`) only fire when focus is not in a field, and only while the person's switch `Kortkommandon med en tangent` is on (WCAG 2.1.4). It is on by default and sits in the Kortkommandon dialog ([app-shell.md](app-shell.md#kortkommandon)). `Ctrl K`, `Ctrl Enter` and `Esc` do not obey it.

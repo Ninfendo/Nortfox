@@ -161,6 +161,35 @@ describe("Sidebar", () => {
     await expect.element(entry).toHaveAttribute("data-size", "sm");
   });
 
+  it("shows the focus ring of every control on an entry from the keyboard, and no ring of the sidebar's own, also where the current entry stands right under it (plan 2.15, #207)", async () => {
+    await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW}>
+        <Sidebar label={MAIN}>
+          <SidebarContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton>{ENTRY}</SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton isActive>{CURRENT}</SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarContent>
+        </Sidebar>
+      </SidebarProvider>,
+    );
+    const [entry, current] = [page.getByRole("button", { name: ENTRY }), page.getByRole("button", { name: CURRENT })];
+    await userEvent.tab();
+    await expect.element(entry).toHaveFocus();
+    const { outlineStyle, outlineWidth, outlineOffset, outlineColor, boxShadow, zIndex, position } = getComputedStyle(entry.element());
+    expect([outlineStyle, outlineWidth, outlineOffset, outlineColor]).toEqual(["solid", "2px", "2px", "oklch(0.7 0 0)"]);
+    expect(boxShadow).not.toMatch(/[1-9]\d*px/u);
+    // The entries of this style stand edge to edge, and the ring is 4 px outside its own: it lies over the next one's fill, not under it.
+    expect(current.element().getBoundingClientRect().top - entry.element().getBoundingClientRect().bottom).toBeLessThan(4);
+    expect([position, Number(zIndex) > 0]).toEqual(["relative", true]);
+    expect(getComputedStyle(current.element()).zIndex).toBe("auto");
+  });
+
   it("follows the open state that the caller holds", async () => {
     const screen = await render(
       <SidebarProvider narrowQuery={NEVER_NARROW} open={false} style={{ minHeight: "10rem" }}>

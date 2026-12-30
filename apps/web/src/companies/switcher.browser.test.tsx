@@ -37,6 +37,7 @@ import { render } from "vitest-browser-react";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded } from "../../test/contrast.ts";
 import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { FOCUS_RING, focusRingOf } from "../../test/focus-ring.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { holdSearchWait } from "../../test/search-wait.ts";
 import { renderSession } from "../../test/session-probe.tsx";
@@ -134,7 +135,15 @@ describe("the company switcher", () => {
     expect(document.documentElement.scrollWidth).toBe(360);
   });
 
-  it("shows its focus with an outline in the system's own colour in a contrast theme, which drops the ring that a shadow draws (rules.md, section 9)", async () => {
+  it("shows the app's one focus ring from the keyboard: the outline in --ring, and no ring of the sidebar's own (rules.md, section 9; #207)", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await expect.element(switcher()).toBeVisible();
+    await userEvent.tab();
+    await expect.element(switcher()).toHaveFocus();
+    expect(focusRingOf(switcher().element())).toEqual(FOCUS_RING);
+  });
+
+  it("shows its focus with an outline in the system's own colour in a contrast theme (rules.md, section 9)", async () => {
     await setForcedColours("active");
     try {
       await renderSwitcher([COMPANY, COMPANY_B]);
@@ -630,6 +639,11 @@ describe("the company switcher", () => {
     await expect.element(search()).toHaveAttribute("aria-invalid", "true");
     const described = document.getElementById(search().element().getAttribute("aria-describedby") ?? "");
     expect(described?.textContent).toBe(detail);
+    // Its border is the error's whole colour, as every field's is (rules.md, section 3; #228): the field has classes of its own.
+    const inkProbe = document.body.appendChild(Object.assign(document.createElement("i"), { className: "text-destructive-ink" }));
+    const { color: ink } = getComputedStyle(inkProbe);
+    inkProbe.remove();
+    await expect.poll(() => getComputedStyle(search().element()).borderColor).toBe(ink);
     expect(page.getByRole("dialog").getByText(t("companies.list-failed")).elements()).toEqual([]);
     expect(page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
   });

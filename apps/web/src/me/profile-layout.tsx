@@ -11,7 +11,8 @@
 // #243), from the session, which a change of it updates at once, and "Logga
 // ut", the tab's one logout (app/logout.tsx). A company name that is
 // wider than its place ends in an ellipsis, and a tip shows it whole then,
-// on hover and on focus. The words back to the picker, which are the page's
+// on hover and on focus. The tip takes no pointer, since it can lie over
+// "Logga ut". The words back to the picker, which are the page's
 // own, break onto more lines. A person's name shows whole: it breaks in at
 // most half the bar, and under 768 px on a line of its own, so the link back
 // and "Logga ut" keep their places. With a large font in the browser the
@@ -59,6 +60,7 @@ import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { OfflineBar } from "../app/offline-bar.tsx";
 import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
+import { SkipLink } from "../app/skip-link.tsx";
 import type { Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
 import { LanguageLookProvider } from "./shared/language-look.ts";
@@ -106,12 +108,7 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
   return (
     <TooltipProvider>
       <div className="min-h-svh bg-background text-foreground">
-        <a
-          href="#content"
-          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
-        >
-          {t("outside.skip")}
-        </a>
+        <SkipLink />
         <header className="@container">
           {/* The width in rem follows the browser's font size, and the window's does not: 42rem is less than any window of 768 px with a font of 16 px. */}
           <div className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-4 py-2 min-[768px]:@2xl:grid min-[768px]:@2xl:grid-cols-[minmax(0,1fr)_fit-content(50%)_auto]">
@@ -158,6 +155,7 @@ function BackLink({ company }: { readonly company: Company | undefined }) {
   const text = company === undefined ? t("me.page.back-to-picker") : t("me.page.back-to-company", { company: company.name });
   return (
     <Tooltip
+      disableHoverablePopup
       open={shown}
       onOpenChange={(open) => {
         // Only a name that the ellipsis cuts needs a tip.
@@ -173,7 +171,8 @@ function BackLink({ company }: { readonly company: Company | undefined }) {
           {text}
         </span>
       </TooltipTrigger>
-      <TooltipContent side="bottom" align="start">
+      {/* No wider than the window leaves room for: 20 rem and the margin that Base UI keeps are more than a window of 320 px. */}
+      <TooltipContent side="bottom" align="start" className="max-w-[min(20rem,var(--available-width))]">
         <span className="wrap-anywhere">{text}</span>
       </TooltipContent>
     </Tooltip>

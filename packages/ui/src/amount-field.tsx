@@ -16,14 +16,24 @@
 // then. The shown amount is for the eye alone and takes no pointer, so a
 // click on it opens the input, as Tab does. While the input shows its own
 // text, the code stands where the amount has it, and the text ends before it
-// either way. So the digits keep their place, but for the gaps, and a click
-// opens the text where the person clicked. The input fills the box, the
-// code's place too, so its focus ring goes around the whole. The box is drawn
-// by the style's input group, so its border and its ring are there either
-// way. It is 144 px wide (rules.md, section 3), in a Field too, and as wide as
-// its amount when that needs more, so no digit and no minus is ever cut. The
-// amount keeps its place, unseen, while the input is open, so the box stands
-// still.
+// either way. So the digits keep their place, but for the gaps and the group
+// signs, which are in the shown amount alone. A click that opens the text
+// therefore puts the caret beside the digit that the person clicked, on the
+// side of it that was clicked (caretAt). It does so once the mouse is up,
+// and only where it came up on the same side of the same digit
+// (caretAfterPress): a drag selects as in any field, from the place that the
+// browser gave the press, and a caret that is put while the button is down
+// would take that place away. The click that brings the window back to the
+// field puts its caret so too: the browser gives the field its focus first
+// then, which opens it, and tells of the press right after. It tells of a
+// finger's tap as of a mouse's press too, but only as the finger lifts, so
+// what counts is how soon after the focus the pointer landed. The input
+// fills the box, the code's place too, so its focus ring goes around the
+// whole. The box is drawn by the style's input group, so its border and its
+// ring are there either way. It is 144 px wide (rules.md, section 3), in a
+// Field too, and as wide as its amount when that needs more, so no digit and
+// no minus is ever cut. The amount keeps its place, unseen, while the input
+// is open, so the box stands still.
 //
 // One line stands under the box: the field's own error, or the caller's of an
 // amount that reads well, such as the server's refusal of it, or else the
@@ -91,6 +101,9 @@ interface Shape {
   readonly line: Line | undefined;
 }
 
+/** How soon after the window's return a pointer lands that brought the window back, in milliseconds: the browser tells of both at once. */
+const SAME_PRESS_MS = 100;
+
 /** What ends a press of the mouse: one that drags something, such as a link, ends with dragend alone, and one that opens a menu may have no mouseup. */
 const PRESS_ENDS = ["mouseup", "dragend", "contextmenu"] as const;
 
@@ -147,6 +160,60 @@ function read(text: string, currency: string, form: NumberForm): { readonly valu
   return reading.ok ? { value: reading.minor, error: undefined } : { value: undefined, error: reading.code };
 }
 
+/**
+ * Where in `digits`, the input's text, a press at `x` px on the amount that
+ * `shown` shows puts the caret: after each character of it whose middle is
+ * left of the press. A group sign and the currency's code are not in the text.
+ */
+function caretAt(x: number, shown: Element, digits: string): number {
+  const texts = document.createTreeWalker(shown, NodeFilter.SHOW_TEXT);
+  const character = document.createRange();
+  let read = 0;
+  let caret = 0;
+  while (texts.nextNode()) {
+    const text = texts.currentNode as Text;
+    for (let at = 0; at < text.length && read < digits.length; at += 1) {
+      if (text.data[at] === digits[read]) {
+        read += 1;
+        character.setStart(text, at);
+        character.setEnd(text, at + 1);
+        const { left, right } = character.getBoundingClientRect();
+        if ((left + right) / 2 < x) {
+          caret = read;
+        }
+      }
+    }
+  }
+  return caret;
+}
+
+/**
+ * Puts the caret where a press at `x` px on the amount that `shown` shows
+ * wants it, once the mouse comes up at the same place in the digits, also
+ * when it moved a little on the way. A release at another place ends a drag,
+ * and what the browser selected by it stays. The next press drops what the
+ * last one still waits for: the second one of a double-click selects.
+ */
+function caretAfterPress(input: HTMLInputElement, shown: Element, x: number): void {
+  const digits = input.value;
+  const caret = caretAt(x, shown, digits);
+  let wait: number | undefined;
+  const up = (event: MouseEvent) => {
+    if (caretAt(event.clientX, shown, digits) === caret) {
+      // The browser may put its own caret as late as at the release, right after mouseup.
+      wait = window.setTimeout(() => {
+        input.setSelectionRange(caret, caret);
+      });
+    }
+  };
+  const next = () => {
+    window.clearTimeout(wait);
+    window.removeEventListener("mouseup", up, true);
+  };
+  window.addEventListener("mouseup", up, { capture: true, once: true });
+  window.addEventListener("mousedown", next, { capture: true, once: true });
+}
+
 /** The line under the box: the error, if there is one, in the help text's place. */
 function lineOf(error: string | undefined, hint: string | undefined): Line | undefined {
   if (error !== undefined) {
@@ -176,6 +243,12 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
   const codeId = useId();
   const lineId = useId();
   const [focused, setFocused] = useState(false);
+  const drawn = useRef<HTMLSpanElement>(null);
+  // Whether the window took the focus away with it, which the field gets back at the window's return; and when that last opened the field over the shown amount, by the event's clock.
+  const away = useRef(false);
+  const openedAt = useRef(Number.NEGATIVE_INFINITY);
+  // When the pointer of the press that runs landed, which is long before its mousedown for a finger. A press by an assistive tool may have none.
+  const landedAt = useRef<number | undefined>(undefined);
   const [typed, setTyped] = useState<Typed | undefined>(undefined);
   // React renders again at once, so a text that the caller's own value took the place of never shows again.
   if (typed !== undefined && typed.value !== value) {
@@ -203,7 +276,7 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
       {/* A field that is disabled is dimmed as a whole, once: some of the styles do so themselves. */}
       <span data-slot="input-group" className="cn-input-group group/input-group relative flex w-full min-w-fit items-center has-disabled:opacity-50">
         {amount !== undefined && (
-          <span aria-hidden className={cn("cn-input cn-input-group-input pointer-events-none flex h-full flex-1 items-center justify-end", !shows && "invisible")}>
+          <span ref={drawn} aria-hidden className={cn("cn-input cn-input-group-input pointer-events-none flex h-full flex-1 items-center justify-end", !shows && "invisible")}>
             <Amount minor={amount} currency={currency} allSek={allSek} />
           </span>
         )}
@@ -221,10 +294,26 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
           onChange={(event) => {
             setTyped({ text: event.target.value, error: own, value });
           }}
-          onFocus={() => {
+          onPointerDown={({ timeStamp }) => {
+            landedAt.current = timeStamp;
+          }}
+          onMouseDown={({ button, clientX, currentTarget, shiftKey, timeStamp }) => {
+            // The amount keeps its place while it does not show, so a field that the window's return has just opened is measured as it was. The focus may come after the pointer too. A press with Shift selects.
+            if (button === 0 && !shiftKey && (shows || (landedAt.current ?? timeStamp) - openedAt.current < SAME_PRESS_MS) && drawn.current !== null) {
+              caretAfterPress(currentTarget, drawn.current, clientX);
+            }
+            openedAt.current = Number.NEGATIVE_INFINITY;
+            landedAt.current = undefined;
+          }}
+          onFocus={({ timeStamp }) => {
+            if (shows && away.current) {
+              openedAt.current = timeStamp;
+            }
             setFocused(true);
           }}
-          onBlur={() => {
+          onBlur={({ currentTarget }) => {
+            // The page still names the field as its active element when the window has gone.
+            away.current = document.activeElement === currentTarget;
             setFocused(false);
             settle();
           }}

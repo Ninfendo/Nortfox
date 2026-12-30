@@ -12,18 +12,14 @@
 // scrolls sideways; only the picker's rows cut a long company name.
 
 import type { ReactNode } from "react";
+import { SkipLink } from "./skip-link.tsx";
 import { useTexts } from "./texts.tsx";
 
 export function OutsidePage({ children, wide = false, consent = false }: { readonly children: ReactNode; readonly wide?: boolean; readonly consent?: boolean }) {
   const { t } = useTexts();
   return (
     <div className="min-h-svh bg-background text-foreground">
-      <a
-        href="#content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
-      >
-        {t("outside.skip")}
-      </a>
+      <SkipLink />
       <p className="pt-6 text-center text-xl font-semibold min-[600px]:pt-10">{t("app.name")}</p>
       <main
         id="content"

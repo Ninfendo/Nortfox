@@ -3,11 +3,11 @@
 // The frame with the keyboard alone, through Caddy (issue #13, I37; plan
 // 2.15; docs/design/rules.md, section 9). "Hoppa till innehållet" is the
 // first Tab stop, and moves focus to the content. Every control that Tab
-// reaches shows one ring of at least 2 px, in its full colour: outside the
-// sidebar the global :focus-visible outline, solid, 2 px from the edge, in
-// --ring; in the sidebar the sidebar's own ring, a box-shadow in
-// --sidebar-ring, with no outline beside it. A fainter shadow that a style
-// adds, such as Nova's ring at half its colour, does not count. So it is in
+// reaches, in the sidebar too, shows one ring of at least 2 px, in its full
+// colour: the global :focus-visible outline, solid, 2 px from the edge, in
+// --ring, with no second ring beside it that a box-shadow draws (#207). A
+// fainter shadow that a style adds, such as Nova's ring at half its colour,
+// does not count. So it is in
 // the frame, on the login page, on the company picker's page, in the
 // switcher's popover, in the side panel "Utseende" and on "Mitt utseende",
 // where each setting is one Tab stop. The company switcher puts focus in its search, Down
@@ -46,7 +46,7 @@ declare global {
   }
 }
 
-/** What has focus, and how its ring is drawn: its outline, its box-shadows, and --ring and --sidebar-ring as the page computes them. */
+/** What has focus, and how its ring is drawn: its outline, its box-shadows, and --ring as the page computes it. */
 interface Focused {
   readonly what: string;
   /** Its number on the page as it stands: two controls may have one name, as the toggles of two passwords do. */
@@ -55,7 +55,6 @@ interface Focused {
   readonly outline: { readonly style: string; readonly width: number; readonly offset: string; readonly colour: string };
   readonly shadows: readonly { readonly colour: string; readonly spread: number }[];
   readonly ring: string;
-  readonly sidebarRing: string;
 }
 
 /** What has focus, once its ring has stopped moving, or undefined when it is the body. */
@@ -110,20 +109,14 @@ async function focused(page: Page): Promise<Focused | undefined> {
       outline: { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth), offset: style.outlineOffset, colour: style.outlineColor },
       shadows,
       ring: colourOf("--ring"),
-      sidebarRing: colourOf("--sidebar-ring"),
     };
   });
 }
 
-/** What is wrong with a control's ring, or undefined when it is the one ring that its place asks for. */
-function ringProblem({ inSidebar, outline, shadows, ring, sidebarRing }: Focused): string | undefined {
-  const outlined = outline.style !== "none" && outline.colour !== "rgba(0, 0, 0, 0)";
-  if (inSidebar) {
-    const rings = shadows.filter((shadow) => shadow.spread >= 2 && shadow.colour === sidebarRing);
-    if (outlined) {
-      return `an outline, ${outline.style} in ${outline.colour}, beside the sidebar's ring`;
-    }
-    return rings.length === 1 ? undefined : `${String(rings.length)} rings of 2 px or more in --sidebar-ring (${sidebarRing}), and the shadows ${JSON.stringify(shadows)}`;
+/** What is wrong with a control's ring, or undefined when it is the app's one ring. */
+function ringProblem({ outline, shadows, ring }: Focused): string | undefined {
+  if (shadows.some((shadow) => shadow.spread >= 2 && shadow.colour === ring)) {
+    return `a second ring in --ring (${ring}), of the shadows ${JSON.stringify(shadows)}`;
   }
   return outline.style === "solid" && outline.width >= 2 && outline.offset === "2px" && outline.colour === ring
     ? undefined
@@ -198,10 +191,14 @@ test("puts the skip link first, and one ring of at least 2 px in its full colour
   expect(walked.seen.length).toBeGreaterThanOrEqual(6);
   expect(walked.inSidebar).toBeGreaterThanOrEqual(4);
   expect(walked.weak).toEqual([]);
-  // The check sees a lost outline outside the sidebar, and a sidebar ring at half its colour: each fails it.
-  for (const [control, lose] of [
-    [page.getByRole("button", { name: t("frame.menu"), exact: true }), "outline"],
-    [page.locator("[data-sidebar=footer]").getByRole("button"), "shadow"],
+  // The check sees a lost outline, a second ring beside it, and a ring at half its colour, in the sidebar and outside it: each fails it.
+  const outside = page.getByRole("button", { name: t("frame.menu"), exact: true });
+  const inside = page.locator("[data-sidebar=footer]").getByRole("button");
+  for (const [control, property, value] of [
+    [outside, "outline-style", "none"],
+    [inside, "outline-style", "none"],
+    [inside, "box-shadow", "0 0 0 2px var(--sidebar-ring)"],
+    [inside, "outline-color", "color-mix(in oklab, var(--ring) 50%, transparent)"],
   ] as const) {
     await control.evaluate((element: HTMLElement) => {
       element.focus();
@@ -210,19 +207,17 @@ test("puts the skip link first, and one ring of at least 2 px in its full colour
     const before = await focused(page);
     expect(before?.what).toBeDefined();
     expect(before === undefined ? "nothing has focus" : ringProblem(before)).toBeUndefined();
-    await control.evaluate((element: HTMLElement, how) => {
-      if (how === "outline") {
-        element.style.outlineStyle = "none";
-      } else {
-        element.style.boxShadow = "0 0 0 2px color-mix(in oklab, var(--sidebar-ring) 50%, transparent)";
-      }
-    }, lose);
+    await control.evaluate(
+      (element: HTMLElement, [name, set]) => {
+        element.style.setProperty(name, set);
+      },
+      [property, value] as const,
+    );
     const after = await focused(page);
     expect(after === undefined ? undefined : ringProblem(after)).toBeDefined();
-    await control.evaluate((element: HTMLElement) => {
-      element.style.removeProperty("outline-style");
-      element.style.removeProperty("box-shadow");
-    });
+    await control.evaluate((element: HTMLElement, name) => {
+      element.style.removeProperty(name);
+    }, property);
   }
   // The skip link moves focus to the content.
   await page.reload();

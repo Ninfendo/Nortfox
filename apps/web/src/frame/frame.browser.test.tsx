@@ -13,7 +13,9 @@
 // shows as a tooltip, and so do the names on the company switcher's and the
 // user menu's buttons, which stay inside the sidebar.
 // The sidebar and the padding follow 768 px with a larger default font
-// too, where Tailwind's md, 48rem, would move.
+// too, where Tailwind's md, 48rem, would move. With a font so large that the
+// page has a phone's room for its text, under 30 rem of window, the content
+// has a phone's padding from 768 px as well.
 // The current entry is found as the routes match an address, with a
 // trailing slash or in another letter case too, and stays marked in a
 // contrast theme. A failed logout shows its
@@ -36,13 +38,14 @@ import { DEFAULT_APPEARANCE } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { initialsOf } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_LINKS, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded } from "../../test/contrast.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
+import { goOffline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
@@ -254,7 +257,7 @@ describe("the frame", () => {
       await expect.element(current).toHaveFocus();
       const { outlineStyle, outlineWidth, outlineOffset, boxShadow } = getComputedStyle(current.element());
       expect([outlineStyle, outlineWidth, outlineOffset]).toEqual(["solid", "2px", "2px"]);
-      // One ring: the sidebar's own is a shadow, which a contrast theme takes away, but not from what keeps its colours.
+      // One ring: the style's own is a shadow, which a contrast theme takes away, but not from what keeps its colours.
       expect(boxShadow).not.toMatch(/[1-9]\d*px/u);
     } finally {
       await setForcedColours("none");
@@ -298,6 +301,25 @@ describe("the frame", () => {
     await expect.element(toggle(t("frame.open-menu"))).toBeVisible();
     await expect.poll(() => padding("main")).toBe(`${String(rem)}px`);
     expect(padding("header")).toBe(`${String(0.5 * rem)}px`);
+  });
+
+  it("pads the content and the offline bar as under 768 px in a wider window with a font so large that it is under 30 rem wide (app-shell.md, #252)", async () => {
+    await setDefaultFontSize(32);
+    await page.viewport(960, 800);
+    await renderFrame("/", []);
+    await expect.element(switcher()).toBeVisible();
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+      window.dispatchEvent(new Event("online"));
+    });
+    goOffline();
+    await expect.element(page.getByText(t("frame.offline"))).toBeVisible();
+    const paddings = () => ["main", "[data-look=offline]"].map((selector) => getComputedStyle(document.querySelector(selector) ?? document.body).paddingLeft);
+    expect(paddings()).toEqual(["48px", "48px"]);
+    for (const width of [959, 768]) {
+      await page.viewport(width, 800);
+      await expect.poll(paddings, { message: `${String(width)} px` }).toEqual(["32px", "32px"]);
+    }
   });
 
   it("collapses the sidebar to its icons with Meny from 768 px (D54)", async () => {
