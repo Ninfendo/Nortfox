@@ -246,6 +246,35 @@ describe("an e-mail address", () => {
     expect(emailAddress().safeParse(address).success).toBe(true);
   });
 
+  it.each([emailAddress, identityAddress, invitedAddress])("ends at the length when it is too long, so no later rule is checked: %o", (address) => {
+    const codes = (text: string) => address().safeParse(text).error?.issues.map(({ code }) => code);
+    expect(codes(`${"a".repeat(300)}@example.com`)).toEqual(["too_big"]);
+    expect(codes(`anna.lind@1.${"b".repeat(60)}.${LONG_DOMAIN}`)).toEqual(["too_big"]);
+    expect(codes(`\0${"a".repeat(300)}`)).toEqual(["invalid_format", "too_big"]);
+  });
+
+  it("counts characters, and not the units that a letter is stored in", () => {
+    // U+10300 and U+20000 are one character each, and two units.
+    const address = `${"\u{10300}".repeat(64)}@${LONG_DOMAIN}`;
+    expect([Array.from(address).length, address.length]).toEqual([254, 318]);
+    expect(emailAddress().parse(address)).toBe(address);
+    expect(identityAddress().parse(address)).toBe(address);
+    expect(emailAddress().safeParse(`${address}m`).error?.issues.map(({ code }) => code)).toEqual(["too_big"]);
+    const wide = `anna@${[...Array.from({ length: 4 }, () => "\u{20000}".repeat(10)), "example.com"].join(".")}`;
+    expect(invitedAddress().parse(wide)).toBe(wide);
+  });
+
+  it("counts the characters of the stored form too, where NFC makes one letter two", () => {
+    // U+0958 is one character as it is sent, and two in NFC.
+    const fits = `a@${"\u{20000}".repeat(60)}.${"\u{20000}".repeat(60)}.${"\u0958".repeat(7)}.se`;
+    const stored = fits.normalize("NFC");
+    expect([fits.length, stored.length, Array.from(stored).length]).toEqual([254, 261, 141]);
+    expect(invitedAddress().parse(fits)).toBe(stored);
+    const long = `${"\u{10300}".repeat(62)}@\u0958.${LONG_DOMAIN}`;
+    expect([Array.from(long).length, Array.from(long.normalize("NFC")).length]).toEqual([254, 255]);
+    expect(emailAddress().safeParse(long).success).toBe(false);
+  });
+
   it("names its domain as it is written: the labels in Unicode, or in ASCII, in any letter case", () => {
     expect(writtenAsMailed("exämple.test")).toBe(true);
     expect(writtenAsMailed("ExÄmple.TEST")).toBe(true);

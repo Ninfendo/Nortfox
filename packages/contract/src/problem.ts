@@ -7,10 +7,11 @@
  * of the request's person, and in Swedish when the request names none.
  *
  * A request that does not fit its operation gets one problem with a field
- * problem per field. Each field problem has a JSON Pointer (RFC 6901) into
- * the operation's flat input: the one object an MCP tool takes, with the
- * path parameters, the query parameters, the body's fields and, for a write,
- * `idempotencyKey`. So a field problem is the same by REST and by MCP.
+ * problem per field, up to FIELD_PROBLEMS_MAX of them. Each field problem has
+ * a JSON Pointer (RFC 6901) into the operation's flat input: the one object
+ * an MCP tool takes, with the path parameters, the query parameters, the
+ * body's fields and, for a write, `idempotencyKey`. So a field problem is the
+ * same by REST and by MCP.
  */
 
 import { z } from "zod";
@@ -165,6 +166,9 @@ export const FieldProblem = z
 
 export type FieldProblem = z.infer<typeof FieldProblem>;
 
+/** The most field problems that one answer names: the first ones, in the order they were found. */
+export const FIELD_PROBLEMS_MAX = 100;
+
 export const Problem = z
   .strictObject({
     type: z.string().meta({ description: "A URI for the kind of problem. NortFox sends about:blank, and the code says what went wrong." }),
@@ -174,7 +178,10 @@ export const Problem = z
       description: "What went wrong, in a sentence in the language of the request's person: sv or en, and Swedish when the request names no person.",
     }),
     code: z.string().meta({ description: "What went wrong, as a stable kebab-case code. Clients rely on this." }),
-    errors: z.array(FieldProblem).optional().meta({ description: "For invalid-request: what is wrong with each field." }),
+    errors: z
+      .array(FieldProblem)
+      .optional()
+      .meta({ description: `For invalid-request: what is wrong with each field, the first ${String(FIELD_PROBLEMS_MAX)} when there are more.` }),
     permission: z.string().optional().meta({ description: "For permission-missing: the permission the operation needs." }),
     scope: z.string().optional().meta({ description: "For scope-missing: the scope the operation needs, which the token lacks." }),
     answer: Facts.optional().meta({
@@ -412,12 +419,14 @@ function mapIssue(issue: Exclude<z.core.$ZodIssue, z.core.$ZodIssueUnrecognizedK
  * with `reportInput: true`: a field issue then holds the value received, and
  * a missing field is told from one of the wrong type. A field issue names
  * its field by its pointer and its text by its id, and no surface, so the
- * same input gives the same problem by REST and by MCP.
+ * same input gives the same problem by REST and by MCP. Of one object's
+ * unknown fields it names the first FIELD_PROBLEMS_MAX, as an answer holds no
+ * more.
  */
 export function fieldIssues(issues: readonly z.core.$ZodIssue[]): FieldIssue[] {
   return issues.flatMap((issue): FieldIssue[] => {
     if (issue.code === "unrecognized_keys") {
-      return issue.keys.map((key) => fieldIssue("unknown-field", jsonPointer([...issue.path, key])));
+      return issue.keys.slice(0, FIELD_PROBLEMS_MAX).map((key) => fieldIssue("unknown-field", jsonPointer([...issue.path, key])));
     }
     const { text, data } = mapIssue(issue);
     const value = jsonScalar(issue.input);
