@@ -278,16 +278,18 @@ describe("while a start runs, and while the browser leaves", () => {
     await shown(() => Promise.resolve({ location: LOCATION }));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     (row(FIRST).element() as HTMLElement).click();
-    // expect.poll waits by the real clock. vi.waitFor would move the made-up one at each look, past the moment that is looked at here.
-    await expect.poll(() => went).toHaveLength(1);
-    await drawn();
+    // expect.poll and vi.waitFor move the made-up clock at each look that fails. So each wait here is for the page to be drawn, until the timer runs.
+    do {
+      await drawn();
+    } while (vi.getTimerCount() === 0);
+    expect(went).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(CALL_TIMEOUT_MS - 1);
     await drawn();
     expect(busyRows()).toEqual([FIRST]);
     await vi.advanceTimersByTimeAsync(1);
-    await expect.poll(busyRows).toEqual([]);
     vi.useRealTimers();
+    await expect.poll(busyRows).toEqual([]);
     await press(FIRST);
     await expect.poll(() => went).toHaveLength(2);
   });

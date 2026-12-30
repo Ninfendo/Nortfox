@@ -881,6 +881,57 @@ describe("Avbryt on the link page", () => {
     expect(allStatuses()).toBe("");
   });
 
+  it("while the link runs says nothing at the next visit of a link that another tab has taken away by then", async () => {
+    const { answers, server } = await runs();
+    await userEvent.click(cancel());
+    await expect.element(card(LINKS)).toBeVisible();
+    await leavesProfile();
+    answers();
+    await aWhile();
+    server.becomes({ ...server.me(), oidcLinks: [] });
+    await comesBack();
+    await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
+    await aWhile();
+    expect(allStatuses()).toBe("");
+  });
+
+  it("while the link runs says nothing of one that another tab takes away before getMe is read again", async () => {
+    const { answers, server } = await runs();
+    await userEvent.click(cancel());
+    await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
+    const reads = server.getMe.mock.calls.length;
+    answers();
+    server.becomes({ ...server.me(), oidcLinks: [] });
+    await expect.poll(() => server.getMe.mock.calls.length).toBeGreaterThan(reads);
+    await aWhile();
+    expect(rowOf("Google")).toEqual(NOT_LINKED);
+    expect(allStatuses()).toBe("");
+  });
+
+  it("while the link runs lets the visit that the browser's Back leads to say it as the row says so, and not beside what the page had read before", async () => {
+    const server = serverWith();
+    const reads: (() => void)[] = [];
+    let slow = false;
+    const { answers } = await runs(server, { getMe: () => (slow ? new Promise((resolve) => reads.push(() => { resolve(server.me()); })) : Promise.resolve(server.me())) });
+    await userEvent.click(cancel());
+    await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
+    await leavesProfile();
+    slow = true;
+    answers();
+    await aWhile();
+    history.back();
+    await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
+    const seen = watchesRow("Google");
+    await expect.poll(() => reads.length).toBeGreaterThan(0);
+    await aWhile();
+    expect(allStatuses()).toBe("");
+    for (const read of reads) {
+      read();
+    }
+    await expect.element(said(LINKED_ALONE)).toBeVisible();
+    expect(seen.filter(([, text]) => text !== "")).toEqual([[IS_LINKED[0], LINKED_ALONE]]);
+  });
+
   it("while the link runs says nothing of one that is then refused: the person gave up on it", async () => {
     const { refuses } = await runs();
     await userEvent.click(cancel());
@@ -939,6 +990,20 @@ describe("getMe that fails after the link", () => {
     answers();
     await expect.element(said(LINKED_ALONE)).toBeVisible();
     expect(allStatuses()).toBe(LINKED_ALONE);
+  });
+
+  it("lets Kopplade konton say it with no label while the browser is offline, and no longer once getMe tells that another tab has unlinked it", async () => {
+    const { answers, server } = await runs();
+    await userEvent.click(cancel());
+    await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
+    goOffline();
+    answers();
+    await expect.element(said(LINKED_ALONE)).toBeVisible();
+    expect(rowOf("Google")).toEqual(NOT_LINKED);
+    server.becomes({ ...server.me(), oidcLinks: [] });
+    goOnline();
+    await expect.poll(allStatuses).toBe("");
+    expect(rowOf("Google")).toEqual(NOT_LINKED);
   });
 
   it("lets the section that the person goes to meanwhile say it", async () => {

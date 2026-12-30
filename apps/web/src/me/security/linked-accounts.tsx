@@ -27,7 +27,8 @@
 //
 // What the card says of an account waits for its row to say the same, which
 // comes a moment after the change, so the two change as one, and a card that
-// goes with its last row leaves the words to the page's notice alone. Once
+// goes with its last row leaves the words to the page's notice alone. They wait
+// for no row while getMe cannot be read, since the row is old then. Once
 // the row says the opposite, or names another account, as after a change in
 // another tab, the words go, and do not come back.
 //
@@ -120,11 +121,13 @@ export interface LinkedAccountsProps {
   readonly session: Session;
   /** The person's links, as getMe gives them; the contract lets an answer lack them. */
   readonly links: readonly OidcLink[] | undefined;
+  /** Whether the last read of getMe failed, or waits for the connection: the links are then those of an earlier one. */
+  readonly unread: boolean;
   readonly methods: UseQueryResult<LoginMethods>;
   readonly showMeanwhile: ShowMeanwhile<Me>;
 }
 
-export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: LinkedAccountsProps) {
+export function LinkedAccounts({ session, links = [], unread, methods, showMeanwhile }: LinkedAccountsProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const client = useClient();
@@ -172,8 +175,8 @@ export function LinkedAccounts({ session, links = [], methods, showMeanwhile }: 
   if (!agrees && told !== undefined && agreed === told) {
     forget();
   }
-  /** Whether the words wait for the row. A link whose label could not be read has no row to wait for. */
-  const isEarly = told !== undefined && !agrees && (told.of?.linked !== true || told.account !== undefined);
+  /** Whether the words wait for the row. While getMe cannot be read, the row cannot say what became of the account, so the words do not wait. */
+  const isEarly = told !== undefined && !agrees && !unread;
   /** The link page's link is made: the card says it with the account's label, once getMe gives it. */
   const says = async ({ provider, name }: Provider) => {
     const ofProvider = (link: OidcLink) => link.provider === provider;

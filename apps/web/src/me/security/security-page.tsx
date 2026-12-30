@@ -54,7 +54,7 @@ export function SecurityPage({ session }: { readonly session: Session }) {
           <TwoStepCard session={session} twoStep={twoStep} showMeanwhile={showMeanwhile} />
           <AuthenticatorCard session={session} />
           <RecoveryCard session={session} personalIdentityNumber={personalIdentityNumber} />
-          <LinkedAccounts session={session} links={oidcLinks} methods={methods} showMeanwhile={showMeanwhile} />
+          <LinkedAccounts session={session} links={oidcLinks} unread={me.isError || me.isPaused} methods={methods} showMeanwhile={showMeanwhile} />
         </>
       )}
     </ReadPlace>
