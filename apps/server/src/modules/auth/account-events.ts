@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Kontoaktivitet (access.account_events): the person's own events across
-// companies, the 100 latest of which the person reads with listMyActivity
-// (modules/users/activity.ts). The purge keeps the failed sign-ins of the
-// last hour past those 100, since a failed sign-in's entry in the
-// behandlingshistorik counts them. A person table: the app adds an event
+// companies, which the person reads with listMyActivity: the 100 latest of
+// every kind, or the 100 latest of those that the page Kontoaktivitet lists
+// (modules/users/activity.ts). The page lists every event but a logout and a
+// sign-in that neither failed nor was on a new device, and the database has
+// that rule, access.is_listed_event. The purge keeps both hundreds, and past
+// them the failed sign-ins of the last hour, since a failed sign-in's entry
+// in the behandlingshistorik counts them. A person table: the app adds an event
 // only in a transaction whose actor is that person. A failed sign-in's actor
 // is the identity whose identifier was tried (choice 7), so its entry is
 // found under that person.
@@ -19,6 +22,10 @@
 //   signInApplication), ipAddress
 //   when the server knows it, outcome (succeeded or failed), and for an OIDC
 //   sign-in provider, the provider's id, and accountLabel, the link's label.
+//   One that made its device says device, new, with the device's browser and
+//   platform, two codes from the contract's lists (addSignIn). One on a
+//   device that the person had says nothing of it. Neither does a failed
+//   one, which is on no device.
 //   A wrong password, a wrong TOTP code and a wrong password at the first
 //   BankID login's password step are each a failed sign-in.
 // - sign-in-locked: step (password or totp) and until, when the step opens
@@ -80,6 +87,7 @@ import type { SignInMethod } from "../../api/context.ts";
 import { tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, type Channel, type Database, type Queryable } from "../../db/database.ts";
 import { WEB, addFailedSignInEntries, applicationDetails, type SignInApplication } from "../audit/entries.ts";
+import type { OpenedSession } from "./sign-in.ts";
 
 /** The details of a change of the person's login data: the address it came from, when the server knows it, and the change's own facts. */
 export function changeDetails(request: RequestFacts, facts: AccountEventDetails = {}): AccountEventDetails {
@@ -97,6 +105,17 @@ export interface AccountEvent {
 /** Adds an event to the Kontoaktivitet of the transaction's person. */
 export async function addAccountEvent(tx: Queryable, identityId: string, event: AccountEvent): Promise<void> {
   await tx.query("INSERT INTO access.account_events (identity_id, kind, details) VALUES ($1, $2, $3)", [identityId, event.kind, event.details]);
+}
+
+/**
+ * Adds the event of a sign-in that passed: `details`, as signInDetails gives
+ * them, and what tells of its device when the sign-in made it. The device
+ * stands in the person's own event alone, and not in signInDetails: those go
+ * to the behandlingshistorik too when a sign-in fails, and a person's devices
+ * say nothing of how the bookkeeping was handled (issue 247, point 31).
+ */
+export async function addSignIn(tx: Queryable, identityId: string, { newDevice }: OpenedSession, details: AccountEventDetails): Promise<void> {
+  await addAccountEvent(tx, identityId, { kind: "sign-in", details: { ...details, ...(newDevice === undefined ? {} : { device: "new", ...newDevice }) } });
 }
 
 /** The lookups of a client by its live authorization request, by the request's own id and by its row id, for each kind of client. */

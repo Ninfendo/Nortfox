@@ -6,11 +6,11 @@
 import type { CallOptions, Send, WriteOptions } from "./runtime.ts";
 
 /**
- * Kontoaktivitet: the signed-in person's own events across companies, the 100 latest.
+ * Kontoaktivitet: the signed-in person's own events across companies, the 100 latest of the list that the call asks for.
  */
 export interface AccountActivity {
   /**
-   * The person's 100 latest events, the newest first.
+   * The 100 latest events of the list, the newest first.
    */
   readonly events: readonly AccountEvent[];
 }
@@ -62,6 +62,18 @@ export interface AccountEventDetails {
    * Whether a sign-in succeeded or failed.
    */
   readonly outcome?: "succeeded" | "failed";
+  /**
+   * new on a sign-in that was on a new device: a browser that NortFox did not know for the person. Left out on every other.
+   */
+  readonly device?: "new";
+  /**
+   * The new device's browser, as the browser told of itself. A browser can lie, so nothing is decided from it.
+   */
+  readonly browser?: "edge" | "opera" | "samsung" | "firefox" | "chrome" | "safari" | "unknown";
+  /**
+   * The new device's kind, as the browser told of itself. mac with the browser safari or unknown can also be an iPad.
+   */
+  readonly platform?: "iphone" | "ipad" | "android-phone" | "android-tablet" | "windows" | "chromeos" | "mac" | "linux" | "unknown";
   /**
    * The sign-in step that a lock stopped.
    */
@@ -2480,7 +2492,7 @@ export interface Operations {
   /**
    * Read your Kontoaktivitet
    *
-   * Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data and of their language, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.
+   * Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data and of their language, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. With list short it gives the 100 latest of the events that the page Kontoaktivitet lists: every one but a logout, and a sign-in that neither failed nor says that its device was new. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `GET /v1/me/activity`
    *
@@ -2492,7 +2504,15 @@ export interface Operations {
    *
    * The answer holds personal data: `/events/*\/details/accountLabel`.
    */
-  listMyActivity(options?: CallOptions): Promise<AccountActivity>;
+  listMyActivity(
+    input?: {
+      /**
+       * Which events to give: full, the 100 latest of every kind, which is also given without it, or short, the 100 latest of those that the page Kontoaktivitet lists. short leaves out each logout, and each sign-in that neither failed nor says that its device was new.
+       */
+      readonly list?: "short" | "full";
+    },
+    options?: CallOptions,
+  ): Promise<AccountActivity>;
 
   /**
    * Read your appearance
@@ -3677,7 +3697,7 @@ export function createOperations(send: Send): Operations {
     getMe: async (options) => (await send({ method: "GET", path: "/v1/me" }, undefined, options)) as Me,
     deleteMe: async (input, options) => { await send({ method: "DELETE", path: "/v1/me", body: true, key: true, answer: "none" }, input, options); },
     updateMe: async (input, options) => (await send({ method: "PATCH", path: "/v1/me", body: true, key: true }, input, options)) as Profile,
-    listMyActivity: async (options) => (await send({ method: "GET", path: "/v1/me/activity" }, undefined, options)) as AccountActivity,
+    listMyActivity: async (input, options) => (await send({ method: "GET", path: "/v1/me/activity", query: ["list"] }, input, options)) as AccountActivity,
     getMyAppearance: async (options) => (await send({ method: "GET", path: "/v1/me/appearance" }, undefined, options)) as MyAppearance,
     updateMyAppearance: async (input, options) => (await send({ method: "PUT", path: "/v1/me/appearance", body: true, key: true }, input, options)) as MyAppearance,
     resetMyAppearance: async (options) => { await send({ method: "DELETE", path: "/v1/me/appearance", key: true, answer: "none" }, undefined, options); },

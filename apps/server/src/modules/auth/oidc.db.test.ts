@@ -47,6 +47,7 @@ import {
 import { profile } from "../../../test/profile.ts";
 import {
   MINUTE,
+  NEW_DEVICE,
   SECOND,
   TEST_ORIGIN,
   addSignInIdentity,
@@ -242,7 +243,7 @@ describe("the OIDC sign-in and links", () => {
       expect((await requestOf(String(asked["state"])))?.used).toBe(true);
       expect((await eventsOf(person.id)).at(-1)).toEqual({
         kind: "sign-in",
-        details: { method: "oidc", application: "web", ipAddress: "192.0.2.41", outcome: "succeeded", provider: "test-idp", accountLabel: "elsa.lind@example.org" },
+        details: { method: "oidc", application: "web", ipAddress: "192.0.2.41", outcome: "succeeded", ...NEW_DEVICE, provider: "test-idp", accountLabel: "elsa.lind@example.org" },
       });
       // The request works once: the browser goes to the login page, with the refusal's code.
       await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, started.login), "sign-in-failed");
@@ -903,7 +904,7 @@ describe("the OIDC sign-in and links", () => {
         {
           kind: "sign-in",
           at: expect.any(String) as unknown,
-          details: { method: "oidc", application: "web", outcome: "succeeded", provider: "plain-idp", accountLabel: "konto.aktiv@example.org" },
+          details: { method: "oidc", application: "web", outcome: "succeeded", ...NEW_DEVICE, provider: "plain-idp", accountLabel: "konto.aktiv@example.org" },
         },
         { kind: "oidc-unlinked", at: expect.any(String) as unknown, details: { provider: "plain-idp", accountLabel: "konto.aktiv@example.org" } },
       ]);

@@ -1701,14 +1701,14 @@
               "$ref": "#/components/schemas/AccountEvent"
             },
             "maxItems": 100,
-            "description": "The person's 100 latest events, the newest first."
+            "description": "The 100 latest events of the list, the newest first."
           }
         },
         "required": [
           "events"
         ],
         "additionalProperties": false,
-        "description": "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest."
+        "description": "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest of the list that the call asks for."
       },
       "AccountEvent": {
         "type": "object",
@@ -1800,6 +1800,41 @@
               "failed"
             ],
             "description": "Whether a sign-in succeeded or failed."
+          },
+          "device": {
+            "type": "string",
+            "enum": [
+              "new"
+            ],
+            "description": "new on a sign-in that was on a new device: a browser that NortFox did not know for the person. Left out on every other."
+          },
+          "browser": {
+            "type": "string",
+            "enum": [
+              "edge",
+              "opera",
+              "samsung",
+              "firefox",
+              "chrome",
+              "safari",
+              "unknown"
+            ],
+            "description": "The new device's browser, as the browser told of itself. A browser can lie, so nothing is decided from it."
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "iphone",
+              "ipad",
+              "android-phone",
+              "android-tablet",
+              "windows",
+              "chromeos",
+              "mac",
+              "linux",
+              "unknown"
+            ],
+            "description": "The new device's kind, as the browser told of itself. mac with the browser safari or unknown can also be an iPad."
           },
           "step": {
             "type": "string",
@@ -11933,11 +11968,11 @@
           "me"
         ],
         "summary": "Read your Kontoaktivitet",
-        "description": "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data and of their language, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
+        "description": "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data and of their language, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. With list short it gives the 100 latest of the events that the page Kontoaktivitet lists: every one but a logout, and a sign-in that neither failed nor says that its device was new. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": null,
-          "tool": "Gives your Kontoaktivitet, your 100 latest events. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "tool": "Gives your Kontoaktivitet, your 100 latest events, or the 100 latest of those that the page Kontoaktivitet lists. It needs a browser session, so this tool refuses a call that comes with a token.",
           "assistant": false,
           "writes": false,
           "list": false,
@@ -11954,9 +11989,25 @@
             "sessionCookie": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "short",
+                "full"
+              ],
+              "description": "Which events to give: full, the 100 latest of every kind, which is also given without it, or short, the 100 latest of those that the page Kontoaktivitet lists. short leaves out each logout, and each sign-in that neither failed nor says that its device was new."
+            },
+            "required": false,
+            "description": "Which events to give: full, the 100 latest of every kind, which is also given without it, or short, the 100 latest of those that the page Kontoaktivitet lists. short leaves out each logout, and each sign-in that neither failed nor says that its device was new.",
+            "name": "list",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest.",
+            "description": "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest of the list that the call asks for.",
             "content": {
               "application/json": {
                 "schema": {

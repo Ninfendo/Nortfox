@@ -53,7 +53,7 @@ import { matchingStep } from "../../auth/totp.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending } from "../../db/database.ts";
 import type { SignInApplication } from "../audit/entries.ts";
-import { addAccountEvent, addFailedSignIn, asPerson, signInApplication, signInDetails, type AccountEvent, type ServedRow } from "./account-events.ts";
+import { addFailedSignIn, addSignIn, asPerson, signInApplication, signInDetails, type AccountEvent, type ServedRow } from "./account-events.ts";
 import { TOTP_CAP, TOTP_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, totpLockEnd, totpWait, type AttemptCounter } from "./limits.ts";
 import { CODE_FAILED, lastCodeOn, openSession, signedInCookies, type OpenedSession } from "./sign-in.ts";
 
@@ -181,7 +181,7 @@ export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): 
     if (session === undefined) {
       return rollBack("not-active");
     }
-    await addAccountEvent(tx, person, { kind: "sign-in", details: signInDetails(challenge.method, "totp", request, "succeeded", application) });
+    await addSignIn(tx, person, session, signInDetails(challenge.method, "totp", request, "succeeded", application));
     return commit(session);
   });
   if (opened === "step-used") {

@@ -341,7 +341,8 @@ describe("REGISTRY", () => {
       useRecoveryCode: "Changes a signed-out person's e-mail address or mobile number with their recovery code. It serves the browser's sign-in, so this tool refuses every call.",
       requestPasswordReset: "Sends a password reset link to a person's e-mail address. It serves the browser's sign-in, so this tool refuses every call.",
       resetPassword: "Sets a new password with a password reset link. It serves the browser's sign-in, so this tool refuses every call.",
-      listMyActivity: "Gives your Kontoaktivitet, your 100 latest events. It needs a browser session, so this tool refuses a call that comes with a token.",
+      listMyActivity:
+        "Gives your Kontoaktivitet, your 100 latest events, or the 100 latest of those that the page Kontoaktivitet lists. It needs a browser session, so this tool refuses a call that comes with a token.",
       deleteMe: "Deletes your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
       startBankIdVerification: "Starts a BankID verification of a change of your login data. It needs a browser session, so this tool refuses a call that comes with a token.",
       collectBankIdVerification: "Collects a BankID verification of a change of your login data. It needs a browser session, so this tool refuses a call that comes with a token.",

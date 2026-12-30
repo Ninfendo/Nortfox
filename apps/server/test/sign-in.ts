@@ -476,6 +476,9 @@ export interface Browser {
   readonly userAgent?: string;
 }
 
+/** What the event of a sign-in on a new device says of it in Kontoaktivitet, when the browser sends no User-Agent header. */
+export const NEW_DEVICE = { device: "new", browser: "unknown", platform: "unknown" } as const;
+
 /** The headers that tell of the browser: its cookies and its User-Agent. */
 export function browserHeaders(browser: Browser): Record<string, string> {
   return { ...cookieHeader(browser.cookies ?? {}), ...(browser.userAgent === undefined ? {} : { "user-agent": browser.userAgent }) };

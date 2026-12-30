@@ -13,6 +13,9 @@
 //   of a code. So a password on a device of theirs still asks for the code.
 // - A mailed link's new password and the deletion of the identity take each
 //   of the person's devices, whatever way made it.
+// - The sign-in's event in Kontoaktivitet says when its device is new, with
+//   its two codes, and nothing of a device that the person had. No entry of
+//   a behandlingshistorik holds anything of a device.
 // - The User-Agent header's text is in no row, no answer and no report, and a
 //   request after the sign-in writes nothing on the device.
 //
@@ -29,6 +32,7 @@ import { BANKID_PACE_MS, collectLogin, confirmLogin, freeNumber, startedLogin, t
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
+import { aCompany, addMembership, changeMembership } from "../../../test/memberships.ts";
 import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
 import { expectRefusedTo, oidcSignIn } from "../../../test/oidc.ts";
 import { resetTokenFor, signedOut } from "../../../test/profile.ts";
@@ -38,6 +42,7 @@ import {
   TEST_ORIGIN,
   addSignInIdentity,
   challengeOf,
+  chooseCompany,
   codeOf,
   expectNoSecretsAtRestFromSignInApps,
   getAs,
@@ -178,6 +183,19 @@ describe("the device of a sign-in", () => {
   async function withAccount(person: Everyone, browser: TestBrowser = {}, target: SignInApp = server): Promise<Response> {
     target.clock.advance(MINUTE);
     return (await oidcSignIn(target, idp, "test-idp", person.account, browser)).answer;
+  }
+
+  /** The details of the person's sign-ins in Kontoaktivitet, the oldest first. */
+  async function signInsOf(person: { readonly id: string }): Promise<Record<string, unknown>[]> {
+    await server.app.afterAnswer.idle();
+    return (
+      await superuser.query<{ details: Record<string, unknown> }>("SELECT details FROM access.account_events WHERE identity_id = $1 AND kind = 'sign-in' ORDER BY at, id", [person.id])
+    ).rows.map((row) => row.details);
+  }
+
+  /** What the person's sign-ins say of their devices, the oldest first: each one's outcome, and its details of the device, or none. */
+  async function devicesNamed(person: { readonly id: string }): Promise<Record<string, unknown>[]> {
+    return (await signInsOf(person)).map((details) => Object.fromEntries(["outcome", "device", "browser", "platform"].filter((name) => name in details).map((name) => [name, details[name]])));
   }
 
   /** The ways to sign in that ask for no code, each with the method of its session, and whether the person's BankID is on before it. */
@@ -338,6 +356,111 @@ describe("the device of a sign-in", () => {
       const person = await everyone(bankIdOn);
       const device = newDeviceOf(await signIn(person, { device: `nfs_${"A".repeat(43)}` }));
       expect((await devicesOf(person)).map((row) => row.device_hash)).toEqual([tokenHash(device)]);
+    });
+  });
+
+  describe("the event of a sign-in in Kontoaktivitet", () => {
+    /** What a sign-in on a new device says of it, from the header of Chrome on Windows. */
+    const NEW = { outcome: "succeeded", device: "new", browser: "chrome", platform: "windows" };
+    /** What one on a device that the person has says of it. */
+    const KNOWN = { outcome: "succeeded" };
+    const userAgent = CHROME_ON_WINDOWS;
+
+    it("says that the device of a password and a code is new, with its browser and its platform, and nothing of it once the person has it", async () => {
+      const person = await everyone();
+      const device = newDeviceOf(await withCode(person, { userAgent }));
+      expect(deviceSetBy(await withPassword(person, { device, userAgent }))).toBeUndefined();
+      // Past the 90 days the code comes again, and the device is still the person's.
+      server.clock.advance(100 * DAY);
+      expect(deviceSetBy(await withCode(person, { device, userAgent }))).toBeUndefined();
+      expect(await devicesNamed(person)).toEqual([NEW, KNOWN, KNOWN]);
+      // The other facts of a sign-in stand beside the device's, as before.
+      expect((await signInsOf(person))[0]).toEqual({ method: "password-email", secondStep: "totp", application: "web", ...NEW });
+    });
+
+    it.each(WITHOUT_CODE)("says the same of a sign-in with $way", async ({ way, bankIdOn, signIn }) => {
+      const person = await everyone(bankIdOn);
+      const device = newDeviceOf(await signIn(person, { userAgent }));
+      // A first BankID sign-in's password step comes once, so the next is BankID alone.
+      deviceSetBy(await (way === "a first BankID sign-in's password step" ? withBankId : signIn)(person, { device, userAgent }));
+      expect(await devicesNamed(person)).toEqual([NEW, KNOWN]);
+    });
+
+    it.each(WITHOUT_CODE)("says that the person's first code is on a new device, in a browser where they have only signed in with $way", async ({ bankIdOn, signIn }) => {
+      const person = await everyone(bankIdOn);
+      const device = newDeviceOf(await signIn(person, { userAgent }));
+      newDeviceOf(await withCode(person, { device, userAgent }));
+      expect(await devicesNamed(person)).toEqual([NEW, NEW]);
+    });
+
+    it.each(WITHOUT_CODE)("says that the device is new for the person in a browser where another person has signed in before, with $way", async ({ bankIdOn, signIn }) => {
+      const [other, person] = [await everyone(), await everyone(bankIdOn)];
+      const device = newDeviceOf(await withCode(other, { userAgent }));
+      expect(deviceSetBy(await signIn(person, { device, userAgent }))).toBeUndefined();
+      expect(deviceSetBy(await withPassword(other, { device, userAgent }))).toBeUndefined();
+      expect(await devicesNamed(person)).toEqual([NEW]);
+      expect(await devicesNamed(other)).toEqual([NEW, KNOWN]);
+    });
+
+    it("says unknown twice of a new device whose browser says nothing of itself", async () => {
+      const person = await everyone();
+      newDeviceOf(await withBankId(person));
+      expect(await devicesNamed(person)).toEqual([{ ...NEW, browser: "unknown", platform: "unknown" }]);
+    });
+
+    it("says new once of two sign-ins at once in one browser", async () => {
+      const person = await everyone();
+      const device = `nfd_${"U".repeat(43)}`;
+      await Promise.all([withAccount(person, { device, userAgent }), withAccount(person, { device, userAgent })]);
+      expect((await devicesNamed(person)).map((details) => details["device"] ?? "").sort()).toEqual(["", "new"]);
+    });
+
+    it("says nothing of a device when the sign-in failed, and no entry of a behandlingshistorik holds one, of a right or a failed sign-in", async () => {
+      const person = await everyone(false);
+      const company = await aCompany(app);
+      const membership = await addMembership(app, owner, company, { user: person.id });
+      try {
+        /** Chooses the company in the session that the answer opened, which writes the sign-in's entry there, and gives the answer. */
+        const inCompany = async (answer: Response): Promise<Response> => {
+          expect((await chooseCompany(server, setCookiesOf(answer)["__Host-nortfox-session"]?.value ?? "", company.id)).status).toBe(200);
+          return answer;
+        };
+        const browser = browserOf({ userAgent });
+        // Each way that can fail for a person whom NortFox knows: a wrong password at BankID's step, a wrong password, and a wrong code.
+        const { order } = await collected(person, { userAgent }, server);
+        expect((await confirmLogin(server, order.orderId, "fel-lösenord-här", order.login, { userAgent })).status).toBe(422);
+        await server.app.afterAnswer.idle();
+        server.clock.advance(MINUTE);
+        expect((await passwordStep(server, person.email, "fel-lösenord-här", browser)).status).toBe(422);
+        await server.app.afterAnswer.idle();
+        server.clock.advance(MINUTE);
+        const challenge = await challengeOf(await passwordStep(server, person.email, person.password, browser));
+        expect((await totpStep(server, challenge, wrongCodeOf(person, server.clock.now()), browser)).status).toBe(422);
+        await server.app.afterAnswer.idle();
+        // Every way that passes, each on a new device, and a password on a known one.
+        await inCompany(await withBankIdStep(person, { userAgent }));
+        await inCompany(await withBankId(person, { userAgent }));
+        await inCompany(await withAccount(person, { userAgent }));
+        const device = newDeviceOf(await inCompany(await withCode(person, { userAgent })));
+        await inCompany(await withPassword(person, { device, userAgent }));
+
+        const failed = { outcome: "failed" };
+        expect(await devicesNamed(person)).toEqual([failed, failed, failed, NEW, NEW, NEW, NEW, KNOWN]);
+        const entries = await superuser.query<{ outcome: string; row: string }>(
+          "SELECT details ->> 'outcome' AS outcome, to_jsonb(e)::text AS row FROM access.events AS e WHERE company_id = $1 AND heading = 'sign-in' ORDER BY at, id",
+          [company.id],
+        );
+        // One entry of each failure, since each is at least a minute after the one before, and one of each choice of the company.
+        expect(entries.rows.map((entry) => entry.outcome)).toEqual(["failed", "failed", "failed", ...Array.from({ length: 5 }, () => "succeeded")]);
+        const history = await superuser.query<{ row: string }>("SELECT to_jsonb(h)::text AS row FROM audit.history AS h WHERE company_id = $1", [company.id]);
+        expect(history.rows.length).toBeGreaterThan(entries.rows.length);
+        for (const { row } of [...entries.rows, ...history.rows]) {
+          expect(row).not.toMatch(/"device"|browser|platform|chrome|windows/i);
+        }
+      } finally {
+        // An identity with a membership is not deleted, and the test's end deletes this one to free its personnummer.
+        await changeMembership(app, company, membership, "status = 'removed'");
+      }
     });
   });
 

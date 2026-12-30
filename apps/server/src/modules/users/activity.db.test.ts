@@ -3,7 +3,10 @@
 // I14 (issue 12, The login identity 11): Kontoaktivitet, the person's own
 // events across companies. listMyActivity gives the 100 latest, the newest
 // first, and only the person's own; it tells of the person's other
-// companies, so a token is refused it with 403 session-required.
+// companies, so a token is refused it with 403 session-required. It has two
+// lists: the full one, of every kind, which a call that names none gets, and
+// the short one, of the events that the page Kontoaktivitet lists (issue
+// 247, points 24 to 29), each with its own 100 latest.
 //
 // The events of plan 2.10's list that earlier parts left to this one,
 // decided together: an API token made or revoked, a consent given or
@@ -21,9 +24,10 @@
 // client, and compatible-client for a client of the compatible API. The
 // people, the companies and the clients are made up.
 
+import { ACCOUNT_EVENT_KINDS } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, callTool, mcpClient, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { appPool, callTool, mcpClient, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { CLIENT_KINDS } from "../../../test/client-kinds.ts";
 import { logInProgram, makeProgram } from "../../../test/compatible-login.ts";
 import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
@@ -151,6 +155,104 @@ describe("Kontoaktivitet", () => {
     server.clock.advance(MINUTE);
     const fewSession = (await signIn(server, few)).session;
     expect((await activityOf(fewSession)).map((event) => [event.kind, event.details["outcome"]])).toEqual([["sign-in", "succeeded"]]);
+  });
+
+  describe("the two lists", () => {
+    /** An event as a test adds it and reads it back: its kind and its details. */
+    type Added = readonly [kind: string, details: Readonly<Record<string, string>>];
+
+    /** Adds events to the person's Kontoaktivitet, one after the other. */
+    async function add(person: string, events: readonly Added[]): Promise<void> {
+      await asPerson(app, person, async () => {
+        for (const [kind, details] of events) {
+          await app.query("INSERT INTO access.account_events (identity_id, kind, details) VALUES ($1, $2, $3)", [person, kind, details]);
+        }
+      });
+    }
+
+    /** The events of the session's person in the list that the call asks for, the newest first, each as it was added. */
+    async function listOf(session: string, query = ""): Promise<Added[]> {
+      return (await jsonOf<{ events: { kind: string; details: Record<string, string> }[] }>(await getAs(server, session, `/v1/me/activity${query}`))).events.map(({ kind, details }) => [kind, details]);
+    }
+
+    /** A person who has signed in, with the session. The sign-in is on a new device, so it stands first in both lists. */
+    async function signedIn(): Promise<{ readonly id: string; readonly session: string; readonly signIn: Added }> {
+      const person = await addSignInIdentity(owner);
+      server.clock.advance(MINUTE);
+      const { session } = await signIn(server, person);
+      const events = await listOf(session);
+      expect(events).toEqual([["sign-in", expect.objectContaining({ outcome: "succeeded", device: "new" })]]);
+      return { id: person.id, session, signIn: events[0] ?? ["sign-in", {}] };
+    }
+
+    const FAILED = { outcome: "failed" };
+    const SUCCEEDED = { outcome: "succeeded" };
+    /** The events that the page has no line for: a logout, and a sign-in that neither failed nor says that its device was new, as each from before the devices. */
+    const LEFT_OUT: readonly [Added, ...Added[]] = [
+      ["logout", {}],
+      ["sign-in", SUCCEEDED],
+      ["sign-in", { ...SUCCEEDED, secondStep: "known-device" }],
+      ["sign-in", {}],
+    ];
+    /** Each of them in turn. */
+    const leftOut = (index: number): Added => LEFT_OUT[index % LEFT_OUT.length] ?? LEFT_OUT[0];
+    /** Every other event: each kind, a failed sign-in, and one on a new device. */
+    const LISTED: readonly Added[] = [
+      ...ACCOUNT_EVENT_KINDS.filter((kind) => kind !== "sign-in" && kind !== "logout").map((kind): Added => [kind, {}]),
+      ["sign-in", FAILED],
+      ["sign-in", { ...SUCCEEDED, device: "new", browser: "chrome", platform: "windows" }],
+    ];
+
+    it("the short one leaves out a logout and a sign-in on a known device or on nobody knows which, and gives every other event, the newest first", async () => {
+      const { id, session, signIn: own } = await signedIn();
+      // After each listed event comes one that is left out.
+      const all = LISTED.flatMap((event, index) => [event, leftOut(index)]);
+      expect(all.length + 1).toBeLessThan(100);
+      await add(id, all);
+      expect(await listOf(session, "?list=short")).toEqual([own, ...LISTED].reverse());
+      const full = [own, ...all].reverse();
+      expect(await listOf(session, "?list=full")).toEqual(full);
+      expect(await listOf(session)).toEqual(full);
+    });
+
+    it("the short one gives a listed event under more than 100 that are not, and the full one the 100 latest of any kind", async () => {
+      const { id, session, signIn: own } = await signedIn();
+      await add(id, [["password-changed", {}]]);
+      const above = Array.from({ length: 120 }, (_, index) => leftOut(index));
+      await add(id, above);
+      expect(await listOf(session, "?list=short")).toEqual([["password-changed", {}], own]);
+      const latest = above.slice(-100).reverse();
+      expect(await listOf(session, "?list=full")).toEqual(latest);
+      expect(await listOf(session)).toEqual(latest);
+    });
+
+    it("the short one gives the 100 latest of the listed ones, and never another person's", async () => {
+      const { id, session } = await signedIn();
+      const other = await signedIn();
+      const added = Array.from({ length: 120 }, (_, index): Added => ["password-changed", { ipAddress: `192.0.2.${String(index + 1)}` }]);
+      await add(id, added);
+      await add(other.id, [["email-changed", {}]]);
+      expect(await listOf(session, "?list=short")).toEqual(added.slice(-100).reverse());
+      expect(await listOf(other.session, "?list=short")).toEqual([["email-changed", {}], other.signIn]);
+    });
+
+    it("another value gets 400 at /list, and names the two that there are", async () => {
+      const { session } = await signedIn();
+      for (const list of ["long", "", "Short"]) {
+        const refused = await getAs(server, session, `/v1/me/activity?list=${list}`);
+        expect(refused.status, list).toBe(400);
+        expect((await problemIn(refused)).errors, list).toEqual([expect.objectContaining({ code: "invalid-value", pointer: "/list", data: expect.objectContaining({ allowed: ["short", "full"] }) as unknown })]);
+      }
+    });
+
+    it("a token is refused the short one too, by REST and through its tool", async () => {
+      const { token } = await makeApiToken(server, company.session);
+      expect(await jsonOf(await asToken(server, token, "GET", "/v1/me/activity?list=short"), 403)).toEqual(SESSION_REQUIRED);
+      const { tokens } = await mcpLogin(server, company.session, company.id);
+      const client = await mcpClient(server.app, { token: tokens.access_token });
+      expect(await callTool(client, "listMyActivity", { list: "short" })).toEqual({ isError: true, structured: SESSION_REQUIRED });
+      await client.close();
+    });
   });
 
   it("is refused a token, an API token by REST and an MCP token through its tool, with session-required", async () => {

@@ -3,7 +3,8 @@
 // Kontoaktivitet (access.account_events): the person's own events across
 // companies. H2's first half: a wrong password and a wrong TOTP code are in
 // the person's Kontoaktivitet, each one, with the method, the application
-// and the IP address; so is a sign-in. A failed sign-in's actor is the
+// and the IP address; so is a sign-in, which also says when its device is
+// new (issue 247; devices.db.test.ts has every way to sign in). A failed sign-in's actor is the
 // identity whose identifier was tried (choice 7), and its entries are
 // written after the answer. One for an identifier that names no identity is
 // written nowhere. The behandlingshistorik of the person's companies gets
@@ -15,6 +16,7 @@ import { appPool, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import {
+  NEW_DEVICE,
   addSignInIdentity,
   challengeOf,
   codeOf,
@@ -80,7 +82,7 @@ describe("Kontoaktivitet of a sign-in", () => {
     expect(await eventsOf(person)).toEqual([
       { kind: "sign-in", details: { method: "password-email", application: "web", ipAddress: ADDRESS, outcome: "failed" } },
       { kind: "sign-in", details: { method: "password-email", secondStep: "totp", application: "web", ipAddress: ADDRESS, outcome: "failed" } },
-      { kind: "sign-in", details: { method: "password-email", secondStep: "totp", application: "web", ipAddress: ADDRESS, outcome: "succeeded" } },
+      { kind: "sign-in", details: { method: "password-email", secondStep: "totp", application: "web", ipAddress: ADDRESS, outcome: "succeeded", ...NEW_DEVICE } },
     ]);
   });
 
@@ -96,7 +98,7 @@ describe("Kontoaktivitet of a sign-in", () => {
     expect((await passwordStep(server, number, person.password, { cookies: { device } })).status).toBe(200);
     expect(await eventsOf(person)).toEqual([
       { kind: "sign-in", details: { method: "password-personnummer", application: "web", outcome: "failed" } },
-      { kind: "sign-in", details: { method: "password-personnummer", secondStep: "totp", application: "web", outcome: "succeeded" } },
+      { kind: "sign-in", details: { method: "password-personnummer", secondStep: "totp", application: "web", outcome: "succeeded", ...NEW_DEVICE } },
       { kind: "sign-in", details: { method: "password-personnummer", secondStep: "known-device", application: "web", outcome: "succeeded" } },
     ]);
   });

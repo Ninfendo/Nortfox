@@ -144,7 +144,7 @@ import { bankIdFailed, handleNone, invalidInput, ok, refused, tooManyAttempts, t
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type LookupQueryable, type Queryable } from "../../db/database.ts";
 import type { SignInApplication } from "../audit/entries.ts";
-import { addAccountEvent, asPerson, servedRequest, signInApplication, signInDetails, type ServedRow } from "./account-events.ts";
+import { addSignIn, asPerson, servedRequest, signInApplication, signInDetails, type ServedRow } from "./account-events.ts";
 import {
   BANKID_NOT_CONFIGURED,
   BANKID_ORDER_MS,
@@ -322,7 +322,7 @@ async function finish(call: NoneCall, tx: LookupQueryable, order: LoginOrder, mo
     return rollBack("used");
   }
   const application = await signInApplication(tx, call.request, order, at);
-  await addAccountEvent(tx, moved.identity_id, { kind: "sign-in", details: signInDetails("bankid", undefined, call.request, "succeeded", application) });
+  await addSignIn(tx, moved.identity_id, session, signInDetails("bankid", undefined, call.request, "succeeded", application));
   return commit(session);
 }
 
@@ -665,7 +665,7 @@ export const confirmBankIdLoginHandler = handleNone(confirmBankIdLogin, async (c
     if (session === undefined) {
       return rollBack("login-changed");
     }
-    await addAccountEvent(tx, person.identityId, { kind: "sign-in", details: signInDetails("bankid", undefined, request, "succeeded", application) });
+    await addSignIn(tx, person.identityId, session, signInDetails("bankid", undefined, request, "succeeded", application));
     return commit(session);
   });
   if (opened === "no-step") {

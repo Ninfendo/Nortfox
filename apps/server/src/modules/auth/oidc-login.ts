@@ -87,7 +87,7 @@ import type { InstallKey } from "../../auth/install-key.ts";
 import { open, seal } from "../../auth/secret-box.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending } from "../../db/database.ts";
-import { NONE_SERVED, addAccountEvent, servedRequest, signInApplication, signInDetails, type ServedRow } from "./account-events.ts";
+import { NONE_SERVED, addSignIn, servedRequest, signInApplication, signInDetails, type ServedRow } from "./account-events.ts";
 import { redirectUriOf } from "./oidc.ts";
 import { deviceHashOf, openSession, signedInCookies, type OpenedSession } from "./sign-in.ts";
 import { message } from "@nortfox/i18n";
@@ -277,10 +277,7 @@ function signInAs(call: NoneCall, provider: string, account: { readonly subject:
       return rollBack("failed");
     }
     const application = await signInApplication(tx, request, used, at);
-    await addAccountEvent(tx, linked.identity_id, {
-      kind: "sign-in",
-      details: { ...signInDetails("oidc", undefined, request, "succeeded", application), provider, accountLabel: linked.account_label },
-    });
+    await addSignIn(tx, linked.identity_id, session, { ...signInDetails("oidc", undefined, request, "succeeded", application), provider, accountLabel: linked.account_label });
     return commit(session);
   });
 }

@@ -74,7 +74,7 @@ import { handleNone, ok, refused, tooManyAttempts, type Answer, type NoneCall } 
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
 import type { InstallKey } from "../../auth/install-key.ts";
-import { addAccountEvent, addFailedSignIn, asPerson, servedRequest, signInDetails, type AccountEvent, type AccountEventDetails, type ServedRequest } from "./account-events.ts";
+import { addFailedSignIn, addSignIn, asPerson, servedRequest, signInDetails, type AccountEvent, type AccountEventDetails, type ServedRequest } from "./account-events.ts";
 import { formSubject, readIdentifier } from "./identifier.ts";
 import {
   PASSWORD_CAP,
@@ -275,7 +275,7 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
       if (session === undefined) {
         return rollBack(undefined);
       }
-      await addAccountEvent(tx, login.identityId, { kind: "sign-in", details: signInDetails(method, "known-device", request, "succeeded", application) });
+      await addSignIn(tx, login.identityId, session, signInDetails(method, "known-device", request, "succeeded", application));
       return commit(session);
     }
     const challenge = newToken("challenge");

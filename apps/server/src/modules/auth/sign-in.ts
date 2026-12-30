@@ -10,7 +10,7 @@
 import { isToken, sessionOf, type Credential, type PersonContext, type SecondStep, type SignInMethod } from "../../api/context.ts";
 import type { RequestFacts, RuleRefusal } from "../../api/operation.ts";
 import type { CookieEffect } from "../../auth/cookies.ts";
-import { UNKNOWN_DEVICE } from "../../auth/device-kind.ts";
+import { UNKNOWN_DEVICE, type DeviceKind } from "../../auth/device-kind.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import type { Queryable } from "../../db/database.ts";
 import { message } from "@nortfox/i18n";
@@ -103,8 +103,8 @@ export interface PassedSignIn {
 export interface OpenedSession {
   /** The session's token, which only its cookie carries. */
   readonly session: string;
-  /** Whether this sign-in made the device: the person had none with this token before. */
-  readonly madeDevice: boolean;
+  /** The browser and the platform of the device when this sign-in made it: the person had none with this token before. Undefined for a device that the person had. */
+  readonly newDevice: DeviceKind | undefined;
   /** The new device's token, which only its cookie carries; undefined when the browser keeps the cookie that it holds. */
   readonly deviceToken: string | undefined;
 }
@@ -128,12 +128,12 @@ function deviceTokenOf(kept: Buffer | undefined): { readonly hash: Buffer; reado
  */
 export async function openSession(tx: Queryable, { identityId, method, secondStep, keptDevice, request }: PassedSignIn, at: Date): Promise<OpenedSession | undefined> {
   const device = deviceTokenOf(keptDevice);
-  const { browser, platform } = request.deviceKind ?? UNKNOWN_DEVICE;
+  const kind = request.deviceKind ?? UNKNOWN_DEVICE;
   const remembered = await tx.query<{ device_id: string; made: boolean }>("SELECT device_id, made FROM access.remember_device($1, $2, $3, $4, $5, $6)", [
     identityId,
     device.hash,
-    browser,
-    platform,
+    kind.browser,
+    kind.platform,
     secondStep === "totp",
     at,
   ]);
@@ -152,7 +152,7 @@ export async function openSession(tx: Queryable, { identityId, method, secondSte
   ]);
   // A SELECT of one function call gives one row: the session's id, or NULL.
   const [session] = opened.rows as [{ readonly id: string | null }];
-  return session.id === null ? undefined : { session: token, madeDevice: row.made, deviceToken: device.token };
+  return session.id === null ? undefined : { session: token, newDevice: row.made ? kind : undefined, deviceToken: device.token };
 }
 
 /** The cookies of an opened session: the session's, and a new device's. */

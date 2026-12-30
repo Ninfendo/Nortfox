@@ -26,7 +26,7 @@ export function ActivityPage() {
   const { t } = useMeTexts();
   const client = useClient();
   // A key of its own, not one under ["me"], which the session empties when another tab's news comes (app/session.tsx).
-  const activity = useQuery({ queryKey: ["account-activity"], queryFn: ({ signal }) => call((options) => client.listMyActivity(options), { signal }) });
+  const activity = useQuery({ queryKey: ["account-activity"], queryFn: ({ signal }) => call((options) => client.listMyActivity({}, options), { signal }) });
   return (
     <>
       <h3 className="text-base font-semibold">{t("me.activity.title")}</h3>

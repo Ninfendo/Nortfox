@@ -186,7 +186,7 @@ export {
   updateMe,
   updateTwoStep,
 } from "./operations/me.ts";
-export type { AccountEventKind, BankIdKind, OidcKind, VerifiedChange } from "./operations/me.ts";
+export type { AccountEventKind, ActivityList, BankIdKind, OidcKind, VerifiedChange } from "./operations/me.ts";
 export {
   PermissionCatalogue,
   PermissionEntry,
