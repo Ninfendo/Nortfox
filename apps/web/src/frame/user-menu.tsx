@@ -29,9 +29,10 @@
 // menu is in the sheet, and choosing Utseende, a language or the logout
 // closes the sheet too, so the confirmation or the failure at the top of
 // the content area is seen, and focus goes to the sheet's toggle, "Öppna
-// menyn" (app-shell.md: choosing an item closes it). While the browser is
-// offline, Språk's items and the logout say "Kräver anslutning" and send
-// nothing. The button takes the ring of the sidebar's other controls.
+// menyn" (app-shell.md: choosing an item closes it). At every width focus
+// stays where it is when it stands outside the menu and the sidebar by then,
+// as in the side panel or in Kortkommandon. While the browser is offline,
+// Språk's items and the logout say "Kräver anslutning" and send nothing.
 
 import type { Me } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
@@ -123,7 +124,7 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
               render={
                 <button
                   type="button"
-                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                 />
               }
             />
@@ -152,6 +153,10 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
           toAppearance.current = null;
           if (there !== null) {
             there.focus();
+            return false;
+          }
+          // The side panel, or Kortkommandon, may have taken focus before the menu is gone.
+          if (!document.activeElement?.matches("body, [role=menu], [role=menu] *, [data-slot=sidebar] *")) {
             return false;
           }
           return closed ? toggle.current : true;

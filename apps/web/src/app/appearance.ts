@@ -23,11 +23,10 @@
 import type { AppearanceValues, FieldProblem, MyAppearance } from "@nortfox/client";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useMemo } from "react";
-import { call, type Failure } from "../api/call.ts";
+import type { Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
-import { APPEARANCE_QUERY_KEY, useAppearanceChanges, withChange, type AppearanceChanges, type SaveStatus } from "./appearance-changes.tsx";
+import { appearanceQuery, useAppearanceChanges, withChange, type AppearanceChanges, type SaveStatus } from "./appearance-changes.tsx";
 import { useReadFailure } from "./read-failure.ts";
-import { READ_AGAIN_WITH_SESSION } from "./session.tsx";
 
 export interface Appearance {
   /** The values that the page uses: the saved ones, with the changes that are not saved yet over them; undefined until getMyAppearance answers, and when it fails, with no change that waits for its save. The same object until one of the two changes. */
@@ -67,11 +66,7 @@ export function useFrameAppearance(): Appearance {
 /** The person's appearance values, read with the session, and a way to change them: the frame's one read. */
 export function useAppearance(): Appearance {
   const client = useClient();
-  const read = useQuery({
-    queryKey: APPEARANCE_QUERY_KEY,
-    queryFn: ({ signal }) => call((options) => client.getMyAppearance(options), { signal }),
-    meta: READ_AGAIN_WITH_SESSION,
-  });
+  const read = useQuery(appearanceQuery(client));
   const { changed, source, status, problems, change, reset } = useAppearanceChanges();
   const { failure, retrying, waits } = useReadFailure(read);
   const { refetch } = read;

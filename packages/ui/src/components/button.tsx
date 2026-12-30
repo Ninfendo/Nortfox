@@ -58,6 +58,8 @@ export type ButtonProps = ButtonPrimitive.Props &
      * aria-describedby gives (docs/design/rules.md, section 7).
      */
     readonly disabledReason?: string | undefined;
+    /** Whether the reason shows under the button and not over it, where a text stands right above. */
+    readonly reasonUnder?: boolean;
   };
 
 /**
@@ -71,6 +73,7 @@ export function Button({
   withoutTip = false,
   busy = false,
   disabledReason,
+  reasonUnder,
   disabled,
   children,
   onPointerEnter,
@@ -125,7 +128,7 @@ export function Button({
         </span>
       )}
       {hasReason && control !== undefined && (
-        <ReasonTip key={disabledReason} control={control} onHide={hide}>
+        <ReasonTip key={disabledReason} control={control} under={reasonUnder} onHide={hide}>
           {disabledReason}
         </ReasonTip>
       )}

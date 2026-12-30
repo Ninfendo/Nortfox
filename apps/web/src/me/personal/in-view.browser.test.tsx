@@ -174,7 +174,7 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
   });
 
   it.each([
-    { how: "higher than the window", more: undefined },
+    { how: "higher than the window", more: -20 },
     { how: "higher than the dialog alone", more: 10 },
     { how: "lower than the dialog", more: 200 },
   ])("why the server gave no answer, over the fields, from its start: a look that is $how", async ({ more }) => {
@@ -196,17 +196,15 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
       await expect.poll(() => document.activeElement).toBe(look());
     };
     await fails();
-    if (more !== undefined) {
-      // The look is as high as the font makes it, and the window is now as high as the row says.
-      const high = look()?.getBoundingClientRect().height ?? 0;
-      await userEvent.keyboard("{Escape}");
-      await expect.poll(dialogs).toEqual([]);
-      await page.viewport(360, Math.ceil(high) + more);
-      await fails();
-    }
+    // The look is as high as the font makes it, and the window is now as high as the row says.
+    const high = look()?.getBoundingClientRect().height ?? 0;
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(dialogs).toEqual([]);
+    await page.viewport(360, Math.ceil(high) + more);
+    await fails();
     const box = dialogs()[0] ?? document.body;
     const { top, height } = look()?.getBoundingClientRect() ?? { top: -Infinity, height: 0 };
-    expect([height > window.innerHeight, height > box.clientHeight]).toEqual([more === undefined, more !== 200]);
+    expect([height > window.innerHeight, height > box.clientHeight]).toEqual([more < 0, more < 200]);
     expect(top).toBeGreaterThanOrEqual(box.getBoundingClientRect().top);
     expect(top).toBeLessThan(box.getBoundingClientRect().bottom - 100);
     expect(inDialog(look())).toBe(more === 200);
@@ -219,7 +217,7 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
   ])("a text %s, higher than its dialog and lower than the window, shows from its start", (_, scrolled) => {
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
-    dialog.style.cssText = "position: fixed; top: 0; height: 200px; overflow-y: auto";
+    dialog.style.cssText = "position: fixed; top: 0; width: 200px; height: 200px; overflow-y: auto";
     const text = document.createElement("p");
     text.tabIndex = -1;
     text.style.cssText = "height: 220px; margin-bottom: 1000px";
@@ -229,6 +227,7 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
       dialog.remove();
     });
     dialog.scrollTop = scrolled;
+    expect(dialog.scrollTop).toBe(scrolled);
     focusText(text);
     expect(document.activeElement).toBe(text);
     expect(text.getBoundingClientRect().top).toBe(0);

@@ -24,6 +24,13 @@ export interface ClientOptions {
 export interface CallOptions {
   /** Cancels the call. */
   readonly signal?: AbortSignal;
+  /**
+   * Whether the browser sends the call on after the page that made it has
+   * gone, such as a save as its tab closes: fetch's own `keepalive`. A
+   * browser takes at most 64 KiB in the bodies of such calls. Firefox has it
+   * from version 133; before, the call may end with its page.
+   */
+  readonly keepalive?: boolean;
 }
 
 /** The options of a write that takes an idempotency key. */
@@ -158,6 +165,9 @@ export function createSend(options: ClientOptions): Send {
     }
     if (callOptions?.signal !== undefined) {
       init.signal = callOptions.signal;
+    }
+    if (callOptions?.keepalive === true) {
+      init.keepalive = true;
     }
     const response = await callFetch(urlOf(baseUrl, call, input), init);
     const succeeded = call.answer === "redirect" ? response.status === 303 : response.ok;

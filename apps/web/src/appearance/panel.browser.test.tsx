@@ -21,11 +21,12 @@ import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { APPEARANCE_SETTINGS, BASE_COLOURS, DEFAULT_APPEARANCE, HUES, SHADCN_THEMES } from "@nortfox/engine";
 import { sv, translator, type TextKey } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded, textContrast } from "../../test/contrast.ts";
+import { cutSides } from "../../test/focus-ring.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_LINKS, NO_METHODS, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
@@ -34,6 +35,7 @@ import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
 import { closePanel, lockedSetting, openPanel, option, panel, setting } from "../../test/switcher.ts";
 import { chooseInUserMenu, openUserMenu, userMenuButton } from "../../test/user-menu.ts";
+import { wordsPast } from "../../test/words-past.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 
 const texts = translator("sv", sv);
@@ -193,6 +195,31 @@ describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)
     await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
   });
 
+  it.each([600, 720, 800, 900, 1080])("shows the whole focus ring of each control that Tab and Shift+Tab scroll to, in a window %s px high (#207)", async (height) => {
+    await page.viewport(1280, height);
+    await show(place);
+    await motionEnded();
+    const last = page.getByRole("button", { name: "Återställ" }).element();
+    const start = place === "the panel" ? closePanel().element() : document.getElementById("content");
+    (start as HTMLElement).focus();
+    /** What has focus, by its setting or its own name, with the sides that are cut off. */
+    const seen = () => {
+      const now = document.activeElement ?? document.body;
+      const group = now.closest("[role=radiogroup]");
+      return { at: group === null ? now.textContent : nameOf(group), cut: cutSides(now) };
+    };
+    const names = [...SETTINGS.map(([name]) => name), ...(place === "the panel" ? ["Öppna som sida"] : []), "Återställ"];
+    for (const at of names) {
+      await userEvent.keyboard("{Tab}");
+      expect(seen()).toEqual({ at, cut: [] });
+    }
+    expect(document.activeElement).toBe(last);
+    for (const at of names.slice(0, -1).reverse()) {
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(seen()).toEqual({ at, cut: [] });
+    }
+  });
+
   it.each(MOVED)("has the Tab stop on the value in force, whose arrows move on from it, also when another choice changed it: $of", async ({ saved, choices, before, stop: [name, chosen, next] }) => {
     await show(place, ownAppearance(saved));
     for (const choice of choices) {
@@ -308,7 +335,8 @@ describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)
     await expect.element(option("Diagramfärger", "Grön")).toBeChecked();
     expect(option("Temafärg", "Neutral").elements()).toEqual([]);
     await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
-    expect(updateMyAppearance.mock.calls[0]?.[0]).toMatchObject({ base: "olive", accent: "olive", chart: "green" });
+    // The choice is the base alone, and the saved grey shows as the base's own: so it takes no colour from another window (#253).
+    expect(updateMyAppearance.mock.calls[0]?.[0]).toMatchObject({ base: "olive", accent: "neutral", chart: "green" });
   });
 
   it.each([
@@ -742,6 +770,69 @@ describe("the side panel", () => {
     await expect.element(option("Läge", "Ljust")).toHaveFocus();
   });
 
+  /** Has the user menu end its closing `after` ms after a choice. */
+  function slowMenu(after: number): void {
+    const slow = new CSSStyleSheet();
+    slow.replaceSync(`[data-slot=dropdown-menu-content][data-closed] { transition: opacity ${String(after)}ms !important; opacity: 0.5 !important; }`);
+    document.adoptedStyleSheets.push(slow);
+    onTestFinished(() => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== slow);
+    });
+  }
+
+  it.each(
+    ([320, 683] as const).flatMap((width) => ([120, 160, 200, 220, 240, 300] as const).flatMap((after) => (["the mouse", "the keyboard"] as const).map((by) => ({ width, after, by })))),
+  )("goes to the page's content when Utseende is chosen on Mitt utseende with $by, also when the user menu goes $after ms later, before the menu's sheet or after it, at $width px (#264)", async ({ width, after, by }) => {
+    await page.viewport(width, 768);
+    slowMenu(after);
+    await show("Mitt utseende");
+    await openUserMenu();
+    const menu = page.getByRole("menu").element();
+    const sheet = document.querySelector("[data-slot=sidebar][data-mobile]");
+    const entry = page.getByRole("menuitem", { name: startOfName("Utseende") });
+    if (by === "the mouse") {
+      await entry.click();
+    } else {
+      await expect.element(page.getByRole("menuitem", { name: startOfName(t("user-menu.nortfox-id")) })).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(entry).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+    }
+    expect(sheet).not.toBeNull();
+    // The end of each moves focus, if at all, right after it has gone.
+    await expect.poll(() => [menu.isConnected, sheet?.isConnected]).toEqual([false, false]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.activeElement?.id).toBe("content");
+  });
+
+  it.each(
+    ([[683, 50], [683, 300], [1280, 300]] as const).flatMap(([width, after]) => [t("appearance.title"), t("user-menu.shortcuts")].map((opens) => ({ opens, width, after }))),
+  )("has focus on its Stäng, as Kortkommandon has, also when the user menu goes $after ms after the choice of $opens, once that has taken focus, at $width px (#264)", async ({ opens, width, after }) => {
+    await page.viewport(width, 768);
+    slowMenu(after);
+    const focused: (string | null | undefined)[] = [];
+    const listen = ({ target }: FocusEvent) => {
+      focused.push(target instanceof Element ? (target.getAttribute("aria-label") ?? target.textContent) : undefined);
+    };
+    await renderApp(appearanceServer().client, "/");
+    await openUserMenu();
+    const menu = page.getByRole("menu").element();
+    document.addEventListener("focusin", listen);
+    onTestFinished(() => {
+      document.removeEventListener("focusin", listen);
+    });
+    await page.getByRole("menuitem", { name: startOfName(opens) }).click();
+    const close = page.getByRole("dialog", { name: opens, exact: true }).getByRole("button", { name: t("dialog.close"), exact: true });
+    await expect.element(close).toHaveFocus();
+    // The menu's end moves focus, if at all, right after the menu has gone.
+    await expect.poll(() => menu.isConnected).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(close).toHaveFocus();
+    // Nor did it go to what opened the menus and back.
+    const reached = focused.indexOf(t("dialog.close"));
+    expect(focused.slice(reached).filter((name) => name !== t("dialog.close"))).toEqual([]);
+  });
+
   it("closes when the window goes under 768 px while Kortkommandon is open over it, so no dialog stands under another", async () => {
     await show("the panel");
     await userEvent.keyboard("?");
@@ -889,6 +980,83 @@ describe("the page Mitt utseende", () => {
     await page.viewport(360, 740);
     await expect.poll(lefts).toBe(2);
     expect(document.documentElement.scrollWidth).toBe(360);
+  });
+
+  it.each(
+    ([
+      ["the default look", "sv", {}, "style-nova"],
+      ["Sera with JetBrains Mono", "sv", { style: "sera", body: "jetbrains-mono" }, "style-sera"],
+      ["Sera with JetBrains Mono, in English", "en", { style: "sera", body: "jetbrains-mono" }, "style-sera"],
+    ] as const).flatMap(([look, language, saved, className]) =>
+      ([768, 780, 800] as const).flatMap((width) => (["in light mode", "in dark mode, after a save that failed"] as const).map((when) => ({ look, language, saved, className, width, when }))),
+    ),
+  )("scrolls sideways nowhere, and ends every word and control inside its column, beside the open menu at $width px with a default font of 32 px, in $look, $when (#252)", async ({ language, saved, className, width, when }) => {
+    await setDefaultFontSize(32);
+    try {
+      const words = { sv, en }[language];
+      const failed = when !== "in light mode";
+      const server = appearanceServer(ownAppearance({ ...saved, mode: failed ? "dark" : "light" }), {
+        getSession: () => Promise.resolve({ ...SESSION_IN_COMPANY, user: { ...SESSION_IN_COMPANY.user, language } }),
+        ...(failed && { updateMyAppearance: () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) }),
+      });
+      await renderApp(server.client, PAGE);
+      await expect.element(page.getByRole("radiogroup", { name: words["appearance.setting.mode"], exact: true })).toBeVisible();
+      if (failed) {
+        // The longest that the page says: why an inverted menu cannot be picked, and that the choice is not saved.
+        await option(`${words["appearance.setting.tables"]} ${words["appearance.setting.density"]}`, words["appearance.density.standard"]).click();
+        await expect.element(page.getByRole("status").getByText(words["appearance.save-failed"])).toBeVisible();
+        await expect.element(page.getByText(words["appearance.lock.dark-inverted-menu"])).toBeVisible();
+      }
+      await page.viewport(width, 800);
+      await expect.poll(() => document.documentElement.clientWidth).toBe(width);
+      await expect.poll(() => document.documentElement.classList.contains(className), { timeout: 10_000 }).toBe(true);
+      // The page's layout asks for its fonts, and then they load.
+      document.body.getBoundingClientRect();
+      await document.fonts.ready;
+      await motionEnded();
+      const content = document.querySelector<HTMLElement>("#content");
+      expect([document.documentElement.scrollWidth, content?.scrollWidth]).toEqual([width, content?.clientWidth]);
+      const edge = (content?.getBoundingClientRect().left ?? 0) + (content?.clientWidth ?? 0);
+      const margin = Number.parseFloat(getComputedStyle(content ?? document.body).paddingRight);
+      const outside = [...(content?.querySelectorAll("h2, h3, p, label, button, [role=radio]") ?? [])].flatMap((part) => {
+        const words = document.createRange();
+        words.selectNodeContents(part);
+        const right = Math.max(part.getBoundingClientRect().right, words.getBoundingClientRect().right);
+        // An amount never breaks, so Talformat's examples may go on into the page's margin.
+        const end = part.querySelector("[data-slot=amount]") === null ? edge - margin : edge;
+        return right > end + 0.5 ? [`${part.textContent || nameOf(part)}: ${String(Math.round(right - end))} px`] : [];
+      });
+      expect(outside).toEqual([]);
+    } finally {
+      await setDefaultFontSize(16);
+    }
+  });
+
+  it.each<Pick<AppearanceValues, "style" | "body">>([
+    { style: "nova", body: "jetbrains-mono" },
+    { style: "luma", body: "jetbrains-mono" },
+    { style: "maia", body: "geist-mono" },
+    { style: "sera", body: "inter" },
+    { style: "sera", body: "jetbrains-mono" },
+  ])("scrolls sideways nowhere, and keeps each button's words inside it, where the browser's scrollbar takes 15 px of the content, from 768 to 780 px with a default font of 32 px, in $style with $body (#252)", async (look) => {
+    onTestFinished(() => setDefaultFontSize(16));
+    await setDefaultFontSize(32);
+    await page.viewport(768, 800);
+    await renderApp(appearanceServer(ownAppearance(look)).client, PAGE);
+    await expect.element(setting("Läge")).toBeVisible();
+    await expect.poll(() => document.documentElement.classList.contains(`style-${look.style}`), { timeout: 10_000 }).toBe(true);
+    // The page's layout asks for its fonts, and then they load.
+    document.body.getBoundingClientRect();
+    await document.fonts.ready;
+    const content = document.querySelector<HTMLElement>("#content") ?? document.body;
+    // The test's browser hides its scrollbars, and a border takes the same room.
+    content.style.borderRight = "15px solid";
+    for (const width of [768, 770, 773, 780]) {
+      await page.viewport(width, 800);
+      await expect.poll(() => document.documentElement.clientWidth).toBe(width);
+      await motionEnded();
+      expect({ width, room: content.offsetWidth - content.clientWidth, sideways: content.scrollWidth - content.clientWidth, wordsPast: wordsPast(content) }).toEqual({ width, room: 15, sideways: 0, wordsPast: [] });
+    }
   });
 
   it.each(["light", "dark"] as const)("keeps the swatches' own colours in a %s contrast theme, and rings the chosen one, whose tile has its check", async (scheme) => {

@@ -13,8 +13,9 @@
 // are made up. The server's half is session-idle.db.test.ts's, and axe's run
 // on the dialog is e2e/a11y.spec.ts's.
 
-import type { LoginMethods, Operations, Session } from "@nortfox/client";
+import type { AppearanceValues, LoginMethods, Operations, Session } from "@nortfox/client";
 import { OPERATION_MAP } from "@nortfox/client/operation-map";
+import { APPEARANCE_SETTINGS } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { withMeTexts } from "@nortfox/i18n/me";
@@ -37,6 +38,9 @@ import {
   meIn,
   refusal,
 } from "../../test/fake-client.ts";
+import { ownAppearance } from "../../test/appearance-server.ts";
+import { cutSides, RING } from "../../test/focus-ring.ts";
+import { setDefaultFontSize } from "../../test/font-size.ts";
 import { holdIdleClock, type IdleClock } from "../../test/idle-clock.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
@@ -46,6 +50,7 @@ import { swedishTexts } from "../../test/swedish-texts.ts";
 import { openPanel, option, panel } from "../../test/switcher.ts";
 import { isNews } from "../../test/tab-news.ts";
 import { chooseInUserMenu, openUserMenu, userMenuButton } from "../../test/user-menu.ts";
+import { wordsPast } from "../../test/words-past.ts";
 import { CALL_TIMEOUT_MS, call, type CountedCall, type CountedStep } from "../api/call.ts";
 import { STAYS_MS } from "./idle-dialog.tsx";
 import { HOLDS_MS, IdleWarning, idleDialogFile } from "./idle.tsx";
@@ -546,6 +551,8 @@ describe("the dialog 2 minutes before the end", () => {
         await renderApp(browserWith(QUARTER).client, "/companies");
         const button = page.getByRole("button", { name: t("companies.row-menu", { company: COMPANY.name }) });
         await button.click();
+        // The menu opens a frame after the press. One that opens after the warning would take its focus.
+        await expect.element(page.getByRole("menu")).toBeVisible();
         return [button, page.getByRole("menu")] as const;
       },
     ],
@@ -1077,6 +1084,202 @@ describe("Fortsätt calls getSession only", () => {
     expect(app.names()).toEqual(["getSession"]);
   });
 
+  const LANGUAGES = { sv: t, en: english.t } as const;
+  const tip = () => document.querySelector("[data-slot=reason-tip]");
+  /** Whether an icon has its room: under 12 rem of window the words take it (rules.md, section 5). */
+  const iconRoom = () => document.documentElement.clientWidth >= 12 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+  /** Whether the first icon under `element` shows. */
+  const iconShows = (element: Element | null | undefined) => (element?.querySelector("svg")?.getClientRects().length ?? 0) > 0;
+  /** Shows the frame's start page in a style, a body font and a language, with the session of 15 minutes, and what `failing` gives in place of the session when it gives something. */
+  async function startIn(style: AppearanceValues["style"], language: keyof typeof LANGUAGES, body: AppearanceValues["body"] = "inter", failing: () => Promise<Session> | undefined = () => undefined) {
+    const session: Session = { ...QUARTER, user: { ...QUARTER.user, language } };
+    const app = browserWith(session, { getSession: () => failing() ?? Promise.resolve(session), getMyAppearance: () => Promise.resolve(ownAppearance({ style, body })) });
+    await renderApp(app.client, "/");
+    await expect.element(page.getByRole("heading", { level: 1, name: LANGUAGES[language]("start.title") })).toBeVisible();
+    await expect.poll(() => document.documentElement.classList.contains(`style-${style}`), { timeout: 10_000 }).toBe(true);
+    // The page's layout asks for its fonts, and then they load.
+    document.body.getBoundingClientRect();
+    await document.fonts.ready;
+    await settle();
+  }
+  /** Gives the window a size and the browser a font size while the dialog shows, and waits until nothing in it moves: a style's transition takes the button to its new size. */
+  async function showIn(width: number, height: number, font: number) {
+    await setDefaultFontSize(font);
+    await page.viewport(width, height);
+    await expect.poll(() => [document.documentElement.clientWidth, document.documentElement.clientHeight]).toEqual([width, height]);
+    await settle();
+    await expect.poll(() => anyDialog()?.getAnimations({ subtree: true })).toEqual([]);
+  }
+  /**
+   * Asks where the reason comes to stand once the dialog is at rest: under
+   * the button and its focus ring, 6 px from it or as near as the window's
+   * edge leaves it, when the window has the room there, and else over it. It
+   * covers nothing of the button, its ring or the offline text, and nothing
+   * of it is outside the window. The dialog shows the whole button and its
+   * ring, also when it scrolls. It holds all it shows between its sides, so
+   * it never scrolls sideways, and the words of "Fortsätt" stand inside it.
+   * The bar's icon shows where it has its room.
+   * `fits` is whether the window has the room for the reason, where the test
+   * knows it.
+   */
+  async function expectReasonClear(texts: (typeof LANGUAGES)[keyof typeof LANGUAGES], fits?: boolean) {
+    const words = dialog(texts).getByText(texts("idle.offline"));
+    await expect.element(words).toBeVisible();
+    await expect.poll(() => tip()?.textContent).toBe(texts("outside.needs-connection"));
+    await document.fonts.ready;
+    await expect.poll(() => dialog(texts).element().getAnimations({ subtree: true })).toEqual([]);
+    await settle();
+    const measured = () => {
+      const over = tip()?.getBoundingClientRect() ?? new DOMRect();
+      const button = continueButton(texts).element().getBoundingClientRect();
+      const ringed = new DOMRect(button.x - RING, button.y - RING, button.width + 2 * RING, button.height + 2 * RING);
+      const meets = (one: DOMRect) => over.top < one.bottom && over.bottom > one.top && over.left < one.right && over.right > one.left;
+      const height = document.documentElement.clientHeight;
+      const room = over.top - button.bottom;
+      const under = Math.abs(room - 6) < 0.5 || (room > 0 && room < 6 && Math.abs(height - over.bottom) < 0.5);
+      const box = dialog(texts).element();
+      return {
+        fits: ringed.bottom + over.height <= height,
+        stands: under ? "under" : over.bottom < button.top ? "over" : `${String(room)} px under`,
+        covers: [...(meets(words.element().getBoundingClientRect()) ? ["the text"] : []), ...(meets(ringed) ? ["the button or its ring"] : []), ...(over.bottom > height + 0.5 ? ["the window's edge"] : [])],
+        cut: cutSides(continueButton(texts).element()),
+        sideways: box.scrollWidth - box.clientWidth,
+        wordsPast: wordsPast(box),
+        icon: iconShows(box.querySelector("[data-look=offline]")),
+      };
+    };
+    const room = fits ?? measured().fits;
+    // The reason is placed again as the browser tells of a motion's end, which on a busy computer comes a while after the motion is over.
+    const { clientWidth, clientHeight } = document.documentElement;
+    await expect.poll(measured, { timeout: 5000, message: `${String(clientWidth)} x ${String(clientHeight)} px` }).toEqual({
+      fits: room,
+      stands: room ? "under" : "over",
+      covers: [],
+      cut: [],
+      sideways: 0,
+      wordsPast: [],
+      icon: iconRoom(),
+    });
+  }
+
+  it.each(APPEARANCE_SETTINGS.style.flatMap((style) => (["sv", "en"] as const).map((language) => [style, language] as const)))("shows the reason of Fortsätt clear of the offline text on a narrow screen: %s, %s (#257)", async (style, language) => {
+    const texts = LANGUAGES[language];
+    await page.viewport(360, 740);
+    await startIn(style, language);
+    to(12, 30);
+    await expect.element(continueButton(texts)).toHaveFocus();
+    goOffline();
+    // The last is a window of 1280 x 1024 px at a zoom of 400 % (WCAG 2.2, 1.4.10), where the dialog scrolls in most styles and leaves the reason its room.
+    for (const [width, height] of [[320, 740], [360, 740], [320, 256]] as const) {
+      await page.viewport(width, height);
+      await expect.poll(() => [document.documentElement.clientWidth, document.documentElement.clientHeight]).toEqual([width, height]);
+      await expectReasonClear(texts, true);
+    }
+  });
+
+  /** Each style in the default font, and two with the widest letters, whose reason takes two lines. */
+  const LOOKS = [...APPEARANCE_SETTINGS.style.map((style) => ({ style, body: "inter" as const })), ...(["nova", "sera"] as const).map((style) => ({ style, body: "jetbrains-mono" as const }))];
+
+  it.each(
+    LOOKS.flatMap((look) =>
+      (
+        [
+          ["sv", 360, 740, 16],
+          ["en", 360, 740, 32],
+          ["sv", 320, 256, 16],
+          ["sv", 320, 740, 32],
+          ["en", 320, 740, 32],
+        ] as const
+      ).map(([language, width, height, font]) => ({ ...look, language, width, height, font })),
+    ),
+  )("shows the reason of Fortsätt clear of the button, its focus ring and the offline text when the browser was offline as the dialog opened, which zooms in: $style in $body, $language, $width x $height px, a font of $font px (#257)", async ({ style, body, language, width, height, font }) => {
+    onTestFinished(() => setDefaultFontSize(16));
+    await setDefaultFontSize(font);
+    await page.viewport(width, height);
+    await startIn(style, language, body);
+    goOffline();
+    to(12, 30);
+    await expect.element(continueButton(LANGUAGES[language])).toHaveFocus();
+    // Nothing moves the page or the window: only the end of a motion, the dialog's zoom or the button's own as it gets its focus, tells of the button's place.
+    await expectReasonClear(LANGUAGES[language]);
+  });
+
+  it.each(LOOKS.flatMap((look) => ([320, 360] as const).flatMap((width) => (["sv", "en"] as const).map((language) => ({ ...look, width, language })))))(
+    "keeps Fortsätt, which has focus, in the part of the dialog that shows as the browser goes offline, with its reason clear of the text: $style in $body, $language, $width x 740 px, a font of 32 px (#257)",
+    async ({ style, body, language, width }) => {
+      const texts = LANGUAGES[language];
+      onTestFinished(() => setDefaultFontSize(16));
+      await setDefaultFontSize(32);
+      await page.viewport(width, 740);
+      await startIn(style, language, body);
+      to(12, 30);
+      await expect.element(continueButton(texts)).toHaveFocus();
+      await expect.poll(() => dialog(texts).element().getAnimations({ subtree: true })).toEqual([]);
+      // The bar comes above the button, and the dialog has no more room to grow in.
+      goOffline();
+      await expectReasonClear(texts);
+      await expect.element(continueButton(texts)).toHaveFocus();
+    },
+  );
+
+  it.each(LOOKS)("shows the reason of Fortsätt clear of the offline text in a low window with a larger font: $style in $body (#257)", async ({ style, body }) => {
+    onTestFinished(() => setDefaultFontSize(16));
+    await startIn(style, "sv", body);
+    to(12, 30);
+    await expect.element(continueButton()).toHaveFocus();
+    for (const [width, height, font] of [
+      [320, 224, 16],
+      [320, 256, 20],
+      [768, 256, 20],
+      [360, 384, 24],
+      [768, 320, 24],
+      [768, 448, 32],
+    ] as const) {
+      // The bar comes in each window anew: the dialog keeps how far it was scrolled in the one before.
+      goOnline();
+      await expect.element(dialog().getByText(t("idle.offline"))).not.toBeInTheDocument();
+      await showIn(width, height, font);
+      goOffline();
+      await expectReasonClear(t);
+    }
+  });
+
+  it.each(LOOKS.flatMap((look) => (["sv", "en"] as const).map((language) => ({ ...look, language }))))(
+    "keeps Fortsätt, which has focus, in the part of the dialog that shows when it fails, with nothing past the dialog's sides and every button's words inside it: $style in $body, $language (#257)",
+    async ({ style, body, language }) => {
+      const texts = LANGUAGES[language];
+      onTestFinished(() => setDefaultFontSize(16));
+      let failing: (() => Promise<Session>) | undefined;
+      await startIn(style, language, body, () => failing?.());
+      to(12, 30);
+      await expect.element(continueButton(texts)).toHaveFocus();
+      for (const [width, height, font] of [
+        [320, 740, 32],
+        // The width that a scrollbar of 15 px leaves, as the dialog has in Chrome on Windows. The test's browser hides its own.
+        [305, 740, 32],
+        [320, 256, 32],
+        [320, 256, 16],
+      ] as const) {
+        await showIn(width, height, font);
+        for (const [status, code, look] of [
+          [500, "internal-error", "[role=alert] button"],
+          [503, "server-busy", "[role=alert][data-look=warning]"],
+        ] as const) {
+          failing = () => Promise.reject(refusal(status, code, "Made-up detail.", { errorId: ERROR_ID }));
+          await userEvent.keyboard("{Enter}");
+          const box = dialog(texts).element();
+          await expect.poll(() => box.querySelector(look)).not.toBeNull();
+          await settle();
+          const where = `${String(status)} in ${String(width)} x ${String(height)} px, a font of ${String(font)} px`;
+          expect({ where, focused: document.activeElement === continueButton(texts).element(), cut: cutSides(continueButton(texts).element()), sideways: box.scrollWidth - box.clientWidth, wordsPast: wordsPast(box) }).toEqual({ where, focused: true, cut: [], sideways: 0, wordsPast: [] });
+          if (status === 500) {
+            expect(iconShows(box.querySelector("[role=alert]")), where).toBe(iconRoom());
+          }
+        }
+      }
+    },
+  );
+
   it("hides the reason over Fortsätt with Esc while the browser is offline, sends nothing, and leaves Kortkommandon open behind it", async () => {
     await page.viewport(1280, 800);
     const { names } = await inFrame();
@@ -1084,6 +1287,8 @@ describe("Fortsätt calls getSession only", () => {
     await expect.element(page.getByRole("dialog").getByRole("button", { name: t("dialog.close") })).toHaveFocus();
     to(12, 30);
     await expect.element(continueButton()).toHaveFocus();
+    // 420 px wide (app-shell.md), once its opening has run, whatever width a style gives a dialog.
+    await expect.poll(() => dialog().element().getBoundingClientRect().width).toBe(420);
     const reason = () => document.querySelector("[data-slot=reason-tip]")?.textContent;
     expect(reason()).toBeUndefined();
     goOffline();

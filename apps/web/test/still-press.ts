@@ -17,7 +17,17 @@ import { cdp } from "vitest/browser";
 declare module "vitest/browser" {
   interface CDPSession {
     /** Sends a command of Chromium's DevTools protocol, as the run's provider, Playwright, does. */
-    send: (method: "Input.dispatchTouchEvent" | "Input.dispatchMouseEvent" | "Input.dispatchKeyEvent" | "HeapProfiler.collectGarbage", params: object) => Promise<unknown>;
+    send: (
+      method:
+        | "Input.dispatchTouchEvent"
+        | "Input.dispatchMouseEvent"
+        | "Input.dispatchKeyEvent"
+        | "HeapProfiler.collectGarbage"
+        | "Runtime.evaluate"
+        | `DOM.${"enable" | "disable" | "getDocument" | "requestNode"}`
+        | `CSS.${"enable" | "disable" | "forcePseudoState"}`,
+      params: object,
+    ) => Promise<unknown>;
   }
 }
 

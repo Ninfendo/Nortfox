@@ -119,6 +119,77 @@ describe("Button", () => {
     await expect.poll(tip).toBeNull();
   });
 
+  it("shows its reason under it where the caller asks for it there, nearer to it in a low window, and over it where the window has no room under it and its focus ring (#257)", async () => {
+    await page.viewport(360, 640);
+    const shownIn = (top: number) => (
+      <div style={{ paddingTop: top }}>
+        <Button disabledReason={REASON} reasonUnder>
+          {LABEL}
+        </Button>
+      </div>
+    );
+    const { rerender } = await render(shownIn(80));
+    const element = page.getByRole("button", { name: LABEL }).element();
+    await userEvent.tab();
+    await expect.poll(() => (tip()?.getBoundingClientRect().top ?? 0) - element.getBoundingClientRect().bottom).toBeCloseTo(6, 0);
+    const { height } = tip()?.getBoundingClientRect() ?? { height: 0 };
+    /** Leaves `room` px of the window under the button and the tooltip's own height. */
+    const leaves = async (room: number) => {
+      await rerender(shownIn(640 - height - room - element.getBoundingClientRect().height));
+      window.dispatchEvent(new Event("resize"));
+    };
+    // Room for the tooltip and 5 px more: it stands at the window's edge, and covers nothing of the button or of its ring, which goes on for 4 px.
+    await leaves(5);
+    await expect.poll(() => tip()?.getBoundingClientRect().bottom).toBeCloseTo(640, 0);
+    expect((tip()?.getBoundingClientRect().top ?? 0) - element.getBoundingClientRect().bottom).toBeCloseTo(5, 0);
+    // With 3 px more it would lie on the ring's lower side.
+    for (const room of [3, -20]) {
+      await leaves(room);
+      await expect.poll(() => element.getBoundingClientRect().top - (tip()?.getBoundingClientRect().bottom ?? 0), { message: `${String(room)} px` }).toBeCloseTo(6, 0);
+    }
+  });
+
+  it.each([true, false])("measures its reason as it will stand when the window gets narrower, not as wide as the old place leaves it: under it %s (#257)", async (reasonUnder) => {
+    await page.viewport(1280, 640);
+    await render(
+      <div style={{ paddingTop: 120, textAlign: "right" }}>
+        <Button disabledReason={REASON} reasonUnder={reasonUnder}>
+          {LABEL}
+        </Button>
+      </div>,
+    );
+    const element = page.getByRole("button", { name: LABEL }).element();
+    await userEvent.tab();
+    await expect.poll(tip).not.toBeNull();
+    const { width, height } = tip()?.getBoundingClientRect() ?? new DOMRect();
+    // The reason's old place is outside this window, to the right.
+    await page.viewport(360, 640);
+    await expect.poll(() => document.documentElement.clientWidth).toBe(360);
+    await expect.poll(() => tip()?.getBoundingClientRect().right).toBeLessThanOrEqual(352);
+    const over = tip()?.getBoundingClientRect() ?? new DOMRect();
+    expect([over.width, over.height]).toEqual([width, height]);
+    const button = element.getBoundingClientRect();
+    expect(reasonUnder ? over.top - button.bottom : button.top - over.bottom).toBeCloseTo(6, 0);
+  });
+
+  it.each(["animation", "transition"] as const)("follows the button to where an %s around it ended, as those of a dialog that zooms in and that gets lower with its window (#257)", async (kind) => {
+    await page.viewport(360, 640);
+    // The button has no motion of its own, such as its focus ring's, whose end would place the tooltip too.
+    await render(
+      <div data-testid="around" style={{ paddingTop: 80 }}>
+        <Button disabledReason={REASON} reasonUnder className="transition-none">
+          {LABEL}
+        </Button>
+      </div>,
+    );
+    await userEvent.tab();
+    await expect.poll(tip).not.toBeNull();
+    const around = page.getByTestId("around").element() as HTMLElement;
+    around.style.paddingTop = "120px";
+    around.dispatchEvent(kind === "animation" ? new AnimationEvent("animationend", { bubbles: true }) : new TransitionEvent("transitionend", { bubbles: true }));
+    await expect.poll(() => (tip()?.getBoundingClientRect().top ?? 0) - page.getByRole("button", { name: LABEL }).element().getBoundingClientRect().bottom).toBeCloseTo(6, 0);
+  });
+
   it("keeps a description that the caller gives beside its reason", async () => {
     await render(
       <>

@@ -47,8 +47,7 @@ const types = (event: { readonly key: string; readonly ctrlKey: boolean; readonl
  * The closed control. Its label names it by its id, or an aria-label does. A
  * text that is wider than its place, as with a large font in the browser,
  * breaks onto more lines, and the control grows from the style's height to
- * hold them. Firefox takes no min-height by the content yet and keeps the
- * style's height, so the lines stand close, and two of them fit there too.
+ * hold them: theme/styles/ makes that height the least one.
  */
 export function SelectTrigger({ className, children, ...props }: Omit<WithClassName<SelectPrimitive.Trigger.Props>, "onKeyDown">) {
   return (
@@ -72,7 +71,7 @@ export function SelectTrigger({ className, children, ...props }: Omit<WithClassN
         }
       }}
       className={cn(
-        "cn-select-trigger flex min-h-fit w-fit items-center justify-between py-0.5 leading-tight disabled:cursor-not-allowed disabled:opacity-50 *:data-[slot=select-value]:flex *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:items-center *:data-[slot=select-value]:wrap-anywhere [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "cn-select-trigger flex w-fit items-center justify-between py-0.5 leading-tight disabled:cursor-not-allowed disabled:opacity-50 *:data-[slot=select-value]:flex *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:items-center *:data-[slot=select-value]:wrap-anywhere [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,
       )}
     >

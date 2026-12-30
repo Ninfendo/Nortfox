@@ -5,3 +5,53 @@
 
 @reference "../theme.css";
 @import "../../../vendor/shadcn/style-luma.css" layer(base);
+
+/* NortFox's own rules over Luma's: they stand after them in the same layer. */
+@layer base {
+  .style-luma {
+    /* The style's height as the least one, so the closed Select grows with its text, in Firefox too (#248). */
+    .cn-select-trigger[data-size="default"] {
+      @apply h-auto min-h-9;
+    }
+
+    /*
+     * The border of a field, which Luma leaves out: its fill alone is under
+     * 3:1 (docs/design/README.md, rule 5; #228). Focus and
+     * a choice keep the border that Luma gives them.
+     */
+    .cn-input,
+    .cn-input-group,
+    .cn-select-trigger,
+    .cn-textarea,
+    .cn-checkbox:where(:not([data-checked])),
+    .cn-radio-group-item:where(:not([data-checked])) {
+      @apply border-input;
+    }
+
+    /*
+     * The border of a field with an error, in --destructive-ink in both
+     * modes (docs/design/rules.md, section 3; #228): Luma's own is another
+     * red, at half in dark.
+     */
+    .cn-input,
+    .cn-select-trigger,
+    .cn-textarea,
+    .cn-checkbox,
+    .cn-radio-group-item {
+      @apply aria-invalid:border-destructive-ink dark:aria-invalid:border-destructive-ink;
+    }
+
+    .cn-input-group {
+      @apply has-[[data-slot][aria-invalid=true]]:border-destructive-ink dark:has-[[data-slot][aria-invalid=true]]:border-destructive-ink;
+    }
+
+    /*
+     * A switch that is off, in the whole --input: Luma thins it to 90 %,
+     * where both the track on the page and the knob on the track are under
+     * 3:1 in light (docs/design/README.md, rule 5).
+     */
+    .cn-switch {
+      @apply data-unchecked:bg-input;
+    }
+  }
+}

@@ -5,3 +5,35 @@
 
 @reference "../theme.css";
 @import "../../../vendor/shadcn/style-mira.css" layer(base);
+
+/* NortFox's own rules over Mira's: they stand after them in the same layer. */
+@layer base {
+  .style-mira {
+    /* The style's height as the least one, so the closed Select grows with its text, in Firefox too (#248). */
+    .cn-select-trigger[data-size="default"] {
+      @apply h-auto min-h-7;
+    }
+
+    /* Room for the check at the option's end, as the other styles have (#250). */
+    .cn-select-item {
+      @apply pr-8;
+    }
+
+    /*
+     * The border of a field with an error, in --destructive-ink in both
+     * modes (docs/design/rules.md, section 3; #228): Mira's own is at half
+     * in dark, where it is under 3:1.
+     */
+    .cn-input,
+    .cn-select-trigger,
+    .cn-textarea,
+    .cn-checkbox,
+    .cn-radio-group-item {
+      @apply aria-invalid:border-destructive-ink dark:aria-invalid:border-destructive-ink;
+    }
+
+    .cn-input-group {
+      @apply has-[[data-slot][aria-invalid=true]]:border-destructive-ink dark:has-[[data-slot][aria-invalid=true]]:border-destructive-ink;
+    }
+  }
+}
