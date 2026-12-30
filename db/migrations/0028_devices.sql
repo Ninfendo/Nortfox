@@ -11,16 +11,33 @@
 -- The functions run as the owner, with their search path pinned, and only
 -- the app may call them.
 
--- The server of the version before runs until this has ended, and purges every
--- ten minutes. The purge locks the sessions early and the devices last, and
--- the statements below lock the devices before the sessions, as a sign-in with
--- a code does. So the migration first takes the lock that the purge takes
--- first: it waits for a purge that has begun, and the next one waits for it.
--- A password reset and the deletion of an identity lock the sessions before
--- the devices too, for some milliseconds. When one of them meets the lines
--- below, PostgreSQL ends one of the two (40P01). Nothing of it is then done,
--- and it can be run again.
-LOCK TABLE access.setup_tokens IN SHARE ROW EXCLUSIVE MODE;
+-- The server of the version before may still run while this does, and it locks
+-- the sessions and the devices in both orders. A sign-in with a password takes
+-- the devices first. A sign-in with BankID or a linked account, the purge, a
+-- password reset and the deletion of an identity take the sessions first. So
+-- this never holds one of the two while it waits for the other: PostgreSQL
+-- would end one of the two transactions (40P01). It waits for the sessions,
+-- and takes the devices only when they are free at once. Otherwise it lets go
+-- of the sessions, and tries again. It locks the login requests of a linked
+-- account further down, and nobody locks those before these two.
+--
+-- EXCLUSIVE lets others read the sessions, and do nothing else. A weaker lock
+-- would let a request lock the row of its session, which the DELETE below
+-- needs, and then wait for this to write it.
+DO $locks$
+BEGIN
+  LOOP
+    BEGIN
+      LOCK TABLE access.sessions IN EXCLUSIVE MODE;
+      LOCK TABLE access.known_devices IN ACCESS EXCLUSIVE MODE NOWAIT;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      -- The block is undone by now, and its lock on the sessions with it.
+      PERFORM pg_catalog.pg_sleep(0.01);
+    END;
+  END LOOP;
+END
+$locks$;
 
 -- The devices -------------------------------------------------------------------------
 --

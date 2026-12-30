@@ -13,8 +13,9 @@
 //   nothing of the device that it started on. It gets a hash that no cookie
 //   has, so it ends on a new device and sets no cookie over the one that the
 //   browser may hold.
-// - The server of the version before still runs, and purges every ten minutes.
-//   A purge at work and the migration take turns, and both finish.
+// - The server of the version before may still run. A purge, a request of a
+//   session, a sign-in or a password reset that has begun and the migration
+//   take turns, and both finish.
 //
 // And what the database itself refuses, for every role: a code outside the
 // two lists, and a hash that is none.
@@ -24,7 +25,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool } from "../../test/api.ts";
-import { CHECK_VIOLATION, backendPid, emptyDatabase, expectError, freshDatabase, untilWaitingForLock, type TestDatabase } from "../../test/database.ts";
+import { CHECK_VIOLATION, backendPid, emptyDatabase, expectError, freshDatabase, inTransaction, untilWaitingForLock, type Settings, type TestDatabase } from "../../test/database.ts";
 import { addIdentity, anonymously, later } from "../../test/identities.ts";
 import { addSignInIdentity, getAs, passwordStep, setCookiesOf, signInApp, testClock } from "../../test/sign-in.ts";
 import { newToken, tokenHash } from "../auth/tokens.ts";
@@ -224,9 +225,9 @@ describe("the migration of the devices on an install in use", () => {
     expect(`\\x${String(returned?.device_hash.toString("hex"))}`).toBe(hashOf(waiting));
   });
 
-  // The purge locks the sessions early and the devices last, and the migration needs both, the devices first. So the migration waits for a
-  // purge that has begun before it locks anything of its own, or PostgreSQL ends one of the two (40P01).
-  it("waits for a purge of the server that still runs, and both finish", async () => {
+  // The purge locks the sessions early and the devices last. So the migration has no lock on the devices while it waits for a
+  // purge that has begun, or PostgreSQL ends one of the two (40P01).
+  it("waits for a purge on a server that still runs, and both finish", async () => {
     const { db, owner, app, superuser, upgrade } = await anInstall();
     const person = await addSignInIdentity(owner);
     const device = await aKnownDevice(app, person.id, T0);
@@ -245,6 +246,110 @@ describe("the migration of the devices on an install in use", () => {
     expect((await Promise.allSettled([purge, upgraded])).map((ended) => (ended.status === "rejected" ? String(ended.reason) : "finished"))).toEqual(["finished", "finished"]);
     const sessions = await rowsOf(superuser, "access.sessions");
     expect([sessions.has(live.id), sessions.has(gone.id)]).toEqual([true, false]);
+  });
+
+  /** What a transaction of the version before is about: a person, their device, and their open sessions that have none. */
+  interface Begun {
+    readonly person: string;
+    readonly device: { readonly token: string; readonly id: string };
+    readonly bankid: { readonly token: string; readonly id: string };
+    readonly oidc: { readonly token: string; readonly id: string };
+  }
+
+  /** The two steps in which a request of a session is noted: the lock of its row, and the write. */
+  const request = (method: "bankid" | "oidc"): Pick<Transaction, "first" | "second"> => ({
+    first: (tx, begun) => tx.query("SELECT * FROM access.lock_session($1)", [tokenHash(begun[method].token)]),
+    second: (tx, begun) => tx.query("SELECT access.touch_session($1, $2, 120, NULL)", [begun[method].id, T0]),
+  });
+
+  /** A transaction of the version before that needs the sessions and the devices, or the sessions twice, in two steps, and what is left after it and the upgrade. */
+  interface Transaction {
+    readonly name: string;
+    /** Whether the superuser runs it in the app's place, to take a lock by hand. */
+    readonly byHand?: true;
+    readonly first: (tx: Client, begun: Begun) => Promise<unknown>;
+    readonly second: (tx: Client, begun: Begun) => Promise<unknown>;
+    readonly left: { readonly devices: number; readonly openSessions: number };
+  }
+
+  const TRANSACTIONS: readonly Transaction[] = [
+    { name: "a request of a session from BankID", ...request("bankid"), left: { devices: 1, openSessions: 1 } },
+    { name: "a request of a session from a linked account", ...request("oidc"), left: { devices: 1, openSessions: 1 } },
+    {
+      // It locks the sessions, and then the devices, in one statement. The first lock is taken by hand, so the upgrade comes between the two.
+      name: "a sign-in with BankID",
+      byHand: true,
+      first: (tx) => tx.query("LOCK TABLE access.sessions IN ROW EXCLUSIVE MODE"),
+      second: (tx, { person }) => tx.query("SELECT access.open_session($1, $2, 'bankid', NULL, NULL, $3)", [tokenHash(newToken("session")), person, T0]),
+      left: { devices: 1, openSessions: 1 },
+    },
+    {
+      name: "a sign-in with a password on a known device",
+      first: (tx, { person, device }) => tx.query("SELECT * FROM access.known_device($1, $2)", [person, tokenHash(device.token)]),
+      second: (tx, { person, device }) =>
+        tx.query("SELECT access.open_session($1, $2, 'password-email', 'known-device', $3, $4)", [tokenHash(newToken("session")), person, device.id, T0]),
+      left: { devices: 1, openSessions: 2 },
+    },
+    {
+      name: "a sign-in with a code",
+      first: (tx, { person, device }) => tx.query("SELECT access.remember_device($1, $2, $3)", [person, tokenHash(device.token), T0]),
+      second: (tx, { person, device }) =>
+        tx.query("SELECT access.open_session($1, $2, 'password-email', 'totp', $3, $4)", [tokenHash(newToken("session")), person, device.id, T0]),
+      left: { devices: 1, openSessions: 2 },
+    },
+    {
+      name: "a password reset",
+      first: (tx, { person }) => tx.query("SELECT access.end_other_sessions($1, NULL, 'credentials-changed', $2)", [person, T0]),
+      second: (tx) => tx.query("SELECT access.forget_known_devices()"),
+      left: { devices: 0, openSessions: 0 },
+    },
+  ];
+
+  /** Waits until the backend `pid` waits for a lock, or sleeps before it tries again to take one. */
+  async function untilHeldUp(observer: Client, pid: number): Promise<void> {
+    await expect
+      .poll(
+        async () =>
+          (
+            await observer.query<{ held: boolean | null }>(
+              "SELECT wait_event_type = 'Lock' OR wait_event = 'PgSleep' AS held FROM pg_catalog.pg_stat_activity WHERE pid = $1",
+              [pid],
+            )
+          ).rows[0]?.held,
+        { interval: 10, timeout: 30_000 },
+      )
+      .toBe(true);
+  }
+
+  // Each comes to its second step while the upgrade waits. So the upgrade may hold nothing by then that the second step needs, or
+  // PostgreSQL ends one of the two (40P01).
+  it.each(TRANSACTIONS)("waits for $name on a server that still runs, and both finish", async ({ byHand, first, second, left }) => {
+    const { db, owner, app, superuser, upgrade } = await anInstall();
+    const { id: person } = await addSignInIdentity(owner);
+    const at = { started: later(T0, -60), seen: later(T0, -2) };
+    const device = await aKnownDevice(app, person, at.started);
+    await aSession(app, person, "password-email", device.id, at);
+    const begun: Begun = { person, device, bankid: await aSession(app, person, "bankid", null, at), oidc: await aSession(app, person, "oidc", null, at) };
+    const watcher = await db.admin();
+    const ownerPid = await backendPid(owner);
+    const outcome = (ended: Promise<unknown>): Promise<string> =>
+      ended.then(
+        () => "finished",
+        (error: unknown) => String(error),
+      );
+    const tx = byHand === true ? superuser : app;
+    const settings: Settings = { actor: person, kind: "user", channel: "rest" };
+    let upgraded = Promise.resolve("never began");
+    const transaction = inTransaction(tx, settings, async () => {
+      await first(tx, begun);
+      upgraded = outcome(upgrade());
+      await untilHeldUp(watcher, ownerPid);
+      await second(tx, begun);
+    });
+    expect([await outcome(transaction), await upgraded]).toEqual(["finished", "finished"]);
+    const open = [...(await rowsOf(superuser, "access.sessions")).values()].filter((session) => session["ended_at"] === null);
+    expect({ devices: (await rowsOf(superuser, "access.known_devices")).size, openSessions: open.length }).toEqual(left);
+    expect(open.every((session) => session["device_id"] === device.id)).toBe(true);
   });
 });
 
