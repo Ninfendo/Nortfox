@@ -73,6 +73,11 @@ export const meEn = {
   "me.refusal.email-taken": "Another NortFox ID already has this email address.",
   "me.refusal.personal-identity-number-taken": "Another NortFox ID already has this personal identity number.",
   "me.refusal.personal-identity-number-set": "Your NortFox ID already has a personal identity number.",
+  "me.refusal.oidc-not-configured": "This installation no longer has that provider.",
+  "me.refusal.oidc-link-not-found": "The account is no longer linked.",
+  "me.refusal.oidc-link-failed": "The link could not be completed. It works for 10 minutes and only once.",
+  "me.refusal.oidc-account-taken": "The account is already linked to another NortFox ID.",
+  "me.refusal.oidc-provider-linked": "You have already linked an account at this provider. Unlink it first.",
   "me.refusal.first-name": "Enter a first name of at most 100 characters, on one line.",
   "me.refusal.last-name": "Enter a last name of at most 100 characters, on one line.",
   "me.refusal.email": "Enter a valid email address. Before the @ it may not have å, ä or ö.",
@@ -90,6 +95,9 @@ export const meEn = {
   "me.notice.password": "The password is changed.",
   "me.notice.two-step": "The two-step verification is saved.",
   "me.notice.app": "The new app is in use now. You are signed out everywhere else.",
+  "me.notice.unlinked": "The {name} account is unlinked.",
+  "me.notice.linked": "The {name} account is linked.",
+  "me.notice.linked-account": "The {name} account {account} is linked.",
 
   // Security: the password, and how often a sign-in asks for a code, whose choices the account activity names too.
   "me.security.password": "Change password",
@@ -132,6 +140,25 @@ export const meEn = {
   "me.security.recovery-lost": "The code cannot be shown again. It has already replaced the old one, so you need a new one. Choose Create a new recovery code.",
   "me.security.recovery-unsure": "The old recovery code may have stopped working. Create a new one, so that you have one that works.",
   "me.security.recovery-unsaved": "The old recovery code no longer works. If you have not saved the new one, create another.",
+  "me.security.links": "Linked accounts",
+  "me.security.links-intro": "A linked account can sign in instead of the password. Linking needs your password.",
+  "me.security.linked-to": "Linked to {account}",
+  "me.security.not-linked": "Not linked",
+  "me.security.link": "Link",
+  "me.security.link-named": "Link {name}",
+  "me.security.unlink": "Unlink",
+  "me.security.unlink-named": "Unlink {name}",
+  "me.security.link-not-made": "The account is not linked.",
+  "me.security.link-lost": "The address to the provider cannot be shown again. Choose Link again.",
+  "me.security.unlink-unsure": "It is not certain that the account is unlinked.",
+
+  // The link page.
+  "me.link.title": "Link the {name} account",
+  "me.link.intro": "Enter your password to link your {name} account to your NortFox ID.",
+  "me.link.failed": "The link could not be completed. Start again from Manage NortFox ID.",
+  "me.link.again": "Start again",
+  "me.link.unsure": "It is not certain that the account is linked.",
+  "me.link.not-shown": "The server did not answer as expected. The page could not be shown.",
 
   // Account activity.
   "me.activity.title": "Latest activity on your account",

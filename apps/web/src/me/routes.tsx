@@ -24,6 +24,14 @@
 //
 // The notice of a change is kept here too, above the sections, so one that
 // is said on the way to a section shows there (shared/notices.tsx).
+//
+// The link page, where a provider sends the person back to (oidc/
+// link-page.tsx), stands before the sections and has nothing of what they
+// share: it makes no call but its own. What became of its link, and what
+// takes the focus then, is kept above both (oidc/way-back.tsx). A section
+// other than Säkerhet says it as the page's notice. So the second half of a
+// double press is heard here (shared/second-press.ts): the first half may
+// have taken the person from the one to the other.
 
 import type { OperatorLinks, Session } from "@nortfox/client";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -36,12 +44,15 @@ import { useCovered } from "../app/kept-page.tsx";
 import { keyOf } from "../app/session.tsx";
 import { AboutPage } from "./about/about-page.tsx";
 import { ActivityPage } from "./activity/activity-page.tsx";
+import { LinkPage } from "./oidc/link-page.tsx";
+import { WayBackProvider, outcomeTold, useWayBack } from "./oidc/way-back.tsx";
 import { PersonalPage } from "./personal/personal-page.tsx";
 import { PrivacyPage } from "./privacy/privacy-page.tsx";
 import { ProfileLayout } from "./profile-layout.tsx";
 import { SECTIONS, isSet, listedSections, type Section } from "./sections.ts";
 import { SecurityPage } from "./security/security-page.tsx";
-import { NoticesProvider } from "./shared/notices.tsx";
+import { NoticesProvider, useNotices } from "./shared/notices.tsx";
+import { useIgnoresSecondPress } from "./shared/second-press.ts";
 import { useInstallQuery } from "./shared/session-query.ts";
 import { TermsPage } from "./terms/terms-page.tsx";
 
@@ -82,11 +93,30 @@ function useOperatorLinks(section: Section | undefined): UseQueryResult<Operator
 }
 
 export default function MeRoutes({ session }: { readonly session: Session }) {
+  const { pathname } = useLocation();
+  const link = matchPath("/me/oidc/:provider/callback", pathname);
+  useIgnoresSecondPress();
   return (
     <NoticesProvider>
-      <Pages session={session} />
+      <WayBackProvider>{link === null ? <Pages session={session} /> : <LinkPage session={session} provider={link.params.provider} />}</WayBackProvider>
     </NoticesProvider>
   );
+}
+
+/** A section other than Säkerhet says what became of a link that the person left behind, and Säkerhet moves no focus at a later visit. */
+function useSaysOfLink(section: Section | undefined): void {
+  const { say } = useNotices();
+  const { outcome, take, landing } = useWayBack();
+  const elsewhere = section?.path !== "/me/security";
+  useEffect(() => {
+    if (elsewhere) {
+      landing.current = undefined;
+      if (outcome !== undefined) {
+        take();
+        say(outcomeTold(outcome).words);
+      }
+    }
+  }, [elsewhere, outcome, take, say, landing]);
 }
 
 /** The section that the address names, in the page that the sections share. */
@@ -94,6 +124,7 @@ function Pages({ session }: { readonly session: Session }) {
   const { pathname } = useLocation();
   const section = SECTIONS.find(({ path }) => matchPath(path, pathname) !== null);
   const links = useOperatorLinks(section);
+  useSaysOfLink(section);
   if (section === undefined) {
     return <GoTo to="/me" replace />;
   }

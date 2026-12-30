@@ -105,6 +105,11 @@ export const meSv = {
   "me.refusal.email-taken": "E-postadressen finns redan på ett annat NortFox ID.",
   "me.refusal.personal-identity-number-taken": "Personnumret finns redan på ett annat NortFox ID.",
   "me.refusal.personal-identity-number-set": "Ditt NortFox ID har redan ett personnummer.",
+  "me.refusal.oidc-not-configured": "Den här installationen har inte den leverantören längre.",
+  "me.refusal.oidc-link-not-found": "Kontot är inte kopplat längre.",
+  "me.refusal.oidc-link-failed": "Kopplingen gick inte att slutföra. Den gäller i 10 minuter och bara en gång.",
+  "me.refusal.oidc-account-taken": "Kontot är redan kopplat till ett annat NortFox ID.",
+  "me.refusal.oidc-provider-linked": "Du har redan kopplat ett konto hos den här leverantören. Koppla bort det först.",
   "me.refusal.first-name": "Ange ett förnamn på högst 100 tecken, på en rad.",
   "me.refusal.last-name": "Ange ett efternamn på högst 100 tecken, på en rad.",
   "me.refusal.email": "Ange en giltig e-postadress. Före @ får den inte ha å, ä eller ö.",
@@ -123,6 +128,9 @@ export const meSv = {
   "me.notice.password": "Lösenordet är bytt.",
   "me.notice.two-step": "Tvåstegsverifieringen är sparad.",
   "me.notice.app": "Den nya appen gäller nu. Dina andra inloggningar har avslutats.",
+  "me.notice.unlinked": "{name}-kontot är bortkopplat.",
+  "me.notice.linked": "{name}-kontot är kopplat.",
+  "me.notice.linked-account": "{name}-kontot {account} är kopplat.",
 
   // Säkerhet, a card for each block. "Byt lösenord", the first card's
   // heading and its button, is established. Provisional: the name of its
@@ -191,6 +199,34 @@ export const meSv = {
   "me.security.recovery-lost": "Koden kan inte visas igen. Den har redan ersatt den gamla, så du behöver en ny. Välj Skapa en ny återställningskod.",
   "me.security.recovery-unsure": "Den gamla återställningskoden kan ha slutat gälla. Skapa en ny, så att du har en som gäller.",
   "me.security.recovery-unsaved": "Den gamla återställningskoden gäller inte längre. Har du inte sparat den nya, skapa en till.",
+  // "Kopplade konton", the person's accounts at the providers. Provisional,
+  // all of it: the heading, the card's text, what a row says of its account,
+  // the buttons and their whole names, what did not happen when the way to a
+  // provider failed, and what the card says after an answer that got lost.
+  "me.security.links": "Kopplade konton",
+  "me.security.links-intro": "Ett kopplat konto kan logga in i stället för lösenordet. Att koppla kräver ditt lösenord.",
+  "me.security.linked-to": "Kopplat till {account}",
+  "me.security.not-linked": "Inte kopplat",
+  "me.security.link": "Koppla",
+  "me.security.link-named": "Koppla {name}",
+  "me.security.unlink": "Koppla bort",
+  "me.security.unlink-named": "Koppla bort {name}",
+  "me.security.link-not-made": "Kontot är inte kopplat.",
+  "me.security.link-lost": "Adressen till leverantören kan inte visas igen. Välj Koppla igen.",
+  "me.security.unlink-unsure": "Det är inte säkert att kontot är bortkopplat.",
+
+  // The link page, where a provider sends the person back to. All of it is
+  // provisional: the heading, which is the document's title too, the line
+  // under it, the one text of a visit that can link nothing, with its button,
+  // what the page says after a try that got no answer, and what the
+  // server-failed look says when the providers could not be read. The field,
+  // "Avbryt" and "Koppla" are the dialog's and the card's.
+  "me.link.title": "Koppla {name}-kontot",
+  "me.link.intro": "Ange ditt lösenord för att koppla ditt {name}-konto till ditt NortFox ID.",
+  "me.link.failed": "Kopplingen kunde inte slutföras. Börja om från Hantera NortFox ID.",
+  "me.link.again": "Börja om",
+  "me.link.unsure": "Det är inte säkert att kontot är kopplat.",
+  "me.link.not-shown": "Servern svarade inte som väntat. Sidan kunde inte visas.",
 
   // Kontoaktivitet: the heading over the list, the line under it, and the
   // form of an event's line with the one thing that it is about are

@@ -28,11 +28,12 @@
 // where a large font in the browser would leave the section less room than
 // the side menu has. A chosen section's heading takes focus, so a screen
 // reader reads it and Tab goes on into the section; the first section of a
-// visit moves no focus, as a page that loads does. The heading also takes
-// the focus of a look that goes, such as a failed read's "Försök igen" that
-// succeeded. The document's title names the section. The
-// second half of a double press on what has just gone does nothing on any of
-// the pages (shared/second-press.ts).
+// visit moves no focus, as a page that loads does, unless the person comes
+// from the link page, whose control had it (oidc/way-back.tsx). The heading
+// also takes the focus of a look that goes, such as a failed read's "Försök
+// igen" that succeeded. The document's title names the section. The second
+// half of a double press on what has just gone does nothing on any of the
+// pages (routes.tsx).
 
 import type { Company, Session } from "@nortfox/client";
 import {
@@ -61,12 +62,12 @@ import { OfflineBar } from "../app/offline-bar.tsx";
 import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
 import { SkipLink } from "../app/skip-link.tsx";
+import { useWayBack } from "./oidc/way-back.tsx";
 import type { Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
 import { LanguageLookProvider } from "./shared/language-look.ts";
 import { NoticeRegion } from "./shared/notices.tsx";
 import { useListOver } from "./shared/over-page.ts";
-import { useIgnoresSecondPress } from "./shared/second-press.ts";
 import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
 
@@ -92,19 +93,19 @@ export function ProfileLayout({ session, section, sections, children }: ProfileL
   const { user, company } = session;
   const reason = online ? undefined : t("outside.needs-connection");
   useDocumentTitle(t("me.title.section", { section: texts.text(section.name) }));
-  useIgnoresSecondPress();
   const narrow = useMediaQuery(NO_SIDE_MENU);
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const languageLook = useRef<HTMLDivElement>(null);
   // The section that showed last: a move to another one gives its heading focus, and the first one shows without.
   const last = useRef(section);
+  const { landing } = useWayBack();
   useEffect(() => {
-    if (last.current !== section) {
+    if (last.current !== section || landing.current !== undefined) {
       last.current = section;
       heading.current?.focus();
     }
-  }, [section]);
+  }, [section, landing]);
   return (
     <TooltipProvider>
       <div className="min-h-svh bg-background text-foreground">

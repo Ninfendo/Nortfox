@@ -7,9 +7,11 @@
 // 429 and 503 show their texts with no countdown. The forms here are made
 // up, as the pages' own forms use the dialog (verify-dialog.tsx) and the
 // hook (use-change.ts), but for Byt lösenord, whose key knows neither of its
-// passwords (security/password-card.tsx), and for Byt autentiseringsapp and
+// passwords (security/password-card.tsx), for Byt autentiseringsapp and
 // Skapa en ny återställningskod, whose writes know nothing but proofs
-// (security/authenticator-card.tsx, security/recovery-card.tsx).
+// (security/authenticator-card.tsx, security/recovery-card.tsx), and for
+// Koppla and Koppla bort, which a person may do again for the same provider
+// (security/linked-accounts.tsx).
 // The client sends the key that it is given as the Idempotency-Key header
 // (packages/client/src/client.test.ts).
 
@@ -19,8 +21,9 @@ import { describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SESSION, fakeClient, refusal } from "../../../test/fake-client.ts";
 import { ME_TEXTS } from "../../../test/profile.ts";
-import { card, securityServer, showSecurity } from "../../../test/security-cards.ts";
+import { LINK_LOCATION, PROVIDERS, card, linkOf, securityServer, showSecurity } from "../../../test/security-cards.ts";
 import { renderInLanguage } from "../../../test/texts.tsx";
+import { leaving } from "../../api/navigate.ts";
 import { CodeField, TextField } from "../../shared/fields.tsx";
 import { useChange } from "./use-change.ts";
 import { VerifyDialog } from "./verify-dialog.tsx";
@@ -252,6 +255,48 @@ describe("the key of a change", () => {
       expect(createRecoveryCode).toHaveBeenCalledTimes(count);
     }
     expect(new Set(createRecoveryCode.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey)).size).toBe(2);
+  });
+
+  it("after a success, Koppla bort's next change of the same provider sends a new Idempotency-Key, or the server would say that the account is unlinked, and keep the link", async () => {
+    const linked = [linkOf("google", "elin.sten@example.com")];
+    const server = securityServer(SESSION, { oidcLinks: linked });
+    await showSecurity(server.client({ getLoginMethods: () => Promise.resolve(PROVIDERS) }));
+    const unlink = page.getByRole("button", { name: "Koppla bort Google", exact: true });
+    for (const count of [1, 2]) {
+      await userEvent.click(unlink);
+      await verify();
+      await expect.element(page.getByRole("button", { name: "Koppla Google", exact: true })).toHaveFocus();
+      expect(server.unlinkOidc).toHaveBeenCalledTimes(count);
+      // The person has linked the account again, in another tab.
+      server.becomes({ ...server.me(), oidcLinks: linked });
+      window.dispatchEvent(new Event("focus"));
+      await expect.element(unlink).toBeVisible();
+    }
+    const [first, second] = server.unlinkOidc.mock.calls;
+    expect(second?.[0]).toEqual(first?.[0]);
+    expect(second?.[1].idempotencyKey).not.toBe(first?.[1].idempotencyKey);
+  });
+
+  it("after a success, Koppla's next start for the same provider sends a new Idempotency-Key, or the server would say that its address has been shown", async () => {
+    const went: string[] = [];
+    const { to } = leaving;
+    leaving.to = (address) => {
+      went.push(address);
+    };
+    try {
+      const { client, startOidcLink } = securityServer();
+      await showSecurity(client({ getLoginMethods: () => Promise.resolve(PROVIDERS) }));
+      for (const count of [1, 2]) {
+        await userEvent.click(page.getByRole("button", { name: "Koppla Google", exact: true }));
+        await expect.poll(() => went).toHaveLength(count);
+        // The person comes back from the provider with the browser's Back, to the page as it was.
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      }
+      expect(went).toEqual([LINK_LOCATION, LINK_LOCATION]);
+      expect(new Set(startOidcLink.mock.calls.map(([, { idempotencyKey }]) => idempotencyKey)).size).toBe(2);
+    } finally {
+      leaving.to = to;
+    }
   });
 });
 
