@@ -2,11 +2,12 @@
 
 // The BankID order that a view shows (issue #153, section 9; plan 2.19): one
 // at a time, and a new one in its place whenever the person asks for it. The
-// view gives the calls (login-order.ts) and the kind, and gets what to show
-// and what its buttons do. When it gives another kind, no render shows
-// anything of the old order in the new kind's place: neither a QR code that
-// scans nothing, nor a link to the BankID app of an order that is not for
-// this device.
+// view gives the calls (login-order.ts for a sign-in, and
+// me/verification/verification-order.ts for a change of the person's NortFox
+// ID) and the kind, and gets what to show and what its buttons do. When it
+// gives another kind, no render shows anything of the old order in the new
+// kind's place: neither a QR code that scans nothing, nor a link to the
+// BankID app of an order that is not for this device.
 //
 // - The first order starts as the view opens. The page collects a second
 //   after each answer, and at once for a nonce (below), but never twice at
@@ -43,7 +44,8 @@
 //   order that the person has left is dropped, but for one: a complete order
 //   has signed the person in at the server, so the page goes on to the
 //   session whatever the person has done meanwhile. So a collect that runs is
-//   never given up.
+//   never given up. An order of a change has made nothing yet, so there the
+//   use itself does nothing for a view that has left it.
 // - The BankID app gives an order for this device a nonce once the person is
 //   done, in the tab that it opens, and the page gets it from there
 //   (nonce-tabs.ts), from when the order has its id until it has ended. It
