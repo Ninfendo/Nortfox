@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { spreadsheetOf, type Row } from "../test/spreadsheet.ts";
 import { readChartRows, type SpreadsheetChart } from "./account-chart-spreadsheet.ts";
 import { ChartFileRefusal } from "./chart-file.ts";
-import { readSpreadsheet } from "./spreadsheet.ts";
+import { readSpreadsheet, type SheetRow } from "./spreadsheet.ts";
 
 /** The rows above the first group: a title, a version, notes and the headings. */
 const HEAD: readonly Row[] = [
@@ -488,6 +488,37 @@ describe("a spreadsheet whose cells share one long text", () => {
     // Worked out for each cell, the words would need most of a minute.
     expect(performance.now() - from).toBeLessThan(10_000);
   }, 120_000);
+});
+
+describe("a spreadsheet of many long texts", () => {
+  /** A sheet as readSpreadsheet gives it: a group, and then these rows. */
+  const sheetOf = (rows: readonly (readonly (readonly [string, string | number])[])[]): SheetRow[] => [
+    { number: 1, cells: new Map([["A", 11]]) },
+    ...rows.map((cells, index) => ({ number: 2 + index, cells: new Map(cells) })),
+  ];
+
+  it("is refused in a moment when the texts have one length and differ at their end, which V8 gives one hash", () => {
+    const texts = Array.from({ length: 500 }, (_, index) => `${"a".repeat(16_381)}${String(index).padStart(3, "0")}`);
+    const rowOf = (text: string, index: number) => [["A", text], ["C", 1000 + index], ["D", text]] as const;
+    // Every text once, and then the first again and again: it is the last that a look through them all comes to.
+    const sheet = sheetOf([...texts, ...Array.from({ length: 1_000 }, () => texts[0] ?? "")].map(rowOf));
+    const from = performance.now();
+    expect(problemsOf(() => readChartRows(sheet, new Map()))).toHaveLength(3_000);
+    // Compared with each other, the texts would need most of a minute.
+    expect(performance.now() - from).toBeLessThan(10_000);
+  }, 120_000);
+
+  it("has each text read as itself, however late two of them differ", () => {
+    for (const length of [16_383, 16_384, 32_766, 32_767]) {
+      const blank = " ".repeat(length);
+      const [filled, shorter] = [`${blank.slice(1)}x`, blank.slice(1)];
+      const cells = (text: string) => [["A", 1110], ["B", "Verktyg"], ["C", text]] as const;
+      const wrong = " is no account: four digits, the first not 0, with or without a # after them.";
+      // Two rows of white space alone in C are right, and the others are not, in either order.
+      expect(problemsOf(() => readChartRows(sheetOf([cells(blank), cells(filled), cells(shorter)]), new Map())), String(length)).toEqual([`Cell C3${wrong}`]);
+      expect(problemsOf(() => readChartRows(sheetOf([cells(filled), cells(shorter), cells(blank), cells(`${blank}x`)]), new Map())), String(length)).toEqual([`Cell C2${wrong}`, `Cell C5${wrong}`]);
+    }
+  });
 });
 
 describe("a spreadsheet that is no chart", () => {

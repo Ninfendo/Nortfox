@@ -219,7 +219,7 @@ describe("the command that loads a chart template", () => {
       "2 rows of account groups are left out: 5 and 9.",
       "2 names have one space in place of a line break: account 1111 (row 6) and account 3332 (row 12).",
       "1 account stands more than once with one name, and is one account: 1120 (row 7).",
-      "--use-row chose row 11 for account 3331. Row 10 is left out.",
+      "--use-row chose row 11 for account 3331. What row 10 says of it is left out.",
       NOT_STORED,
     ]);
     for (const name of NAMES) {
@@ -254,7 +254,7 @@ describe("the command that loads a chart template", () => {
       "1 name has one space in place of a line break: account 1111 (row 3).",
       "2 accounts stand more than once with one name, and each is one account: 1110 (rows 3 and 4) and 1120 (rows 4 and 5).",
       "1 account has the # for K2 in one place and not in another, and is marked: 1120 (with it in C4, without it in A5).",
-      "--use-row chose row 6 for account 3331. Rows 5 and 7 are left out.",
+      "--use-row chose row 6 for account 3331. What the rows 5 and 7 say of it is left out.",
     ]);
     expect(await told([...rows.slice(0, 4), { row: 5, cells: { A: "1120", B: "Stegar", C: "1120", D: "Stegar" } }, { row: 6, cells: { A: "1110#", B: "Verktyg" } }])).toContain(
       "2 accounts have the # for K2 in one place and not in another, and are marked: 1110 (with it in A6, without it in A3 and A4) and 1120 (with it in C4, without it in A5 and C5).",
@@ -266,7 +266,7 @@ describe("the command that loads a chart template", () => {
       const rows: readonly Row[] = [{ row: 1, cells: { A: 11, B: "Hyllor" } }, ...digits.map((number, index) => ({ row: 2 + index, cells: { A: number, B: `Skylt ${String(index)}` } }))];
       return loadReport(await runSheet([...provenance("Påhittad plan, vald rad"), "--use-row", "3331=2"], rows)).at(-2);
     };
-    const left = "--use-row chose row 2 for account 3331. Rows 3 and 4 are left out.";
+    const left = "--use-row chose row 2 for account 3331. What the rows 3 and 4 say of it is left out.";
     expect(await chosen("3331", "3331", "3331")).toBe(left);
     expect(await chosen("3331", "3331", "3331#")).toBe(`${left} Cell A4, which is left out, has the # for K2, and the account is not marked.`);
     expect(await chosen("3331", "3331#", "3331#")).toBe(`${left} Cells A3 and A4, which are left out, have the # for K2, and the account is not marked.`);

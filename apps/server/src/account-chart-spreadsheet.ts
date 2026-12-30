@@ -67,16 +67,33 @@ const DESCRIPTION = accountDescription();
 /** A character that is no plain printable one. Many of them do not show, such as the zero-width space, which a text that was copied from a web page may hold. */
 const NOT_PLAIN = /[^\x20-\x7E]/gu;
 
-/** `look`, which is done once for each text: many cells of a file may share one long text. */
+/**
+ * The most characters of a text that a Map finds by all of them. V8 gives a
+ * longer one a hash of its length alone, so a Map would compare it with every
+ * other of that length: a file of 1 MB can hold thousands of them, and name
+ * one in each of its cells.
+ */
+const HASHED_WHOLE = 16_383;
+
+/** The texts that start with the pieces that lead here: the answer for the one that ends here, and where each next piece leads. */
+interface Seen<T> {
+  known?: { readonly answer: T };
+  readonly next: Map<string, Seen<T>>;
+}
+
+/** `look`, which is done once for each text: many cells of a file may share one long text. A text is found by its pieces, of which one that a cell can hold has at most three. */
 function onceEach<T>(look: (text: string) => T): (text: string) => T {
-  const seen = new Map<string, { readonly answer: T }>();
+  const seen: Seen<T> = { next: new Map() };
   return (text) => {
-    let known = seen.get(text);
-    if (known === undefined) {
-      known = { answer: look(text) };
-      seen.set(text, known);
+    let at = seen;
+    for (let from = 0; from < text.length; from += HASHED_WHOLE) {
+      const piece = text.slice(from, from + HASHED_WHOLE);
+      const next = at.next.get(piece) ?? { next: new Map() };
+      at.next.set(piece, next);
+      at = next;
     }
-    return known.answer;
+    at.known ??= { answer: look(text) };
+    return at.known.answer;
   };
 }
 

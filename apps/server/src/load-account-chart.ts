@@ -297,7 +297,7 @@ function sheetReport({ head, accountsInHead, groups, joined, repeated, markedInP
         ]),
     ...chosen.map(
       ({ number, row, leftOut, marked, otherMark }) =>
-        `--use-row chose row ${String(row)} for account ${String(number)}. ${leftOut.length === 1 ? "Row" : "Rows"} ${inWords(leftOut)} ${leftOut.length === 1 ? "is" : "are"} left out.` +
+        `--use-row chose row ${String(row)} for account ${String(number)}. What ${leftOut.length === 1 ? "row" : "the rows"} ${inWords(leftOut)} ${leftOut.length === 1 ? "says" : "say"} of it is left out.` +
         (otherMark.length === 0 ? "" : ` ${otherMarkWords(marked, otherMark)}`),
     ),
   ];

@@ -91,7 +91,7 @@ function damaged(what: string): string {
 }
 
 /** How the refusal of a file ends that a spreadsheet program can put right. */
-const SAVE_AGAIN = "Open the file in a spreadsheet program and save it again as .xlsx.";
+const SAVE_AGAIN = "If a spreadsheet program opens the file and finds nothing to repair, save it again there as .xlsx. If not, fetch the file again.";
 
 describe("a spreadsheet", () => {
   it("gives each row by its number, with the texts and the numbers of its cells", () => {
@@ -967,6 +967,15 @@ describe("the XML of a spreadsheet", () => {
     expect(inside(`<${"a".repeat(240)}><${"b".repeat(249)}/></${"a".repeat(240)}>`)).toBe(words);
   });
 
+  it("is refused when an attribute has a name of more than 500 characters", () => {
+    const words = `${SHEET} holds something that the command does not read. ${SAVE_AGAIN}`;
+    const inside = (attribute: string): string => withPart(SHEET, sheetXml("").replace("</worksheet>", `<a ${attribute}/></worksheet>`));
+    expect(inside(`${"b".repeat(500)}="c"`)).toBe("taken");
+    expect(inside(`${"b".repeat(501)}="c"`)).toBe(words);
+    expect(inside(`xmlns:${"b".repeat(494)}="c"`)).toBe("taken");
+    expect(inside(`xmlns:${"b".repeat(495)}="c"`)).toBe(words);
+  });
+
   it("is read once and in one pass, however it is made to be slow", () => {
     // Read in one pass, each takes a second or two at most. A reader that went back over what it has read would need minutes, and gigabytes for the names.
     const large = 1_000_000;
@@ -978,6 +987,7 @@ describe("the XML of a spreadsheet", () => {
       [WORKBOOK]: workbookXml().replace('r:id="rId1"', Array.from({ length: large / 10 }, (_, index) => `a${String(index)}:id="x"`).join(" ")),
       [WORKBOOK_RELATIONS]: relationsXml('<Relationship Id="y"/>'.repeat(large / 10)),
     };
+    const longAttributes = Array.from({ length: 1_000 }, (_, index) => ` xmlns:${"a".repeat(16_384)}${String(index).padStart(3, "0")}="b"`).join("");
     const forms: readonly (readonly [string, Readonly<Record<string, string>>, string])[] = [
       ["spaces in an element", { [SHEET]: `<a ${" ".repeat(large)}b/>` }, "is not whole XML"],
       ["a long name", { [SHEET]: `<${"a".repeat(large)} /` }, "is not whole XML"],
@@ -991,6 +1001,7 @@ describe("the XML of a spreadsheet", () => {
       ["the longest text, shared by many cells", { [SHARED_STRINGS]: stringsXml([`<t>${"a".repeat(MOST_TEXT)}</t>`]), [SHEET]: sheetXml(cells(' t="s"')) }, "taken"],
       ["many elements in one with a long name", { [SHEET]: `<worksheet><${long}>${"<c/>".repeat(large / 2)}</${long}></worksheet>` }, "holds something that the command does not read"],
       ["long names in each other", { [SHEET]: `<worksheet>${nested.join("")}` }, "holds something that the command does not read"],
+      ["many long names of attributes, which V8 gives one hash", { [WORKBOOK]: workbookXml().replace("<sheets>", `<sheets${longAttributes}>`) }, "holds something that the command does not read"],
       ["many ids of one sheet, and many relations", ids, "its workbook names no sheet of the file"],
       ["many elements that each say what a prefix stands for, inside one that says it of many", { [SHEET]: `<worksheet${namespaces}>${'<b xmlns:x="c"/>'.repeat(40_000)}</worksheet>` }, "taken"],
       ["many elements whose prefix stands for a long namespace, which is the sheet's own", { [SHEET]: `<worksheet xmlns="${long.repeat(2)}" xmlns:x="${long.repeat(2)}">${"<x:c/>".repeat(large / 2)}</worksheet>` }, "taken"],

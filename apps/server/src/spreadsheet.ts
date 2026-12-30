@@ -63,14 +63,17 @@ function refuse(problem: string): never {
   throw new ChartFileRefusal([problem]);
 }
 
-/** Refuses a file that is not whole, or that says two things. A spreadsheet program mends such a file by leaving out what it cannot read. So only a file that it opens with nothing to mend is safe to save again. */
+/** What the operator does with a file that the reader does not take. A spreadsheet program mends a damaged file by leaving out what it cannot read. So only a file that it opens with nothing to mend is safe to save again. */
+const SAVE_AGAIN = "If a spreadsheet program opens the file and finds nothing to repair, save it again there as .xlsx. If not, fetch the file again.";
+
+/** Refuses a file that is not whole, or that says two things. */
 function damaged(what: string): never {
-  return refuse(`The spreadsheet is damaged: ${what}. If a spreadsheet program opens the file and finds nothing to repair, save it again there as .xlsx. If not, fetch the file again.`);
+  return refuse(`The spreadsheet is damaged: ${what}. ${SAVE_AGAIN}`);
 }
 
-/** Refuses a file that is sound and in a form that the reader does not take, and says how the operator gets it in one that it takes. */
+/** Refuses a file that holds a form that the reader does not take. It may be sound, and the reader does not say that it is damaged. */
 function otherForm(what: string): never {
-  return refuse(`${what} Open the file in a spreadsheet program and save it again as .xlsx.`);
+  return refuse(`${what} ${SAVE_AGAIN}`);
 }
 
 // The ZIP file ----------------------------------------------------------------------------------
@@ -290,7 +293,7 @@ function textOf(name: string, data: Buffer): string {
 /** How deep the elements of a part may stand inside each other. A spreadsheet's go to about ten. */
 const DEPTH_MAX = 100;
 
-/** The most characters of an element's path. A spreadsheet's own have about a hundred. */
+/** The most characters of an element's path, and of an attribute's name. A spreadsheet's own have about a hundred. Each is a key of a Map, and V8 gives texts of 16,384 characters or more one hash for each length. */
 const PATH_MAX = 500;
 
 type Attributes = ReadonlyMap<string, string>;
@@ -452,6 +455,9 @@ function* tokensOf(name: string, xml: string): Generator<XmlToken, void, undefin
       ATTRIBUTE.lastIndex = at;
       for (let found = ATTRIBUTE.exec(xml); found !== null; found = ATTRIBUTE.exec(xml)) {
         const [whole, key = "", double, single = ""] = found;
+        if (key.length > PATH_MAX) {
+          unread(name);
+        }
         if (attributes.has(key)) {
           broken();
         }
