@@ -214,7 +214,8 @@ describe("a double-click on Logga in med BankID", () => {
       reached.push(noticeLink().element().contains(second as Node));
       expect(pressed, where).not.toHaveBeenCalled();
       await expect.element(bankId.heading()).toHaveFocus();
-      expect(server.newCalls(), where).toEqual(["start other-device"]);
+      // The heading has the focus from the press on, and the view asks for its order once its file is there.
+      await expect.poll(() => server.newCalls(), { message: where }).toEqual(["start other-device"]);
       // The link opens the notice once the second half of a double-click can come no more.
       await secondClickPassed();
       await noticeLink().click();
@@ -251,7 +252,8 @@ describe("a double-click on Försök igen", () => {
       reached.push(noticeLink().element().contains(second as Node));
       expect(pressed, where).not.toHaveBeenCalled();
       await expect.element(bankId.heading()).toHaveFocus();
-      expect(server.newCalls(), where).toEqual(["start other-device"]);
+      // The heading has the focus from the press on, and the view asks for its order once its file is there.
+      await expect.poll(() => server.newCalls(), { message: where }).toEqual(["start other-device"]);
       await shown.unmount();
     }
     expect(reached).toContain(true);
