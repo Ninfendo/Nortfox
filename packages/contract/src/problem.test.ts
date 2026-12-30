@@ -167,6 +167,12 @@ describe("fieldIssues", () => {
     ]);
   });
 
+  it("names the first 100 unknown fields of an object that has more, after the problems of its own fields", () => {
+    const unknown = Array.from({ length: 101 }, (_, index) => `x${String(index)}`);
+    const input = { ...Object.fromEntries(unknown.map((name) => [name, 1])), name: 5 };
+    expect(issuesOf(z.strictObject({ name: z.string() }), input).map((issue) => issue.pointer)).toEqual(["/name", ...unknown.slice(0, 100).map((name) => `/${name}`)]);
+  });
+
   it.each([
     [z.string().min(1), "", "too-short", "too-short-characters", { minimum: 1 }],
     [z.string().min(3), "ab", "too-short", "too-short-characters", { minimum: 3 }],

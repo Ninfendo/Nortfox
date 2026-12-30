@@ -18,7 +18,7 @@
 // does. A refusal that may be sent again later, 429 and 503, carries
 // Retry-After in whole seconds. BankID's failure is 502 bankid-failed, final.
 
-import { FIELD_TEXTS, type FieldIssue, type FieldProblem, type JsonValue, type Problem, type ProblemCode } from "@nortfox/contract";
+import { FIELD_PROBLEMS_MAX, FIELD_TEXTS, type FieldIssue, type FieldProblem, type JsonValue, type Problem, type ProblemCode } from "@nortfox/contract";
 import { message, sv, translator, type Language, type Message, type TextKey, type Translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { randomUUID } from "node:crypto";
@@ -190,7 +190,7 @@ export function problemOf(refusal: Refusal, language: Language): ProblemAnswer {
       });
     case "invalid":
       return answer(400, CODES.invalid, message("problem.invalid-request"), language, {
-        errors: refusal.problems.map((problem) => fieldProblemOf(problem, language)),
+        errors: refusal.problems.slice(0, FIELD_PROBLEMS_MAX).map((problem) => fieldProblemOf(problem, language)),
       });
     case "rule": {
       const { code, detail, pointer, data } = refusal.refusal;

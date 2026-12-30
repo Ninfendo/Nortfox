@@ -46,8 +46,14 @@ export function sentPairs(encoded: string): (readonly [name: SentValue, value: S
 export function sentParameters(url: URL): SentParameters {
   const sent = new Map<string, SentValue[]>();
   for (const [name, value] of sentPairs(url.search.slice(1))) {
-    if (name !== null) {
-      sent.set(name, [...(sent.get(name) ?? []), value]);
+    if (name === null) {
+      continue;
+    }
+    const values = sent.get(name);
+    if (values === undefined) {
+      sent.set(name, [value]);
+    } else {
+      values.push(value);
     }
   }
   return sent;

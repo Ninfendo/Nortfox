@@ -173,6 +173,15 @@ describe("problemOf", () => {
     });
   });
 
+  it("names every field problem up to 100, and the first 100 of more", () => {
+    const problems = Array.from({ length: 101 }, (_, index) => fieldIssue("unknown-field", `/x${String(index)}`));
+    const named = (count: number): string[] | undefined =>
+      problemOf({ kind: "invalid", problems: problems.slice(0, count) }, "en").body.errors?.map((error) => error.pointer);
+    const pointers = problems.map((problem) => problem.pointer);
+    expect(named(100)).toEqual(pointers.slice(0, 100));
+    expect(named(101)).toEqual(pointers.slice(0, 100));
+  });
+
   it("answers a rule's refusal with 422, its code, its pointer and its facts", () => {
     const answer = problemOf({
       kind: "rule",
