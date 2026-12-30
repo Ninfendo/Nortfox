@@ -16,7 +16,7 @@
 // another control character and a control of the text's direction are
 // refused, with invalid-value, in every field that takes one.
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { INVITED_PATTERN, MAILBOX, MAILBOX_PATTERN, emailAddress, foldsAsLowerCase, identityAddress, invitedAddress, localPartInAscii, writtenAsMailed } from "./address.ts";
 import { bodySchema } from "./operation.ts";
@@ -246,20 +246,22 @@ describe("an e-mail address", () => {
     expect(emailAddress().safeParse(address).success).toBe(true);
   });
 
-  it.each([emailAddress, identityAddress, invitedAddress])("never puts an address of more than 254 characters in NFC, and says that it is too long: %o", (address) => {
-    const more = "b".repeat(1000);
-    const normalize = vi.spyOn(String.prototype, "normalize");
-    try {
-      for (const long of [`a${more}@example.com`, `anna.lind@a${more}.example.com`, `${"a".repeat(255 - "@example.com".length)}@example.com`, "a".repeat(255), `\0\uD800${more}`]) {
-        const { error } = address().safeParse(long);
-        expect(error?.issues.map(({ code }) => code)).toContain("too_big");
-      }
-      expect(normalize).not.toHaveBeenCalled();
-      expect(address().safeParse(`${"a".repeat(64)}@${LONG_DOMAIN}`).success).toBe(true);
-      expect(normalize).toHaveBeenCalled();
-    } finally {
-      normalize.mockRestore();
-    }
+  it.each([emailAddress, identityAddress, invitedAddress])("ends at the length when it is too long, so no later rule is checked: %o", (address) => {
+    const codes = (text: string) => address().safeParse(text).error?.issues.map(({ code }) => code);
+    expect(codes(`${"a".repeat(300)}@example.com`)).toEqual(["too_big"]);
+    expect(codes(`anna.lind@1.${"b".repeat(60)}.${LONG_DOMAIN}`)).toEqual(["too_big"]);
+    expect(codes(`\0${"a".repeat(300)}`)).toEqual(["invalid_format", "too_big"]);
+  });
+
+  it("counts characters, and not the units that a letter is stored in", () => {
+    // U+10300 and U+20000 are one character each, and two units.
+    const address = `${"\u{10300}".repeat(64)}@${LONG_DOMAIN}`;
+    expect([Array.from(address).length, address.length]).toEqual([254, 318]);
+    expect(emailAddress().parse(address)).toBe(address);
+    expect(identityAddress().parse(address)).toBe(address);
+    expect(emailAddress().safeParse(`${address}m`).error?.issues.map(({ code }) => code)).toEqual(["too_big"]);
+    const wide = `anna@${[...Array.from({ length: 4 }, () => "\u{20000}".repeat(10)), "example.com"].join(".")}`;
+    expect(invitedAddress().parse(wide)).toBe(wide);
   });
 
   it("names its domain as it is written: the labels in Unicode, or in ASCII, in any letter case", () => {

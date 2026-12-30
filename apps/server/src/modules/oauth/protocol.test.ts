@@ -28,6 +28,20 @@ describe("Params", () => {
     expect(params.repeated(["a", "c", "d"])).toBe("c");
     expect(params.repeated(["a", "b", "z"])).toBeUndefined();
   });
+
+  it("counts a name with one value and one empty one as sent once, in either order", () => {
+    const mixed = new Params(new URLSearchParams("a=&a=1&b=1&b=&c=1&c=&c=2"));
+    expect([mixed.get("a"), mixed.get("b"), mixed.get("c")]).toEqual(["1", "1", "1"]);
+    expect(mixed.repeated(["a", "b"])).toBeUndefined();
+    expect(mixed.repeated(["a", "b", "c"])).toBe("c");
+  });
+
+  it("reads a form in one pass, however often a name comes", () => {
+    const search = new URLSearchParams("a=1&".repeat(60_000));
+    const from = performance.now();
+    expect(new Params(search).repeated(["a"])).toBe("a");
+    expect(performance.now() - from).toBeLessThan(4_000);
+  }, 120_000);
 });
 
 describe("the client id", () => {
