@@ -46,7 +46,7 @@
 // row, and in what the card says of a link that is made. No notice of the
 // page's has it, nor what is kept for the next visit.
 
-import type { LoginMethods, Me, OidcLink, Session } from "@nortfox/client";
+import type { ChangeVerification, LoginMethods, Me, OidcLink, Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
 import { BrandLogo, Button, type Brand } from "@nortfox/ui";
 import type { UseQueryResult } from "@tanstack/react-query";
@@ -66,7 +66,7 @@ import { useSectionHeading } from "../shared/section-heading.ts";
 import { outcomeTold, useWayBack } from "../oidc/way-back.tsx";
 import { useMeTexts } from "../texts.ts";
 import { ChangeFailure } from "../verification/change-failure.tsx";
-import { useClosed } from "../verification/use-change.ts";
+import { useClosed, type ChangeOptions } from "../verification/use-change.ts";
 import { VerifyDialog } from "../verification/verify-dialog.tsx";
 import { AnswerLost, CARD_BUTTON, Card, CardStatus, WAITS, useTold, type Told } from "./card.tsx";
 import { useStartLink, type StartLink } from "./start-link.ts";
@@ -230,6 +230,10 @@ export function LinkedAccounts({ session, links = [], unread, methods, showMeanw
     void readAgain();
     tell(why);
   };
+  const unlink = async (account: Provider, verification: ChangeVerification, options: ChangeOptions) => {
+    await client.unlinkOidc({ provider: account.provider, verification }, options);
+    return account;
+  };
   return (
     <>
       <GivesFocus to={sectionHeading}>
@@ -271,11 +275,8 @@ export function LinkedAccounts({ session, links = [], unread, methods, showMeanw
           session={session}
           open={asks}
           change={asked}
-          send={async (change, verification, options) => {
-            await client.unlinkOidc({ provider: change.provider, verification }, options);
-            return change;
-          }}
-          bankId="unlinkOidc"
+          send={unlink}
+          bankId={{ operation: "unlinkOidc", change: ({ provider }) => ({ provider }), send: unlink }}
           notDone={texts.text(UNSURE.words)}
           mayBeMade
           onDone={(account) => {

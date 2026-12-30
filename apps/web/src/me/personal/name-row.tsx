@@ -35,7 +35,7 @@ export function NameRow({ session, user, person }: NameRowProps) {
       values={{ firstName, lastName }}
       missing={MISSING}
       changeOf={(names) => names}
-      bankId="updateMe"
+      bankId
       person={person}
       onSaved={() => {
         say(message("me.notice.name"));

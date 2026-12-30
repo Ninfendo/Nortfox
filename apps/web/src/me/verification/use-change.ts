@@ -78,6 +78,11 @@ const READ_LATER_MS = MOST_RETRIES * WAIT_MS;
 /** The kinds of a try that got no answer. A 401 and a 403 are answers, and made nothing. */
 const UNANSWERED: ReadonlySet<Failure["kind"]> = new Set(["server-failed", "timeout", "offline"]);
 
+/** Whether a try that ended with the failure may have made its change all the same. */
+export function isUnanswered(failure: Failure | undefined): boolean {
+  return failure !== undefined && UNANSWERED.has(failure.kind);
+}
+
 /** What a change sends beside its input: the signal that gives up on it, and its idempotency key. */
 export interface ChangeOptions {
   readonly signal: AbortSignal;
@@ -220,7 +225,7 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
           const conflict = conflictOf(failed);
           const inUse = conflict === "idempotency-key-in-use";
           const left = MOST_RETRIES - retries;
-          if (UNANSWERED.has(failed.kind) || inUse) {
+          if (isUnanswered(failed) || inUse) {
             open.current.add(change.key);
             untold.current = true;
             change.unanswered = true;

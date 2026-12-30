@@ -260,9 +260,10 @@ describe("the verification dialog", () => {
   });
 
   const BANKID: Session = { ...SESSION, method: "bankid" };
+  const BANKID_TOO: Props["bankId"] = { operation: "updateMe", change: (names) => names, send: () => Promise.reject(new Error("No order runs here.")) };
   it.each([
     ["a password-only change in a BankID session has the help text", BANKID, undefined, true],
-    ["a change that BankID may verify has none in a BankID session", BANKID, "updateMe", false],
+    ["a change that BankID may verify has none in a BankID session", BANKID, BANKID_TOO, false],
     ["a change in any other session has none", SESSION, undefined, false],
   ] as const)("the help text: %s", async (_, session, bankId, shows) => {
     await openDialog({ ...write(), session, bankId });

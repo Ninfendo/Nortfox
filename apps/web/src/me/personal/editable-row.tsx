@@ -40,7 +40,7 @@
 //   as "Ta bort mobilnummer", or nothing that takes a focus. The page keeps
 //   the second half from both (shared/second-press.ts).
 
-import type { Profile, Session } from "@nortfox/client";
+import type { ChangeVerification, Profile, Session } from "@nortfox/client";
 import type { AnyTextKey, Message } from "@nortfox/i18n";
 import { Button, cn } from "@nortfox/ui";
 import { useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
@@ -53,7 +53,8 @@ import { focusWrong } from "../shared/in-view.ts";
 import { useRowFocus } from "../shared/row-focus.ts";
 import { useMeTexts } from "../texts.ts";
 import { fieldText } from "../verification/refusal-texts.ts";
-import { VerifyDialog, type BankIdOperation } from "../verification/verify-dialog.tsx";
+import type { ChangeOptions } from "../verification/use-change.ts";
+import { VerifyDialog } from "../verification/verify-dialog.tsx";
 import type { PersonChange, PersonOnPage } from "./me-changes.ts";
 
 /** A row's place in its card, which measures itself in the browser's own font size (personal-page.tsx). */
@@ -137,8 +138,8 @@ export interface EditableRowProps<F extends string> {
   readonly changeOf: (values: Values<F>) => PersonChange;
   /** The words of the button that takes the value away, which saves the fields as empty; none while there is nothing to take away. */
   readonly removal?: string | undefined;
-  /** The change's operation, when BankID may verify it too (verify-dialog.tsx). */
-  readonly bankId?: BankIdOperation | undefined;
+  /** Whether BankID may verify the change too, in a session from a BankID login (verify-dialog.tsx). */
+  readonly bankId?: true | undefined;
   /** What stands in the place of the value and "Ändra" while a saved change waits for more, such as the code of a new address. It calls `moveFocus` before it goes. */
   readonly step?: ((moveFocus: () => void) => ReactNode) | undefined;
   readonly person: PersonOnPage;
@@ -197,6 +198,7 @@ export function EditableRow<F extends string>({ session, label, children, values
     }
   };
   const typed = draft?.typed;
+  const send = (change: PersonChange, verification: ChangeVerification, options: ChangeOptions) => client.updateMe({ ...change, verification }, options);
   /** Whether what the row now holds is over once `next` is saved: its dialog asks for just that, or nothing was typed since it was sent. A field that nobody typed in shows what was saved. */
   const ends = (now: Draft<F>) =>
     now.asks === undefined ? now.typed === typed : same(each((name) => (now.asks === "removal" ? "" : (now.typed[name] ?? next[name]).trim())), next);
@@ -268,8 +270,8 @@ export function EditableRow<F extends string>({ session, label, children, values
         session={session}
         open={draft?.asks !== undefined}
         change={changeOf(next)}
-        send={(change, verification, options) => client.updateMe({ ...change, verification }, options)}
-        bankId={bankId}
+        send={send}
+        bankId={bankId && { operation: "updateMe", change: (change) => change, send }}
         had={person.sends}
         onDone={(profile, had) => {
           if (person.takeProfile(profile, had)) {
