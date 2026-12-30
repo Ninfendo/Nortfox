@@ -864,8 +864,8 @@ export function generateClient(input: unknown): string {
  * description: each operation by its id, with its method, its path, the
  * status of its success and its permission, in the client's order. A screen
  * reads there what it needs to know of an operation, such as the permission
- * a menu entry needs and whether an operation answers with a redirect,
- * without the whole description, which is far larger (plan D27).
+ * a menu entry needs, without the whole description, which is far larger
+ * (plan D27).
  */
 export function generateOperationMap(input: unknown): string {
   const { found } = parse(input);
@@ -905,6 +905,37 @@ export function generateOperationMap(input: unknown): string {
     "",
     "/** The id of an operation. */",
     "export type OperationId = keyof typeof OPERATION_MAP;",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Writes the TypeScript source of src/redirects.ts for an API description:
+ * the path of each operation that answers 303, by its id, in the client's
+ * order. The web app's first file sends the browser to such an operation,
+ * and has no room for the whole operation map.
+ */
+export function generateRedirects(input: unknown): string {
+  const entries = parse(input)
+    .found.filter((operation) => operation.status === 303)
+    .map((operation) => `  ${operation.id}: ${JSON.stringify(operation.path)},`);
+  return [
+    "// SPDX-License-Identifier: MIT",
+    "",
+    "// Generated from openapi.json by scripts/generate.ts. Do not edit it by hand:",
+    "// change the API, then run `pnpm openapi`.",
+    "//",
+    "// Each operation that answers 303, by its id: its path, with each path",
+    "// parameter as {name}. A browser goes to such an operation itself, since it",
+    "// cannot read the answer through fetch. The list is a file of its own, so a",
+    "// page that needs no more loads no operation map.",
+    "",
+    "export const REDIRECTS = {",
+    ...entries,
+    "} as const satisfies Readonly<Record<string, string>>;",
+    "",
+    "/** The id of an operation that answers 303. */",
+    "export type RedirectId = keyof typeof REDIRECTS;",
     "",
   ].join("\n");
 }

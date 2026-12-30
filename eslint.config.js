@@ -2535,9 +2535,12 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  *   without a query, whose namespace holds createClient with no name
  *   written (takesNamespace). A static import of a named export, such as
  *   ApiError, passes.
- * - operationMap: the client's operation map, which only navigate.ts and
- *   apps/web/src/frame/menu.ts read (D27), with or without a query, in each
- *   way to load a module (loadsModule).
+ * - operationMap: the client's operation map, which only
+ *   apps/web/src/frame/menu.ts reads (D27), with or without a query, in each
+ *   way to load a module (loadsModule). It loads with the frame: the first
+ *   file, which holds navigate.ts, has no room for it.
+ * - redirects: the client's list of the operations that answer 303, which
+ *   only navigate.ts reads, in the same ways.
  * - openapi: @nortfox/client/openapi.json, with or without a query, in each
  *   way to load a module: no browser code imports it (D27). No module drops
  *   it.
@@ -2690,6 +2693,7 @@ const WAY_TO_SERVER = {
   reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere("/^(reloading|chunkFailed|chunksLoaded|pageLoad|marking)$/"), { module: "apps/web/src/app/chunk-reload.tsx" }],
   client: [...nameAnywhere('"createClient"'), ...takesNamespace("/^@nortfox\\x2Fclient([?#]|$)/")],
   operationMap: loadsModule("/^@nortfox\\x2Fclient\\x2Foperation-map([?#]|$)/"),
+  redirects: loadsModule("/^@nortfox\\x2Fclient\\x2Fredirects([?#]|$)/"),
   openapi: loadsModule("/^@nortfox\\x2Fclient\\x2Fopenapi\\.json([?#]|$)/"),
   leaveFor: nameAnywhere('"leaveFor"'),
   console: [
@@ -2747,9 +2751,10 @@ const WAY_MESSAGES = {
   go: "Only apps/web/src/app/go.tsx moves the app to another of its pages, and only to a path of the app, which it checks (plan 2.12): use its useGo, GoTo or appPath.",
   reload: "Only apps/web/src/app/chunk-reload.tsx reloads the page (plan 2.12, D46).",
   client: "Only apps/web/src/api/client.ts makes the client: take it from ClientContext (plan 2.12).",
-  operationMap: "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map (plan 2.12, D27).",
+  operationMap: "Only apps/web/src/frame/menu.ts reads the client's operation map, which loads with the frame and not with the first file (plan 2.12, D27).",
+  redirects: "Only apps/web/src/api/navigate.ts reads the client's redirects, the operations that answer 303: use its goToServer (plan 2.12).",
   openapi:
-    "No browser code imports openapi.json, the named modules neither: apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map, a few KB (plan 2.12, D27).",
+    "No browser code imports openapi.json, the named modules neither: apps/web/src/frame/menu.ts reads the client's operation map, a few KB, and apps/web/src/api/navigate.ts its redirects (plan 2.12, D27).",
   leaveFor: "Only the consent page, apps/web/src/oauth/, sends the browser back to the program that asked (plan 2.12).",
   console: "The web app and packages/ui write nothing to the console, so no token from an address reaches it (plan 2.12): not under another name either.",
   tests:
@@ -2964,7 +2969,7 @@ export default defineConfig(
   // No comment in the source turns a rule off there, nor sets one.
   { ...BROWSER_SOURCE, linterOptions: { noInlineConfig: true }, rules: { "nortfox/no-way-to-server": wayToServer() } },
   { files: ["apps/web/src/api/client.ts"], rules: { "nortfox/no-way-to-server": wayToServer("client") } },
-  { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "operationMap", "leaveFor") } },
+  { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "redirects", "leaveFor") } },
   { files: ["apps/web/src/frame/menu.ts"], rules: { "nortfox/no-way-to-server": wayToServer("operationMap") } },
   { files: ["apps/web/src/oauth/**"], ignores: RUN_TESTS, rules: { "nortfox/no-way-to-server": wayToServer("leaveFor") } },
   { files: ["apps/web/src/app/chunk-reload.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("reload") } },

@@ -6,14 +6,15 @@
 // - goToServer: to an operation of the server that answers 303, such as an
 //   OIDC sign-in's start. A browser cannot read such an answer through
 //   fetch, so it goes there itself, and the server sends it on. The path
-//   comes from the client's operation map, never from an answer, and the
-//   path's parameters and the query are encoded.
+//   comes from the client's list of redirects, never from an answer, and
+//   the path's parameters and the query are encoded. This module is in the
+//   web app's first file, which has no room for the whole operation map.
 // - leaveFor: back to an MCP client or a client of the compatible API, at
 //   the address that the server gave once. Only https, or http to this
 //   machine, as the registration of each kind takes. Only the consent page
 //   uses it (apps/web/src/oauth/).
 
-import { OPERATION_MAP, type OperationId } from "@nortfox/client/operation-map";
+import { REDIRECTS, type RedirectId } from "@nortfox/client/redirects";
 import { parseUrl } from "../url.ts";
 
 /** Where the browser goes: the page's own location. A test replaces `to`, so its page stays. */
@@ -22,16 +23,16 @@ export const leaving: { to: (address: string) => void } = {
 };
 
 /** The address of an operation that answers 303, with its path's parameters and its query, encoded. */
-export function serverAddress(operationId: OperationId, params: Readonly<Record<string, string>>, query: Readonly<Record<string, string | undefined>> = {}): string {
-  const operation = OPERATION_MAP[operationId];
-  if (operation.status !== 303) {
-    throw new Error(`${operationId} answers ${String(operation.status)}, not 303: the browser goes only to an operation that answers with a redirect.`);
+export function serverAddress(operationId: RedirectId, params: Readonly<Record<string, string>>, query: Readonly<Record<string, string | undefined>> = {}): string {
+  if (!Object.hasOwn(REDIRECTS, operationId)) {
+    throw new Error(`${operationId} does not answer 303: the browser goes only to an operation that answers with a redirect.`);
   }
-  const names = [...operation.path.matchAll(/\{([^}]+)\}/g)].map((match) => String(match[1]));
+  const template = REDIRECTS[operationId];
+  const names = [...template.matchAll(/\{([^}]+)\}/g)].map((match) => String(match[1]));
   for (const name of Object.keys(params).filter((given) => !names.includes(given))) {
     throw new Error(`${operationId} has no path parameter ${name}.`);
   }
-  const path = operation.path.replace(/\{([^}]+)\}/g, (_whole, name: string) => {
+  const path = template.replace(/\{([^}]+)\}/g, (_whole, name: string) => {
     const value = params[name];
     if (value === undefined) {
       throw new Error(`${operationId} needs the path parameter ${name}.`);
@@ -49,7 +50,7 @@ export function serverAddress(operationId: OperationId, params: Readonly<Record<
 }
 
 /** Sends the browser to an operation of the server that answers 303. */
-export function goToServer(operationId: OperationId, params: Readonly<Record<string, string>>, query: Readonly<Record<string, string | undefined>> = {}): void {
+export function goToServer(operationId: RedirectId, params: Readonly<Record<string, string>>, query: Readonly<Record<string, string | undefined>> = {}): void {
   leaving.to(serverAddress(operationId, params, query));
 }
 

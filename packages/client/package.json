@@ -21,6 +21,11 @@
       "types": "./dist/operation-map.d.ts",
       "default": "./dist/operation-map.js"
     },
+    "./redirects": {
+      "@nortfox/source": "./src/redirects.ts",
+      "types": "./dist/redirects.d.ts",
+      "default": "./dist/redirects.js"
+    },
     "./openapi.json": "./openapi.json"
   },
   "files": [

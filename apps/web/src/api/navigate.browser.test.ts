@@ -2,9 +2,9 @@
 
 // The one module that sends the browser away (plan 2.12): to an operation of
 // the server that answers 303, such as an OIDC sign-in's start, with its path
-// from the client's operation map, or back to an MCP client or a client of
-// the compatible API at its own address, which must be https or http to this
-// machine, in a browser with URL.parse and in one with none, which the
+// from the client's list of redirects, or back to an MCP client or a client
+// of the compatible API at its own address, which must be https or http to
+// this machine, in a browser with URL.parse and in one with none, which the
 // build's target takes too (test/older-browser.ts). The page never navigates
 // in the test: `leaving.to` is replaced.
 
@@ -19,10 +19,12 @@ afterEach(() => {
 describe("serverAddress and goToServer", () => {
   it("refuse an operation that does not answer 303, and go nowhere", () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
-    expect(() => serverAddress("getMe", {})).toThrow("getMe answers 200, not 303: the browser goes only to an operation that answers with a redirect.");
+    // @ts-expect-error getMe answers 200, so the type refuses it too.
+    expect(() => serverAddress("getMe", {})).toThrow("getMe does not answer 303: the browser goes only to an operation that answers with a redirect.");
     expect(() => {
+      // @ts-expect-error logout answers 204.
       goToServer("logout", {});
-    }).toThrow("logout answers 204, not 303");
+    }).toThrow("logout does not answer 303");
     expect(to).not.toHaveBeenCalled();
   });
 
