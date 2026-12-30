@@ -59,24 +59,28 @@ export const EMPTY: OAuthAnswer = { kind: "empty" };
  * most once, and a parameter sent without a value as if it were not sent.
  */
 export class Params {
-  readonly #values = new Map<string, string[]>();
+  /** The first value of each name, and whether the name came again. */
+  readonly #values = new Map<string, { readonly first: string; repeated: boolean }>();
 
   constructor(search: URLSearchParams) {
     for (const [name, value] of search) {
-      if (value !== "") {
-        this.#values.set(name, [...(this.#values.get(name) ?? []), value]);
+      const known = this.#values.get(name);
+      if (known !== undefined) {
+        known.repeated ||= value !== "";
+      } else if (value !== "") {
+        this.#values.set(name, { first: value, repeated: false });
       }
     }
   }
 
   /** The parameter's value, its first when it came more than once; undefined when it did not come. */
   get(name: string): string | undefined {
-    return this.#values.get(name)?.[0];
+    return this.#values.get(name)?.first;
   }
 
   /** The first of `names` that came more than once. */
   repeated(names: readonly string[]): string | undefined {
-    return names.find((name) => (this.#values.get(name)?.length ?? 0) > 1);
+    return names.find((name) => this.#values.get(name)?.repeated === true);
   }
 }
 
