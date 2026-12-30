@@ -4,7 +4,8 @@
 // does: packages/ui's theme and the classes of the web app's sources, in the
 // app's two style files, in the order in which the page loads them. A test
 // may render a part of the frame, or of Hantera NortFox ID, without the file
-// that brings the second. The root of the app puts the default look on the page when a test renders it.
+// that brings the second. The root of the app puts the default look on the
+// page when a test renders it.
 // A test fails when the page called a method that its made-up client lacks
 // (fake-client.ts, #209): the page would show a failure that the test did
 // not ask for.

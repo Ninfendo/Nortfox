@@ -129,7 +129,7 @@ A locked setting is shown read-only with its reason, never hidden:
 - **A new page of the frame** has its classes in the second file with no step of its own. Its folder gets a line in `styles.css` that keeps it out of the first file, which has a budget that is never raised (`scripts/guards/web-dist-cli.ts`).
 - **A page outside the frame** has the first file alone. `styles.css` names the components that the first file leaves out, such as Select and the menu: a page outside that uses one takes its line away.
 
-`scripts/guards/style-files.test.ts` checks both on the build.
+`scripts/guards/style-files.test.ts` builds the app and fails when a page outside the frame names a class that only the second file has, or when the two files differ in a class or in the order.
 
 ## Colours and fonts
 
