@@ -291,8 +291,9 @@ export function SidebarMenuItem({ className, ...props }: ComponentProps<"li">) {
   return <li data-slot="sidebar-menu-item" data-sidebar="menu-item" {...props} className={cn("group/menu-item relative", className)} />;
 }
 
+/** The focus ring is every control's (theme.css), and not the one that the styles draw here as a shadow. It stands over the next entry, whose fill would else cover its lower side. */
 const sidebarMenuButtonVariants = cva(
-  "cn-sidebar-menu-button peer/menu-button group/menu-button flex w-full items-center overflow-hidden outline-none disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
+  "cn-sidebar-menu-button peer/menu-button group/menu-button relative flex w-full items-center overflow-hidden focus-visible:z-10 focus-visible:ring-0 disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
   {
     variants: {
       size: {

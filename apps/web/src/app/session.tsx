@@ -21,7 +21,9 @@
 // a tab that gains focus or becomes visible, reads the session again, and
 // shows the session's company, the picker or the login page; in the same
 // company, it then reads the person's appearance again, which another tab
-// may have saved (D33, READ_AGAIN_WITH_SESSION). The tab hears
+// may have saved (D33, READ_AGAIN_WITH_SESSION). When the tab's return
+// cannot read the session, it only counts the appearance as old, so a save
+// reads it first, and makes a read of it that runs again. The tab hears
 // them from its start, while its first read runs and while the failed look
 // shows too. No news is lost, and no answer older than the tab's own change
 // of the session is taken: neither a read's nor a choice's that answers
@@ -42,7 +44,9 @@
 // it says comes on the page with the move: before it, the picker's page would
 // show in the new company. A choice of the company that the page
 // shows keeps its key and its cache, but the server took the permissions
-// anew: getMe's answer goes, and the frame reads it again (plan 2.6).
+// anew: getMe's answer goes, and the frame reads it again (plan 2.6). The
+// person's appearance is read again too, as after a read of the session: a
+// read that ran as the choice was made brings its news no more.
 // After a leave the tab reads the session, once its choices that run have
 // ended: the server ended the session only if it worked in the company
 // left when the leave came (D31), and a choice of this tab's or another
@@ -85,7 +89,7 @@
 // network that comes and goes would keep the session with no one there.
 
 import type { Me, Session, User } from "@nortfox/client";
-import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, hashKey, type Query } from "@tanstack/react-query";
 import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { call, failureOf, onSignedOut, sessionOfNow, signedInOnPage, type Failure } from "../api/call.ts";
@@ -170,9 +174,10 @@ export interface SessionApi {
   /** What the tab's return asks first: `check` gets the read that the return brings, and runs it, or not. Until the function that it gives back is called. */
   readonly beforeReturn: (check: (read: () => void) => void) => () => void;
   /**
-   * Ends once no read of the session runs and the page has what the last
-   * one gave: the person, the company and its cache, whose reads have
-   * started. At once when no read runs.
+   * Ends once no read of the session runs, or waits for one or for a choice
+   * of company to end, and the page has what the last one gave: the person,
+   * the company and its cache, whose reads have started. At once when there
+   * is none.
    */
   readonly readsEnded: () => Promise<void>;
 }
@@ -245,6 +250,9 @@ function cacheKeyOf(state: SessionState): string {
 /** The key of getMe's answer in the cache: the person, the company and the session's permissions there (plan 2.6). */
 export const ME_QUERY_KEY = ["me"] as const;
 
+/** The key of getMyAppearance's answer in the cache: the person's values, over which a save goes (appearance-changes.tsx). Its query gives this array itself. */
+export const APPEARANCE_QUERY_KEY = ["appearance"] as const;
+
 /** The cache that the page shows, and its key. */
 interface Shown {
   readonly key: string;
@@ -252,29 +260,44 @@ interface Shown {
 }
 
 /**
- * The server takes the permissions anew at each choice of a company, the
- * company that the page shows too (select-company.ts). Such a choice keeps
- * the key and the cache, so getMe's answer goes, and is read again: the
- * frame shows nothing that needs a permission until the new answer comes.
- */
-function takePermissionsAnew(shown: Shown | undefined, session: Session): void {
-  if (shown?.key === keyOf(session)) {
-    void shown.cache.resetQueries({ queryKey: ME_QUERY_KEY });
-  }
-}
-
-/**
  * The meta of a query that the tab reads again after each read of the
- * session that keeps the person and the company, such as on the tab's
- * return: the person's appearance, which another tab may have saved
- * meanwhile (D33). The session is read first (D41).
+ * session, and each choice of a company, that keeps the person and the
+ * company, such as on the tab's return: the person's appearance, which
+ * another tab may have saved meanwhile (D33). The session is read first (D41).
+ * A query gives this object itself.
  */
 export const READ_AGAIN_WITH_SESSION = { readAgainWithSession: true } as const;
 
-/** Reads again the queries of the cache that the page shows that a read of the session brings, when the read kept its key. */
-function readAgainWithSession(shown: Shown | undefined, session: Session): void {
-  if (shown?.key === keyOf(session)) {
-    void shown.cache.invalidateQueries({ predicate: (query) => query.meta?.["readAgainWithSession"] === true });
+/**
+ * Reads again the queries of the cache that the page shows that a new
+ * session brings, when it keeps the key. A read of them that runs began
+ * before, so it is dropped first: a first one would else go on, and its
+ * answer count as fresh. With no session, whose read has failed, it only
+ * marks them old: who needs them next reads them first. A read that the page
+ * itself waits for goes on then, since nothing would make another. But one
+ * of the person's values over some that the page has is made again: a save
+ * goes over what it brings, so that is to be from after the tab's return.
+ *
+ * The server takes the permissions anew at each choice of a company, the
+ * company that the page shows too (select-company.ts). After such a choice,
+ * `chosen`, which keeps the key and the cache, getMe's answer goes, and is
+ * read again, once: the frame shows nothing that needs a permission until
+ * the new answer comes.
+ */
+function readAgainWithSession(shown: Shown | undefined, session?: Session, chosen?: boolean): void {
+  if (!shown || (session && shown.key !== keyOf(session))) {
+    return;
+  }
+  const { cache } = shown;
+  const again = ({ meta }: Query) => meta === READ_AGAIN_WITH_SESSION;
+  void cache.cancelQueries({ predicate: again, type: session ? "all" : "inactive" });
+  if (chosen) {
+    void cache.resetQueries({ queryKey: ME_QUERY_KEY });
+  }
+  void cache.invalidateQueries({ predicate: again, refetchType: session ? "active" : "none" });
+  if (!session) {
+    // Only what the page waits for still runs. TanStack Query lets a first read, with no values behind it, go on.
+    void cache.refetchQueries({ queryKey: APPEARANCE_QUERY_KEY, fetchStatus: "fetching" });
   }
 }
 
@@ -445,30 +468,32 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         show(() => {
           take(answer);
         });
-        // News is a choice, a sign-in or a logout, the tab's own choices among them: a choice may have kept the key.
-        if (why === "news" && next.status === "signed-in") {
-          takePermissionsAnew(shown.current, next.session);
-        }
         unsure.current = false;
         if (next.status === "signed-in") {
           mine.current = next.session.user;
           told.current += 1;
           tabs.current?.tellIdleTimeout(next.session.idleTimeout);
           if (why !== "kept") {
-            readAgainWithSession(shown.current, next.session);
+            // News is a choice, a sign-in or a logout, the tab's own choices among them: a choice may have kept the key.
+            readAgainWithSession(shown.current, next.session, why === "news");
           }
         }
       }
       // The leaves that came before this read have their answer, unless it
       // failed: a session that ended is told to the other tabs, once.
-      if (next?.status === "signed-in" || next?.status === "signed-out") {
+      if (next !== undefined && next.status !== "failed") {
         if (next.status === "signed-out" && at.leaves > 0) {
           tabs.current?.tell("signed-out");
         }
         leaves.current -= at.leaves;
       }
-      readAgain();
       takeFromMe();
+      // The tab's return, whose news this read did not bring. The session is a new object, as after each read: a save tells by it that a read of the values from before says nothing of them now.
+      if (next === undefined && why !== "kept") {
+        taken.current = { ...taken.current };
+        readAgainWithSession(shown.current);
+      }
+      readAgain();
       return failure;
     };
     /** Keeps one more read for later. News wins over a return, so a failure of that read shows the failed look, and either over "kept", which reads the session alone. */
@@ -582,7 +607,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       const user = known?.id === session.user.id ? known : session.user;
       mine.current = user;
       take({ status: "signed-in", session: { ...session, user } });
-      takePermissionsAnew(shown.current, session);
+      readAgainWithSession(shown.current, session, true);
       tellChoice(session);
       // The answer holds the person as they were before a change, or as another tab has changed them since: a read tells.
       if (!alike(user, session.user)) {
@@ -694,7 +719,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     };
   }, [key, cache, takeFromMe]);
   const readsEnded = useCallback(async () => {
-    if (unshown.current) {
+    if (unshown.current || again.current !== undefined) {
       await new Promise<void>((resolve) => {
         waiting.current.push(resolve);
       });
@@ -702,13 +727,11 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   }, []);
   // The effects of what stands inside have run before this one, so a new company's frame has started its reads.
   useEffect(() => {
-    if (reading.current > 0) {
+    if (reading.current > 0 || again.current !== undefined) {
       return;
     }
     unshown.current = false;
-    const ends = waiting.current;
-    waiting.current = [];
-    for (const end of ends) {
+    for (const end of waiting.current.splice(0)) {
       end();
     }
   }, [readsDone]);

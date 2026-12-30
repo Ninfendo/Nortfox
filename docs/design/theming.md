@@ -6,7 +6,7 @@ The standard shadcn token names, unchanged, so any theme from ui.shadcn.com work
 
 `background foreground card card-foreground popover popover-foreground primary primary-foreground secondary secondary-foreground muted muted-foreground accent accent-foreground destructive border input ring chart-1 … chart-5 sidebar sidebar-foreground sidebar-primary sidebar-primary-foreground sidebar-accent sidebar-accent-foreground sidebar-border sidebar-ring radius`
 
-Added by NortFox, two status pairs:
+Added by NortFox, two status pairs and the fill of a field that the browser has filled in:
 
 | Token | Light | Dark |
 |---|---|---|
@@ -14,6 +14,9 @@ Added by NortFox, two status pairs:
 | `--ok-ink` | `oklch(0.448 0.119 151.328)` | `oklch(0.871 0.15 154.449)` |
 | `--warning-tint` | `oklch(0.987 0.022 95.277)` | `oklch(0.279 0.077 45.635)` |
 | `--warning-ink` | `oklch(0.473 0.137 46.201)` | `oklch(0.879 0.169 91.605)` |
+| `--autofill` | `oklch(0.954 0.02 260)` | `oklch(0.467 0.063 262 / 40%)` |
+
+`--autofill` is the fill that Chrome and Edge give a field that they have filled in themselves, such as a saved password: `rgb(232 240 254)` in light and `rgb(70 90 126 / 40%)` in dark. No page can change it. It is here for the check of `ring` alone; no screen paints with it. Another browser's own fill is not checked.
 
 Derived values (computed from the tokens above, never set by a theme):
 
@@ -22,6 +25,8 @@ Derived values (computed from the tokens above, never set by a theme):
 | `--destructive-tint`, `--destructive-ink` | AA-safe tint and text of `destructive` |
 | `--destructive-solid` | `destructive`; darkened in dark mode so white text holds 4.5:1 |
 | `--link` | `primary`, adjusted to 4.5:1 on `background` and on `popover` |
+| `--field-on-background`, `--field-on-card`, `--field-on-popover` | A field's own fill as it shows on that surface: `input` at the style's share over it, which differs by style and by mode, or the surface itself where the style fills no field. For the check of `ring` alone; no screen paints with them |
+| `--autofill-on-background`, `--autofill-on-card`, `--autofill-on-popover` | `--autofill` as it shows on that surface, for the same check |
 | `--nav-active-bg`, `--nav-active-fg` | `sidebar-accent` pair (menu accent subtle) or `sidebar-primary` pair (bold) |
 | `--font-sans`, `--font-heading`, `--font-num` | Body font, heading font, number font (Inter when the body font has no tabular digits) |
 | `--radius-sm/md/lg/xl`, `--radius-control` | From `radius`; `--radius-control` is fully round in pill styles |
@@ -31,18 +36,20 @@ Screens use only these names. No hex, no rgb, no raw oklch in a screen.
 
 ## AA adjustments
 
-Applied in place to every theme, imported ones included. The value keeps its hue and chroma and moves in lightness until the requirement is met.
+Applied in place to every theme, imported ones included. The value keeps its hue and chroma and moves in lightness until the requirement is met. A colour that stands on several surfaces moves one way until it holds on each of them.
 
 | Pair | Minimum |
 |---|---|
 | `muted-foreground` on `muted` | 4.5:1 |
-| `input` on `background` | 3:1 |
-| `ring` on `background` | 3:1 |
+| `input`, a field's border, on `background`, `card` and `popover` | 3:1 |
+| `ring` on each surface that a control sits on: `background`, `card`, `popover`, `muted`, `sidebar`, `destructive-tint`, `ok-tint` and `warning-tint`, and, for a control inside a field, such as `Visa lösenord`, `--field-on-background`, `--field-on-card` and `--field-on-popover`, and `--autofill` on the same three | 3:1 |
 | `--link` on `background`, and on `popover`, which a popup and the side panel paint | 4.5:1 |
 | `destructive-ink` on `destructive-tint` (and ok, warning) | 4.5:1 |
 | `chart-1` … `chart-5` on `card` | 3:1 |
 | `primary` against `primary-foreground` (theme colours) | 4.5:1 |
 | `sidebar-primary` against `sidebar-primary-foreground` (the bold menu accent) | 4.5:1 |
+
+The app has one focus ring colour: `sidebar-ring` gets the value of `ring`, whatever a theme gives it. Only the white of BankID's full screen has a ring of its own, since it is white in every look ([screens/login.md](screens/login.md#2-brand-buttons-and-qr-codes)). A glass menu counts as what it paints over the page. In light mode with the menu `inverted-translucent` that is a mid grey, so the ring is near black there, on the whole page, since it must show on both. A field's own fill is the style's, so the ring's lightness differs a little by style.
 
 The popup of a menu and of a list is opaque in every style and look, so what is behind it never moves its contrast.
 
@@ -90,7 +97,13 @@ When a style's or a font's file does not load, the page keeps the style that it 
 
 ## Styles
 
-**Source of truth:** shadcn-ui/ui, `apps/v4/registry/styles/style-<name>.css`, pinned at commit `c0d63c339d`. Each style is one CSS file over one component set; components carry `cn-*` hook classes (`cn-button`, `cn-select-trigger`, ...). The build vendors these files unchanged. Screens never restyle a component per style.
+**Source of truth:** shadcn-ui/ui, `apps/v4/registry/styles/style-<name>.css`, pinned at commit `c0d63c339d`. Each style is one CSS file over one component set; components carry `cn-*` hook classes (`cn-button`, `cn-select-trigger`, ...). The build vendors these files unchanged. Screens never restyle a component per style. NortFox adds a few rules of its own after a style's file, in `packages/ui/src/theme/styles/<name>.css`, where the style misses what NortFox asks of every one:
+
+- **Every style:** the height of a closed Select is its least height, so it grows with a text that breaks onto more lines.
+- **Every style:** a field with an error has its border in `--destructive-ink` in both modes ([rules.md](rules.md), section 3). Upstream it is `destructive`, and in dark at half, which is under 3:1 there.
+- **Luma and Rhea:** a field has a border in `--input`. Upstream they draw it with a fill alone, which is under the 3:1 of [README.md](README.md) rule 5. A switch that is off has its track in the whole `--input`. Upstream it is 90 % of that, and in light both the track on the page and the knob on the track are under 3:1.
+- **Lyra:** the focus ring of an entry in a menu, and of an option in an open Select, stands inside the entry. Lyra's popups have no gutter, so they would cut a ring outside it.
+- **Mira:** an option in an open Select leaves room for its check.
 
 **Radius rules** (from shadcn's pickers): every base colour's default radius is 0.625rem, the same as `medium`. Lyra and Sera lock radius to `none`. Rhea disables `large`.
 
@@ -114,7 +127,7 @@ A locked setting is shown read-only with its reason, never hidden:
 ## Colours and fonts
 
 - **Base colours (7):** `neutral` Neutral, `stone` Sten, `zinc` Zink, `mauve` Malva, `olive` Oliv, `mist` Dimma, `taupe` Gråbrun. They tint the neutral scale. `gray` exists upstream but is not selectable.
-- **Theme colours (24 in total):** the 7 base-colour greys plus 17 hues: Röd, Orange, Bärnsten, Gul, Lime, Grön, Smaragd, Blågrön, Cyan, Himmelsblå, Blå, Indigo, Violett, Lila, Fuchsia, Rosa, Ros. **Each base colour offers 18:** the 17 hues plus its own grey. Changing base colour while its grey is the theme colour moves the theme colour to the new base's grey. The text colour on the primary is chosen automatically for contrast.
+- **Theme colours (24 in total):** the 7 base-colour greys plus 17 hues: Röd, Orange, Bärnsten, Gul, Lime, Grön, Smaragd, Blågrön, Cyan, Himmelsblå, Blå, Indigo, Violett, Lila, Fuchsia, Rosa, Ros. **Each base colour offers 18:** the 17 hues plus its own grey. Changing base colour while its grey is the theme colour moves the theme colour to the new base's grey: a saved grey shows as the grey of the base in force. So a choice of the base saves the base alone, and a theme colour or chart colour that another window saved meanwhile stays. The text colour on the primary is chosen automatically for contrast.
 - **Chart colours:** five shades of the base colour's own grey, the default, or of one of the 17 hues: the list of shadcn's switcher at the pinned commit, which has no chart of five hues.
 - **Fonts (26, self-hosted), ids in shadcn's switcher order:** `inter`, `noto-sans`, `nunito-sans`, `figtree`, `roboto`, `raleway`\*, `dm-sans`\*, `public-sans`, `outfit`, `jetbrains-mono`, `geist`, `geist-mono`, `lora`, `merriweather`, `playfair-display`, `noto-serif`, `roboto-slab`\*, `oxanium`, `manrope`, `space-grotesk`, `montserrat`, `ibm-plex-sans`, `source-sans-3`, `instrument-sans`, `eb-garamond`, `instrument-serif`\*. The heading font can also be `inherit` (shown as `Samma som brödtext`). \* = no tabular digits; amount columns fall back to Inter and the switcher says so.
 
@@ -126,7 +139,7 @@ Two entries to the same controls:
 
 The side panel stays open when the person switches company; focus goes to the company switcher, as after every switch. It closes when the person leaves the frame. Tab goes on from its last control to the page, and Shift+Tab from its first. Focus starts on `Stäng` and goes back to the user menu's button. While the panel is open, the user menu's `Utseende` moves focus to its `Stäng`. Esc closes a menu or a dialog over the panel first.
 
-With a larger font in the browser, up to twice the normal size, the controls still never scroll sideways: `Stäng` goes under the panel's title, a chosen name goes under its heading, and the choices stand in fewer columns, where they do not fit.
+With a larger font in the browser, up to twice the normal size, the controls still never scroll sideways: `Stäng` goes under the panel's title, a chosen name goes under its heading, and the choices stand in fewer columns, where they do not fit. A heading and a choice's name break inside a word that is wider than its column, and on the page so does every other text, such as a reason or the status line. An amount never breaks, so Talformat's examples may go on into the page's margin.
 
 Control order: Läge (Ljust, Mörkt, System), Stil (tiles with a small shape preview), Basfärg, Temafärg, Diagramfärger, Hörn, Tabeller (Täthet, Radfärg), Meny (Färg, Accent), Typsnitt (Brödtext, Rubriker), Talformat.
 
@@ -134,7 +147,7 @@ Every control is a radio group with `aria-checked` and one Tab stop, which is th
 
 Under 768 px the side panel opens as a full-screen sheet: the header with `Stäng` stays on top, the controls run in one column, style tiles two across, and `Återställ` sits at the bottom. When the window of an open panel goes under 768 px, the panel becomes that sheet if focus is in it. If focus is elsewhere the panel closes, so it never covers what the person is using.
 
-**Saving.** Every change applies at once and is saved 400 ms after the last change. A save holds what the person changed, over the newest values that the window has read. When the 400 ms end while the window still reads the values again, as after its return to the front, the save waits until that read has ended. So it takes back nothing else that another window saved before this one came to the front. If the read fails, the save goes over the values that the window has. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
+**Saving.** Every change applies at once and is saved 400 ms after the last change. A save holds what the person changed, over the newest values that the window has read. Another window may have saved meanwhile, so the save goes only once the window's values are fresh: no read of the session or of the values runs, as after the window's return to the front, and nothing has marked them old, as a read of the session at the window's return does, also when it fails. A read of the values that began before the window came back is dropped then, and made again, also when the session cannot be read. Only the page's first read, with no values behind it, goes on when the session cannot be read. When the values are not fresh, the save reads them itself, also when the person has gone to Hantera ditt NortFox ID or to another company. So it takes back nothing else that another window saved before this one came to the front. If that read fails, or the browser is offline, the save goes over the values that the window has. When the window has read the session since that read began, or has tried to, as at its return to the front, the failure says nothing of the values now, and the save reads them once more first. A window sends one save at a time: a change waits for the save before it, asks for fresh values then, and goes with what that save changed when it failed. What the server holds already is not sent again, so another window's later choice of the same setting stays. When the answer to a save comes after the window has read the values again, the window keeps the values that it read, with the change over them, and reads them once more. The wait has no upper limit but the 30 seconds of each call. A tab that closes, reloads or leaves sends the choice that waits at once instead, over the values that it has, and the browser sends it on after the page has gone. Firefox does that from version 133, so in Firefox 128 to 132 such a choice may be lost. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
 
 ### Words in the switcher
 

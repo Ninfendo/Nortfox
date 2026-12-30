@@ -111,8 +111,13 @@ async function switchToB(): Promise<void> {
 /** A client whose session moves: to COMPANY_B by the switcher, and to another session, or a failed read, by another tab's news. The server's values are the defaults until the test says that a save has committed. */
 function movingClient(save: Save) {
   let session: () => Promise<Session> = () => Promise.resolve(SESSION_IN_COMPANY);
-  const updateMyAppearance = vi.fn<Save>(save);
-  const getMyAppearance = vi.fn(() => Promise.resolve(MY_APPEARANCE));
+  // A read that begins after a save's answer gives what the server saved.
+  let saved = MY_APPEARANCE;
+  const updateMyAppearance = vi.fn<Save>(async (...sent) => {
+    saved = await save(...sent);
+    return saved;
+  });
+  const getMyAppearance = vi.fn(() => Promise.resolve(saved));
   const tell = (next: () => Promise<Session>) => {
     session = next;
     const other = new BroadcastChannel(TAB_CHANNEL);
@@ -456,7 +461,9 @@ describe("Kortkommandon", () => {
     await page.viewport(1280, 800);
     const held = deferred<MyAppearance>();
     const save = deferred<MyAppearance>();
-    const getMyAppearance = vi.fn(() => (getMyAppearance.mock.calls.length === 1 ? Promise.resolve(MY_APPEARANCE) : held.promise));
+    // The return's read is held, and one that begins after the save gives what the server saved.
+    const getMyAppearance = vi.fn(() => save.promise);
+    getMyAppearance.mockResolvedValueOnce(MY_APPEARANCE).mockReturnValueOnce(held.promise);
     const { client, updateMyAppearance } = shortcutsClient(getMyAppearance, () => save.promise);
     await frameAt("/", client);
     const wait = holdSaveWait();
@@ -464,7 +471,7 @@ describe("Kortkommandon", () => {
     await singleKey().click();
     wait.end();
     await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
-    // The tab comes back while the save runs: the read again runs, and every read after the first is held.
+    // The tab comes back while the save runs, and reads the values again.
     window.dispatchEvent(new Event("focus"));
     await expect.poll(() => getMyAppearance.mock.calls.length).toBeGreaterThan(1);
     save.resolve({ source: "own", values: { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false } });

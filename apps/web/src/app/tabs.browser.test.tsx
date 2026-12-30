@@ -266,6 +266,33 @@ describe("the other tabs", () => {
     expect(companies).toEqual([COMPANY_B.id]);
   });
 
+  it.each(["before the choice", "while the choice runs"])("says that the reads have ended only after the one that a choice of company puts off, of a tab that came back %s (#253)", async (when) => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const choice = deferred<Session>();
+    const { getSession } = await renderTab(answer, () => choice.promise);
+    if (when === "before the choice") {
+      window.dispatchEvent(new Event("focus"));
+      await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    }
+    choose?.(COMPANY_B.id);
+    window.dispatchEvent(new Event("focus"));
+    let ended = false;
+    void api?.readsEnded().then(() => {
+      ended = true;
+    });
+    // The read from before the choice may hold the company from before it, so it is made again after the choice.
+    held[0]?.resolve(SESSION_IN_COMPANY);
+    await pause();
+    expect(ended).toBe(false);
+    const before = held.length;
+    choice.resolve(SESSION_IN_B);
+    await expect.poll(() => held.length).toBe(before + 1);
+    await pause();
+    expect(ended).toBe(false);
+    held.at(-1)?.resolve(SESSION_IN_B);
+    await expect.poll(() => ended).toBe(true);
+  });
+
   /**
    * A page in A that takes long to draw, in parts, whose session the server
    * reads as given. `tasks` gets the browser's task of each part: React draws

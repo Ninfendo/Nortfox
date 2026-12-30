@@ -87,6 +87,7 @@ import { usePersonActions } from "../app/person-actions.tsx";
 import { usePersonLook } from "../app/person-look.tsx";
 import { useReadFailure } from "../app/read-failure.ts";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
+import { SkipLink } from "../app/skip-link.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { AppearancePage } from "../appearance/appearance-page.tsx";
 import { AppearancePanel } from "../appearance/panel.tsx";
@@ -200,12 +201,7 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
     <NumberFormOf setting={look?.numberFormat ?? "browser"}>
     <SidebarProvider narrowQuery={NARROW_SCREEN} open={sidebar.open} onOpenChange={sidebar.onOpenChange} className="h-svh overflow-hidden">
       <Shortcuts page={title} keys={keysOf(current)} appearance={appearance} toggle={toggle} panel={panel}>
-      <a
-        href="#content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
-      >
-        {t("outside.skip")}
-      </a>
+      <SkipLink />
       <Sidebar label={t("frame.menu")}>
         <TooltipProvider>
           <SidebarHeader className="p-2">
@@ -240,13 +236,13 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
         <TopBar title={title} place={place} toggleRef={toggle} />
         <div role="status">
           {!online && (
-            <p data-look="offline" className="flex items-start gap-2 bg-warning-tint px-6 py-2 text-sm text-warning-ink max-[768px]:px-4">
+            <p data-look="offline" className="flex items-start gap-2 bg-warning-tint px-6 py-2 text-sm text-warning-ink slim:px-4">
               <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
               <span>{t("frame.offline")}</span>
             </p>
           )}
         </div>
-        <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-[768px]:p-4">
+        <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none slim:p-4">
           <LanguageLooks language={language} place="frame" />
           <LogoutFailure logout={logout} />
           {meFailure.failure !== undefined && (
@@ -374,7 +370,7 @@ function EntryIcon({ id }: { readonly id: string }) {
  * is selected.
  */
 const CURRENT =
-  "data-active:bg-nav-active-bg data-active:text-nav-active-fg forced-colors:data-active:bg-[Highlight] forced-colors:data-active:text-[HighlightText] forced-colors:data-active:ring-0 forced-colors:data-active:forced-color-adjust-none";
+  "data-active:bg-nav-active-bg data-active:text-nav-active-fg forced-colors:data-active:bg-[Highlight] forced-colors:data-active:text-[HighlightText] forced-colors:data-active:forced-color-adjust-none";
 
 /** An entry of the menu: its link, and its label as a tooltip while the sidebar is collapsed to its icons. */
 function Entry({ entry, current }: { readonly entry: MenuEntry; readonly current: boolean }) {

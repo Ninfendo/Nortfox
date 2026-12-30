@@ -79,7 +79,7 @@ export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanyS
               render={
                 <button
                   type="button"
-                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                 />
               }
             />
@@ -246,7 +246,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           setActive(undefined);
         }}
         onKeyDown={onKey}
-        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm placeholder:text-muted-foreground aria-invalid:border-destructive"
+        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm placeholder:text-muted-foreground aria-invalid:border-destructive-ink"
       />
       <FieldError id={`${id}-error`} className="px-2">
         {queryProblem}

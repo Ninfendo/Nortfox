@@ -9,13 +9,16 @@
 //   colour's five chart values over both, as shadcn's switcher builds a
 //   theme (buildRegistryTheme). A grey theme colour or chart colour of
 //   another base gives the base's own grey.
-// - NortFox's own status pairs, ok and warning, from theming.md; and the
-//   derived values: the destructive tint (the destructive colour at 10 % over
+// - NortFox's own status pairs, ok and warning, from theming.md; the fill
+//   that a browser gives a field that it has filled in; and the derived
+//   values: the destructive tint (the destructive colour at 10 % over
 //   the background, 20 % in dark mode, as shadcn's destructive variants paint
 //   it), its ink and its solid fill, the link (the primary), and the menu's
 //   current entry (the sidebar-accent pair, or the sidebar-primary pair for
 //   the bold accent).
-// - The AA adjustment of contrast.ts, then the current entry's pair.
+// - The AA adjustment of contrast.ts, which also gives a field's own fill in
+//   the style, on which the ring holds too; then the current entry's pair,
+//   and the sidebar's ring, which is the app's one focus ring (#207).
 // - The locks, applied here and never when the values are saved, so a saved
 //   value comes back when its lock goes: Lyra and Sera have no radius;
 //   Rhea's large radius gives the default; an inverted menu in dark mode
@@ -27,7 +30,7 @@
 
 import { BASE_COLOURS, FONTS, RADIUS_LENGTHS, type AppearanceValues, type Font, type LockId, type MenuColour, type ThemeColour } from "./catalogue.ts";
 import { blendOver, formatOklch, oklchOf, parseOklch, srgbOf } from "./colour.ts";
-import { adjustTokens, checkPairs, type PairCheck, type Tokens } from "./contrast.ts";
+import { adjustTokens, checkPairs, FIELD_FILL, type PairCheck, type Tokens } from "./contrast.ts";
 import { SHADCN_THEMES } from "./values.ts";
 
 /** A theme's token values in each mode. */
@@ -42,19 +45,21 @@ export type ThemeData = Readonly<Record<string, ThemeModes>>;
 /** The two modes a theme has. System resolves both. */
 export type ModeName = "light" | "dark";
 
-/** NortFox's own status pairs, from theming.md's table. */
+/** NortFox's own status pairs, from theming.md's table, and Chromium's own fill of a field that it has filled in, rgb(232 240 254) in light and rgb(70 90 126 / 40%) in dark, which no page can change. */
 export const NORTFOX_TOKENS: Readonly<Record<ModeName, Tokens>> = {
   light: {
     "ok-tint": "oklch(0.962 0.044 156.743)",
     "ok-ink": "oklch(0.448 0.119 151.328)",
     "warning-tint": "oklch(0.987 0.022 95.277)",
     "warning-ink": "oklch(0.473 0.137 46.201)",
+    autofill: "oklch(0.954 0.02 260)",
   },
   dark: {
     "ok-tint": "oklch(0.266 0.065 152.934)",
     "ok-ink": "oklch(0.871 0.15 154.449)",
     "warning-tint": "oklch(0.279 0.077 45.635)",
     "warning-ink": "oklch(0.879 0.169 91.605)",
+    autofill: "oklch(0.467 0.063 262 / 40%)",
   },
 };
 
@@ -171,9 +176,9 @@ function resolveMode(themes: ThemeData, values: AppearanceValues, colours: { rea
     "destructive-solid": formatOklch(destructive),
     link: required(tokens, "primary"),
   };
-  const adjusted = adjustTokens(start, glass);
+  const adjusted = adjustTokens(start, glass, FIELD_FILL[values.style][mode]);
   const [back, front] = menuAccent === "bold" ? (["sidebar-primary", "sidebar-primary-foreground"] as const) : (["sidebar-accent", "sidebar-accent-foreground"] as const);
-  return { menu, menuAccent, tokens: { ...adjusted, "nav-active-bg": required(adjusted, back), "nav-active-fg": required(adjusted, front) } };
+  return { menu, menuAccent, tokens: { ...adjusted, "sidebar-ring": required(adjusted, "ring"), "nav-active-bg": required(adjusted, back), "nav-active-fg": required(adjusted, front) } };
 }
 
 /** Resolves a person's appearance values with shadcn's theme data, or a test's. */

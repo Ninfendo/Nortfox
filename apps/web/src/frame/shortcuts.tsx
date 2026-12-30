@@ -138,7 +138,7 @@ export function Shortcuts({ page, keys, appearance, toggle, panel, children }: S
           showCloseButton={false}
           initialFocus={close}
           finalFocus={() => (back.current?.isConnected === false ? toggle.current : back.current) ?? true}
-          className="top-[12%] max-h-[calc(88svh-1rem)] w-[440px] max-w-[calc(100%-2rem)] translate-y-0 sm:max-w-[calc(100%-2rem)]"
+          className="top-[12%] max-h-[calc(88svh-1rem)] w-[440px] max-w-[calc(100%-2rem)] mt-0"
         >
           <DialogHeader>
             <DialogTitle>{t("shortcuts.title")}</DialogTitle>

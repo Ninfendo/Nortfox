@@ -3,17 +3,18 @@
 // The theme switcher through Caddy (issue #13: I4, I5, and the halves of I9,
 // I35 and I38 that are the switcher's; F1; plan 2.10 and 2.18; docs/design/
 // theming.md). A change in the side panel "Utseende" applies at once, with
-// no navigation, and is back after a new sign-in, a fixed Talformat too.
-// "Återställ" brings the default look back. On "Mitt utseende" each of the
-// 26 fonts and each of the 8 styles loads from the install, one after
-// another: the fixture fails the test on a request to another origin and on
-// a violation of the CSP (G1). axe finds nothing on the panel and on the
-// page, in light and in dark, also in a hue on a tinted base and with the
-// reasons on them of square corners, the glass menu's accent, the number
-// font and, in dark, the inverted menu. With no saved Talformat, amounts
-// have the form of the browser's language, which comes from Playwright's
-// locale here. The stylist is a person of its own (support/global-setup.ts),
-// so no other spec sees what these save.
+// no navigation, and is back after a new sign-in, a fixed Talformat too. A
+// choice made right before a reload is saved as well: the browser sends it
+// on after the page has gone. "Återställ" brings the default look back. On
+// "Mitt utseende" each of the 26 fonts and each of the 8 styles loads from
+// the install, one after another: the fixture fails the test on a request
+// to another origin and on a violation of the CSP (G1). axe finds nothing
+// on the panel and on the page, in light and in dark, also in a hue on a
+// tinted base and with the reasons on them of square corners, the glass
+// menu's accent, the number font and, in dark, the inverted menu. With no
+// saved Talformat, amounts have the form of the browser's language, which
+// comes from Playwright's locale here. The stylist is a person of its own
+// (support/global-setup.ts), so no other spec sees what these save.
 
 import AxeBuilder from "@axe-core/playwright";
 import { sv, translator } from "@nortfox/i18n";
@@ -86,6 +87,17 @@ test("a change applies without a navigation and is back after a new sign-in (I4,
   await openPanel(page);
   await expect(setting(page, FORMAT).getByRole("radio").nth(1)).toBeChecked();
   await expect(panel(page).getByText(t("appearance.source.own"))).toBeVisible();
+  await resetAppearance(page);
+});
+
+test("a choice made right before a reload is saved (D33)", async ({ page }) => {
+  await signInStylist(page);
+  await gotoAppearance(page);
+  expect((await savedAppearance(page)).source).toBe("company");
+  await setting(page, MODE).getByRole("radio", { name: t("appearance.mode.dark") }).click();
+  // The page goes before the 400 ms of the save have passed.
+  await page.reload();
+  await expect.poll(async () => savedAppearance(page)).toMatchObject({ source: "own", values: { mode: "dark" } });
   await resetAppearance(page);
 });
 

@@ -67,15 +67,15 @@ export function Switcher({ level }: { readonly level: 2 | 3 }) {
 export function SourceText() {
   const { t } = useTexts();
   const { source } = useFrameAppearance();
-  return source === undefined ? null : <p className="text-sm text-muted-foreground">{source === "own" ? t("appearance.source.own") : t("appearance.source.company")}</p>;
+  return source === undefined ? null : <p className="min-w-0 text-sm wrap-anywhere text-muted-foreground">{source === "own" ? t("appearance.source.own") : t("appearance.source.company")}</p>;
 }
 
-/** "Återställ": the default look at once, and the person's own values taken away. */
+/** "Återställ": the default look at once, and the person's own values taken away. Where its row is narrow, as with a large font, its words go over its padding. */
 export function ResetButton() {
   const { t } = useTexts();
   const { source, reset } = useFrameAppearance();
   return source === undefined ? null : (
-    <Button type="button" variant="outline" onClick={reset}>
+    <Button type="button" variant="outline" className="max-w-full" onClick={reset}>
       {t("appearance.reset")}
     </Button>
   );
