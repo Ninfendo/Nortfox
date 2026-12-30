@@ -24,7 +24,7 @@ const SECOND = /\/assets\/signed-in-[\w-]{8}\.css$/u;
 const PAGES = [
   { path: "/", heading: t("start.title"), script: /\/assets\/frame-[\w-]{8}\.js$/u },
   { path: "/companies", heading: t("companies.title"), script: /\/assets\/companies-page-[\w-]{8}\.js$/u },
-  { path: "/me/security", heading: t("me.sections.security"), script: /\/assets\/routes-[\w-]{8}\.js$/u },
+  { path: "/me/security", heading: t("me.page.title"), script: /\/assets\/routes-[\w-]{8}\.js$/u },
 ] as const;
 
 /** Signs the owner in, with a company chosen, so each of the three has something to show. */
@@ -98,7 +98,7 @@ test("reloads once when it is gone, as after an upgrade, and never shows the pag
     pageLoads += request.isNavigationRequest() ? 1 : 0;
   });
   await page.goto("/me/security");
-  await expect(page.getByRole("heading", { level: 1, name: t("me.sections.security") })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: t("me.page.title") })).toBeVisible();
   expect(asks).toBe(2);
   expect(pageLoads).toBe(2);
   expect(await bare()).toBeNull();
