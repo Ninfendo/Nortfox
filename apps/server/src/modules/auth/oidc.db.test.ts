@@ -52,6 +52,7 @@ import {
   addSignInIdentity,
   expectNoSecretsAtRestFromSignInApps,
   jsonOf,
+  passwordStep,
   passwordsWith,
   setCookiesOf,
   signIn,
@@ -166,13 +167,23 @@ describe("the OIDC sign-in and links", () => {
     return (await superuser.query<{ kind: string; details: Record<string, string> }>("SELECT kind, details FROM access.account_events WHERE identity_id = $1 ORDER BY at, id", [person])).rows;
   }
 
-  /** How many rows the tables that a sign-in writes hold: the sessions, Kontoaktivitet and the behandlingshistorik. */
-  async function written(): Promise<number[]> {
-    const counts = await superuser.query<{ sessions: number; events: number; history: number }>(
-      "SELECT (SELECT count(*) FROM access.sessions)::int AS sessions, (SELECT count(*) FROM access.account_events)::int AS events, (SELECT count(*) FROM audit.history)::int AS history",
+  /** The method of a session, and its device: the hash of its token and the time of its last code. */
+  async function deviceOf(session: string): Promise<{ method: string; device_hash: Buffer | null; last_totp_at: Date | null } | undefined> {
+    const found = await superuser.query<{ method: string; device_hash: Buffer | null; last_totp_at: Date | null }>(
+      "SELECT s.method, d.device_hash, d.last_totp_at FROM access.sessions AS s LEFT JOIN access.known_devices AS d ON d.id = s.device_id AND d.identity_id = s.identity_id WHERE s.token_hash = $1",
+      [tokenHash(session)],
     );
-    const [row] = counts.rows as [{ sessions: number; events: number; history: number }];
-    return [row.sessions, row.events, row.history];
+    return found.rows[0];
+  }
+
+  /** How many rows the tables that a sign-in writes hold: the sessions, the devices, Kontoaktivitet and the behandlingshistorik. */
+  async function written(): Promise<number[]> {
+    const counts = await superuser.query<{ sessions: number; devices: number; events: number; history: number }>(
+      `SELECT (SELECT count(*) FROM access.sessions)::int AS sessions, (SELECT count(*) FROM access.known_devices)::int AS devices,
+              (SELECT count(*) FROM access.account_events)::int AS events, (SELECT count(*) FROM audit.history)::int AS history`,
+    );
+    const [row] = counts.rows as [{ sessions: number; devices: number; events: number; history: number }];
+    return [row.sessions, row.devices, row.events, row.history];
   }
 
   /** The account linked to a person, by provider, as the database keeps it. */
@@ -223,9 +234,11 @@ describe("the OIDC sign-in and links", () => {
       const session = setCookiesOf(done)["__Host-nortfox-session"]?.value;
       expect(session).toMatch(/^nfs_/);
       expect(await jsonOf(await readAs(server, String(session), "/v1/session"))).toMatchObject({ user: { id: person.id }, method: "oidc" });
-      // No second step and no device: the session opened at once.
-      expect((await superuser.query("SELECT method, device_id FROM access.sessions WHERE token_hash = $1", [tokenHash(String(session))])).rows).toEqual([{ method: "oidc", device_id: null }]);
-      expect(setCookiesOf(done)["__Host-nortfox-device"]).toBeUndefined();
+      // No second step: the session opened at once. The browser held no device cookie, so it is on a new device, where no code has passed, and
+      // the answer sets the device's cookie.
+      const device = setCookiesOf(done)["__Host-nortfox-device"]?.value;
+      expect(device).toMatch(/^nfd_[A-Za-z0-9_-]{43}$/);
+      expect(await deviceOf(String(session))).toEqual({ method: "oidc", device_hash: tokenHash(String(device)), last_totp_at: null });
       expect((await requestOf(String(asked["state"])))?.used).toBe(true);
       expect((await eventsOf(person.id)).at(-1)).toEqual({
         kind: "sign-in",
@@ -355,6 +368,86 @@ describe("the OIDC sign-in and links", () => {
       } finally {
         await rewriting.pool.end();
       }
+    });
+  });
+
+  // The device cookie is SameSite=Strict: it comes with a navigation that a page of the install starts, such as the login page's to
+  // startOidcLogin, and stays away when a person's press at the provider brings the browser back, and when another site's link opens the start.
+  describe("the device of the sign-in", () => {
+    /** A person who linked an account, and a browser where a code of theirs has passed: its session and its device cookie. */
+    async function withDevice() {
+      const { person, account: id } = await linked();
+      server.clock.advance(MINUTE);
+      return { person, account: id, ...(await signIn(server, person)) };
+    }
+
+    /** The device cookie that an answer sets, or none. */
+    const deviceSetBy = (answer: Response): string | undefined => setCookiesOf(answer)["__Host-nortfox-device"]?.value;
+
+    it("is the one that the browser held at the start, though the return brings no device cookie: none is set, and the start sets none", async () => {
+      const { account: id, device } = await withDevice();
+      const started = await startOidc(server, "test-idp", { device, site: "same-origin" });
+      expect(Object.keys(setCookiesOf(started.response))).toEqual(["__Host-nortfox-login"]);
+      const back = await backAt(server, await idp.browse(started.location, id));
+      const done = await callbackOidc(server, "test-idp", back.search, started.login, undefined, { site: "cross-site" });
+      expect(deviceSetBy(done)).toBeUndefined();
+      expect(await deviceOf(await expectSignedIn(done))).toMatchObject({ method: "oidc", device_hash: tokenHash(device), last_totp_at: expect.any(Date) as unknown });
+    });
+
+    it("is the start's also when the return brings another device cookie", async () => {
+      const { account: id, device } = await withDevice();
+      const started = await startOidc(server, "test-idp", { device });
+      const back = await backAt(server, await idp.browse(started.location, id));
+      const done = await callbackOidc(server, "test-idp", back.search, started.login, undefined, { device: `nfd_${"B".repeat(43)}` });
+      expect(deviceSetBy(done)).toBeUndefined();
+      expect((await deviceOf(await expectSignedIn(done)))?.device_hash).toEqual(tokenHash(device));
+    });
+
+    it("is the return's when the browser held none at the start and brings one back, such as one that a sign-in in another tab set", async () => {
+      const { account: id, device } = await withDevice();
+      const started = await startOidc(server, "test-idp", { site: "same-origin" });
+      const back = await backAt(server, await idp.browse(started.location, id));
+      const done = await callbackOidc(server, "test-idp", back.search, started.login, undefined, { device });
+      expect(deviceSetBy(done)).toBeUndefined();
+      expect((await deviceOf(await expectSignedIn(done)))?.device_hash).toEqual(tokenHash(device));
+    });
+
+    it("is a new one, whose cookie is set, when a page of the install, the address field or a browser that does not say started it with none", async () => {
+      const { account: id } = await linked();
+      for (const site of ["same-origin", "same-site", "none", undefined] as const) {
+        const started = await startOidc(server, "test-idp", { site });
+        const back = await backAt(server, await idp.browse(started.location, id));
+        const done = await callbackOidc(server, "test-idp", back.search, started.login, undefined, { site: "cross-site" });
+        const device = deviceSetBy(done);
+        expect(device, String(site)).toMatch(/^nfd_[A-Za-z0-9_-]{43}$/);
+        expect((await deviceOf(await expectSignedIn(done)))?.device_hash).toEqual(tokenHash(String(device)));
+      }
+    });
+
+    it("is a new one with no cookie when another site's link opened the start: the browser may hold a cookie that it does not show there, and keeps it", async () => {
+      const { person, account: id, device } = await withDevice();
+      const started = await startOidc(server, "test-idp", { site: "cross-site" });
+      expect(Object.keys(setCookiesOf(started.response))).toEqual(["__Host-nortfox-login"]);
+      const back = await backAt(server, await idp.browse(started.location, id));
+      const done = await callbackOidc(server, "test-idp", back.search, started.login, undefined, { site: "cross-site" });
+      expect(deviceSetBy(done)).toBeUndefined();
+      const made = await deviceOf(await expectSignedIn(done));
+      expect(made).toEqual({ method: "oidc", device_hash: expect.any(Buffer) as unknown, last_totp_at: null });
+      expect(made?.device_hash).not.toEqual(tokenHash(device));
+      // The browser's own device keeps its 90 days: the password signs in there with no code.
+      expect(await jsonOf(await passwordStep(server, person.email, person.password, { cookies: { device } }))).toEqual({ outcome: "signed-in" });
+    });
+
+    it("is kept as a hash alone with the login request, and a link keeps none", async () => {
+      const { session, account: id, device } = await withDevice();
+      const hashOf = async (state: string | null): Promise<unknown> =>
+        (await superuser.query<{ device_hash: Buffer | null }>("SELECT device_hash FROM access.oidc_requests WHERE state_hash = $1", [tokenHash(String(state))])).rows[0]?.device_hash;
+      const stateOf = ({ location }: { readonly location: string }): string | null => new URL(location).searchParams.get("state");
+      expect(await hashOf(stateOf(await startOidc(server, "test-idp", { device })))).toEqual(tokenHash(device));
+      expect(await hashOf(stateOf(await startOidc(server, "test-idp")))).toBeNull();
+      // A cookie that is no device token names no device.
+      expect(await hashOf(stateOf(await startOidc(server, "test-idp", { device: `nfs_${"A".repeat(43)}` })))).toBeNull();
+      expect(await hashOf((await linkCodeOf(server, idp, session, "test-idp", id)).state)).toBeNull();
     });
   });
 

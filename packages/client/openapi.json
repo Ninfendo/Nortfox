@@ -15,7 +15,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "__Host-nortfox-session",
-        "description": "The browser's session, which a sign-in sets: verifyTotp, or loginWithPassword on a known device. The browser sends it by itself."
+        "description": "The browser's session, which a sign-in sets: verifyTotp, loginWithPassword on a known device, collectBankIdLogin, confirmBankIdLogin or completeOidcLogin. The browser sends it by itself."
       },
       "bearer": {
         "type": "http",
@@ -3567,7 +3567,7 @@
           "auth"
         ],
         "summary": "Sign in with a password",
-        "description": "Signs in with an identifier, the e-mail address in any letter case or the personnummer, and the password. A right password gives the TOTP step, or a session on a known device inside its 90 days when the person's two-step choice allows it. Every failure gets the same answer. After 5 failures in an hour each attempt waits longer, and after 100 the sign-in waits until the hour has passed.",
+        "description": "Signs in with an identifier, the e-mail address in any letter case or the personnummer, and the password. A right password gives the TOTP step, or a session on a known device, where a code of the person has passed within 90 days, when the person's two-step choice allows it. Every failure gets the same answer. After 5 failures in an hour each attempt waits longer, and after 100 the sign-in waits until the hour has passed.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,
@@ -3733,7 +3733,7 @@
           "auth"
         ],
         "summary": "Give the TOTP code",
-        "description": "Ends a password sign-in with the six digits of the person's authenticator app. A right code sets the session cookie, and makes the browser a known device. A code works once. A challenge takes five codes, and ten wrong codes in 15 minutes stop the TOTP step for 15 minutes.",
+        "description": "Ends a password sign-in with the six digits of the person's authenticator app. A right code sets the session cookie, and makes the browser a known device: it keeps its device cookie where a code of the person has passed before, and gets a new one otherwise. A code works once. A challenge takes five codes, and ten wrong codes in 15 minutes stop the TOTP step for 15 minutes.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,
@@ -11783,7 +11783,7 @@
           "auth"
         ],
         "summary": "Choose a new password with a reset link",
-        "description": "Sets a new password of 12 to 1024 characters with the token of the link that requestPasswordReset sent. The link works once, for 20 minutes: one that is unknown, used or past its end gets 422 reset-link-invalid. The new password ends every session of the person, and forgets every known device, so the next sign-in on each device asks for a TOTP code.",
+        "description": "Sets a new password of 12 to 1024 characters with the token of the link that requestPasswordReset sent. The link works once, for 20 minutes: one that is unknown, used or past its end gets 422 reset-link-invalid. The new password ends every session of the person, and forgets every device, so the next password sign-in on each asks for a TOTP code.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,
@@ -12726,7 +12726,7 @@
           "auth"
         ],
         "summary": "Collect a BankID sign-in",
-        "description": "Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. A personnummer that no identity has fails the order with 422 bankid-unknown-person, and is kept nowhere. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 sign-in-failed. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+        "description": "Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. It sets a device cookie only when the browser holds none. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. A personnummer that no identity has fails the order with 422 bankid-unknown-person, and is kept nowhere. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 sign-in-failed. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,
@@ -13018,7 +13018,7 @@
           "auth"
         ],
         "summary": "Turn BankID on with your password",
-        "description": "Ends an identity's first BankID login with the identity's password, once, for an order that waits at the password step, in the browser that started it, within the order's 10 minutes. The right password turns BankID on and sets the session cookie, with no second step; later BankID logins need no password. Every failure gets 422 sign-in-failed. A wrong password counts as a wrong password by the personnummer at loginWithPassword: after 5 in an hour each attempt waits longer, and after 100 the sign-in waits until the hour has passed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+        "description": "Ends an identity's first BankID login with the identity's password, once, for an order that waits at the password step, in the browser that started it, within the order's 10 minutes. The right password turns BankID on and sets the session cookie, with no second step, and a device cookie only when the browser holds none; later BankID logins need no password. Every failure gets 422 sign-in-failed. A wrong password counts as a wrong password by the personnummer at loginWithPassword: after 5 in an hour each attempt waits longer, and after 100 the sign-in waits until the hour has passed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,
@@ -13312,7 +13312,7 @@
           "auth"
         ],
         "summary": "End a sign-in with an OIDC provider",
-        "description": "Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, or back to the client's consent page while the request whose id the start took lives. A refusal by a rule sends the browser with 303 to a page that shows it, with the refusal's code alone in error: the consent page, <origin>/oauth/authorize?request=<id>&error=<code>, while the request whose id the start took lives; the login page, <origin>/login?error=<code>, otherwise. An account that no NortFox ID has linked gets oidc-account-not-linked. No login cookie, a state that is unknown, used, past its 10 minutes, of another provider or of another browser, an error of the provider in place of a code, a code that the provider refuses and an ID token that fails a check get sign-in-failed. A provider that the install does not set up gets oidc-not-configured, on the login page. The answer of a refusal sets no cookie. The query's other parameters, which a provider may add, are ignored. A field problem of the query, such as no state, a state of another form or a parameter given twice, gets 400 problem details, since no rule refused it, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.",
+        "description": "Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, or back to the client's consent page while the request whose id the start took lives. It sets a device cookie only when the browser holds none. A refusal by a rule sends the browser with 303 to a page that shows it, with the refusal's code alone in error: the consent page, <origin>/oauth/authorize?request=<id>&error=<code>, while the request whose id the start took lives; the login page, <origin>/login?error=<code>, otherwise. An account that no NortFox ID has linked gets oidc-account-not-linked. No login cookie, a state that is unknown, used, past its 10 minutes, of another provider or of another browser, an error of the provider in place of a code, a code that the provider refuses and an ID token that fails a check get sign-in-failed. A provider that the install does not set up gets oidc-not-configured, on the login page. The answer of a refusal sets no cookie. The query's other parameters, which a provider may add, are ignored. A field problem of the query, such as no state, a state of another form or a parameter given twice, gets 400 problem details, since no rule refused it, and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,

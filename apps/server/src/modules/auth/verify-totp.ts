@@ -32,12 +32,15 @@
 //    attempt back; the code's step is taken once, so one code gives one
 //    session also when it is sent twice at once (a step taken before counts
 //    as a wrong code); a pending secret becomes active; the browser becomes a
-//    known device; and the session opens, with its cookie and a sign-in in
-//    Kontoaktivitet. The browser's device cookie is kept only when it names a
-//    device that the person knows already. Otherwise the server makes a new
-//    device token and sets its cookie: a token that the server did not give
-//    this person, such as one that someone else put in the browser, never
-//    becomes the person's known device.
+//    known device; and the session opens on it, with its cookie and a sign-in
+//    in Kontoaktivitet. The browser's device cookie is kept only when it names
+//    a device where a code of this person has passed before. Otherwise the
+//    server makes a new device with a new token, and sets its cookie: a token
+//    that the server did not give this person at a code, such as one that
+//    someone else put in the browser, never comes to skip a code of theirs.
+//    A device that the person's own BankID sign-in or linked account made is
+//    such a one too: whoever once got into that account could have put its
+//    token there. It stays as it was, beside the new one.
 //
 // Every failure of the person's but the lock gets the one answer, 422
 // sign-in-failed.
@@ -45,15 +48,14 @@
 import { verifyTotp } from "@nortfox/contract";
 import type { SignInMethod } from "../../api/context.ts";
 import { handleNone, ok, refused, tooManyAttempts, type Answer, type NoneCall } from "../../api/operation.ts";
-import type { CookieEffect } from "../../auth/cookies.ts";
 import { open } from "../../auth/secret-box.ts";
 import { matchingStep } from "../../auth/totp.ts";
-import { newToken, tokenHash } from "../../auth/tokens.ts";
-import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
+import { tokenHash } from "../../auth/tokens.ts";
+import { commit, rollBack, type Ending } from "../../db/database.ts";
 import type { SignInApplication } from "../audit/entries.ts";
 import { addAccountEvent, addFailedSignIn, asPerson, signInApplication, signInDetails, type AccountEvent, type ServedRow } from "./account-events.ts";
 import { TOTP_CAP, TOTP_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, totpLockEnd, totpWait, type AttemptCounter } from "./limits.ts";
-import { CODE_FAILED, openSession } from "./sign-in.ts";
+import { CODE_FAILED, lastCodeOn, openSession, signedInCookies, type OpenedSession } from "./sign-in.ts";
 
 /** A live challenge, as access.challenge_by_token gives it with the person's TOTP secret, and the authorization request that the sign-in serves, while it lives. */
 interface ChallengeRow extends ServedRow {
@@ -68,21 +70,6 @@ interface ChallengeRow extends ServedRow {
 
 /** What the first transaction found: a claimed attempt with the identity's counter after its count and the application it signs in to, a lock to wait for, or nothing. */
 type Claimed = { readonly claimed: ChallengeRow; readonly counted: AttemptCounter; readonly application: SignInApplication } | { readonly wait: number } | undefined;
-
-/**
- * The browser's device: the challenge's when the person knows it already, at
- * any age, or else a new one whose cookie the answer sets.
- */
-async function deviceOf(tx: Queryable, person: string, challengeDevice: Buffer | null): Promise<{ readonly hash: Buffer; readonly token?: string }> {
-  if (challengeDevice !== null) {
-    const known = await tx.query("SELECT 1 FROM access.known_device($1, $2)", [person, challengeDevice]);
-    if (known.rows.length > 0) {
-      return { hash: challengeDevice };
-    }
-  }
-  const token = newToken("device");
-  return { hash: tokenHash(token), token };
-}
 
 /** The person's TOTP secret: in clear, with its row's id; sealed, when it does not open with the install key; or none. */
 type TotpSecret = { readonly id: string; readonly secret: Buffer } | { readonly id: string; readonly unopened: Buffer } | undefined;
@@ -132,8 +119,8 @@ async function wrongCode(call: NoneCall, challenge: ChallengeRow, counted: Attem
   return refused(CODE_FAILED);
 }
 
-/** What the right code's transaction gave: the session and the device's new token, or why it gave none. */
-type Opened = { readonly session: string; readonly device?: string } | "challenge-used" | "step-used" | "not-active";
+/** What the right code's transaction gave: the session on its device, or why it gave none. */
+type Opened = OpenedSession | "challenge-used" | "step-used" | "not-active";
 
 export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): Promise<Answer<Record<string, never>>> => {
   const { database, channel, request } = call;
@@ -187,14 +174,15 @@ export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): 
     if (!(taken.rows as [{ readonly taken: boolean }])[0].taken) {
       return rollBack("step-used");
     }
-    const device = await deviceOf(tx, person, challenge.device_hash);
-    const remembered = await tx.query<{ id: string | null }>("SELECT (SELECT device_id FROM access.remember_device($1, $2, 'unknown', 'unknown', true, $3)) AS id", [person, device.hash, at]);
-    const session = await openSession(tx, person, challenge.method, "totp", (remembered.rows as [{ readonly id: string | null }])[0].id, at);
+    // The browser's device, at any age, when a code of the person has passed on it, or else a new one.
+    const { device_hash: held } = challenge;
+    const keptDevice = held !== null && (await lastCodeOn(tx, person, held)) !== undefined ? held : undefined;
+    const session = await openSession(tx, { identityId: person, method: challenge.method, secondStep: "totp", keptDevice, request }, at);
     if (session === undefined) {
       return rollBack("not-active");
     }
     await addAccountEvent(tx, person, { kind: "sign-in", details: signInDetails(challenge.method, "totp", request, "succeeded", application) });
-    return commit(device.token === undefined ? { session } : { session, device: device.token });
+    return commit(session);
   });
   if (opened === "step-used") {
     return wrongCode(call, challenge, counted, application, at);
@@ -207,9 +195,5 @@ export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): 
     });
     return refused(CODE_FAILED);
   }
-  const effects: CookieEffect[] = [{ kind: "set-session", token: opened.session }];
-  if (opened.device !== undefined) {
-    effects.push({ kind: "set-device", token: opened.device });
-  }
-  return ok({}, effects);
+  return ok({}, signedInCookies(opened));
 });

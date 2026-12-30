@@ -266,8 +266,9 @@ function successResponse(outcome: Extract<Outcome, { readonly ok: true }>): Resp
 /**
  * What /v1 knows of a request besides its input: its Origin, its address,
  * its device cookie, the browser and the platform that its User-Agent header
- * tells of, and its login cookie. The header's text stops here: no handler
- * gets it (auth/device-kind.ts). The address is the socket's, when
+ * tells of, whether its Sec-Fetch-Site header says that another site started
+ * it, and its login cookie. The User-Agent header's text stops here: no
+ * handler gets it (auth/device-kind.ts). The address is the socket's, when
  * the server runs on Node, or the proxy's hop of X-Forwarded-For with
  * NORTFOX_TRUST_PROXY (rate-limit.ts); none through app.request, as in most
  * tests. The server listens on IPv6 and IPv4 at once, so the socket gives an
@@ -287,6 +288,7 @@ function factsOf(c: Context<V1Env>, trustProxy: boolean): RequestFacts {
     ...(ipAddress === undefined ? {} : { ipAddress }),
     ...(device === undefined ? {} : { device }),
     ...(userAgent === null ? {} : { deviceKind: deviceKindOf(userAgent) }),
+    ...(headers.get("sec-fetch-site") === "cross-site" ? { crossSite: true } : {}),
     ...(login === undefined ? {} : { login }),
   };
 }

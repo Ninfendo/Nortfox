@@ -467,11 +467,18 @@ export function setCookiesOf(response: Response): Readonly<Record<string, SetCoo
   );
 }
 
-/** What a browser sends with a sign-in: its own origin and its cookies. */
+/** What a browser sends with a sign-in: its own origin, its cookies, and its User-Agent header when a test names one. */
 export interface Browser {
   readonly cookies?: Cookies;
   /** The request's address, as Node gives it to the server. */
   readonly ipAddress?: string;
+  /** The User-Agent header, made up; none when a test names none. */
+  readonly userAgent?: string;
+}
+
+/** The headers that tell of the browser: its cookies and its User-Agent. */
+export function browserHeaders(browser: Browser): Record<string, string> {
+  return { ...cookieHeader(browser.cookies ?? {}), ...(browser.userAgent === undefined ? {} : { "user-agent": browser.userAgent }) };
 }
 
 /** The bindings that give the server a request's address, as @hono/node-server does. */
@@ -485,7 +492,7 @@ export function postAsBrowser(app: SignInApp, path: string, body: unknown, brows
     path,
     {
       method: "POST",
-      headers: { origin: TEST_ORIGIN, "content-type": "application/json", ...cookieHeader(browser.cookies ?? {}), ...headers },
+      headers: { origin: TEST_ORIGIN, "content-type": "application/json", ...browserHeaders(browser), ...headers },
       body: JSON.stringify(body),
     },
     addressOf(browser),
@@ -494,7 +501,7 @@ export function postAsBrowser(app: SignInApp, path: string, body: unknown, brows
 
 /** Sends a request that carries the browser's cookies, from its own site. */
 export function sendAsBrowser(app: SignInApp, method: string, path: string, browser: Browser = {}, headers: Record<string, string> = {}): Promise<Response> {
-  return app.send(path, { method, headers: { origin: TEST_ORIGIN, ...cookieHeader(browser.cookies ?? {}), ...headers } }, addressOf(browser));
+  return app.send(path, { method, headers: { origin: TEST_ORIGIN, ...browserHeaders(browser), ...headers } }, addressOf(browser));
 }
 
 /** loginWithPassword, as the web app sends it; at a client's authorization step, with the id of the request that the step's page serves. */

@@ -58,9 +58,10 @@
 //    hold, and then ends what the step opened. Then it clears its form's
 //    count, and gives back its own count of the identity's: the failures by
 //    the other form stay, as the identity's cap does. With
-//    new_device_90_days, on a device the person knows whose last TOTP step is
+//    new_device_90_days, on a device of the person's whose last TOTP step is
 //    less than 90 days old, it opens a session at once: the session cookie,
-//    and a sign-in in Kontoaktivitet. Otherwise it opens a login challenge for
+//    and a sign-in in Kontoaktivitet. A device where only BankID or a linked
+//    account has signed the person in has no TOTP step, so it asks for one. Otherwise it opens a login challenge for
 //    the TOTP step, bound to the browser's device cookie if it has one, and
 //    gives the challenge.
 //
@@ -89,7 +90,7 @@ import {
   type AttemptCounter,
   type Counted,
 } from "./limits.ts";
-import { CHALLENGE_LIFETIME_MS, PASSWORD_FAILED, deviceHashOf, knownDevice, openSession } from "./sign-in.ts";
+import { CHALLENGE_LIFETIME_MS, PASSWORD_FAILED, deviceHashOf, knownDevice, openSession, signedInCookies, type OpenedSession } from "./sign-in.ts";
 
 /** An identity's login, as access.find_login gives it. */
 export interface Login {
@@ -128,8 +129,8 @@ export async function findLogin(tx: Queryable, identifier: string): Promise<Foun
   return { login, form: row.form };
 }
 
-/** What a right password opened: a session's token, or a challenge; or nothing, for an identity no longer active. */
-type Opened = { readonly session: string } | { readonly challenge: string } | undefined;
+/** What a right password opened: a session, or a challenge; or nothing, for an identity no longer active. */
+type Opened = OpenedSession | { readonly challenge: string } | undefined;
 
 /**
  * A password attempt, counted and free to run: its login, or none for an
@@ -269,14 +270,13 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
     }
     // The form's count is cleared; of the identity's, this attempt's own is given back, and the other form's failures stay.
     await rightAttempt(tx, { ...claim, login });
-    const device = login.twoStep === "new_device_90_days" && deviceHash !== undefined ? await knownDevice(tx, login.identityId, deviceHash, at) : undefined;
-    if (device !== undefined) {
-      const session = await openSession(tx, login.identityId, method, "known-device", device, at);
+    if (login.twoStep === "new_device_90_days" && deviceHash !== undefined && (await knownDevice(tx, login.identityId, deviceHash, at))) {
+      const session = await openSession(tx, { identityId: login.identityId, method, secondStep: "known-device", keptDevice: deviceHash, request }, at);
       if (session === undefined) {
         return rollBack(undefined);
       }
       await addAccountEvent(tx, login.identityId, { kind: "sign-in", details: signInDetails(method, "known-device", request, "succeeded", application) });
-      return commit({ session });
+      return commit(session);
     }
     const challenge = newToken("challenge");
     const made = await tx.query<{ id: string | null }>("SELECT access.open_challenge($1, $2, $3, $4, $5, $6, $7, $8) AS id", [
@@ -296,7 +296,7 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
     return refused(PASSWORD_FAILED);
   }
   if ("session" in opened) {
-    return ok({ outcome: "signed-in" }, [{ kind: "set-session", token: opened.session }]);
+    return ok({ outcome: "signed-in" }, signedInCookies(opened));
   }
   return ok({ outcome: "totp-required", challenge: opened.challenge });
 });

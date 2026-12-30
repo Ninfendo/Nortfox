@@ -89,10 +89,10 @@
 //   on (access.use_signed_bankid_login), once: one with the unknown mark
 //   fails, with 422 bankid-unknown-person. Going on, when the identity's
 //   BankID is on, the order is used, and the session opens with the method
-//   bankid and no second step, with its cookie and a sign-in in
-//   Kontoaktivitet. Otherwise the order waits at the password step, unused,
-//   and the answer says so; a collect of it again says so again, and asks the
-//   provider nothing. Of two collects at once of a pending order, only the
+//   bankid and no second step, on the browser's device (below), with its
+//   cookie and a sign-in in Kontoaktivitet. Otherwise the order waits at the
+//   password step, unused, and the answer says so; a collect of it again says
+//   so again, and asks the provider nothing. Of two collects at once of a pending order, only the
 //   one that asks gets the session or the password step, and the other
 //   answers pending from the order as it is (the pace, above); a later
 //   collect finds the order used, or at the step. Of two collects at once
@@ -125,13 +125,22 @@
 //   wrong one. A step whose login changed keeps its count, as
 //   loginWithPassword's does.
 //
+// The device of a BankID sign-in, at the collect and at the password step
+// (issue 247, points 3 to 5): the one whose token the browser's device
+// cookie holds, whoever it was given to, in a row of the person's own, or a
+// new one when the browser holds none. A BankID sign-in never replaces or
+// renews the cookie. It sets one only when the browser holds none, and never
+// moves the time of the last code: so a password on the device asks for a
+// code as it would have done without BankID. The cookie keeps nobody signed
+// in: it only tells the person's devices apart.
+//
 // A sign-in at a client's authorization step names the client as its
 // application, in Kontoaktivitet and in a failed sign-in's entries, while
 // the request that the order keeps lives and the login cookie is bound to it
 // (signInApplication, account-events.ts).
 
 import { cancelBankIdLogin, collectBankIdLogin, confirmBankIdLogin, startBankIdLogin, type BankIdLoginStatus, type BankIdOrder } from "@nortfox/contract";
-import { bankIdFailed, handleNone, invalidInput, ok, refused, tooManyAttempts, type Answer, type InputOf, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
+import { bankIdFailed, handleNone, invalidInput, ok, refused, tooManyAttempts, type Answer, type InputOf, type NoneCall, type RequestFacts, type RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type LookupQueryable, type Queryable } from "../../db/database.ts";
 import type { SignInApplication } from "../audit/entries.ts";
@@ -160,7 +169,7 @@ import { MAINTENANCE_LIMIT, answeringStart, cancelAtBankId, collectErrorAnswerOf
 import type { BankIdCollected, BankIdProvider } from "./bankid/provider.ts";
 import { loginText } from "./bankid/texts.ts";
 import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
-import { openSession } from "./sign-in.ts";
+import { deviceHashOf, openSession, signedInCookies, type OpenedSession, type PassedSignIn } from "./sign-in.ts";
 import { message } from "@nortfox/i18n";
 
 /** The one answer of a collect of an order that does not work here: unknown, used, past its end, or another browser's; and of a wrong nonce and another device address, which fail it. */
@@ -268,7 +277,7 @@ async function startLogin(call: NoneCall, { body }: InputOf<typeof startBankIdLo
 }
 
 /** What a login order's move gave: the session, the password step, held until its nonce, a personnummer that no active identity holds, or nothing, since a call at the same time moved it first. */
-type Completed = { readonly session: string } | "password-step" | "held" | "unknown" | "used";
+type Completed = OpenedSession | "password-step" | "held" | "unknown" | "used";
 
 /** A row of access.complete_bankid_login or access.use_signed_bankid_login: the identity, whether its BankID is on, and the order's new status. */
 interface Moved {
@@ -288,6 +297,11 @@ async function useSigned(tx: Queryable, order: LoginOrder, login: string, nonce:
   return used.rows[0];
 }
 
+/** A BankID sign-in of `identityId` whose checks have passed: with no second step, and on the device whose token the browser holds, whoever has it. */
+function passedBankId(identityId: string, request: RequestFacts): PassedSignIn {
+  return { identityId, method: "bankid", secondStep: null, keptDevice: deviceHashOf(request.device), request };
+}
+
 /**
  * The end of a login order's move, in its transaction: a failed order, which
  * names no one, keeps it so; the password step commits; a complete order
@@ -303,13 +317,13 @@ async function finish(call: NoneCall, tx: LookupQueryable, order: LoginOrder, mo
   }
   // The identity is held, active, since the order named it.
   await tx.actAs(moved.identity_id, "user");
-  const session = await openSession(tx, moved.identity_id, "bankid", null, null, at);
+  const session = await openSession(tx, passedBankId(moved.identity_id, call.request), at);
   if (session === undefined) {
     return rollBack("used");
   }
   const application = await signInApplication(tx, call.request, order, at);
   await addAccountEvent(tx, moved.identity_id, { kind: "sign-in", details: signInDetails("bankid", undefined, call.request, "succeeded", application) });
-  return commit({ session });
+  return commit(session);
 }
 
 /**
@@ -450,7 +464,7 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
       case "password-step":
         return ok({ status: "password-step" });
       default:
-        return ok({ status: "complete" }, [{ kind: "set-session", token: completed.session }]);
+        return ok({ status: "complete" }, signedInCookies(completed));
     }
   };
   // An order as it is, which asks the provider nothing: a held one goes on with the nonce that this collect brought, and any other settles.
@@ -633,7 +647,7 @@ export const confirmBankIdLoginHandler = handleNone(confirmBankIdLogin, async (c
     return refused(STEP_FAILED);
   }
   const { passwordHash } = person;
-  const opened = await database.write(asPerson(person.identityId, channel), async (tx): Promise<Ending<{ readonly session: string } | Exclude<Confirmed, "confirmed">>> => {
+  const opened = await database.write(asPerson(person.identityId, channel), async (tx): Promise<Ending<OpenedSession | Exclude<Confirmed, "confirmed">>> => {
     // The identity first, FOR NO KEY UPDATE, and then, in a statement of its own, the login the password was checked against.
     const confirmed = await tx.query<{ confirmed: Confirmed }>("SELECT access.confirm_bankid_login($1, $2, $3, $4) AS confirmed", [
       order.order_id,
@@ -647,12 +661,12 @@ export const confirmBankIdLoginHandler = handleNone(confirmBankIdLogin, async (c
       return rollBack(outcome);
     }
     await rightAttempt(tx, { ...claim, login: person });
-    const session = await openSession(tx, person.identityId, "bankid", null, null, at);
+    const session = await openSession(tx, passedBankId(person.identityId, request), at);
     if (session === undefined) {
       return rollBack("login-changed");
     }
     await addAccountEvent(tx, person.identityId, { kind: "sign-in", details: signInDetails("bankid", undefined, request, "succeeded", application) });
-    return commit({ session });
+    return commit(session);
   });
   if (opened === "no-step") {
     // The login held, so the password was the identity's: a step at the same time used the order first. It was no wrong password, so it gives its counts back.
@@ -664,5 +678,5 @@ export const confirmBankIdLoginHandler = handleNone(confirmBankIdLogin, async (c
   if (typeof opened === "string") {
     return refused(STEP_FAILED);
   }
-  return ok({}, [{ kind: "set-session", token: opened.session }]);
+  return ok({}, signedInCookies(opened));
 });

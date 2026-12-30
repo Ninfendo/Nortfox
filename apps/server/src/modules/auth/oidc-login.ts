@@ -32,7 +32,8 @@
 //   login request keeps the request's row id and that id, sealed as the
 //   verifier is. Otherwise a new login cookie binds the request. Either way
 //   the answer sets the cookie for 10 minutes, so a kept one lasts as long as
-//   the login request too.
+//   the login request too. It also keeps the hash of the browser's device
+//   token, for the return (below).
 // - completeOidcLogin, where the provider brings the browser back, reads the
 //   login cookie and the state, and uses the login request once: the one of
 //   this provider, bound to this cookie, before its end. Any other, a link
@@ -52,6 +53,28 @@
 //   itself, while the request whose id the start kept lives and is bound to
 //   the login cookie; to <origin>/ otherwise.
 //
+// The device of the sign-in (issue 247, points 3 to 5). The device cookie is
+// SameSite=Strict, so it comes with the start, which a page of the install
+// opens, and not with the return, after the person pressed something at the
+// provider. So the start keeps the hash of the token, and the return reads it
+// there: the sign-in is on that device, whoever its token was given to, in a
+// row of the person's own, and sets no cookie. When the start kept none, it
+// is on the device whose cookie the return itself shows, as after a provider
+// that asked nothing, and else on a new one, whose cookie the return sets. No
+// time of a code moves. Two limits:
+//
+// - Another site's link can open the start too. The browser then holds back
+//   its device cookie, and only Sec-Fetch-Site says so. The start keeps the
+//   hash of a token that it throws away: the sign-in is on a new device, and
+//   the return never sets a cookie over one that the browser may hold. In a
+//   browser that really holds none, nobody has that device's token, so the
+//   person's next sign-in there is on a new device again.
+// - A sign-in that starts in a browser with no device cookie ends with a new
+//   one, also when a sign-in in another tab has set one meanwhile, unless the
+//   return shows it. The other tab's device then has no cookie, and the
+//   person gives one code more. A cookie set already at the start would close
+//   this, but would stay for 400 days after a sign-in that never ended.
+//
 // A sign-in at a client's authorization step names the client as its
 // application while the request that the login request keeps lives and the
 // login cookie is bound to it (signInApplication, account-events.ts).
@@ -66,7 +89,7 @@ import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending } from "../../db/database.ts";
 import { NONE_SERVED, addAccountEvent, servedRequest, signInApplication, signInDetails, type ServedRow } from "./account-events.ts";
 import { redirectUriOf } from "./oidc.ts";
-import { openSession } from "./sign-in.ts";
+import { deviceHashOf, openSession, signedInCookies, type OpenedSession } from "./sign-in.ts";
 import { message } from "@nortfox/i18n";
 
 /** A request to a provider works this long: as long as the login cookie (auth/cookies.ts). */
@@ -142,6 +165,8 @@ export const startOidcLoginHandler = handleNone(startOidcLogin, async (call, { p
   });
   const at = call.now();
   const stateHash = tokenHash(checks.state);
+  // For the return, which the device cookie does not follow: its hash, or, when another site opened the start, a hash that no browser's token has.
+  const deviceHash = deviceHashOf(request.device) ?? (request.crossSite === true ? tokenHash(newToken("device")) : undefined);
   const held = request.login !== undefined && tokenKind(request.login) === "login" ? request.login : undefined;
   const effects: CookieEffect[] = await database.write({ channel }, async (tx) => {
     // The request's own cookie, when the browser holds the one that the authorization request is bound to; a new one otherwise.
@@ -149,7 +174,7 @@ export const startOidcLoginHandler = handleNone(startOidcLogin, async (call, { p
     // A request that lives names its client.
     const kept = served.application.kind === "web" ? undefined : query.authorizationRequestId;
     const binding = kept === undefined || held === undefined ? newToken("login") : held;
-    await tx.query("SELECT access.open_oidc_login($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", [
+    await tx.query("SELECT access.open_oidc_login($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)", [
       stateHash,
       checks.nonce,
       sealForRequest(services.installKey, stateHash, "verifier", checks.codeVerifier),
@@ -160,6 +185,7 @@ export const startOidcLoginHandler = handleNone(startOidcLogin, async (call, { p
       at,
       new Date(at.getTime() + OIDC_REQUEST_MS),
       served.compatible_request_id,
+      deviceHash ?? null,
     ]);
     // The cookie, kept or new, is set for the login request's 10 minutes: a kept one may be near the end of the authorization step's.
     return commit([{ kind: "set-login", token: binding }]);
@@ -173,10 +199,12 @@ interface UsedRequest extends ServedRow {
   readonly code_verifier: Buffer;
   /** The id of the authorization request that the sign-in serves, an MCP client's or a compatible client's, sealed. */
   readonly oauth_request_token: Buffer | null;
+  /** The hash of the device token that the start kept, or null when the browser held none. */
+  readonly device_hash: Buffer | null;
 }
 
-/** What the transaction of a sign-in gave: the session; an account that no active identity has linked; or no session, as for an identity that a deletion holds. */
-type SignedIn = { readonly session: string } | "not-linked" | "failed";
+/** What the transaction of a sign-in gave: the session on its device; an account that no active identity has linked; or no session, as for an identity that a deletion holds. */
+type SignedIn = OpenedSession | "not-linked" | "failed";
 
 export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (call, { params, query }): Promise<Answer<{ readonly location: string }>> => {
   const { database, channel, request, services } = call;
@@ -191,12 +219,10 @@ export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (cal
   const at = call.now();
   const stateHash = tokenHash(query.state);
   const used = await database.write({ channel }, async (tx): Promise<Ending<UsedRequest | undefined>> => {
-    const found = await tx.query<UsedRequest>("SELECT nonce, code_verifier, oauth_request_id, compatible_request_id, oauth_request_token FROM access.use_oidc_login($1, $2, $3, $4)", [
-      stateHash,
-      tokenHash(login),
-      provider,
-      at,
-    ]);
+    const found = await tx.query<UsedRequest>(
+      "SELECT nonce, code_verifier, oauth_request_id, compatible_request_id, oauth_request_token, device_hash FROM access.use_oidc_login($1, $2, $3, $4)",
+      [stateHash, tokenHash(login), provider, at],
+    );
     return commit(found.rows[0]);
   });
   if (used === undefined) {
@@ -221,16 +247,17 @@ export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (cal
     return refusedTo(services.publicOrigin, "sign-in-failed", authorizationRequest);
   }
   const location = authorizationRequest === undefined ? `${services.publicOrigin}/` : `${services.publicOrigin}${CONSENT_PAGE}?request=${authorizationRequest}`;
-  return ok({ location }, [{ kind: "set-session", token: signedIn.session }]);
+  return ok({ location }, signedInCookies(signedIn));
 });
 
 /**
  * The sign-in of the active identity that linked `account`, in one
  * transaction: the identity, held, opens its session with the method oidc
- * and no second step, and its Kontoaktivitet gets the sign-in, with the
+ * and no second step, on the device that the start kept, the return shows or
+ * the sign-in makes, and its Kontoaktivitet gets the sign-in, with the
  * provider and the link's label.
  */
-function signInAs(call: NoneCall, provider: string, account: { readonly subject: string; readonly tid: string | null }, served: ServedRow, at: Date): Promise<SignedIn> {
+function signInAs(call: NoneCall, provider: string, account: { readonly subject: string; readonly tid: string | null }, used: UsedRequest, at: Date): Promise<SignedIn> {
   const { request } = call;
   return call.database.lookup(call.channel, async (tx): Promise<Ending<SignedIn>> => {
     const found = await tx.query<{ identity_id: string; account_label: string }>("SELECT identity_id, account_label FROM access.oidc_login_identity($1, $2, $3)", [
@@ -244,15 +271,16 @@ function signInAs(call: NoneCall, provider: string, account: { readonly subject:
     }
     // The identity is held, active, since the lookup found it.
     await tx.actAs(linked.identity_id, "user");
-    const session = await openSession(tx, linked.identity_id, "oidc", null, null, at);
+    const keptDevice = used.device_hash ?? deviceHashOf(request.device);
+    const session = await openSession(tx, { identityId: linked.identity_id, method: "oidc", secondStep: null, keptDevice, request }, at);
     if (session === undefined) {
       return rollBack("failed");
     }
-    const application = await signInApplication(tx, request, served, at);
+    const application = await signInApplication(tx, request, used, at);
     await addAccountEvent(tx, linked.identity_id, {
       kind: "sign-in",
       details: { ...signInDetails("oidc", undefined, request, "succeeded", application), provider, accountLabel: linked.account_label },
     });
-    return commit({ session });
+    return commit(session);
   });
 }
