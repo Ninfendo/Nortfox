@@ -4,12 +4,13 @@
 // apps/web/src/signed-in.css): it holds the classes of the frame, the
 // company picker's page and Hantera NortFox ID, and comes with each of them.
 // None of the three ever shows without it, on a slow line neither, nor when
-// it is gone after an upgrade: the page reloads once then
-// (app/chunk-reload.tsx). A page outside the three asks for no such file.
+// it is gone after an upgrade: the page reloads once then, and shows no
+// failure before the new page has come, also when the page's script is gone
+// too (app/chunk-reload.tsx). A page outside the three asks for no such file.
 // scripts/guards/style-files.test.ts holds the two files' rules to each
 // other.
 
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { startOf } from "./support/frame.ts";
 import { signIn, world } from "./support/people.ts";
@@ -34,16 +35,24 @@ async function signInToCompany(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
 }
 
-/** From the next page load on, marks in the tab's storage that a heading stood on the page while the second style file did not. */
-async function watchForBare(page: Page): Promise<() => Promise<string | null>> {
-  await page.addInitScript(() => {
+/**
+ * From the next page load on, marks in the tab's storage that a heading
+ * stood on the page while the second style file did not, or that the page
+ * said that it could not be loaded. The browser keeps the link of a file
+ * that got 404 among the page's style sheets, with no rules in it.
+ */
+async function watchForWrong(page: Page): Promise<() => Promise<string | null>> {
+  await page.addInitScript((failed) => {
     new MutationObserver(() => {
-      if (document.querySelector("h1") !== null && ![...document.styleSheets].some((sheet) => sheet.href?.includes("/assets/signed-in-") === true)) {
-        sessionStorage.setItem("made-up:bare", location.pathname);
+      const styled = [...document.styleSheets].some((sheet) => sheet.href?.includes("/assets/signed-in-") === true && sheet.cssRules.length > 0);
+      if (document.querySelector("h1") !== null && !styled) {
+        sessionStorage.setItem("made-up:wrong", `${location.pathname} without its style file`);
+      } else if ([...document.querySelectorAll("[role=alert]")].some((look) => look.textContent.includes(failed))) {
+        sessionStorage.setItem("made-up:wrong", `${location.pathname} with a failure`);
       }
     }).observe(document, { childList: true, subtree: true });
-  });
-  return () => page.evaluate(() => sessionStorage.getItem("made-up:bare"));
+  }, t("app.page-failed"));
+  return () => page.evaluate(() => sessionStorage.getItem("made-up:wrong"));
 }
 
 test("shows the login page with no request for it", async ({ page }) => {
@@ -59,7 +68,7 @@ test("shows the login page with no request for it", async ({ page }) => {
 
 test("shows neither the frame, the picker's page nor Hantera NortFox ID before it is there, on a slow line, at an address that is opened first", async ({ page }) => {
   await signInToCompany(page);
-  const bare = await watchForBare(page);
+  const wrong = await watchForWrong(page);
   let release: () => void = () => undefined;
   let held = Promise.resolve();
   await page.route(SECOND, async (route) => {
@@ -81,25 +90,45 @@ test("shows neither the frame, the picker's page nor Hantera NortFox ID before i
     await expect(title).toHaveCount(0);
     release();
     await expect(title).toBeVisible();
-    expect(await bare(), path).toBeNull();
+    expect(await wrong(), path).toBeNull();
   }
 });
 
-test("reloads once when it is gone, as after an upgrade, and never shows the page without it", async ({ page }) => {
-  await signInToCompany(page);
-  const bare = await watchForBare(page);
-  let asks = 0;
-  await page.route(SECOND, async (route) => {
-    asks += 1;
-    await (asks === 1 ? route.fulfill({ status: 404, headers: { "cache-control": "no-cache" }, body: "" }) : route.continue());
+/** How long the reload's page is held back: longer than the 300 ms for which React keeps what shows while a page loads, so a page that wrongly shows has the time to do it. */
+const HELD_MS = 1_500;
+
+for (const { gone, script } of [
+  { gone: "it is gone", script: false },
+  { gone: "it is gone, and the page's script too", script: true },
+]) {
+  test(`reloads once when ${gone}, as after an upgrade, and until the new page comes shows neither the page without it nor a failure`, async ({ page }) => {
+    await signInToCompany(page);
+    const wrong = await watchForWrong(page);
+    const { path, heading, script: file } = PAGES[2];
+    let pageLoads = 0;
+    let asks = 0;
+    // The files are gone for the page that was open, also while its reload is on its way. The new page has its own.
+    let anew = false;
+    const answer = (route: Route) => (anew ? route.continue() : route.fulfill({ status: 404, headers: { "cache-control": "no-cache" }, body: "" }));
+    await page.route(path, async (route) => {
+      pageLoads += 1;
+      if (pageLoads > 1) {
+        await new Promise((resolve) => setTimeout(resolve, HELD_MS));
+        anew = true;
+      }
+      await route.continue();
+    });
+    await page.route(SECOND, async (route) => {
+      asks += 1;
+      await answer(route);
+    });
+    if (script) {
+      await page.route(file, answer);
+    }
+    await page.goto(path, { waitUntil: "commit" });
+    await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+    expect(await wrong()).toBeNull();
+    expect(asks).toBe(2);
+    expect(pageLoads).toBe(2);
   });
-  let pageLoads = 0;
-  page.on("request", (request) => {
-    pageLoads += request.isNavigationRequest() ? 1 : 0;
-  });
-  await page.goto("/me/security");
-  await expect(page.getByRole("heading", { level: 1, name: t("me.page.title") })).toBeVisible();
-  expect(asks).toBe(2);
-  expect(pageLoads).toBe(2);
-  expect(await bare()).toBeNull();
-});
+}

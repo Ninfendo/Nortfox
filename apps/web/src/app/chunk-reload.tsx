@@ -44,6 +44,9 @@
 // all the same, so loadChunk takes a style sheet's failure that came while
 // a file loaded for that file's own, and waits as for a script that failed.
 // When the file is loaded again, Vite asks for the style sheet again too.
+// The script can come long after the style sheet's failure: the browser may
+// be online again by then, or the reload given up. The file is then loaded
+// again at once, since nothing else would bring the page.
 // A page may hold what a reload would lose and nothing brings back, such as
 // a key that shows once (useHoldsReload, issue #236). Until it holds it no
 // more, nothing is judged: a script loads again then, and is judged if it
@@ -52,14 +55,16 @@
 // logout: whoever asked for it says so with an AbortSignal (loadChunk). It
 // is then a file that the page can do without, and is not loaded again.
 // The page stays on the screen from the moment it asks for its reload until
-// the new page's HTML has come. It takes no input meanwhile, since the
-// answer to what a person would send is lost with the page. When the browser
-// goes back or forward meanwhile, it stops the reload, and the page asks for
-// it again: at once when that was in the page, and once the browser shows
-// the page again from its back-forward cache when it left the page. When the
-// person stops the reload, nothing tells the page: it takes input again
-// after a while (askForReload), and loads what failed once more, since what
-// waits for that file, such as a page, would else show nothing for good.
+// the new page's HTML has come. What fails meanwhile changes nothing: after
+// an upgrade a page's style sheet fails, and its script a moment later. The
+// page takes no input meanwhile, since the answer to what a person would
+// send is lost with the page. When the browser goes back or forward
+// meanwhile, it stops the reload, and the page asks for it again: at once
+// when that was in the page, and once the browser shows the page again from
+// its back-forward cache when it left the page. When the person stops the
+// reload, nothing tells the page: it takes input again after a while
+// (askForReload), and loads what failed once more, since what waits for that
+// file, such as a page, would else show nothing for good.
 // A style's or a font's file, which is no code-split one, is as gone after
 // an upgrade: person-look.tsx tells of it here (reloadsForLook), and the
 // page reloads once for it too, but no look takes the page's place. While
@@ -104,6 +109,11 @@ export const reloading: { reload: () => void } = {
 
 /** Lets the page take input again, once the reload that it asked for last should have come. */
 let inputAgain: ReturnType<typeof setTimeout> | undefined;
+
+/** Whether a reload that the page has asked for is on its way: the page takes no input only then (askForReload). */
+function reloadComes(): boolean {
+  return document.body.inert;
+}
 
 /**
  * Asks for the reload. The page stays until the new one comes: it takes no
@@ -214,12 +224,13 @@ export function chunkFailed(storage: MarkStorage | null = sessionMarks()): "relo
  * (chunkFailed), or waits with that while it holds what a reload would lose
  * (useHoldsReload). Then nothing is marked, and `again` is called once the
  * page holds it no more, to ask for the file once more. So it is when the
- * reload has not come after a while (askForReload). When it is false, the
- * page stays in use as it is, in the style that it has. It takes no
- * storage, so no caller can make the page reload without end.
+ * reload, for this file or for another, has not come after a while
+ * (askForReload). When it is false, the page stays in use as it is, in the
+ * style that it has. It takes no storage, so no caller can make the page
+ * reload without end.
  */
 export function reloadsForLook(again: () => void): boolean {
-  return waitsForHold(again) || chunkFailed() === "reloaded";
+  return waitsForHold(again) || reloadComes() || chunkFailed() === "reloaded";
 }
 
 /** Clears the mark, so the next failed chunk may reload again. */
@@ -266,9 +277,13 @@ export function chunksLoaded(storage: MarkStorage | null = sessionMarks()): void
   }
 }
 
-/** Resolves once the browser says that it is online again. */
+/** Resolves once the browser is online: at once, or when it says so. */
 function onlineAgain(): Promise<void> {
   return new Promise((resolve) => {
+    if (navigator.onLine) {
+      resolve();
+      return;
+    }
     window.addEventListener(
       "online",
       () => {
@@ -282,10 +297,13 @@ function onlineAgain(): Promise<void> {
 /** Shows the server-failed look: ChunkGuard's, while it is on the page. */
 let showLook: () => void = () => undefined;
 
-/** Judges a failed file: the page reloads, or shows the look. What else was heard goes with the page. */
+/** Whether the look stands in the page's place: nothing waits for a file then. */
+let lookStands = false;
+
+/** Judges a failed file: the page reloads, or shows the look. What else was heard goes with the page, and so does what fails while the reload is on its way. */
 function judge(): void {
   unjudged = [];
-  if (chunkFailed() === "failed") {
+  if (!reloadComes() && chunkFailed() === "failed") {
     showLook();
   }
 }
@@ -413,9 +431,9 @@ export async function loadChunk<T>(load: () => Promise<T>, wanted?: AbortSignal)
     chunksLoaded();
     return loaded;
   }
-  // The file's own failure is the last one heard, unless it was judged as it came.
+  // The file's own failure is the last one heard, unless it was judged as it came, or let go since the browser was offline (settle).
   const own = unjudged.pop();
-  if (!(own ?? navigator.onLine)) {
+  if (!(own ?? (reloadComes() || lookStands))) {
     await onlineAgain();
     return loadChunk(load, wanted);
   }
@@ -456,7 +474,9 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
   const { t } = useTexts();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    lookStands = false;
     showLook = () => {
+      lookStands = true;
       setFailed(true);
     };
     const heard = (event: Event) => {
@@ -467,7 +487,7 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
     };
     // The browser went back or forward while the reload was on its way, which stops the reload.
     const moved = () => {
-      if (document.body.inert) {
+      if (reloadComes()) {
         askForReload();
       }
     };

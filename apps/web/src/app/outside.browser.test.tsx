@@ -6,14 +6,29 @@
 // (plan 2.2): packages/ui's theme scans packages/ui alone. So these tests
 // fail when that line goes: the word NortFox loses its space above, the
 // column and the card go, and the skip link stays hidden when it has focus.
+// A page outside the frame has the first style file alone. Every test loads
+// the second too (test/setup.ts), which has the classes of the whole app
+// (signed-in.css), so these tests switch it off.
 
 import { sv, translator } from "@nortfox/i18n";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { OutsidePage } from "./outside.tsx";
 
 const { t } = translator("sv", sv);
+
+/** Switches the second style file off until the test has ended: the page has the first alone, as each page outside the frame has. */
+function firstFileAlone(): void {
+  const second = document.querySelector<HTMLStyleElement>('style[data-vite-dev-id$="/apps/web/src/signed-in.css"]')?.sheet;
+  if (!second) {
+    throw new Error("The test's page does not have the second style file.");
+  }
+  second.disabled = true;
+  onTestFinished(() => {
+    second.disabled = false;
+  });
+}
 
 /** The frame, with an empty block as its content. */
 async function renderFrame(width: number, height: number) {
@@ -33,7 +48,7 @@ async function renderFrame(width: number, height: number) {
 }
 
 describe("the web app's CSS", () => {
-  it("leaves out a class that only a test names, of the web app or of packages/ui, which would cost every first load its bytes", async () => {
+  it("leaves out of both style files a class that only a test names, of the web app or of packages/ui, which would cost each load of them its bytes", async () => {
     // The second is the width of a box in packages/ui's amount-field.browser.test.tsx. The third is of the frame below.
     const screen = await render(
       <>
@@ -45,11 +60,14 @@ describe("the web app's CSS", () => {
     const box = (id: string) => getComputedStyle(screen.getByTestId(id).element());
     expect(box("web").width).not.toBe("4321px");
     expect(box("ui").width).not.toBe("640px");
+    firstFileAlone();
     expect(box("page").maxWidth).toBe("400px");
   });
 });
 
 describe("the frame of the pages outside the app", () => {
+  beforeEach(firstFileAlone);
+
   it("puts space above the word NortFox, and fills the width of a phone with no card", async () => {
     const { main, card, name } = await renderFrame(360, 640);
     expect(name.paddingTop).toBe("24px");
