@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -57,6 +57,10 @@ function clean(): Map<string, Uint8Array> {
 }
 
 const problems = (dist: Dist): string[] => webDistProblems(dist, PINS, BUDGETS);
+
+/** What the guard says of a first file that holds the operation map. */
+const mapProblem = (path: string): string =>
+  `${path} holds the client's operation map (packages/client/src/operation-map.ts): it loads with the frame, whose menu reads it, not with a file that index.html loads, which has no room for it.`;
 
 describe("the web app's build guard", () => {
   it("passes a clean build", () => {
@@ -165,6 +169,53 @@ describe("the web app's build guard", () => {
     // The view's own file, whose name the first file knows, and the texts that the server sends to BankID's app.
     dist.set("assets/index-Ab12Cd34.js", bytes('import("./bankid-view-Mm9Nn0Oo.js");x={"bankid.app-text.login":`Logga in på NortFox`,"login.with-bankid":`Logga in med BankID`};'));
     expect(problems(dist)).toEqual([]);
+  });
+
+  it.each([
+    "var a={getMe:{method:`GET`,path:`/v1/me`,status:200,permission:`signed-in`}};",
+    'var a={startOidcLogin:{method:"GET",path:"/v1/auth/oidc/{provider}/start",status:303,permission:"none"}};',
+    "const a = { getMe: { method: 'GET', path: '/v1/me', status: 200, permission: 'signed-in' } };",
+    'var a={"getMe":{"method":"GET","path":"/v1/me","status":200,"permission":"signed-in"}};',
+  ])("fails a first file that holds the client's operation map, which loads with the frame: %s", (code) => {
+    const dist = clean();
+    dist.set("assets/frame-Mm9Nn0Oo.js", bytes(code));
+    expect(problems(dist)).toEqual([]);
+    dist.set("assets/index-Ab12Cd34.js", bytes(code));
+    expect(problems(dist)).toEqual([mapProblem("assets/index-Ab12Cd34.js")]);
+  });
+
+  it("fails a file that index.html preloads with the operation map in it", () => {
+    const dist = clean();
+    dist.set("index.html", bytes(HTML.replace("</head>", '<link rel="modulepreload" crossorigin href="/assets/menu-Mm9Nn0Oo.js"></head>')));
+    dist.set("assets/menu-Mm9Nn0Oo.js", bytes("var a={getMe:{method:`GET`,path:`/v1/me`,status:200,permission:`signed-in`}};"));
+    expect(problems(dist)).toEqual([mapProblem("assets/menu-Mm9Nn0Oo.js")]);
+  });
+
+  // The guard knows the map by the way that the generator writes an entry. An
+  // entry written otherwise would pass it in silence.
+  it("knows every entry of the operation map as the generator writes it", () => {
+    const source = readFileSync(new URL("../../packages/client/src/operation-map.ts", import.meta.url), "utf8");
+    const entries = [...source.matchAll(/^ {2}\w+: \{ .* \},$/gm)].map(([entry]) => entry);
+    expect(entries.length).toBeGreaterThan(60);
+    for (const entry of entries) {
+      const dist = clean();
+      dist.set("assets/index-Ab12Cd34.js", bytes(`x={${entry}}`));
+      expect(problems(dist), entry).toEqual([mapProblem("assets/index-Ab12Cd34.js")]);
+    }
+  });
+
+  it("lets a first file hold the client's redirects, its calls and an answer's status", () => {
+    const dist = clean();
+    const redirects = readFileSync(new URL("../../packages/client/src/redirects.ts", import.meta.url), "utf8");
+    expect(redirects).toContain("startOidcLogin");
+    for (const code of [
+      redirects.replaceAll(/\/\/.*|\/\*.*\*\//g, ""),
+      'getMe:e=>send({method:"GET",path:"/v1/me"},void 0,e)',
+      "x={status:401,problem:e};y={status:r.status,permission:a};z={permission:`signed-in`,status:200}",
+    ]) {
+      dist.set("assets/index-Ab12Cd34.js", bytes(code));
+      expect(problems(dist), code).toEqual([]);
+    }
   });
 
   it("measures only what is there", () => {
