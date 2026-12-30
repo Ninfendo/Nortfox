@@ -114,7 +114,8 @@ const LATER_TEXTS: readonly { readonly key: RegExp; readonly why: string }[] = [
 const OPERATION_MAP_ENTRY = /\bstatus["'`]?:\s*\d{3},\s*["'`]?permission["'`]?:\s*["'`]/;
 
 /** The files that index.html loads itself: its scripts, stylesheets and preloads. */
-function initialFiles(html: string): string[] {
+export function initialFiles(dist: Dist): string[] {
+  const html = new TextDecoder().decode(dist.get("index.html"));
   const found = [...html.matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="([^"]+)"/g)].map(([, path]) => (path ?? "").replace(/^\//, ""));
   return [...new Set(found)];
 }
@@ -139,8 +140,7 @@ export function webDistProblems(dist: Dist, pins: FontPins, budgets: Budgets): s
       }
     }
   }
-  const html = dist.get("index.html");
-  for (const path of initialFiles(html === undefined ? "" : new TextDecoder().decode(html))) {
+  for (const path of initialFiles(dist)) {
     const file = dist.get(path);
     const size = file?.length ?? 0;
     if (path.endsWith(".js")) {

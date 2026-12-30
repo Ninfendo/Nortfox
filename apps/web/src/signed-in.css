@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* The web app's second style file: the classes of the whole app, for the
+   frame, the company picker's page and Hantera NortFox ID. Each of the three
+   imports it in its own file, so the browser has it before the page shows
+   (app/chunk-reload.tsx), and it stays on the page from then on.
+
+   It holds the classes of styles.css too, not only the others. Tailwind
+   sorts the classes of one file, and the later of two that set the same
+   thing wins: with a file of the others alone, a class of the first file
+   would always lose to one of the second. So this file has them all in
+   Tailwind's order and comes after the first, and its order is the one that
+   counts. It holds no rule of the base and none outside a layer. The styles'
+   files (packages/ui/src/theme/styles/) hold only such, so it does not
+   matter which of the two the page loads last.
+   scripts/guards/style-files.test.ts holds the build to all of this. */
+
+/* The theme's values that the classes read, such as --text-sm. Tailwind
+   writes them where it meets its first @theme, and drops them when that is
+   in a file that is only a reference. So the first one is here, and empty. */
+@layer theme {
+  @theme {
+  }
+}
+
+/* The theme's names and variants, without the base and the values, which the first file has. */
+@reference "@nortfox/ui/theme.css";
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "./variants.css";
+
+/* The sources of packages/ui come with the reference. */
+@source "./";
+@source not "./**/*.test.{ts,tsx}";

@@ -39,6 +39,11 @@
 // neither claims is a style sheet's. While a file loads quietly, the page
 // cannot tell the two apart: it keeps what it hears, with whether the
 // browser was online then, and judges what is left once no such file loads.
+// A page never shows without its style sheet, as the frame's, whose classes
+// are in a file of their own (signed-in.css): Vite gives the page's script
+// all the same, so loadChunk takes a style sheet's failure that came while
+// a file loaded for that file's own, and waits as for a script that failed.
+// When the file is loaded again, Vite asks for the style sheet again too.
 // A page may hold what a reload would lose and nothing brings back, such as
 // a key that shows once (useHoldsReload, issue #236). Until it holds it no
 // more, nothing is judged: a script loads again then, and is judged if it
@@ -229,6 +234,9 @@ function clearMark(storage: MarkStorage | null): void {
 /** What the page has heard and not judged: each failure, by whether the browser was online then. */
 let unjudged: boolean[] = [];
 
+/** How many failures no script has claimed: each is a style sheet's. A script's own stands here only until it has claimed it. */
+let unclaimed = 0;
+
 /** How many files load quietly now, whose failures the unjudged ones may be. */
 let quiet = 0;
 
@@ -351,6 +359,7 @@ export function useHoldsReload(holds: boolean): void {
 function endedQuietly(loaded: unknown): void {
   quiet -= 1;
   if (loaded === undefined) {
+    unclaimed -= 1;
     unjudged.pop();
   } else {
     chunksLoaded();
@@ -374,7 +383,8 @@ function never(): Promise<never> {
  * vite:preloadError, which ChunkGuard hears and keeps from throwing, and the
  * import gives nothing, or the file's script when only a style sheet
  * failed. The page then reloads, or shows the server-failed look, at once,
- * and what waits for the file waits on. While the browser is offline it does
+ * and what waits for the file waits on, in both cases: a page never shows
+ * without its style sheet. While the browser is offline it does
  * neither: the file is loaded again once the browser is online. So it is
  * once the page holds nothing that a reload would lose (useHoldsReload).
  * `wanted` aborts when nobody waits for the file any more: a request that
@@ -384,6 +394,7 @@ export async function loadChunk<T>(load: () => Promise<T>, wanted?: AbortSignal)
   if (dropped(wanted)) {
     return never();
   }
+  const before = unclaimed;
   let loads = true;
   wanted?.addEventListener("abort", () => {
     if (loads) {
@@ -396,7 +407,9 @@ export async function loadChunk<T>(load: () => Promise<T>, wanted?: AbortSignal)
     endedQuietly(loaded);
     return loaded ?? never();
   }
-  if (loaded !== undefined) {
+  if (loaded === undefined) {
+    unclaimed -= 1;
+  } else if (unclaimed <= before) {
     chunksLoaded();
     return loaded;
   }
@@ -448,6 +461,7 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
     };
     const heard = (event: Event) => {
       event.preventDefault();
+      unclaimed += 1;
       unjudged.push(navigator.onLine);
       settle();
     };

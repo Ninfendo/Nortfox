@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* A window under 12 rem wide, as a phone's is with a font of twice the
+   size. A failure's look and the offline bar have no icon there, and the
+   look and the idle warning less padding, so their words have the room
+   (failure.tsx, offline-bar.tsx, idle-dialog.tsx). */
+@custom-variant tiny (@media (width < 12rem));
+
+/* That, or a window under 20 rem high: a phone's on its side, or a page
+   that is zoomed in. The idle warning leaves the reason of "Fortsätt" its
+   room there (idle-dialog.tsx). */
+@custom-variant cramped (@media (width < 12rem) or (height < 20rem));
+
+/* A window under 768 px or under 30 rem wide: a phone's, or one with as
+   little room for its text, as at 768 px with a font of twice the size.
+   The frame's page has its smaller margins there (frame/frame.tsx). */
+@custom-variant slim (@media (width < 768px) or (width < 30rem));

@@ -56,6 +56,7 @@ import { refusalTextOf, useChoose } from "./choose.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
 import { CompanyPicker, type LeftCompany, type PickerRow, type RowParts, type UsedRow } from "./picker.tsx";
 import { RowFailure } from "./row-failure.tsx";
+import "../signed-in.css";
 
 /**
  * The row whose leave started last, and which started last, a choice or a

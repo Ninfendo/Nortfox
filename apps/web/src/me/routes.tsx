@@ -44,6 +44,7 @@ import { SecurityPage } from "./security/security-page.tsx";
 import { NoticesProvider } from "./shared/notices.tsx";
 import { useInstallQuery } from "./shared/session-query.ts";
 import { TermsPage } from "./terms/terms-page.tsx";
+import "../signed-in.css";
 
 /** What goes while the page is hidden, since the session could not be read, and is mounted anew once it shows again. */
 function Anew({ children }: { readonly children: ReactNode }) {

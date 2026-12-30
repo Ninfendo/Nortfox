@@ -907,13 +907,18 @@ describe("a page in a code-split file", () => {
   /**
    * What Vite's import gives when a style sheet of the file fails and its
    * script loads: it tells the page, and since ChunkGuard keeps the event
-   * from throwing, it gives the module all the same.
+   * from throwing, it gives the module all the same. The page's style file
+   * is such a sheet: the frame's, the picker's page's and Hantera NortFox
+   * ID's (signed-in.css).
    */
   const styleFailedImport = async (): Promise<{ readonly default: ComponentType }> => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     failChunk();
     return { default: Start };
   };
+
+  /** Long enough for a page to show whose file has come: React keeps what shows while a file loads for 300 ms. */
+  const wouldShow = () => new Promise((resolve) => setTimeout(resolve, 600));
 
   it("keeps the mark when a style sheet of its file fails and its script loads, so the next failure shows the look, with no second reload", async () => {
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
@@ -925,7 +930,10 @@ describe("a page in a code-split file", () => {
         </Suspense>
       </ChunkGuard>,
     );
-    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+    await expect.poll(() => reload.mock.calls.length).toBe(1);
+    // The page waits for the reload, and never shows without its style sheet.
+    await wouldShow();
+    expect(page.getByText(t("start.title")).elements()).toEqual([]);
     expect(reload).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
     await first.unmount();
@@ -942,6 +950,66 @@ describe("a page in a code-split file", () => {
     await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();
     expect(reload).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
+  });
+
+  it("does not show a page whose style sheet failed while the browser was offline, though its script came from the cache: it loads the file again once the browser is online, and then shows it, with no reload and no mark", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const file = vi.fn(styleFailedImport);
+    await showPageOf(file);
+    await expect.poll(() => file.mock.calls.length).toBe(1);
+    await wouldShow();
+    expect(page.getByText(t("start.title")).elements()).toEqual([]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(file).toHaveBeenCalledTimes(1);
+    // Vite asks for a style sheet that failed once more at the next import.
+    file.mockResolvedValue({ default: Start });
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+    expect(file).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+    expect(pageLoad.failed).toBe(false);
+  });
+
+  it("does not show a page whose style sheet failed while another part of the page holds what a reload would lose: it loads the file again once that part is gone, and then shows it, with no reload", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const Holding = ({ holds }: { readonly holds: boolean }) => {
+      useHoldsReload(holds);
+      return null;
+    };
+    const file = vi.fn(styleFailedImport);
+    const Page = lazyPage(file);
+    const both = (holds: boolean) => (
+      <ChunkGuard>
+        <Holding holds={holds} />
+        <Suspense>
+          <Page />
+        </Suspense>
+      </ChunkGuard>
+    );
+    const shown = await render(both(true));
+    await expect.poll(() => file.mock.calls.length).toBe(1);
+    await wouldShow();
+    expect(page.getByText(t("start.title")).elements()).toEqual([]);
+    expect(reload).not.toHaveBeenCalled();
+    file.mockResolvedValue({ default: Start });
+    await shown.rerender(both(false));
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+    expect(file).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("shows a page whose file came whole while the script of another file failed offline: only a style sheet's failure may be the page's own", async () => {
+    vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const file = deferred<{ readonly default: ComponentType }>();
+    await showPageOf(() => file.promise);
+    void loadChunk(failedImport);
+    await loadQuietly(failedImport);
+    file.resolve({ default: Start });
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
   });
 
   it("keeps the mark when another file loads well in the page load in which one failed, though a minute has gone", async () => {

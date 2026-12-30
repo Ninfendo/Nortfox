@@ -124,6 +124,13 @@ A locked setting is shown read-only with its reason, never hidden:
 - Lyra, Sera: the corner control is replaced by `Raka hörn` and `Stilen Lyra har alltid raka hörn.`
 - Rhea: `Stora` is shown but can't be picked, with `Stilen Rhea tillåter inte stora radier.` under the control.
 
+**The app's own CSS** is in two files beside the style's. Every page loads the first, `apps/web/src/styles.css`: the tokens, the base, and the classes of the pages outside the frame, such as the login page and the consent page. The second, `apps/web/src/signed-in.css`, comes with the frame, the company picker's page and Hantera NortFox ID, and none of them shows before it is there. It holds the classes of the whole app, those of the first file too, in the one order that Tailwind gives them. So a class looks the same whichever file a page got it from.
+
+- **A new page of the frame** has its classes in the second file with no step of its own. Its folder gets a line in `styles.css` that keeps it out of the first file, which has a budget that is never raised (`scripts/guards/web-dist-cli.ts`).
+- **A page outside the frame** has the first file alone. `styles.css` names the components that the first file leaves out, such as Select and the menu: a page outside that uses one takes its line away.
+
+`scripts/guards/style-files.test.ts` checks both on the build.
+
 ## Colours and fonts
 
 - **Base colours (7):** `neutral` Neutral, `stone` Sten, `zinc` Zink, `mauve` Malva, `olive` Oliv, `mist` Dimma, `taupe` Gråbrun. They tint the neutral scale. `gray` exists upstream but is not selectable.
