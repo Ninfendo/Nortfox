@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { sv, translator } from "@nortfox/i18n";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { Button } from "./button.tsx";
 import {
   Dialog,
   DialogClose,
@@ -29,6 +30,19 @@ const TEXT = t("mail.reset.body");
 const CLOSE = t("dialog.close");
 const DONE = t("permission.supplier-invoices.save");
 const BEHIND = t("permission.vouchers.book");
+
+/** The colours of the picture that the screen shows of an element, down its middle, each as "red green blue". */
+async function coloursDown(element: Element): Promise<string[]> {
+  const png = Uint8Array.from(atob(await page.screenshot({ element, save: false })), (character) => character.charCodeAt(0));
+  const picture = await createImageBitmap(new Blob([png], { type: "image/png" }));
+  const context = new OffscreenCanvas(picture.width, picture.height).getContext("2d");
+  if (context === null) {
+    throw new Error("The browser gives no canvas.");
+  }
+  context.drawImage(picture, 0, 0);
+  const { data } = context.getImageData(Math.floor(picture.width / 2), 0, 1, picture.height);
+  return Array.from({ length: picture.height }, (_row, at) => data.slice(at * 4, at * 4 + 3).join(" "));
+}
 
 describe("Dialog", () => {
   it("is named by its title, closes with its close button, and gives focus back to its opener", async () => {
@@ -74,6 +88,67 @@ describe("Dialog", () => {
     await shown.rerender(dialog(true));
     await expect.element(page.getByRole("dialog", { name: TITLE })).toBeVisible();
     await expect.element(field).toHaveValue("made-up text");
+  });
+
+  it.each([
+    { window: [801, 600], dialog: [420, 219] },
+    { window: [800, 601], dialog: [421, 220] },
+    { window: [800, 600], dialog: [420, 220] },
+  ])("stands in the middle of the window on whole pixels, so a line in it, such as a field's border, is as sharp and as strong as its colour: $window px and $dialog px (#228)", async ({ window: [width = 0, height = 0], dialog: [wide = 0, high = 0] }) => {
+    onTestFinished(() => page.viewport(1280, 800));
+    await page.viewport(width, height);
+    await render(
+      <Dialog defaultOpen>
+        <DialogContent showCloseButton={false} style={{ width: wide, height: high, maxWidth: "none" }}>
+          <DialogTitle>{TITLE}</DialogTitle>
+          <hr style={{ margin: 0, border: 0, borderTop: "1px solid rgb(0 0 200)" }} />
+        </DialogContent>
+      </Dialog>,
+    );
+    const dialog = page.getByRole("dialog", { name: TITLE });
+    await expect.element(dialog).toBeVisible();
+    // It zooms in as it opens.
+    await expect.poll(() => document.getAnimations().filter((one) => one.playState === "running")).toEqual([]);
+    const place = dialog.element().getBoundingClientRect();
+    expect([place.width, place.height]).toEqual([wide, high]);
+    expect(Math.abs(place.left - (width - wide) / 2)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(place.top - (height - high) / 2)).toBeLessThanOrEqual(0.5);
+    const blue = (await coloursDown(dialog.element())).filter((colour) => {
+      const [red = 0, , third = 0] = colour.split(" ").map(Number);
+      return third - red > 20;
+    });
+    expect(blue).toEqual(["0 0 200"]);
+  });
+
+  it("shows the whole focus ring of each control that Tab and Shift+Tab scroll to in a dialog higher than the window (#207)", async () => {
+    onTestFinished(() => page.viewport(1280, 800));
+    await page.viewport(1280, 300);
+    await render(
+      <Dialog open>
+        <DialogContent showCloseButton={false} className="max-w-md">
+          <DialogTitle>{TITLE}</DialogTitle>
+          {Array.from({ length: 12 }, (_button, at) => (
+            <Button key={at}>{`${DONE} ${String(at)}`}</Button>
+          ))}
+        </DialogContent>
+      </Dialog>,
+    );
+    const dialog = page.getByRole("dialog", { name: TITLE }).element();
+    await expect.poll(() => dialog.getAnimations({ subtree: true })).toEqual([]);
+    /** What has focus, and whether its ring, 4 px outside it, lies in the part of the dialog that shows. */
+    const seen = () => {
+      const now = (document.activeElement ?? document.body).getBoundingClientRect();
+      const top = dialog.getBoundingClientRect().top + dialog.clientTop;
+      return [document.activeElement?.textContent, now.top - 4 >= top - 0.5 && now.bottom + 4 <= top + dialog.clientHeight + 0.5];
+    };
+    const names = Array.from({ length: 12 }, (_button, at) => `${DONE} ${String(at)}`);
+    await expect.element(page.getByRole("button", { name: `${DONE} 0`, exact: true })).toHaveFocus();
+    for (const [key, shown] of [["{Tab}", names.slice(1)], ["{Shift>}{Tab}{/Shift}", names.slice(0, -1).reverse()]] as const) {
+      for (const name of shown) {
+        await userEvent.keyboard(key);
+        expect(seen()).toEqual([name, true]);
+      }
+    }
   });
 
   it("closes with Esc, and gives focus back to its opener", async () => {

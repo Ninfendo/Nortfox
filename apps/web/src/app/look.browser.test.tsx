@@ -6,9 +6,10 @@
 // app/look.ts, give the default look. Mode "system" follows the browser's
 // colour scheme, and its change: the browser's own, which the test turns
 // as the system's setting does, and a query that the test passes in. In
-// every theme colour, a switch shows whether it is on.
+// every theme colour a switch shows that it is on, and in every style that
+// it is off.
 
-import { DEFAULT_APPEARANCE, HUES, resolveAppearance, type AppearanceValues } from "@nortfox/engine";
+import { BASE_COLOURS, DEFAULT_APPEARANCE, HUES, resolveAppearance, STYLES, type AppearanceValues } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { Switch } from "@nortfox/ui";
 import { afterEach, describe, expect, it } from "vitest";
@@ -167,6 +168,35 @@ describe("a switch that is on", () => {
       const contrast = fillContrast(knob);
       if (contrast < 3) {
         weak.push(`${accent} ${contrast.toFixed(2)}`);
+      }
+    }
+    expect(weak).toEqual([]);
+  });
+});
+
+describe("a switch that is off", () => {
+  it.each(STYLES)("has a knob that holds 3:1 on its track, and in light a track that holds it on the dialog too, in every base colour and both modes in the style %s (WCAG 2.2, 1.4.11)", async (style) => {
+    const { t } = translator("sv", sv);
+    // A dialog paints the popover, as Kortkommandon's does, where the switch stands.
+    await render(
+      <div className="bg-popover p-4">
+        <Switch aria-label={t("shortcuts.single-key")} />
+      </div>,
+    );
+    const toggle = page.getByRole("switch", { name: t("shortcuts.single-key") });
+    const knob = toggle.element().querySelector("[data-slot=switch-thumb]") ?? document.body;
+    const weak: string[] = [];
+    for (const base of BASE_COLOURS) {
+      for (const mode of ["light", "dark"] as const) {
+        await show({ ...DEFAULT_APPEARANCE, style, base, accent: base, chart: base, mode }, new FakeScheme(false));
+        await motionEnded();
+        // In dark the knob is light on a dark track, so it alone tells what the control is and where it stands.
+        for (const [part, element] of [["knob", knob], ...(mode === "light" ? [["track", toggle.element()] as const] : [])] as const) {
+          const contrast = fillContrast(element);
+          if (contrast < 3) {
+            weak.push(`${base} ${mode} ${part} ${contrast.toFixed(2)}`);
+          }
+        }
       }
     }
     expect(weak).toEqual([]);
