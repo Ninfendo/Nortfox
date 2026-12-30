@@ -102,7 +102,7 @@ export function DeleteDialog({ session, open, onClose, finalFocus }: DeleteDialo
     left();
     const cache = now();
     // Nothing here shows what getMe gives. A 401 signs the page out, and any other failure is its next reader's.
-    cache.fetchQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) }).catch(() => undefined);
+    cache.query({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) }).catch(() => undefined);
     void cache.invalidateQueries({ queryKey: ["companies"] });
     const reads = new AbortController();
     const id = data?.["companyId"];

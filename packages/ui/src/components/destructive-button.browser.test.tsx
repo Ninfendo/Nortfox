@@ -32,10 +32,7 @@ const TOKENS = [
 
 /** The red, green, blue and alpha of a colour as the browser paints it, each from 0 to 255. */
 function painted(colour: string): number[] {
-  const canvas = document.createElement("canvas");
-  canvas.width = 1;
-  canvas.height = 1;
-  const context = canvas.getContext("2d");
+  const context = new OffscreenCanvas(1, 1).getContext("2d");
   if (context === null) {
     throw new Error("The browser gives no canvas.");
   }
