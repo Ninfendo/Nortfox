@@ -30,5 +30,16 @@
     .cn-input-group {
       @apply has-[[data-slot][aria-invalid=true]]:border-destructive-ink dark:has-[[data-slot][aria-invalid=true]]:border-destructive-ink;
     }
+
+    /*
+     * The button that confirms a destructive action: white on
+     * --destructive-solid (docs/design/rules.md, section 7). Maia's own
+     * is red on a tint of itself, under 4.5:1. It darkens under the mouse,
+     * so the text keeps its contrast.
+     */
+    .cn-button-variant-destructive {
+      --destructive-hover: color-mix(in oklab, var(--destructive-solid) 88%, black);
+      @apply bg-destructive-solid text-[white] hover:bg-(--destructive-hover) dark:bg-destructive-solid dark:hover:bg-(--destructive-hover);
+    }
   }
 }

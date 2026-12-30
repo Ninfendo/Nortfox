@@ -83,6 +83,9 @@ import { ChangeFailure, saysNotDone } from "./change-failure.tsx";
 import { fieldText } from "./refusal-texts.ts";
 import { isUnanswered, useChange, useClosed, type ChangeOptions, type Heard } from "./use-change.ts";
 
+/** A button whose words break onto more lines in a narrow window, and with a large text. */
+const BREAKS = "min-h-fit max-w-full py-1 whitespace-normal";
+
 /** The fields of a change that has them in its dialog. What they hold is the opener's, which drops it when the dialog closes. */
 export interface OwnFields {
   /** Draws them, before "Lösenord"; `refused` is the refusal that one of them shows, and `busy` says that the change runs. */
@@ -351,6 +354,7 @@ function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFor
               <Button
                 type="button"
                 variant="outline"
+                className={BREAKS}
                 onClick={() => {
                   choose(true);
                 }}
@@ -380,10 +384,10 @@ function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFor
       <p role="status" className="text-sm empty:sr-only">
         {waits ? t("me.refusal.idempotency-key-in-use") : choice.code === undefined ? saysUnsure && notDone : t("me.verify.bankid-waits")}
       </p>
-      {/* Under one another on a narrow window, in the order that Tab takes them. */}
-      <DialogFooter className="flex-col">
+      {/* Under one another on a narrow window, and where a large text leaves no room beside, in the order that Tab takes them. */}
+      <DialogFooter className="flex-col flex-wrap">
         <DialogClose render={<Button type="button" variant="outline" />}>{t("me.verify.cancel")}</DialogClose>
-        <Button ref={primaryButton} type="submit" variant={primary?.destructive === true ? "destructive" : "default"} busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")}>
+        <Button ref={primaryButton} type="submit" variant={primary?.destructive === true ? "destructive" : "default"} className={BREAKS} busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")}>
           {label}
         </Button>
       </DialogFooter>

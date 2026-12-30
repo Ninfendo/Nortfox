@@ -10,12 +10,12 @@
 // first shows, no violation that axe finds in light or in dark mode, and the
 // controls in Tab's order.
 
-import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { qrCode } from "../../../test/bankid.ts";
 import { BANKID_SESSION, ORDER_FAILED, asksForName, choice, choosesBankId, primary, secondPressPassed, startsOrder, verificationServer, type VerificationServer } from "../../../test/bankid-verification.ts";
 import { setColourScheme } from "../../../test/colour-scheme.ts";
+import { expectAxeFindsNothing, expectNothingCut } from "../../../test/dialog-look.ts";
 import { deferred, refusal } from "../../../test/fake-client.ts";
 import type { HeldClock } from "../../../test/held-clock.ts";
 import { holdOrderClock } from "../../../test/order-clock.ts";
@@ -94,11 +94,6 @@ const STATES: readonly { readonly name: string; readonly comes: () => Promise<vo
   },
 ];
 
-/** Waits until the page's motion has ended, but for the kind that never ends, as a skeleton's and a spinner's: axe would read its colours half way. */
-async function still(): Promise<void> {
-  await expect.poll(() => document.getAnimations().some((animation) => animation.playState === "running" && animation.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY)).toBe(false);
-}
-
 describe.each(STATES)("$name", ({ comes }) => {
   it("does not scroll sideways and cuts no text off, at 320 px, 360 px and 1280 px, and axe finds nothing in light and in dark mode", async () => {
     await opens();
@@ -106,32 +101,9 @@ describe.each(STATES)("$name", ({ comes }) => {
     await drawn();
     for (const width of [320, 360, 1280]) {
       await page.viewport(width, 640);
-      await still();
-      const at = `at ${String(width)} px`;
-      const dialog = dialogOf();
-      expect(document.documentElement.scrollWidth, at).toBeLessThanOrEqual(width);
-      expect(dialog.scrollWidth, at).toBeLessThanOrEqual(dialog.clientWidth);
-      const place = dialog.getBoundingClientRect();
-      expect([place.left >= 0, place.right <= width], at).toEqual([true, true]);
-      const parts = [...dialog.querySelectorAll<HTMLElement>("h2, p, label, input, button, svg[role=img]")].filter((part) => part.checkVisibility() && part.getBoundingClientRect().width > 1);
-      expect(parts.length, at).toBeGreaterThan(3);
-      for (const part of parts) {
-        const what = `${part.tagName} ${part.textContent} ${at}`;
-        const { left, right, height } = part.getBoundingClientRect();
-        expect([left >= place.left, right <= place.right], what).toEqual([true, true]);
-        expect(part.scrollWidth, what).toBeLessThanOrEqual(Math.max(part.clientWidth, Math.ceil(right - left)));
-        if (part instanceof HTMLButtonElement) {
-          expect(height, what).toBeGreaterThanOrEqual(24);
-        }
-      }
+      await expectNothingCut(dialogOf(), width);
     }
-    for (const mode of ["light", "dark"] as const) {
-      await setColourScheme(mode);
-      await expect.poll(() => document.documentElement.classList.contains("dark")).toBe(mode === "dark");
-      await still();
-      const { violations } = await axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"], resultTypes: ["violations"] });
-      expect(violations.map(({ id, nodes }) => `${id}: ${nodes.map(({ target }) => target.join(" ")).join(", ")}`), mode).toEqual([]);
-    }
+    await expectAxeFindsNothing();
   });
 });
 
