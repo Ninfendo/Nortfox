@@ -188,7 +188,7 @@ export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): 
       return rollBack("step-used");
     }
     const device = await deviceOf(tx, person, challenge.device_hash);
-    const remembered = await tx.query<{ id: string | null }>("SELECT access.remember_device($1, $2, $3) AS id", [person, device.hash, at]);
+    const remembered = await tx.query<{ id: string | null }>("SELECT (SELECT device_id FROM access.remember_device($1, $2, 'unknown', 'unknown', true, $3)) AS id", [person, device.hash, at]);
     const session = await openSession(tx, person, challenge.method, "totp", (remembered.rows as [{ readonly id: string | null }])[0].id, at);
     if (session === undefined) {
       return rollBack("not-active");

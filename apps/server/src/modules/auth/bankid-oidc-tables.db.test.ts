@@ -242,6 +242,7 @@ describe("the tables of BankID and OIDC", () => {
         column("expires_at", TIME),
         column("used_at", TIME, true),
         column("compatible_request_id", UUID, true),
+        column("device_hash", "bytea", true),
       ]);
       expect(await columnsOf("access.oidc_links")).toEqual([
         column("id", UUID),
@@ -988,6 +989,7 @@ describe("the tables of BankID and OIDC", () => {
       readonly oauth_request_id: string | null;
       readonly oauth_request_token: Buffer | null;
       readonly compatible_request_id: string | null;
+      readonly device_hash: Buffer | null;
     }
 
     function useLogin(client: Client, state: Buffer, binding: Buffer, provider = "google", at = later(T0, 1)): Promise<UsedLogin[]> {
@@ -1112,9 +1114,25 @@ describe("the tables of BankID and OIDC", () => {
       expect(await useLogin(app, state, binding, "microsoft", later(T0, 10))).toEqual([]);
       expect(await usedAt(id)).toBeNull();
       const used = await Promise.all(pair().map((client) => useLogin(client, state, binding, "microsoft")));
-      expect(used.flat()).toEqual([{ request_id: id, nonce, code_verifier: verifier, oauth_request_id: null, oauth_request_token: null, compatible_request_id: null }]);
+      expect(used.flat()).toEqual([{ request_id: id, nonce, code_verifier: verifier, oauth_request_id: null, oauth_request_token: null, compatible_request_id: null, device_hash: null }]);
       expect(await usedAt(id)).toEqual(later(T0, 1));
       expect(await useLogin(app, state, binding, "microsoft", later(T0, 2))).toEqual([]);
+    });
+
+    it("keeps the hash of the device that a login started on, and gives it to the return alone", async () => {
+      const [state, binding, device] = [tokenHash(), tokenHash(), tokenHash()];
+      await anonymously(app, "SELECT access.open_oidc_login($1, $2, $3, 'google', $4, NULL, NULL, $5, $6, device_hash => $7)", [
+        state,
+        someNonce(),
+        someVerifier(),
+        binding,
+        T0,
+        later(T0, 10),
+        device,
+      ]);
+      expect(await useLogin(app, state, tokenHash())).toEqual([]);
+      expect(await useLogin(app, state, binding)).toEqual([expect.objectContaining({ device_hash: device })]);
+      expect(await useLogin(app, state, binding)).toEqual([]);
     });
 
     it("gives a login request's authorization request, with its sealed nfq_ id, only while that request lives and is bound to the same login cookie", async () => {

@@ -248,6 +248,7 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.identifier_form",
     "access.install_key",
     "access.invitation_by_token",
+    "access.is_listed_event",
     "access.issue_compatible_code",
     "access.issue_compatible_service_account_token",
     "access.issue_invitation_link",
