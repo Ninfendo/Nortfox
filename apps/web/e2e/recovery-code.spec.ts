@@ -18,7 +18,7 @@ import { FOR_THE_CODE_CARD } from "./support/numbers.ts";
 import { roomFor } from "./support/pace.ts";
 import { expectNoAxeViolations } from "./support/pages.ts";
 import { MOBILE, WRONG_PASSWORD, clientOf, key, passwordOf, refusesWrongPassword, signInNewPerson, statusOf, verifyWith, writesOf } from "./support/personal.ts";
-import { meTexts, sideMenu } from "./support/profile.ts";
+import { meTexts, sectionSelect, sideMenu } from "./support/profile.ts";
 import {
   backOf,
   codeDialog,
@@ -175,6 +175,8 @@ test("with a personnummer, Återställning is read-only, with its reason (S6)", 
   await expect(makeCodeOf(page)).toHaveCount(0);
   expect(await page.content()).not.toContain(FOR_THE_CODE_CARD);
   await page.setViewportSize({ width: 320, height: 800 });
+  // The page puts "Avsnitt" in place of the side menu only once it has heard of the new width.
+  await expect(sectionSelect(page)).toBeVisible();
   expect(await sidewaysScrollers(page)).toEqual([]);
   await expectNoAxeViolations(page);
 });

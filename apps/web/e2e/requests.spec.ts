@@ -13,6 +13,7 @@
 import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
 import { chooseInUserMenu, startOf } from "./support/frame.ts";
+import { LINK_PAGE } from "./support/linked-accounts.ts";
 import { OPENED } from "./support/openings.ts";
 import { signIn, world } from "./support/people.ts";
 import { offerBankId } from "./support/personal.ts";
@@ -54,7 +55,7 @@ test("makes every request of the picker and the frame to the install's own origi
   expect(requests.length).toBeGreaterThan(picker);
   expect(requests.filter((url) => new URL(url).origin !== site)).toEqual([]);
   // The page itself, as Caddy serves it at each address.
-  for (const path of ["/companies", "/", APPEARANCE_PATH, "/me", "/me/security", "/me/activity", "/me/privacy", "/me/terms", "/me/about"]) {
+  for (const path of ["/companies", "/", APPEARANCE_PATH, "/me", "/me/security", "/me/activity", "/me/privacy", "/me/terms", "/me/about", LINK_PAGE]) {
     const answer = await page.request.get(path);
     expect(answer.headers()["content-security-policy"], path).toBe(CSP);
   }

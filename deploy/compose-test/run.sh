@@ -42,9 +42,10 @@
 #   sends, and no address of the client, neither its own nor an
 #   X-Forwarded-For it sent; with its own key the server starts again;
 # - web.ts: the web app's files through Caddy, with their CSP, caching and
-#   compressed copies, the token pages' paths, the brand logos, from the
-#   made-up logo folder that this script makes, and a POST form to an OIDC
-#   callback, as Apple sends it (slice 2d, part 3b);
+#   compressed copies, the token pages' paths and the link page's, the brand
+#   logos, from the made-up logo folder that this script makes, and a POST
+#   form to an OIDC callback, of a sign-in and of a link, as Apple sends it
+#   (slice 2d, part 3b; slice 2g, part 4);
 # - compatible-login.ts login: a program written for the established system,
 #   which the person of mcp-login.ts registers, logs in through Caddy, from
 #   the authorization step over the code and its tokens to the reads on /3, a

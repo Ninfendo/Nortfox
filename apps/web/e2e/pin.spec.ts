@@ -21,7 +21,7 @@ import { ADDED, HELD } from "./support/numbers.ts";
 import { expectNoAxeViolations } from "./support/pages.ts";
 import { world } from "./support/people.ts";
 import { WRONG_PASSWORD, addPinOf, addWith, clientOf, key, offerBankId, openPersonal, passwordOf, pinDialog, pinOf, refusesWrongPassword, rowOf, showsPersonal, signInNewPerson, statusOf, valueOf, writesOf } from "./support/personal.ts";
-import { meTexts } from "./support/profile.ts";
+import { meTexts, sectionSelect } from "./support/profile.ts";
 import { sidewaysScrollers } from "./support/sideways.ts";
 
 const { t } = meTexts;
@@ -74,6 +74,8 @@ test("a number from the list and the password in one dialog, then its date and f
   await expect(rowOf(page, PIN).locator("button, a, input")).toHaveCount(0);
   expect(await htmlWithout(page, someone.email)).not.toContain(ADDED.slice(-4));
   await page.setViewportSize({ width: 320, height: 800 });
+  // The page puts "Avsnitt" in place of the side menu only once it has heard of the new width.
+  await expect(sectionSelect(page)).toBeVisible();
   expect(await sidewaysScrollers(page)).toEqual([]);
   await expectNoAxeViolations(page);
 });

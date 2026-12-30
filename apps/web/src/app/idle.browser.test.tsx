@@ -357,6 +357,7 @@ describe("the dialog 2 minutes before the end", () => {
     ["the reset request", "/login/forgot"],
     ["the recovery screen", "/login/recovery"],
     ["the profile page", "/me"],
+    ["the link page", "/me/oidc/google/callback"],
   ])("shows on %s too, while signed in, and Fortsätt leaves the page there", async (_page, address) => {
     const gone = () => Promise.reject(refusal(422, "invitation-link-invalid", t("problem.invitation-link-invalid")));
     const app = browserWith(QUARTER, { getInvitation: gone, getAuthorizationRequest: () => Promise.reject(refusal(422, "authorization-request-invalid", t("problem.authorization-request-invalid"))) });
@@ -1503,6 +1504,16 @@ describe("the page's clock", () => {
     await expect.poll(app.names).toContain("getOperatorLinks");
     await settle();
     expect(app.names()).toContain(own);
+    expect(other.calls().filter(({ step }) => step === "left")).toHaveLength(counted(app.names()).length);
+  });
+
+  it("asks the link page's sign-in methods, which name the provider, as a call that does not count, and the page makes no other of its own", async () => {
+    const other = anotherTab();
+    const app = browserWith(QUARTER, { getLoginMethods: () => Promise.resolve(GOOGLE) });
+    await renderApp(app.client, "/me/oidc/google/callback");
+    await expect.poll(app.names).toContain("getLoginMethods");
+    await settle();
+    expect(app.names().toSorted()).toEqual(["getLoginMethods", "getSession"]);
     expect(other.calls().filter(({ step }) => step === "left")).toHaveLength(counted(app.names()).length);
   });
 

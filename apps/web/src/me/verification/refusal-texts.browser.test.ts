@@ -36,6 +36,16 @@ describe("the text of a refused change", () => {
     ["email-taken", 422, "E-postadressen finns redan på ett annat NortFox ID.", "Another NortFox ID already has this email address."],
     ["personal-identity-number-taken", 422, "Personnumret finns redan på ett annat NortFox ID.", "Another NortFox ID already has this personal identity number."],
     ["personal-identity-number-set", 422, "Ditt NortFox ID har redan ett personnummer.", "Your NortFox ID already has a personal identity number."],
+    ["oidc-not-configured", 422, "Den här installationen har inte den leverantören längre.", "This installation no longer has that provider."],
+    ["oidc-link-not-found", 422, "Kontot är inte kopplat längre.", "The account is no longer linked."],
+    ["oidc-link-failed", 422, "Kopplingen gick inte att slutföra. Den gäller i 10 minuter och bara en gång.", "The link could not be completed. It works for 10 minutes and only once."],
+    ["oidc-account-taken", 422, "Kontot är redan kopplat till ett annat NortFox ID.", "The account is already linked to another NortFox ID."],
+    [
+      "oidc-provider-linked",
+      422,
+      "Du har redan kopplat ett konto hos den här leverantören. Koppla bort det först.",
+      "You have already linked an account at this provider. Unlink it first.",
+    ],
   ])("of %s is the page's own, not the server's, in both languages", (code, status, swedish, english) => {
     expect(inBoth(refusalText(problemOf(status, code)))).toEqual([swedish, english]);
   });
@@ -85,6 +95,10 @@ describe("the text of a refused change", () => {
   it("is a rule's own on the field that the rule points at", () => {
     const taken = problemOf(422, "personal-identity-number-taken", { pointer: "/personalIdentityNumber" });
     expect(inBoth(fieldText(taken, "/personalIdentityNumber"))?.[0]).toBe("Personnumret finns redan på ett annat NortFox ID.");
+  });
+
+  it("is none for an answer that is shown once: its card says that in words of its own, and shows no failure (security/start-link.ts)", () => {
+    expect(refusalText(problemOf(409, "answer-shown-once"))).toBeUndefined();
   });
 
   it("is none for a refusal that these pages never meet", () => {
