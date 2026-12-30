@@ -24,7 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { argumentOf, type ChartOrder } from "./account-chart-arguments.ts";
-import { ChartSource, TAX_FORMS, faultsOf, readChartTemplate, type AccountChart, type ChartAccount, type TaxForm } from "./account-chart-format.ts";
+import { ChartSource, TAX_FORMS, faultsOf, openChartTemplate, readChartTemplate, type AccountChart, type ChartAccount, type TaxForm } from "./account-chart-format.ts";
 import { readChartRows, type SpreadsheetChart } from "./account-chart-spreadsheet.ts";
 import { errorReport } from "./api/report.ts";
 import { ChartFileRefusal, MOST_PROBLEMS } from "./chart-file.ts";
@@ -99,6 +99,8 @@ function fromSpreadsheet({ file, source, useRows }: ChartOrder): { readonly char
 
 /** The chart of a file in the template format, which answers itself what these arguments answer for a spreadsheet. */
 function fromTemplate({ file, source, useRows }: ChartOrder, vatCodes: readonly string[]): AccountChart {
+  // First that the file is a template at all. The arguments of a file of any other kind are not what is wrong with it.
+  openChartTemplate(file);
   const answered = [...Object.keys(source).map(argumentOf), ...(useRows.size > 0 ? ["--use-row"] : [])];
   if (answered.length > 0) {
     const [are, them] = answered.length === 1 ? ["is", "it"] : ["are", "them"];
@@ -268,9 +270,15 @@ const ENDS: Readonly<Record<LoadOutcome["result"], (name: string) => string>> = 
 };
 
 /** How the rows of a spreadsheet were read: the number of every row that was changed or left out. */
-function sheetReport({ head, groups, joined, repeated, markedInPart, chosen }: SpreadsheetChart): string[] {
+function sheetReport({ head, accountsInHead, groups, joined, repeated, markedInPart, chosen }: SpreadsheetChart): string[] {
   return [
     ...(head.length === 0 ? [] : [`${counted(head.length, "row above the first account group is", "rows above the first account group are")} left out: ${inWords(head)}.`]),
+    ...(accountsInHead.length === 0
+      ? []
+      : [
+          `${counted(accountsInHead.length, "of these rows holds an account number and a name, and is", "of these rows hold an account number and a name, and are")} left out all the same: ${inWords(accountsInHead)}. ` +
+            `Check that row ${String(groups[0])} is the first account group of the file.`,
+        ]),
     `${counted(groups.length, "row of an account group is", "rows of account groups are")} left out: ${inWords(groups)}.`,
     ...(joined.length === 0
       ? []

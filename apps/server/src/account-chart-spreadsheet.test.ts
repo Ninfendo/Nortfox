@@ -90,6 +90,13 @@ describe("a row of the publisher's spreadsheet", () => {
     expect(chart.accounts.map(({ number }) => number)).toEqual([1110, 1310]);
   });
 
+  it("is an account group also when its digits have white space around them, so the first group and its accounts are no part of the head", () => {
+    for (const digits of ["11 ", " 11", "\u00A011\u00A0", "11\r\n"]) {
+      const chart = chartOf([...HEAD, group(6, digits), { row: 7, cells: { A: "1110", B: "Verktyg" } }, group(8, 12), { row: 9, cells: { A: "1210", B: "Stegar" } }]);
+      expect(chart, JSON.stringify(digits)).toMatchObject({ head: [1, 2, 3, 5], groups: [6, 8], accounts: [account(1110, "Verktyg"), account(1210, "Stegar")] });
+    }
+  });
+
   it("gives no account above the first group, whatever it holds", () => {
     const chart = chartOf([
       { row: 1, cells: { A: "1110", B: "Verktyg" } },
@@ -100,6 +107,29 @@ describe("a row of the publisher's spreadsheet", () => {
     ]);
     expect(chart.accounts).toEqual([account(1110, "Stegar")]);
     expect(chart.head).toEqual([1, 2]);
+  });
+
+  it("is told of when it holds an account and a name above the first group, since the group above it may be written wrong", () => {
+    for (const first of ["1O", "10-", "10."]) {
+      const chart = chartOf([
+        { row: 2, cells: { A: first, B: "Hyllor" } },
+        { row: 3, cells: { A: "1010", B: "Verktyg" } },
+        { row: 4, cells: { C: "1020 #", D: "Stegar" } },
+        group(5),
+        { row: 6, cells: { A: "1110", B: "Hinkar" } },
+      ]);
+      expect(chart, first).toMatchObject({ head: [2, 3, 4], accountsInHead: [3, 4], groups: [5], accounts: [account(1110, "Hinkar")] });
+    }
+    // A number with no name beside it, and a name with no number, are no account. A year with a text beside it could be one.
+    const head: readonly Row[] = [
+      { row: 1, cells: { A: "2026", C: "Påhittad" } },
+      { row: 2, cells: { A: 2026, B: 7 } },
+      { row: 3, cells: { A: "Version", B: "2026" } },
+      { row: 4, cells: { B: "1110", C: "Verktyg" } },
+      { row: 5, cells: { A: "Version 1", B: "x", C: 2026, D: "Påhittad" } },
+    ];
+    expect(chartOf([...head, group(6), { row: 7, cells: { A: "1110", B: "Verktyg" } }])).toMatchObject({ head: [1, 2, 3, 4, 5], accountsInHead: [5] });
+    expect(chartWith([{ row: 7, cells: { A: "1110", B: "Verktyg" } }]).accountsInHead).toEqual([]);
   });
 
   it("is skipped when it has no value, and so is a number that has no row", () => {
@@ -185,11 +215,17 @@ describe("a name in the publisher's spreadsheet", () => {
 
   it("follows the rule of an account's name, and is not shown when it breaks it", () => {
     const place = "Cell B7 (account 1110)";
+    const allowed = "reference-data/README.md lists the ones that are.";
     for (const [name, problem] of [
-      ["Verktyg \u{1F600}", "holds characters that are not allowed."],
-      ["Verktyg\tliten", "holds characters that are not allowed."],
-      ["Verktyg\u2028liten", "holds characters that are not allowed."],
-      ["Verktyg \u001B[2J", "holds characters that are not allowed."],
+      ["Verktyg \u{1F600}", `holds characters that are not allowed (U+1F600). ${allowed}`],
+      ["Verktyg\tliten", `holds characters that are not allowed (U+0009). ${allowed}`],
+      ["Verktyg\u2028liten", `holds characters that are not allowed (U+2028). ${allowed}`],
+      ["Verktyg \u001B[2J", `holds characters that are not allowed (U+001B and U+005B). ${allowed}`],
+      // Three that a spreadsheet program does not show, and a quote that looks like the straight one.
+      ["Verk\u00ADtyg", `holds characters that are not allowed (U+00AD). ${allowed}`],
+      ["Verktyg\u200B", `holds characters that are not allowed (U+200B). ${allowed}`],
+      ["Verktyg\u202F7\u201D \u202F8\u201D", `holds characters that are not allowed (U+202F and U+201D). ${allowed}`],
+      ["Verktyg []{}|~\u2014\u2018\u201C\u201D\u2026\u2022", `holds characters that are not allowed (U+005B, U+005D, U+007B, U+007D, U+007C, U+007E, U+2014, U+2018, U+201C, U+201D and 2 more). ${allowed}`],
       ["Verktyg <liten>", "holds both < and >, which is not allowed."],
       ["a".repeat(201), "must be at most 200 characters long."],
     ] as const) {
@@ -262,9 +298,12 @@ describe("a number that stands twice in the publisher's spreadsheet", () => {
     const first = chartWith(TWICE, [[1111, 7]]);
     expect(first.accounts).toEqual([account(1111, "Verktyg i boden")]);
     expect(first.chosen).toEqual([{ number: 1111, row: 7, leftOut: [8] }]);
+    // The name in row 8 has a line break, and the row is left out.
+    expect(first.joined).toEqual([]);
     const second = chartWith(TWICE, [[1111, 8]]);
     expect(second.accounts).toEqual([account(1111, "Verktyg på taket", true)]);
     expect(second.chosen).toEqual([{ number: 1111, row: 8, leftOut: [7] }]);
+    expect(second.joined).toEqual([{ number: 1111, row: 8 }]);
     expect(second.repeated).toEqual([]);
   });
 
@@ -308,7 +347,7 @@ describe("a spreadsheet with a row that is refused", () => {
       { row: 7, cells: { A: "1110", B: "Verktyg" } },
       { row: 8, cells: { A: "1110", B: "Verktyg \u{1F600}" } },
     ];
-    expect(refused(rows, [[1110, 7]])).toEqual(["Cell B8 (account 1110) holds characters that are not allowed."]);
+    expect(refused(rows, [[1110, 7]])).toEqual(["Cell B8 (account 1110) holds characters that are not allowed (U+1F600). reference-data/README.md lists the ones that are."]);
   });
 });
 

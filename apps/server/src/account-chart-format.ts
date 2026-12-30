@@ -13,7 +13,7 @@
 // fault, by its pointer and its account's number, and never a text of the
 // file (chart-file.ts).
 
-import { accountDescription, fieldIssues, jsonPointer, noNul, noOuterSpace, notBlank, singleLine, wellFormed } from "@nortfox/contract";
+import { accountDescription, charactersNotAllowed, fieldIssues, jsonPointer, noNul, noOuterSpace, notBlank, singleLine, wellFormed } from "@nortfox/contract";
 import { z } from "zod";
 import { fieldWords } from "./api/problem.ts";
 import { parseJsonBytes } from "./api/v1.ts";
@@ -77,13 +77,25 @@ function isDay(day: string): boolean {
 /** The check that a text of several lines holds no control character but its line breaks. */
 const linesOfText = singleLine();
 
+/** The most characters of a chart's name. */
+const NAME_MAX = 100;
+
+/** The most characters of a name before it is put in NFC, which one of NAME_MAX never has: a character is at most four before. To put a text in NFC can take time that grows with the square of its length, and a text of 5 MB would take hours. */
+const NAME_WRITTEN_MAX = 1000;
+
 /**
  * Where a chart comes from, as a template holds it and as the command's
  * arguments give it for a spreadsheet. A name is kept in NFC, so two that
  * look the same are the same.
  */
 export const ChartSource = z.strictObject({
-  name: z.string().normalize("NFC").min(1).max(100).check(noNul(), wellFormed(), singleLine(), noOuterSpace()),
+  name: z
+    .string()
+    .refine((name) => name.length <= NAME_WRITTEN_MAX, { ...own(`must be at most ${String(NAME_MAX)} characters long.`), abort: true })
+    .normalize("NFC")
+    .min(1)
+    .max(NAME_MAX)
+    .check(noNul(), wellFormed(), singleLine(), noOuterSpace()),
   versionLabel: lineOfText(),
   publisher: lineOfText(),
   sourceAddress: lineOfText(),
@@ -153,6 +165,11 @@ function placesOfKeys(object: unknown): (key: string) => string {
 /** Where a fault is, as the sentence about it starts. */
 type Place = (path: readonly PropertyKey[]) => string;
 
+/** A character by its number in Unicode, as U+00AD: many do not show, and one that does could be a terminal's own command. */
+function codePointOf(character: string): string {
+  return `U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
 /** What an issue of zod says, in sentences that start with its place: in words of the command's own where the API's do not fit a file, else in the API's. */
 function sentencesOf(issue: z.core.$ZodIssue, place: Place): string[] {
   if (issue.code === "unrecognized_keys") {
@@ -162,11 +179,17 @@ function sentencesOf(issue: z.core.$ZodIssue, place: Place): string[] {
   if (issue.code === "invalid_key") {
     return [`${place(issue.path)} is not the number of an account.`];
   }
-  const words: unknown = issue.code === "custom" ? issue.params?.["words"] : undefined;
-  return typeof words === "string" ? [`${place(issue.path)} ${words}`] : fieldIssues([issue]).map((found) => fieldWords(found, place(issue.path), "en"));
+  const { words, text }: Readonly<Record<string, unknown>> = (issue.code === "custom" ? issue.params : undefined) ?? {};
+  if (typeof words === "string") {
+    return [`${place(issue.path)} ${words}`];
+  }
+  if (text === "characters-not-allowed") {
+    return [`${place(issue.path)} holds characters that are not allowed (${firstInWords(charactersNotAllowed(String(issue.input)).map(codePointOf))}). reference-data/README.md lists the ones that are.`];
+  }
+  return fieldIssues([issue]).map((found) => fieldWords(found, place(issue.path), "en"));
 }
 
-/** Everything that a failed parse found, each fault once, in sentences that start with its place. */
+/** Everything that a failed parse found, each fault once, in sentences that start with its place. The parse has to keep the input of each fault (reportInput). */
 export function faultsOf(error: z.ZodError, place: Place): string[] {
   return [...new Set(error.issues.flatMap((issue) => sentencesOf(issue, place)))];
 }
@@ -223,8 +246,8 @@ function refuseAny(problems: readonly string[]): void {
   }
 }
 
-/** Reads a template file, for an install whose VAT codes are `vatCodes`. It throws a ChartFileRefusal with every fault that it finds. */
-export function readChartTemplate(file: Uint8Array, vatCodes: readonly string[]): AccountChart {
+/** What a template file holds, as far as that it is one: JSON that names the format. It throws a ChartFileRefusal for any other file. */
+export function openChartTemplate(file: Uint8Array): unknown {
   checkFileSize(file);
   let value: unknown;
   try {
@@ -236,6 +259,12 @@ export function readChartTemplate(file: Uint8Array, vatCodes: readonly string[])
   if (!z.looseObject({ format: z.literal(TEMPLATE_FORMAT) }).safeParse(value).success) {
     throw new ChartFileRefusal([`The file is not a chart template: its format is not "${TEMPLATE_FORMAT}".`]);
   }
+  return value;
+}
+
+/** Reads a template file, for an install whose VAT codes are `vatCodes`. It throws a ChartFileRefusal with every fault that it finds. */
+export function readChartTemplate(file: Uint8Array, vatCodes: readonly string[]): AccountChart {
+  const value = openChartTemplate(file);
   // Counted before the accounts are looked at one by one: a file of 5 MB has room for a million wrong ones.
   if (accountsIn(value).length > NUMBER_MAX) {
     throw new ChartFileRefusal([`The field /accounts holds more than ${String(NUMBER_MAX)} accounts, and there are no more numbers.`]);
@@ -272,10 +301,11 @@ function accountsIn(template: unknown): readonly unknown[] {
 
 /** The places of a template: the field's pointer, and the number of its account, but for the number's own field. */
 function placeIn(template: unknown): Place {
-  const accounts = accountsIn(template);
+  // Read once for each account, and not for each of its faults: one account may have hundreds of thousands of keys, each of them a fault.
+  const numbers = accountsIn(template).map((account) => NUMBERED.safeParse(account).data?.number);
   return (path) => {
     const [list, index, field] = path;
-    const account = list === "accounts" && typeof index === "number" && field !== undefined && field !== "number" ? NUMBERED.safeParse(accounts[index]).data : undefined;
-    return `The field ${pointerOf(path)}${account === undefined ? "" : ` (account ${String(account.number)})`}`;
+    const number = list === "accounts" && typeof index === "number" && field !== undefined && field !== "number" ? numbers[index] : undefined;
+    return `The field ${pointerOf(path)}${number === undefined ? "" : ` (account ${String(number)})`}`;
   };
 }

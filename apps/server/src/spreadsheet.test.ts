@@ -4,6 +4,8 @@
 // that it refuses, in words that name the place and no text of the file. The
 // files are made here (../test/spreadsheet.ts).
 
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -26,7 +28,7 @@ import {
   type ZipEntry,
 } from "../test/spreadsheet.ts";
 import { ChartFileRefusal, MOST_FILE_BYTES } from "./chart-file.ts";
-import { MOST_ELEMENTS, MOST_ROWS, MOST_TEXT, MOST_UNPACKED_BYTES, isSpreadsheet, readSpreadsheet } from "./spreadsheet.ts";
+import { MOST_MARKUP, MOST_MERGED, MOST_ROWS, MOST_TEXT, MOST_UNPACKED_BYTES, isSpreadsheet, readSpreadsheet } from "./spreadsheet.ts";
 
 const ROWS: readonly Row[] = [
   { row: 1, cells: { A: "Påhittad kontoplan" } },
@@ -61,6 +63,16 @@ function withPart(name: string, data: string | undefined): string {
 /** What has a file refused whose one sheet holds these rows. */
 function withRows(rows: string): string {
   return withPart(SHEET, sheetXml(rows));
+}
+
+/** What has a file refused, read by a program of its own that may keep `megabytes` of objects and texts, or how the program ended when it needed more. */
+async function refusalWithin(megabytes: number, file: Buffer): Promise<string> {
+  return new Promise((resolve) => {
+    const program = execFile(process.execPath, [`--max-old-space-size=${String(megabytes)}`, fileURLToPath(new URL("../test/read-spreadsheet.ts", import.meta.url))], (error, out) => {
+      resolve(error === null ? out : `ended with ${String(error.code ?? error.signal)}`);
+    });
+    program.stdin?.end(file);
+  });
 }
 
 /** What the good file gives, once each part with one of these names has the other. */
@@ -176,6 +188,17 @@ describe("a spreadsheet", () => {
     const flags = 0x0008;
     const later = entriesOf(partsOf(ROWS)).map((entry) => ({ ...entry, local: { flags, crc: 0, packed: 0, size: 0 }, central: { flags } }));
     expect(read(zipOf(later, { comment: "Påhittad" }))).toEqual(ROWS);
+  });
+
+  it("may have bytes of a program's own beside the name of a part, in both of its headers, and a comment on it", () => {
+    // Excel leaves 520 bytes before the relations of the file, and 264 before those of the workbook.
+    const [localExtra, centralExtra] = [Buffer.alloc(520, 0xa2), Buffer.alloc(36, 0xa3)];
+    const changes: readonly Partial<ZipEntry>[] = [{ localExtra }, { centralExtra }, { comment: "Påhittad" }, { localExtra, centralExtra, comment: "Påhittad" }];
+    for (const change of changes) {
+      expect(read(zipOf(entriesOf(partsOf(ROWS)).map((entry) => ({ ...entry, ...change })))), Object.keys(change).join()).toEqual(ROWS);
+      expect(read(withEntry(ROOT_RELATIONS, change)), Object.keys(change).join()).toEqual(ROWS);
+      expect(read(withEntry(WORKBOOK_RELATIONS, change)), Object.keys(change).join()).toEqual(ROWS);
+    }
   });
 
   it("is told from other files by its first bytes, also in the older form", () => {
@@ -341,9 +364,27 @@ describe("the file of a spreadsheet", () => {
 });
 
 describe("the workbook of a spreadsheet", () => {
-  it("has one sheet", () => {
-    expect(withPart(WORKBOOK, workbookXml(["rId1", "rId2"]))).toBe("The spreadsheet has 2 sheets. The command reads a file with one.");
+  it("has one sheet, and the refusal of more says what to do", () => {
+    const copy = "Copy the sheet that is the chart to a new file, and save that file as .xlsx.";
+    expect(withPart(WORKBOOK, workbookXml(["rId1", "rId2"]))).toBe(`The spreadsheet has 2 sheets. The command reads a file with one. ${copy}`);
+    expect(withPart(WORKBOOK, workbookXml(["rId1", "rId2"], ["visible", "visible"]))).toBe(`The spreadsheet has 2 sheets. The command reads a file with one. ${copy}`);
     expect(withPart(WORKBOOK, workbookXml([]))).toBe("The spreadsheet has 0 sheets. The command reads a file with one.");
+  });
+
+  it("has no hidden sheet beside it, and the refusal says how many are hidden, since a spreadsheet program shows no tab for one", () => {
+    const words = (hidden: string): string => `The spreadsheet has 3 sheets, and ${hidden} hidden. The command reads a file with one. Copy the sheet that is the chart to a new file, and save that file as .xlsx.`;
+    const three = ["rId1", "rId2", "rId3"];
+    expect(withPart(WORKBOOK, workbookXml(three, [undefined, "hidden"]))).toBe(words("1 of them is"));
+    expect(withPart(WORKBOOK, workbookXml(three, ["veryHidden"]))).toBe(words("1 of them is"));
+    expect(withPart(WORKBOOK, workbookXml(three, ["hidden", undefined, "veryHidden"]))).toBe(words("2 of them are"));
+  });
+
+  it("does not hide its one sheet", () => {
+    const words = "The spreadsheet's one sheet is hidden. The command reads no sheet that a person does not see. Show it, and save the file.";
+    for (const state of ["hidden", "veryHidden"]) {
+      expect(withPart(WORKBOOK, workbookXml(["rId1"], [state])), state).toBe(words);
+    }
+    expect(withPart(WORKBOOK, workbookXml(["rId1"], ["visible"]))).toBe("taken");
   });
 
   it("names a sheet that is in the file", () => {
@@ -395,29 +436,113 @@ describe("the sheet of a spreadsheet", () => {
     }
   });
 
-  it("holds no hidden row", () => {
-    const words = "Row 7 is hidden. The command reads no row that a person does not see. Show it, or take it away, and save the file.";
+  it("holds no hidden row, and none that has no height to show in", () => {
+    const words = "Row 7 is hidden, or has no height. The command reads no row that a person does not see. Show it, or take it away, and save the file.";
     expect(withRows('<row r="7" hidden="1"><c r="A7"><v>1910</v></c></row>')).toBe(words);
     expect(withRows('<row r="7" hidden="true"/>')).toBe(words);
-    expect(withRows('<row r="7" hidden="false"/><row r="8" hidden="0"/>')).toBe("taken");
+    // One pixel is 0.75 points, and Excel shows no row that has less.
+    for (const height of ["0", "0.0", "0.2", "0.74", ""]) {
+      expect(withRows(`<row r="7" ht="${height}" customHeight="1"><c r="A7"><v>1910</v></c></row>`), height).toBe(words);
+    }
+    expect(withRows('<row r="7" hidden="false"/><row r="8" hidden="0"/><row r="9" ht="0.75" customHeight="1"/><row r="10" ht="15"/>')).toBe("taken");
   });
 
-  it("holds no value in a hidden column, and may have a hidden column with no value", () => {
-    const rows = '<row r="4"><c r="A4"><v>1</v></c><c r="D4" s="3"/><c r="AA4"><v>2</v></c></row><row r="5"><c r="C5"><v>3</v></c><c r="AA5"><v>4</v></c></row>';
-    const words = (column: string): string => `Column ${column} is hidden. The command reads no column that a person does not see. Show it, or take it away, and save the file.`;
+  describe("with a value in a column that does not show", () => {
+    const rows =
+      '<row r="4"><c r="A4"><v>1</v></c><c r="D4" s="3"/><c r="E4" t="inlineStr"><is><t> </t></is></c><c r="AA4"><v>2</v></c></row><row r="5"><c r="C5"><v>3</v></c><c r="AA5"><v>4</v></c></row>';
+    const words = (column: string): string => `Column ${column} is hidden, or has no width. The command reads no column that a person does not see. Show it, or take it away, and save the file.`;
     const withColumns = (columns: string): string => withPart(SHEET, sheetXml(rows, columns));
-    for (const hidden of ["1", "true"]) {
-      expect(withColumns(`<col min="3" max="3" width="0" hidden="${hidden}"/>`)).toBe(words("C"));
-    }
-    expect(withColumns('<col min="1" max="1"/><col min="3" max="16384" hidden="1"/>')).toBe(`${words("C")}\n${words("AA")}`);
-    expect(withColumns('<col min="27" max="27" hidden="1"/><col min="1" max="2" hidden="1"/>')).toBe(`${words("A")}\n${words("AA")}`);
-    expect(withColumns('<col min="2" max="2" hidden="1"/><col min="4" max="26" hidden="1"/><col min="28" max="16384" hidden="true"/>')).toBe("taken");
-    expect(withColumns('<col min="1" max="16384" hidden="0"/><col min="1" max="16384" hidden="false"/>')).toBe("taken");
-    for (const place of ["", 'min="3"', 'max="3"', 'min="0" max="3"', 'min="4" max="3"', 'min="x" max="3"']) {
-      expect(withColumns(`<col ${place} hidden="1"/>`), place).toBe(`${DAMAGED}it hides a column and does not say which.`);
-    }
-    expect(withColumns('<col min="2" max="2" hidden="1"/>'.repeat(16_384))).toBe("taken");
-    expect(withColumns('<col min="2" max="2" hidden="1"/>'.repeat(16_385))).toBe(`${DAMAGED}it hides more columns than a sheet has.`);
+
+    it("is refused, by the letter of each such column, and one that holds no value is taken", () => {
+      for (const hidden of ["1", "true"]) {
+        expect(withColumns(`<col min="3" max="3" width="9" hidden="${hidden}"/>`)).toBe(words("C"));
+      }
+      expect(withColumns('<col min="1" max="1" width="9"/><col min="3" max="16384" width="9" hidden="1"/>')).toBe(`${words("C")}\n${words("AA")}`);
+      expect(withColumns('<col min="27" max="27" hidden="1"/><col min="1" max="2" hidden="1"/>')).toBe(`${words("A")}\n${words("AA")}`);
+      expect(withColumns('<col min="2" max="2" hidden="1"/><col min="4" max="26" hidden="1"/><col min="28" max="16384" hidden="true"/>')).toBe("taken");
+      expect(withColumns('<col min="1" max="16384" width="9" hidden="0"/><col min="1" max="16384" width="9" hidden="false"/>')).toBe("taken");
+    });
+
+    it("is refused also when the column is not marked as hidden and has no width, as Excel shows none", () => {
+      // One pixel is about 0.08 characters. Excel gives a column with no width in the file the width 0.
+      for (const width of ['width="0"', 'width="0.0" customWidth="1"', 'width="0.07"', 'width=""', ""]) {
+        expect(withColumns(`<col min="3" max="4" ${width}/>`), width).toBe(words("C"));
+        expect(withColumns(`<col min="4" max="26" ${width}/>`), width).toBe("taken");
+      }
+      expect(withColumns('<col min="1" max="16384" width="0.08" customWidth="1"/>')).toBe("taken");
+    });
+
+    it("is refused also when the sheet gives the columns that it does not name no width", () => {
+      const withDefault = (width: string, columns = '<col min="1" max="3" width="9"/>'): string =>
+        withPart(SHEET, sheetXml(rows, columns).replace("<cols>", `<sheetFormatPr defaultRowHeight="15"${width}/><cols>`));
+      expect(withDefault(' defaultColWidth="0"')).toBe(words("AA"));
+      expect(withDefault(' defaultColWidth="0"', '<col min="1" max="1" width="9"/><col min="27" max="27" width="9"/>')).toBe(words("C"));
+      expect(withDefault(' defaultColWidth="0.08"')).toBe("taken");
+      expect(withDefault("")).toBe("taken");
+    });
+
+    it("is refused as damaged when it does not say which columns it means, or means more than there are", () => {
+      for (const place of ["", 'min="3"', 'max="3"', 'min="0" max="3"', 'min="4" max="3"', 'min="x" max="3"', 'min="2.5" max="3"']) {
+        for (const look of ['hidden="1"', 'width="9"']) {
+          expect(withColumns(`<col ${place} ${look}/>`), `${place} ${look}`).toBe(`${DAMAGED}it says how a column looks and not which.`);
+        }
+      }
+      expect(withColumns('<col min="2" max="2" hidden="1"/>'.repeat(16_384))).toBe("taken");
+      expect(withColumns('<col min="2" max="2" hidden="1"/>'.repeat(16_385))).toBe(`${DAMAGED}it says how more columns look than a sheet has.`);
+    });
+  });
+
+  describe("with merged cells", () => {
+    const rows =
+      '<row r="7"><c r="B7"><v>1</v></c><c r="C7"><v>2</v></c><c r="D7"><v>3</v></c></row>' +
+      '<row r="8"><c r="B8"><v>4</v></c><c r="C8" s="1"/><c r="D8" t="inlineStr"><is><t> \u00A0\n</t></is></c></row><row r="12"><c r="C12"><v>5</v></c><c r="AA12"><v>6</v></c></row>';
+    const words = (...places: readonly string[]): string =>
+      places
+        .map((place) => `Cell ${place} holds a value and is merged with the cells beside or above it, so the value does not show. Unmerge them, take away what should not count, and save the file.`)
+        .join("\n");
+    const merging = (...ranges: readonly string[]): string => withPart(SHEET, sheetXml(rows, undefined, ranges));
+
+    it("is refused for each value that they cover, by its cell", () => {
+      expect(merging("B7:D7")).toBe(words("C7", "D7"));
+      expect(merging("B7:B8")).toBe(words("B8"));
+      expect(merging("B7:C8")).toBe(words("C7", "B8"));
+      expect(merging("A1:XFD1048576")).toBe(words("B7", "C7", "D7", "B8", "C12", "AA12"));
+      expect(merging("A9:C12")).toBe(words("C12"));
+      expect(merging("C8:C12")).toBe(words("C12"));
+      // Two ranges, whatever their order in the file and also when one lies in the other.
+      expect(merging("C12:AA12", "B7:C7")).toBe(words("C7", "AA12"));
+      expect(merging("B7:B20", "B7:C7")).toBe(words("C7", "B8"));
+      expect(merging("B7:C7", "C7:C12", "B7:B7")).toBe(words("C7", "C12"));
+    });
+
+    it("may be written with the signs of a fixed place, and from any of its corners", () => {
+      expect(merging("$B$7:$D$7")).toBe(words("C7", "D7"));
+      expect(merging("D7:B7")).toBe(words("C7", "D7"));
+      expect(merging("C8:B7")).toBe(words("C7", "B8"));
+    });
+
+    it("is taken when they cover nothing but empty cells and white space", () => {
+      expect(merging("A1:D6")).toBe("taken");
+      expect(merging("D7:D11", "C8:D8", "B8:B11", "A12:B12", "D12:Z12", "C12:C30", "AA12:XFD12")).toBe("taken");
+      expect(merging("B7", "C7:C7")).toBe("taken");
+    });
+
+    it("is refused as damaged when it does not say which cells are merged, and when there are more than a chart has", () => {
+      for (const range of ["", "B7:", ":D7", "B7:D7:E7", "7:7", "B:D", "b7:d7", "B7 D7", "B0:D0", "B7:ABCD7", "Blad1!B7:D7"]) {
+        expect(merging(range), range).toBe(`${DAMAGED}it merges cells and does not say which.`);
+      }
+      expect(withPart(SHEET, sheetXml(rows, undefined, ["x"]).replace('ref="x"', ""))).toBe(`${DAMAGED}it merges cells and does not say which.`);
+      expect(MOST_MERGED).toBe(20_000);
+      const many = (count: number): string => merging(...Array.from({ length: count }, (_, index) => `A${String(index + 100)}:XFD${String(index + 100)}`));
+      expect(many(MOST_MERGED)).toBe("taken");
+      expect(many(MOST_MERGED + 1)).toBe("The sheet merges cells in more than 20000 places.");
+    });
+
+    it("names what a hidden column holds as well, all at once", () => {
+      expect(withPart(SHEET, sheetXml(rows, '<col min="27" max="27" hidden="1"/>', ["B7:D7"]))).toBe(
+        `Column AA is hidden, or has no width. The command reads no column that a person does not see. Show it, or take it away, and save the file.\n${words("C7", "D7")}`,
+      );
+    });
   });
 
   it("holds only texts and numbers", () => {
@@ -643,18 +768,49 @@ describe("the XML of a spreadsheet", () => {
     }
   });
 
-  it("has at most 1,000,000 elements and attributes in each part, also where they say nothing", () => {
-    expect(MOST_ELEMENTS).toBe(1_000_000);
-    // The sheet's own: 7 elements and their 6 attributes, and what is added here.
-    const own = 13;
-    const withMany = (count: number): string => withPart(SHEET, sheetXml("").replace("</worksheet>", `<a b=""/>${"<a/>".repeat(count - own - 2)}</worksheet>`));
-    expect(withMany(MOST_ELEMENTS)).toBe("taken");
-    const words = (name: string): string => `${name} holds more than 1000000 elements and attributes.`;
-    expect(withMany(MOST_ELEMENTS + 1)).toBe(words(SHEET));
+  it("has at most 1,000,000 elements, attributes, references and carriage returns in each part, also where they say nothing", () => {
+    expect(MOST_MARKUP).toBe(1_000_000);
+    // The sheet's own: 7 elements and their 6 attributes, and the carriage return after its first line. Then what is added here, one and `count` times.
+    const own = 14;
+    const words = (name: string): string => `${name} holds more than 1000000 elements, attributes, references and carriage returns.`;
+    for (const [before, one, after] of [
+      ['<a b=""/>', "<a/>", ""],
+      ['<a b="', "&amp;", '"/>'],
+      ["<a><b/>", "&#x20;", "</a>"],
+      ["<a><b/>", "\r\n", "</a>"],
+      ["<a><b/><![CDATA[", "\r", "]]></a>"],
+    ] as const) {
+      const withMany = (count: number): string => withPart(SHEET, sheetXml("").replace("</worksheet>", `${before}${one.repeat(count - own - 2)}${after}</worksheet>`));
+      expect(withMany(MOST_MARKUP), one).toBe("taken");
+      expect(withMany(MOST_MARKUP + 1), one).toBe(words(SHEET));
+    }
+    expect(withPart(WORKBOOK, workbookXml().replace("</sheets>", `${"<sheet/>".repeat(MOST_MARKUP)}</sheets>`))).toBe(words(WORKBOOK));
+    // A million of them are read eleven times, which a busy computer needs more than Vitest's five seconds for.
+  }, 240_000);
 
-    expect(withPart(WORKBOOK, workbookXml().replace("</sheets>", `${"<sheet/>".repeat(MOST_ELEMENTS)}</sheets>`))).toBe(words(WORKBOOK));
-    // A million elements are read three times, which a busy computer needs more than Vitest's five seconds for.
-  }, 120_000);
+  it("is read in little memory, also when it fills the 50 MB that a file may unpack to with what a text writes in another way", async () => {
+    const full = (parts: Readonly<Record<string, string>>): Buffer => {
+      const [[name, xml] = ["", ""]] = Object.entries(parts);
+      const others = [...partsOf(ROWS)].reduce((sum, [part, data]) => sum + (part === name ? 0 : Buffer.byteLength(data)), 0);
+      const [before = "", unit = "", after = ""] = xml.split("@");
+      const count = Math.floor((MOST_UNPACKED_BYTES - others - Buffer.byteLength(before + after)) / unit.length);
+      return spreadsheetOf(ROWS, { [name]: `${before}${unit.repeat(count)}${after}` });
+    };
+    const many = "holds more than 1000000 elements, attributes, references and carriage returns.";
+    const forms: readonly (readonly [string, Readonly<Record<string, string>>, string])[] = [
+      ["references that are none", { [SHEET]: sheetXml("@&#@") }, `${DAMAGED}${SHEET} is not whole XML.`],
+      ["references in an attribute", { [SHEET]: sheetXml("").replace("<sheetPr/>", '<sheetPr a="@&amp;@"/>') }, `${SHEET} ${many}`],
+      ["references in a shared text", { [SHARED_STRINGS]: stringsXml(["<t>@&amp;@</t>"]) }, `${SHARED_STRINGS} ${many}`],
+      ["carriage returns between two elements", { [SHEET]: sheetXml("@\r@") }, `${SHEET} ${many}`],
+      ["carriage returns in a CDATA", { [SHARED_STRINGS]: stringsXml(["<t><![CDATA[@\r@]]></t>"]) }, `${SHARED_STRINGS} ${many}`],
+    ];
+    for (const [form, parts, words] of forms) {
+      const file = full(parts);
+      expect(file.length, form).toBeLessThan(100_000);
+      // The file's texts take about 100 MB. A reader that first looked for every place in a text would need 2,000 MB or more.
+      expect(await refusalWithin(400, file), form).toBe(words);
+    }
+  }, 300_000);
 
   it("is refused when an element stands under names of more than 500 characters", () => {
     const words = `${SHEET} holds something that the command does not read.`;

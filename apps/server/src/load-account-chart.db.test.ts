@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { Pool, type Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { madeUpChart, someChart, type ChartFile } from "../test/account-charts.ts";
-import { urlOf } from "../test/cluster.ts";
+import { adminUrl, urlOf } from "../test/cluster.ts";
 import { backendPid, freshDatabase, untilWaitingForLock, type TestDatabase } from "../test/database.ts";
 import { spreadsheetOf, type Row } from "../test/spreadsheet.ts";
 import { readArguments } from "./account-chart-arguments.ts";
@@ -261,6 +261,29 @@ describe("the command that loads a chart template", () => {
     );
   });
 
+  it("tells of each account above the first group, which a group's row that is written wrong would leave out", async () => {
+    const wrong: Row = { row: 2, cells: { A: "1O", B: "Hyllor" } };
+    const [first, second]: [Row, Row] = [
+      { row: 3, cells: { A: "1010", B: "Verktyg" } },
+      { row: 4, cells: { A: "1020", B: "Stegar" } },
+    ];
+    const rest: readonly Row[] = [
+      { row: 5, cells: { A: 11, B: "Skyltar" } },
+      { row: 6, cells: { A: "1110", B: "Neonskyltar" } },
+    ];
+    const told = async (rows: readonly Row[]): Promise<string[]> => loadReport(await runSheet(provenance("Påhittad plan, med fel grupp"), rows)).slice(12, -1);
+    expect(await told([wrong, first, second, ...rest])).toEqual([
+      "3 rows above the first account group are left out: 2, 3 and 4.",
+      "2 of these rows hold an account number and a name, and are left out all the same: 3 and 4. Check that row 5 is the first account group of the file.",
+      "1 row of an account group is left out: 5.",
+    ]);
+    expect(await told([wrong, first, ...rest])).toEqual([
+      "2 rows above the first account group are left out: 2 and 3.",
+      "1 of these rows holds an account number and a name, and is left out all the same: 3. Check that row 5 is the first account group of the file.",
+      "1 row of an account group is left out: 5.",
+    ]);
+  });
+
   it("stores a spreadsheet as it was shown, with the choices of the load", async () => {
     const name = "Påhittad plan, lagrad";
     const args = [...provenance(name, { "--terms": "Rad ett.\nStored: rad två.", "--numbering": "other" }), "--use-row", "3331=10"];
@@ -382,6 +405,23 @@ describe("the command that loads a chart template", () => {
       "--publisher, --terms and --use-row are for a spreadsheet. A file in the template format says where it comes from, and has each account once, so leave them out.",
     ]);
     expect(await stored(chart.name)).toBeUndefined();
+  });
+
+  it("says of a file that is neither a spreadsheet nor a template what it is not, and not that its arguments are wrong", async () => {
+    const neither = "The file is neither a spreadsheet (.xlsx) nor a chart template: it is not JSON in UTF-8.";
+    for (const [file, words] of [
+      ["<!DOCTYPE html><title>Logga in</title>", neither],
+      ["%PDF-1.7\n", neither],
+      ["", neither],
+      ["1110;Verktyg\n", neither],
+      ["PK", neither],
+      ["[]", 'The file is not a chart template: its format is not "nortfox-account-chart/1".'],
+      [" ".repeat(5_000_001), "The file is larger than 5 MB."],
+    ] as const) {
+      for (const args of [provenance("Påhittad plan, annan fil"), [...provenance("Påhittad plan, annan fil"), "--use-row", "3331=11", "--store"], []]) {
+        expect(await problemsOf(() => run(["plan.xlsx", ...args], { "plan.xlsx": file })), file.slice(0, 40)).toEqual([words]);
+      }
+    }
   });
 
   it("refuses a file that a reader refuses, and a --use-row that is no choice", async () => {
@@ -544,6 +584,15 @@ describe("the command that loads a chart template", () => {
     // The role comes first: a file that would be refused too is not looked at.
     await expect(run(["chart.json"], { "chart.json": "[]" }, databaseOver(app, (error) => errors.push(error)))).rejects.toThrow("runs as nortfox_owner");
     await app.end();
+
+    // The database lets a superuser write everything, so only the command itself stops one.
+    const superuser = decodeURIComponent(new URL(adminUrl()).username);
+    const admin = new Pool({ ...connectionConfig(urlOf(superuser, db.name)), max: 1 });
+    expect((await admin.query("SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user")).rows).toEqual([{ rolsuper: true }]);
+    await expect(run(["chart.json", "--store"], { "chart.json": JSON.stringify(chart) }, databaseOver(admin, (error) => errors.push(error)))).rejects.toThrow(
+      `The command that loads a chart template runs as nortfox_owner, the role that the migrate step connects as, not as ${superuser}. `,
+    );
+    await admin.end();
     expect(await stored(chart.name)).toBeUndefined();
   });
 

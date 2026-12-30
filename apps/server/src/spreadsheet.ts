@@ -7,16 +7,18 @@
 // over a file that the operator chose.
 //
 // What it does not know, it refuses with a ChartFileRefusal, and never leaves
-// it out in silence: more sheets than one, a formula, a hidden row, a value
-// in a hidden column, a value that is no text and no number, a character that
-// is written as an escape of the spreadsheet's own (_x000D_), encryption, the
-// ZIP64 form and a DOCTYPE. The rest of a spreadsheet, such as its colours,
-// its column widths and its merged cells, says nothing of a value, and is
+// it out in silence: more sheets than one, a formula, a value that is no text
+// and no number, a character that is written as an escape of the
+// spreadsheet's own (_x000D_), encryption, the ZIP64 form and a DOCTYPE. The
+// rest of a spreadsheet, such as its colours, says nothing of a value, and is
 // passed by.
 //
 // It reads what a spreadsheet program shows: the workbook, the sheet and the
 // list of shared texts that the file's relations name, whatever other parts
-// it holds, and in each of them the elements of the part's own namespace.
+// it holds, and in each of them the elements of the part's own namespace. And
+// it refuses what such a program keeps and does not show: a hidden sheet or
+// row, and a value in a hidden column or under a merged cell. A row or a
+// column that is less than a pixel high or wide does not show either.
 //
 // The file may be damaged, or made to do harm. So each size and each offset
 // is checked before it is used, both headers of a part must agree, a part is
@@ -25,10 +27,12 @@
 // up, and never used as a path. No entity but XML's own is read. The XML is
 // read in one pass, with no recursion, and the work of each element has a
 // bound: the elements of a part, their names and a text each have a most, and
-// a text that many cells share is looked through once.
+// a text that many cells share is looked through once. What a text writes in
+// another way, a reference or a line break, is counted with the elements.
 
 import { crc32, inflateRawSync } from "node:zlib";
 import { ChartFileRefusal, checkFileSize } from "./chart-file.ts";
+import { counted } from "./words.ts";
 
 /** The most bytes that the parts of a spreadsheet may unpack to, all together: 50 MB. */
 export const MOST_UNPACKED_BYTES = 50_000_000;
@@ -36,8 +40,11 @@ export const MOST_UNPACKED_BYTES = 50_000_000;
 /** The most rows of the sheet. */
 export const MOST_ROWS = 20_000;
 
-/** The most elements and attributes of one part. A sheet of MOST_ROWS rows with four cells each has about half as many. */
-export const MOST_ELEMENTS = 1_000_000;
+/** The most elements, attributes, references and carriage returns of one part, all together. A sheet of MOST_ROWS rows with four cells each has about half as many. */
+export const MOST_MARKUP = 1_000_000;
+
+/** The most ranges of merged cells of the sheet: one for each of its rows. */
+export const MOST_MERGED = MOST_ROWS;
 
 /** The most characters of a text, and of a number as it is written: what a cell of a spreadsheet can hold. */
 export const MOST_TEXT = 32_767;
@@ -301,6 +308,12 @@ const ATTRIBUTE = /\s+([^\s=/<>"']+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
 /** XML's own named characters. */
 const NAMED: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
+/** A line break that starts with a carriage return, which XML reads as a line feed. */
+const LINE_BREAK = /\r\n?/g;
+
+/** What a text writes in another way: such a line break, or a reference to a character. An & that starts none is found too, and is refused. */
+const WRITTEN = /\r\n?|&(?:#x([0-9A-Fa-f]+)|#([0-9]+)|(amp|lt|gt|quot|apos));|&/g;
+
 /** Whether XML may hold this character. */
 function isXmlCharacter(code: number): boolean {
   return code === 0x09 || code === 0x0a || code === 0x0d || (code >= 0x20 && code <= 0xd7ff) || (code >= 0xe000 && code <= 0xfffd) || (code >= 0x10000 && code <= 0x10ffff);
@@ -309,24 +322,34 @@ function isXmlCharacter(code: number): boolean {
 /** The tokens of a part's XML, in its order. It refuses what is not whole XML, and a DOCTYPE. */
 function* tokensOf(name: string, xml: string): Generator<XmlToken, void, undefined> {
   const broken = (): never => damaged(`${name} is not whole XML`);
-  const lines = (text: string): string => text.replaceAll(/\r\n?/g, "\n");
-  const characters = (text: string): string =>
-    lines(text).replaceAll(/&(?:#x([0-9A-Fa-f]+)|#([0-9]+)|(amp|lt|gt|quot|apos));|&/g, (_whole, hex?: string, decimal?: string, named?: string) => {
-      const code = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16);
-      return NAMED[named ?? ""] ?? (isXmlCharacter(code) ? String.fromCodePoint(code) : broken());
-    });
+  let count = 0;
+  /** Counts an element, an attribute, or a place in a text that is written in another way. */
+  const tally = (): void => {
+    count += 1;
+    if (count > MOST_MARKUP) {
+      refuse(`${name} holds more than ${String(MOST_MARKUP)} elements, attributes, references and carriage returns.`);
+    }
+  };
+  /** The character that a place in a text stands for: a line break or a reference. */
+  const characterAt = ([whole, hex, decimal, named = ""]: RegExpExecArray): string => {
+    const code = hex === undefined ? Number(decimal) : Number.parseInt(hex, 16);
+    return whole.startsWith("\r") ? "\n" : (NAMED[named] ?? (isXmlCharacter(code) ? String.fromCodePoint(code) : broken()));
+  };
+  /** A text with the characters that its `places` stand for. It takes them one at a time and counts each: a text of 50 MB may have as many places, and a list of them all would need gigabytes. */
+  const read = (text: string, places: RegExp): string => {
+    let characters = "";
+    let from = 0;
+    for (const place of text.matchAll(places)) {
+      tally();
+      characters += text.slice(from, place.index) + characterAt(place);
+      from = place.index + place[0].length;
+    }
+    return characters + text.slice(from);
+  };
   /** Where the next `mark` ends, from `from` on. */
   const after = (mark: string, from: number): number => {
     const found = xml.indexOf(mark, from);
     return found === -1 ? broken() : found + mark.length;
-  };
-  let count = 0;
-  /** Counts an element or an attribute. */
-  const tally = (): void => {
-    count += 1;
-    if (count > MOST_ELEMENTS) {
-      refuse(`${name} holds more than ${String(MOST_ELEMENTS)} elements and attributes.`);
-    }
   };
   // The elements that are open: the name of each as it is written, and its path.
   const open: { readonly written: string; readonly path: string }[] = [];
@@ -338,7 +361,7 @@ function* tokensOf(name: string, xml: string): Generator<XmlToken, void, undefin
     const path = open.at(-1)?.path ?? "";
     if (!xml.startsWith("<", at)) {
       const end = xml.indexOf("<", at);
-      const text = characters(xml.slice(at, end === -1 ? xml.length : end));
+      const text = read(xml.slice(at, end === -1 ? xml.length : end), WRITTEN);
       at += end === -1 ? xml.length : end - at;
       if (path !== "") {
         yield { kind: "text", path, text };
@@ -354,7 +377,7 @@ function* tokensOf(name: string, xml: string): Generator<XmlToken, void, undefin
       if (path === "") {
         broken();
       }
-      yield { kind: "text", path, text: lines(xml.slice(at + 9, end - 3)) };
+      yield { kind: "text", path, text: read(xml.slice(at + 9, end - 3), LINE_BREAK) };
       at = end;
     } else if (xml.startsWith("<!", at)) {
       refuse(`${name} holds a DOCTYPE, which the command does not read.`);
@@ -378,7 +401,7 @@ function* tokensOf(name: string, xml: string): Generator<XmlToken, void, undefin
           broken();
         }
         tally();
-        attributes.set(key, characters(double ?? single));
+        attributes.set(key, read(double ?? single, WRITTEN));
         at += whole.length;
       }
       const end = after(">", at);
@@ -474,13 +497,25 @@ function workbookOf(parts: Parts): { readonly name: string; readonly xml: string
   return { name, xml };
 }
 
+/** The workbook's one sheet, which shows. A spreadsheet program has no tab for a hidden sheet, so a refusal says that there is one. */
+function oneSheet(sheets: readonly Attributes[]): Attributes {
+  const [sheet, ...more] = sheets;
+  const hidden = sheets.filter((each) => ["hidden", "veryHidden"].includes(each.get("state") ?? "")).length;
+  if (sheet === undefined) {
+    return refuse("The spreadsheet has 0 sheets. The command reads a file with one.");
+  }
+  if (more.length > 0) {
+    return refuse(
+      `The spreadsheet has ${String(sheets.length)} sheets${hidden === 0 ? "" : `, and ${counted(hidden, "of them is", "of them are")} hidden`}. The command reads a file with one. ` +
+        "Copy the sheet that is the chart to a new file, and save that file as .xlsx.",
+    );
+  }
+  return hidden === 0 ? sheet : refuse("The spreadsheet's one sheet is hidden. The command reads no sheet that a person does not see. Show it, and save the file.");
+}
+
 /** The name of the part that holds the workbook's one sheet. */
 function sheetName(workbook: { readonly name: string; readonly xml: string }, relations: readonly Relation[]): string {
-  const sheets = elementsAt(workbook.name, workbook.xml, "/workbook/sheets/sheet");
-  const [sheet, ...more] = sheets;
-  if (sheet === undefined || more.length > 0) {
-    return refuse(`The spreadsheet has ${String(sheets.length)} sheets. The command reads a file with one.`);
-  }
+  const sheet = oneSheet(elementsAt(workbook.name, workbook.xml, "/workbook/sheets/sheet"));
   // The relation's id has the prefix that the workbook gives the relations' namespace, most often r:id.
   const ids: readonly (string | undefined)[] = [...sheet].filter(([key]) => key.endsWith(":id")).map(([, id]) => id);
   const [relation, ...others] = relations.filter(({ id }) => ids.includes(id));
@@ -533,14 +568,15 @@ function checkKnown(name: string, token: Exclude<XmlToken, { readonly kind: "end
 /** A character written as an escape of the spreadsheet's own: _x000D_ for a carriage return. */
 const ESCAPE = /_x[0-9A-Fa-f]{4}_/;
 
-/** A text of a cell, and whether it holds an escape. A list's text is looked through once, however many cells name it. */
-interface CellText {
-  readonly text: string;
+/** What a cell holds, whether it is a text with an escape, and whether it is a text of nothing but white space. A list's text is looked through once, however many cells name it. */
+interface CellValue {
+  readonly value: string | number;
   readonly escaped: boolean;
+  readonly blank: boolean;
 }
 
-function cellText(text: string): CellText {
-  return { text, escaped: ESCAPE.test(text) };
+function textValue(text: string): CellValue {
+  return { value: text, escaped: ESCAPE.test(text), blank: text.trim() === "" };
 }
 
 /** Refuses a value that is longer than a cell can hold. `place` starts the sentence about it. */
@@ -551,13 +587,13 @@ function checkLength(value: string, place: string): void {
 }
 
 /** The texts that the cells share, in their order, from the part `name`. */
-function sharedTexts(name: string, xml: string): CellText[] {
-  const texts: CellText[] = [];
+function sharedTexts(name: string, xml: string): CellValue[] {
+  const texts: CellValue[] = [];
   let text = "";
   for (const token of tokensOf(name, xml)) {
     if (token.kind === "end") {
       if (token.path === SHARED_TEXT) {
-        texts.push(cellText(text));
+        texts.push(textValue(text));
         text = "";
       }
     } else if (token.kind === "text" && (token.path === `${SHARED_TEXT}/t` || token.path === `${SHARED_TEXT}/r/t`)) {
@@ -571,7 +607,7 @@ function sharedTexts(name: string, xml: string): CellText[] {
 }
 
 /** The shared texts of the file, from the one part that the workbook names for them. A workbook with no such list names none. */
-function textsOf(parts: Parts, relations: readonly Relation[]): CellText[] {
+function textsOf(parts: Parts, relations: readonly Relation[]): CellValue[] {
   const [relation, ...others] = relations.filter(({ type }) => type === "sharedStrings");
   if (others.length > 0) {
     damaged("its workbook names more than one list of texts");
@@ -604,12 +640,12 @@ interface OpenCell {
 }
 
 /** The value of a cell, from its type and its value as it is written. */
-function valueOf({ place, type, value }: OpenCell, texts: readonly CellText[]): string | number {
+function valueOf({ place, type, value }: OpenCell, texts: readonly CellValue[]): CellValue {
   if (type === "n") {
     const number = Number(value);
-    return NUMBER.test(value) && Number.isFinite(number) ? number : noValue(place);
+    return NUMBER.test(value) && Number.isFinite(number) ? { value: number, escaped: false, blank: false } : noValue(place);
   }
-  const found = type === "s" ? (/^[0-9]+$/.test(value) ? texts[Number(value)] : undefined) : cellText(value);
+  const found = type === "s" ? (/^[0-9]+$/.test(value) ? texts[Number(value)] : undefined) : textValue(value);
   if (found === undefined) {
     return damaged(`cell ${place} names a text that is not there`);
   }
@@ -620,35 +656,49 @@ function valueOf({ place, type, value }: OpenCell, texts: readonly CellText[]): 
         "Open the file in a spreadsheet program, type the line break in the cell again, and save the file as .xlsx.",
     );
   }
-  return found.text;
+  return found;
 }
 
 function noValue(place: string): never {
   return refuse(`Cell ${place} is neither a text nor a number.`);
 }
 
-/** Whether a row or the columns of a col are hidden. */
-function isHidden(attributes: Attributes): boolean {
-  return ["1", "true"].includes(attributes.get("hidden") ?? "");
+// What does not show ----------------------------------------------------------------------------
+
+/** The least height of a row, in points, and the least width of a column, in characters, that a spreadsheet program shows. Each is one pixel, and Excel hides a row or a column with less. */
+const LEAST_HEIGHT = 0.75;
+const LEAST_WIDTH = 0.08;
+
+/** Whether a row or the columns of a col do not show: they are hidden, or too small. */
+function isHidden(attributes: Attributes, size: string | undefined, least: number): boolean {
+  return ["1", "true"].includes(attributes.get("hidden") ?? "") || isTooSmall(size, least);
 }
 
-/** What the command says of a hidden row or column. */
+/** Whether a size is less than what shows. One that the file does not give is not. */
+function isTooSmall(size: string | undefined, least: number): boolean {
+  return size !== undefined && !(Number.parseFloat(size) >= least);
+}
+
+/** What the command says of a row or a column that does not show. */
 function hiddenWords(what: "row" | "column", place: string): string {
-  return `${what === "row" ? "Row" : "Column"} ${place} is hidden. The command reads no ${what} that a person does not see. Show it, or take it away, and save the file.`;
+  const [name, size] = what === "row" ? ["Row", "height"] : ["Column", "width"];
+  return `${name} ${place} is hidden, or has no ${size}. The command reads no ${what} that a person does not see. Show it, or take it away, and save the file.`;
 }
 
 /** The most columns of a sheet, A to XFD. */
 const MOST_COLUMNS = 16_384;
 
-/** Hidden columns, from the number of the first to that of the last. */
+/** Columns that the sheet says one thing of: the numbers of the first and the last, and whether they do not show. */
 interface Columns {
   readonly min: number;
   readonly max: number;
+  readonly hidden: boolean;
 }
 
 function columnsOf(attributes: Attributes): Columns {
   const [min = NaN, max = NaN] = ["min", "max"].map((name) => Number(attributes.get(name)));
-  return min >= 1 && min <= max ? { min, max } : damaged("it hides a column and does not say which");
+  // Excel gives columns with no width in the file the width 0, and always writes one itself.
+  return Number.isInteger(min) && min >= 1 && min <= max ? { min, max, hidden: isHidden(attributes, attributes.get("width") ?? "0", LEAST_WIDTH) } : damaged("it says how a column looks and not which");
 }
 
 /** A column's number: 1 for A, 26 for Z and 27 for AA. */
@@ -656,16 +706,91 @@ function columnNumber(column: string): number {
   return Array.from(column).reduce((number, letter) => 26 * number + letter.charCodeAt(0) - 64, 0);
 }
 
-/** Refuses each hidden column that holds a value. */
-function checkColumns(hidden: readonly Columns[], used: ReadonlySet<string>): void {
-  const found = [...used]
+/** A range of merged cells, by the numbers of its columns and its rows. */
+interface Merged {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** A range as the file writes it, such as B7:D7, or $B$7:$D$7. */
+const RANGE = /^\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6})(?::\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6}))?$/;
+
+function mergedOf(attributes: Attributes): Merged {
+  const [, column = "", row = "", otherColumn = column, otherRow = row] = RANGE.exec(attributes.get("ref") ?? "") ?? damaged("it merges cells and does not say which");
+  const [columns, rows] = [[column, otherColumn].map(columnNumber), [Number(row), Number(otherRow)]];
+  return { left: Math.min(...columns), right: Math.max(...columns), top: Math.min(...rows), bottom: Math.max(...rows) };
+}
+
+/** What a sheet says of how it looks, as far as a value may not show for it. */
+interface Look {
+  readonly columns: readonly Columns[];
+  /** Whether the columns that it says nothing of do not show. */
+  readonly othersHidden: boolean;
+  readonly merged: readonly Merged[];
+}
+
+/** A cell that holds a value, and not only white space. */
+interface FilledCell {
+  readonly place: string;
+  readonly row: number;
+  readonly column: string;
+}
+
+/** The number of the last column that holds a value. */
+function lastColumn(cells: readonly FilledCell[]): number {
+  return cells.reduce((last, { column }) => Math.max(last, columnNumber(column)), 0);
+}
+
+/** The columns that hold a value and do not show, each with what the command says of it. */
+function hiddenColumns(cells: readonly FilledCell[], { columns, othersHidden }: Look): string[] {
+  // Of each column, by its number: whether the sheet says that it shows, and whether it says that it does not. Each col is gone through once, and not once for each column that holds a value.
+  const [shown, hidden] = [new Uint8Array(lastColumn(cells) + 1), new Uint8Array(lastColumn(cells) + 1)];
+  for (const each of columns) {
+    (each.hidden ? hidden : shown).fill(1, each.min, each.max + 1);
+  }
+  return [...new Set(cells.map(({ column }) => column))]
     .map((column) => ({ column, number: columnNumber(column) }))
-    .filter(({ number }) => hidden.some(({ min, max }) => min <= number && number <= max))
-    .sort((one, other) => one.number - other.number);
-  if (found.length > 0) {
-    throw new ChartFileRefusal(found.map(({ column }) => hiddenWords("column", column)));
+    .filter(({ number }) => hidden[number] === 1 || (othersHidden && shown[number] === 0))
+    .sort((one, other) => one.number - other.number)
+    .map(({ column }) => hiddenWords("column", column));
+}
+
+/** The cells that hold a value under a merged cell, each with what the command says of it. A spreadsheet program shows the first cell of a merged range alone, and keeps what the others hold. `cells` are in the order of their rows. */
+function coveredCells(cells: readonly FilledCell[], { merged }: Look): string[] {
+  // The first cell of a range shows. So the range covers its other columns from its first row on, and its first column from the row after.
+  const covers = merged
+    .flatMap(({ left, right, top, bottom }) => [
+      { left: left + 1, right, top, bottom },
+      { left, right: left, top: top + 1, bottom },
+    ])
+    .sort((one, other) => one.top - other.top);
+  // The last row that is covered in each column, by the ranges that start in the row of the cell that is looked at or above it.
+  const last = new Uint32Array(lastColumn(cells) + 1);
+  let next = 0;
+  return cells
+    .filter(({ row, column }) => {
+      for (let cover = covers[next]; cover !== undefined && cover.top <= row; cover = covers[next]) {
+        for (let at = cover.left; at <= cover.right && at < last.length; at += 1) {
+          last[at] = Math.max(last[at] ?? 0, cover.bottom);
+        }
+        next += 1;
+      }
+      return (last[columnNumber(column)] ?? 0) >= row;
+    })
+    .map(({ place }) => `Cell ${place} holds a value and is merged with the cells beside or above it, so the value does not show. Unmerge them, take away what should not count, and save the file.`);
+}
+
+/** Refuses each value that does not show. */
+function checkShown(cells: readonly FilledCell[], look: Look): void {
+  const problems = [...hiddenColumns(cells, look), ...coveredCells(cells, look)];
+  if (problems.length > 0) {
+    throw new ChartFileRefusal(problems);
   }
 }
+
+// The rows --------------------------------------------------------------------------------------
 
 /** The number of the row that starts, which comes after the row `before`. */
 function rowNumber(attributes: Attributes, before: number): number {
@@ -673,7 +798,7 @@ function rowNumber(attributes: Attributes, before: number): number {
   if (!ROW_NUMBER.test(number) || Number(number) <= before) {
     outOfOrder();
   }
-  if (isHidden(attributes)) {
+  if (isHidden(attributes, attributes.get("ht"), LEAST_HEIGHT)) {
     refuse(hiddenWords("row", number));
   }
   return Number(number);
@@ -694,13 +819,17 @@ function outOfOrder(): never {
   return damaged("its rows and cells are not in order");
 }
 
+const FORMAT = "/worksheet/sheetFormatPr";
 const COLUMNS = "/worksheet/cols/col";
+const MERGED = "/worksheet/mergeCells/mergeCell";
 
 /** The rows of a sheet. */
-function sheetRows(name: string, xml: string, texts: readonly CellText[]): SheetRow[] {
+function sheetRows(name: string, xml: string, texts: readonly CellValue[]): SheetRow[] {
   const rows: SheetRow[] = [];
-  const hidden: Columns[] = [];
-  const used = new Set<string>();
+  const columns: Columns[] = [];
+  const merged: Merged[] = [];
+  let othersHidden = false;
+  const filled: FilledCell[] = [];
   let row = 0;
   let cells = new Map<string, string | number>();
   let cell: OpenCell = { place: "", column: "", type: "", filled: false, value: "" };
@@ -715,8 +844,11 @@ function sheetRows(name: string, xml: string, texts: readonly CellText[]): Sheet
       }
     } else if (token.kind === "end") {
       if (path === CELL && cell.filled) {
-        cells.set(cell.column, valueOf(cell, texts));
-        used.add(cell.column);
+        const { value, blank } = valueOf(cell, texts);
+        cells.set(cell.column, value);
+        if (!blank) {
+          filled.push({ place: cell.place, row, column: cell.column });
+        }
       }
     } else if (path === ROW) {
       row = rowNumber(token.attributes, row);
@@ -729,9 +861,15 @@ function sheetRows(name: string, xml: string, texts: readonly CellText[]): Sheet
       cell = cellAt(token.attributes, row, cell.column);
     } else if (path === FORMULA) {
       refuse(`Cell ${cell.place} holds a formula. The command reads only texts and numbers.`);
+    } else if (path === FORMAT) {
+      othersHidden = isTooSmall(token.attributes.get("defaultColWidth"), LEAST_WIDTH);
     } else if (path === COLUMNS) {
-      if (isHidden(token.attributes) && hidden.push(columnsOf(token.attributes)) > MOST_COLUMNS) {
-        damaged("it hides more columns than a sheet has");
+      if (columns.push(columnsOf(token.attributes)) > MOST_COLUMNS) {
+        damaged("it says how more columns look than a sheet has");
+      }
+    } else if (path === MERGED) {
+      if (merged.push(mergedOf(token.attributes)) > MOST_MERGED) {
+        refuse(`The sheet merges cells in more than ${String(MOST_MERGED)} places.`);
       }
     } else if (path === VALUE || path === INLINE_TEXT) {
       if (path === VALUE && cell.type === "str") {
@@ -749,7 +887,7 @@ function sheetRows(name: string, xml: string, texts: readonly CellText[]): Sheet
       checkKnown(name, token);
     }
   }
-  checkColumns(hidden, used);
+  checkShown(filled, { columns, othersHidden, merged });
   return rows;
 }
 

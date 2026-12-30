@@ -28,6 +28,10 @@ export interface ZipEntry {
   readonly bytes?: Buffer;
   readonly local?: Partial<ZipHeader>;
   readonly central?: Partial<ZipHeader>;
+  /** The extra field of each header, which a spreadsheet program may fill with bytes of its own, and the comment that the directory has of it. */
+  readonly localExtra?: Buffer;
+  readonly centralExtra?: Buffer;
+  readonly comment?: string;
 }
 
 /** What the end record says in place of the truth, the comment after it, and what stands between it and the directory. */
@@ -67,17 +71,22 @@ export function zipOf(entries: readonly ZipEntry[], end: ZipEnd = {}): Buffer {
     const central = { ...truth, ...entry.central };
     const localName = Buffer.from(local.name);
     const centralName = Buffer.from(central.name);
+    const { localExtra = Buffer.alloc(0), centralExtra = Buffer.alloc(0) } = entry;
+    const comment = Buffer.from(entry.comment ?? "");
     const file = Buffer.concat([
-      ...[u32(0x04034b50), u16(20), u16(local.flags), u16(local.method), u32(0), u32(local.crc), u32(local.packed), u32(local.size), u16(localName.length), u16(0)],
+      ...[u32(0x04034b50), u16(20), u16(local.flags), u16(local.method), u32(0), u32(local.crc), u32(local.packed), u32(local.size), u16(localName.length), u16(localExtra.length)],
       localName,
+      localExtra,
       bytes,
     ]);
     files.push(file);
     directory.push(
       Buffer.concat([
         ...[u32(0x02014b50), u16(20), u16(20), u16(central.flags), u16(central.method), u32(0), u32(central.crc), u32(central.packed), u32(central.size)],
-        ...[u16(centralName.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(central.offset)],
+        ...[u16(centralName.length), u16(centralExtra.length), u16(comment.length), u16(0), u16(0), u32(0), u32(central.offset)],
         centralName,
+        centralExtra,
+        comment,
       ]),
     );
     offset += file.length;
@@ -128,9 +137,14 @@ export const WORKBOOK_RELATIONS = "xl/_rels/workbook.xml.rels";
 export const SHARED_STRINGS = "xl/sharedStrings.xml";
 export const SHEET = "xl/worksheets/sheet1.xml";
 
-/** The workbook of these sheets, each with the id of its relation. */
-export function workbookXml(relations: readonly string[] = ["rId1"]): string {
-  const sheets = relations.map((id, index) => `<sheet name="Blad${String(index + 1)}" sheetId="${String(index + 1)}" r:id="${id}"/>`).join("");
+/** The workbook of these sheets, each with the id of its relation, and with its state when it has one: hidden, or veryHidden for one that no menu shows. */
+export function workbookXml(relations: readonly string[] = ["rId1"], states: readonly (string | undefined)[] = []): string {
+  const sheets = relations
+    .map((id, index) => {
+      const state = states[index];
+      return `<sheet name="Blad${String(index + 1)}" sheetId="${String(index + 1)}"${state === undefined ? "" : ` state="${state}"`} r:id="${id}"/>`;
+    })
+    .join("");
   return `${PROLOG}<workbook ${MAIN} xmlns:r="${RELATIONS}"><bookViews><workbookView/></bookViews><sheets>${sheets}</sheets></workbook>`;
 }
 
@@ -159,9 +173,13 @@ export function stringsXml(texts: readonly string[]): string {
   return `${PROLOG}<sst ${MAIN} count="${String(texts.length)}" uniqueCount="${String(texts.length)}">${texts.map((text) => `<si>${text}</si>`).join("")}</sst>`;
 }
 
-/** A sheet, from the inside of its sheetData and of its cols. */
-export function sheetXml(rows: string, columns = '<col min="1" max="1" width="9"/>'): string {
-  return `${PROLOG}<worksheet ${MAIN}><sheetPr/><dimension ref="A1:D9"/><cols>${columns}</cols><sheetData>${rows}</sheetData><pageMargins left="0.7"/></worksheet>`;
+/** A sheet, from the inside of its sheetData and of its cols, and with these ranges of merged cells. */
+export function sheetXml(rows: string, columns = '<col min="1" max="1" width="9"/>', merged: readonly string[] = []): string {
+  const ranges = merged.map((range) => `<mergeCell ref="${range}"/>`).join("");
+  return (
+    `${PROLOG}<worksheet ${MAIN}><sheetPr/><dimension ref="A1:D9"/><cols>${columns}</cols><sheetData>${rows}</sheetData>` +
+    `${ranges === "" ? "" : `<mergeCells count="${String(merged.length)}">${ranges}</mergeCells>`}<pageMargins left="0.7"/></worksheet>`
+  );
 }
 
 /** The parts of a spreadsheet with these rows, by their names, which a test may replace before it packs them. */

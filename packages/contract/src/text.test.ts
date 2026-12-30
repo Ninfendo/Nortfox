@@ -10,7 +10,7 @@ import { bodySchema, querySchema } from "./operation.ts";
 import { completeSetup, loginWithPassword } from "./operations/auth.ts";
 import { createCompany, listCompanies, updateMyMembership } from "./operations/companies.ts";
 import { fieldIssues } from "./problem.ts";
-import { accountCharacters, accountDescription, noNul, noOuterSpace, notBlank, wellFormed } from "./text.ts";
+import { accountCharacters, accountDescription, charactersNotAllowed, noNul, noOuterSpace, notBlank, wellFormed } from "./text.ts";
 
 /** The field problems of a body, as code, pointer and text. */
 function problemsOf(schema: z.ZodType, body: unknown): string[][] {
@@ -177,6 +177,14 @@ describe("an account's text", () => {
       expect(problemsOf(text, { note: `Kassa${lone}` })).toEqual([loneSurrogate("/note")]);
     }
     expect(problemsOf(text, { note: "\u0000[" })).toEqual([["invalid-value", "/note", "nul"], REFUSED]);
+  });
+
+  it("has its characters that are not allowed listed, each once and in their order, so a surface can say which they are", () => {
+    expect(charactersNotAllowed("")).toEqual([]);
+    expect(charactersNotAllowed(LISTED.join(""))).toEqual([]);
+    expect(charactersNotAllowed("Kassa\u200B [1]\u00AD \u{1F600}[\u{1F600}")).toEqual(["\u200B", "[", "]", "\u00AD", "\u{1F600}"]);
+    // The two of the other checks are not among them, and one angle bracket is.
+    expect(charactersNotAllowed(`Kassa\u0000${LONE.join("x")}<`)).toEqual(["<"]);
   });
 
   it("keeps the text it refused beside the problem, as every check does, so another surface can name it", () => {

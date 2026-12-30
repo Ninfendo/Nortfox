@@ -171,7 +171,18 @@ describe("the provenance of a chart template", () => {
     // U+0958 is two characters in NFC.
     expect(problemsOf(changed({ name: "\u0958".repeat(51) }))).toEqual(["The field /name must be at most 100 characters long."]);
     expect(problemsOf(changed({ versionLabel: "a".repeat(300), publisher: "a".repeat(300), sourceAddress: "a".repeat(300), terms: "a".repeat(9000) }))).toEqual([]);
+    // The longest that a name of 100 characters can be before it is put in NFC: each of these is four characters.
+    const written = "\u1FA7".repeat(100).normalize("NFD");
+    expect(written).toHaveLength(400);
+    expect(templateOf(changed({ name: written })).source.name).toBe("\u1FA7".repeat(100));
   });
+
+  it("has a name that is far too long refused before it is put in NFC, which takes time that grows with the square of its length", () => {
+    const from = performance.now();
+    expect(problemsOf(changed({ name: `a${"\u0327\u0301".repeat(40_000)}` }))).toEqual(["The field /name must be at most 100 characters long."]);
+    // Put in NFC, it would take more than ten seconds on an idle computer.
+    expect(performance.now() - from).toBeLessThan(4_000);
+  }, 60_000);
 
   it("has terms that may break the line, and hold no other control character", () => {
     const control = "The field /terms holds a control character other than a line break.";
@@ -207,9 +218,9 @@ describe("the accounts of a chart template", () => {
   it("have a name of the characters that an account's text may hold", () => {
     const place = "The field /accounts/0/description (account 1930)";
     for (const [description, problem] of [
-      ["Kassa \u{1F600}", "holds characters that are not allowed."],
-      ["Kassa\tliten", "holds characters that are not allowed."],
-      [`Kassa${ESCAPE}[2J`, "holds characters that are not allowed."],
+      ["Kassa \u{1F600}", "holds characters that are not allowed (U+1F600). reference-data/README.md lists the ones that are."],
+      ["Kassa\tliten", "holds characters that are not allowed (U+0009). reference-data/README.md lists the ones that are."],
+      [`Kassa${ESCAPE}[2J`, "holds characters that are not allowed (U+001B and U+005B). reference-data/README.md lists the ones that are."],
       ["Kassa <liten>", "holds both < and >, which is not allowed."],
       ["\u00A0", "holds only white space."],
       ["\n", "holds only white space."],
@@ -225,6 +236,16 @@ describe("the accounts of a chart template", () => {
     // As the issue has it: a name may break the line, and may start or end with a space.
     expect(templateOf(withAccount({ description: " Kassa\nliten " })).accounts[0]?.description).toBe(" Kassa\nliten ");
   });
+
+  it("may have thousands of keys that the format does not have, and each is named without the account being read anew for it", () => {
+    const keys = Object.fromEntries(Array.from({ length: 4_000 }, (_, index) => [`k${String(index)}`, 1]));
+    const from = performance.now();
+    const problems = problemsOf(withAccount(keys));
+    // Read anew for each key, the account would take more than ten seconds, and one that fills a file of 5 MB would take days.
+    expect(performance.now() - from).toBeLessThan(4_000);
+    expect(problems).toHaveLength(4_000);
+    expect(problems.at(-1)).toBe("The field /accounts/0/? (account 1930), key 4003 of its object, is not part of the template format.");
+  }, 60_000);
 
   it("have a number from 1 to 9999 and codes within their bounds", () => {
     for (const [number, problem] of [
@@ -356,5 +377,15 @@ describe("a key of a chart template", () => {
       { number: 1940, description: "Bank, två", active: true },
     ];
     expect(templateOf(changed({ accounts: two })).accounts).toHaveLength(2);
+  });
+
+  it("is found after a text that holds one straight quote, which JSON writes with a backslash", () => {
+    const text = JSON.stringify(changed({ publisher: 'Ett "mått', accounts: [{ number: 1930, description: 'Skylt 7"', active: true }] }));
+    expect(templateOf(text).source.publisher).toBe('Ett "mått');
+    expect(problemsOf(text.replace('"numbering"', '"numbering":"other","numbering"'))).toEqual(["The field /numbering stands more than once."]);
+    expect(problemsOf(text.replace('"active":true', '"active":false,"active":true'))).toEqual(["The field /accounts/0/active stands more than once."]);
+    // A backslash at the end of a text, which JSON writes as two, escapes no quote.
+    const slash = JSON.stringify(changed({ publisher: "Ett \\" }));
+    expect(problemsOf(slash.replace('"numbering"', '"numbering":"other","numbering"'))).toEqual(["The field /numbering stands more than once."]);
   });
 });

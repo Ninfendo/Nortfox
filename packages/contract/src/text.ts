@@ -97,6 +97,11 @@ function accountTextProblem(text: string): FieldText | undefined {
   return NOT_IN_AN_ACCOUNT.test(text.replaceAll(NUL, "")) ? "characters-not-allowed" : undefined;
 }
 
+/** The characters of a text that an account's text may not hold, each once and in their order. Some of them do not show, so a surface may say which they are. */
+export function charactersNotAllowed(text: string): string[] {
+  return [...new Set(text)].filter((character) => character !== NUL && NOT_IN_AN_ACCOUNT.test(character));
+}
+
 /** The check of an account's text: each of its characters is one that an account's text may hold (NOT_IN_AN_ACCOUNT), but U+0000, which is noNul's. */
 export function accountCharacters(): z.core.$ZodCheck<string> {
   return z.check<string>((payload) => {

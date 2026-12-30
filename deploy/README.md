@@ -247,7 +247,7 @@ docker compose run --rm --no-deps \
   --numbering bas
 ```
 
-It stores nothing. It prints what the template would be: where it comes from, how many accounts it has, and the number of every row that it changed or left out. It prints no account's name, so look the rows up in the file. When the file gives one number two names, the command stops and names both rows. Give the one that counts, such as `--use-row 1930=12`.
+It stores nothing. It prints what the template would be: where it comes from, how many accounts it has, and the number of every row that it changed or left out. It prints no account's name, so look the rows up in the file. When it says that rows above the first account group hold accounts, look at the group's row there: a number written wrong, such as `1O` for `10`, leaves out the accounts under it. When the file gives one number two names, the command stops and names both rows. Give the one that counts, such as `--use-row 1930=12`.
 
 **When the publisher states no terms,** say so in `--terms`, and where you looked: `--terms "The publisher's page states no terms for the file."` The argument may not be left out or be empty. Do not give the terms of another of the publisher's files, since the text stays with the chart for good. The BAS chart's page states no terms for its free spreadsheet, and the terms that it has are for another file ([reference-data/bas-chart.md](../reference-data/bas-chart.md)).
 

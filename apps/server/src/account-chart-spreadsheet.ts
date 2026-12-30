@@ -24,6 +24,8 @@ export interface SpreadsheetChart {
   readonly accounts: readonly ChartAccount[];
   /** The rows above the first group that hold something, and are left out. */
   readonly head: readonly number[];
+  /** Those of them that hold an account and its name all the same. The first group's row may be written wrong, and its accounts then stand above the next one. */
+  readonly accountsInHead: readonly number[];
   /** The rows of the account groups. */
   readonly groups: readonly number[];
   /** The accounts whose name had a line break, which is one space here, each with its row. */
@@ -89,7 +91,7 @@ interface ReadName {
 
 function readName(name: string): ReadName {
   const description = onOneLine(name);
-  return { description, error: DESCRIPTION.safeParse(description).error };
+  return { description, error: DESCRIPTION.safeParse(description, { reportInput: true }).error };
 }
 
 /** The questions that the reader asks of a cell's text, each asked once for each text. */
@@ -144,6 +146,11 @@ function placeIn(row: number, cells: Cells, [numberColumn, nameColumn]: (typeof 
     return faultsOf(error, () => `Cell ${nameCell} (account ${digits})`);
   }
   return [{ row, cell: numberCell, number: Number(digits), notForK2: mark !== undefined, description, joined: description !== name }];
+}
+
+/** Whether a row holds an account with a text beside it, as a row of the chart does. A year beside a text looks the same, so it is no fault in a row above the first group. */
+function holdsAccount({ cells }: FilledRow, { account }: Looks): boolean {
+  return PAIRS.some(([number, name]) => account(String(cells.get(number) ?? "")).length > 0 && typeof cells.get(name) === "string");
 }
 
 /** "row 7", "the rows 7 and 8", "the rows 7, 8 and 9", and no more than the first ten. */
@@ -215,7 +222,7 @@ export function readChartRows(sheet: readonly SheetRow[], useRows: ReadonlyMap<n
   if (first === -1) {
     throw new ChartFileRefusal(["The sheet has no account group, a row with two digits in column A. So it is not laid out as the publisher's chart."]);
   }
-  const body = rows.slice(first);
+  const [head, body] = [rows.slice(0, first), rows.slice(first)];
   const read = body.flatMap((row) => readRow(row, look));
   // The places of a number are compared only when every row is right: one of them may be in a row that is refused.
   refuseAny(read.filter((found) => typeof found === "string"));
@@ -235,7 +242,8 @@ export function readChartRows(sheet: readonly SheetRow[], useRows: ReadonlyMap<n
   const kept = numbers.map(({ number, places, chosen }) => ({ number, chosen, places: places.filter(({ row }) => chosen === undefined || row === chosen) }));
   return {
     accounts: kept.flatMap(({ number, places }) => places.slice(0, 1).map(({ description }) => ({ number, description, active: true, sru: null, vatCode: null, notForK2: places.some(({ notForK2 }) => notForK2) }))),
-    head: rows.slice(0, first).map(({ number }) => number),
+    head: head.map(({ number }) => number),
+    accountsInHead: head.filter((row) => holdsAccount(row, look)).map(({ number }) => number),
     groups: body.filter(({ isGroup }) => isGroup).map(({ number }) => number),
     joined: kept.flatMap(({ places }) => places.filter(({ joined }) => joined).map(({ number, row }) => ({ number, row }))),
     repeated: kept.filter(({ places, chosen }) => places.length > 1 && chosen === undefined).map(({ number, places }) => ({ number, rows: rowsOf(places) })),

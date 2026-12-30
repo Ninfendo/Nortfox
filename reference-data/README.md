@@ -51,7 +51,7 @@ One JSON file, in UTF-8. `account-charts/made-up.json` is an example of all of i
 | `numbering` | `bas` when the numbers follow the BAS chart's, and `other` when not. With `bas`, an account with no `vatCode` gets the default of its number from the VAT code map when a year is filled |
 | `accounts` | At least one account, each number once |
 | `accounts[].number` | 1 to 9999 |
-| `accounts[].description` | The account's name, 1 to 200 characters, not only white space. It holds the characters that an account's name may hold everywhere: letters of any language, the digits 0 to 9, spaces, line breaks, and the signs `'"` `` ` `` `\–:.´’,;^¤#%§£$€¢¥©™°&/()=+-*_!?²³®½@`. The combining diaeresis and ring above are taken too, and no other combining mark |
+| `accounts[].description` | The account's name, 1 to 200 characters, not only white space. It holds the characters that an account's name may hold everywhere: letters of any language, the digits 0 to 9, the space, the no-break space, a line feed, a carriage return, and the signs `'"` `` ` `` `\–:.´’,;^¤#%§£$€¢¥©™°&/()=+-*_!?²³®½@`. The combining diaeresis and ring above are taken too, and no other combining mark. No other kind of space is taken, a tab included |
 | `accounts[].active` | Whether the account starts active |
 | `accounts[].sru` | Its SRU code, a whole number from 1 to 2147483647. May be left out |
 | `accounts[].vatCode` | Its VAT code, one of `vat-codes/<year>.json`. May be left out |
@@ -64,7 +64,7 @@ The name, the version, the publisher and the address each stand on one line, wit
 
 [deploy/README.md](../deploy/README.md#the-chart-templates) says how an operator runs it. It tells the two kinds of file apart by their first bytes, not by their name. A file is at most 5 MB.
 
-Without `--store` the command reads, checks and shows, and stores nothing. It prints the numbers of accounts and rows, and never an account's name. So a key of a template file that the format does not have shows as `?`. Of a file with many faults it prints the first 100, and how many more there are.
+Without `--store` the command reads, checks and shows, and stores nothing. It prints the numbers of accounts and rows, and never an account's name. So a key of a template file that the format does not have shows as `?`. A character that an account's name may not hold is given by its number in Unicode, such as `U+00AD`, since many of them do not show. Of a file with many faults it prints the first 100, and how many more there are.
 
 | Argument | What it is |
 | --- | --- |
@@ -80,10 +80,11 @@ The template keeps the SHA-256 of its file, and what the operator chose: each `-
 
 - Column A holds an account and B its name. Column C holds an account under it and D its name. A row may hold one of the two, or both.
 - An account is four digits, and the first is not 0. A `#` after them marks it as not for a company under K2 (`notForK2`).
-- A row with two digits in column A is an account group. The groups, and the rows above the first one, are left out.
+- A row with two digits in column A is an account group. The groups, and the rows above the first one, are left out. The command says which rows above the first group hold an account number and a name all the same: when the row of the first group is written wrong, its accounts are among them.
 - White space that holds a line break becomes one space in a name. Nothing else in a name is changed.
 - An account that stands more than once with one name is one account. When only some of its places have the `#`, it has the mark, and the command says in which cells. With two names it is refused, until `--use-row` says which row counts.
-- A row with nothing in it is skipped. Any other row is refused, with its number. So are a second sheet, a formula, a hidden row, a hidden column that holds a value, and a cell that holds a date, a truth value or an error.
+- A row with nothing in it is skipped. Any other row is refused, with its number. So are a second sheet, a formula, and a cell that holds a date, a truth value or an error.
+- What the file holds and a spreadsheet program does not show is refused too: a hidden sheet, a hidden row, and a value in a hidden column or under a merged cell. A row with no height and a column with no width are hidden.
 - A file with a password and a file in the old `.xls` form are refused, and so is a form of `.xlsx` that the command does not read. The refusal then says how to save the file again in a spreadsheet program.
 - The spreadsheet has no VAT codes and no SRU codes. An account gets its VAT code from the VAT code map when a year is filled, with `--numbering bas`. Every account starts active, unless `--active-numbers` is given.
 
