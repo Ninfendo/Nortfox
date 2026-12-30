@@ -13,7 +13,7 @@
 // (133.9 kB with gzip), the first CSS file 29.2 kB, and the style files
 // 258.2 kB to 276.5 kB each. Each budget leaves room for the next parts. It
 // is never raised: a part that needs more moves something out of the first
-// files, as slice 3a's part 4 did, whose build measures 503.7 kB, 32.8 kB
+// files, as slice 3a's part 4 did, whose build measures 504.0 kB, 32.8 kB
 // and, for the second style file, 39.5 kB.
 //
 //   node scripts/guards/web-dist-cli.ts
