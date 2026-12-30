@@ -33,8 +33,8 @@ export interface SpreadsheetChart {
   readonly repeated: readonly { readonly number: number; readonly rows: readonly number[] }[];
   /** The accounts that have the mark for K2 in one place and not in another, each with the cells of both. Such an account has the mark. */
   readonly markedInPart: readonly { readonly number: number; readonly withMark: readonly string[]; readonly without: readonly string[] }[];
-  /** The numbers whose row the operator chose, with the rows that are left out. */
-  readonly chosen: readonly { readonly number: number; readonly row: number; readonly leftOut: readonly number[] }[];
+  /** The numbers whose row the operator chose, with the rows that are left out. `marked` is whether the account has the mark for K2, which the chosen row says alone, and `otherMark` the cells of the other rows that say another thing. */
+  readonly chosen: readonly { readonly number: number; readonly row: number; readonly leftOut: readonly number[]; readonly marked: boolean; readonly otherMark: readonly string[] }[];
 }
 
 /** The cells of a row that hold something, by their column. */
@@ -111,7 +111,7 @@ function readNumber(text: string): ReadNumber {
   return {
     fault:
       count === undefined
-        ? " is no account: four digits, with or without a # after them."
+        ? " is no account: four digits, the first not 0, with or without a # after them."
         : ` is no account: it holds ${firstInWords([...new Set(text.match(NOT_PLAIN))].map(codePointOf))} beside its ${count} digits. Type the number again.`,
   };
 }
@@ -187,9 +187,19 @@ function rowsOf(places: readonly Place[]): readonly number[] {
   return [...new Set(places.map(({ row }) => row))];
 }
 
-/** Whether these places of one number give it one name. */
-function agree(places: readonly Place[]): boolean {
-  return new Set(places.map(({ description }) => description)).size === 1;
+/** The cells of these places that have the mark for K2, or that have it not. */
+function cellsOf(places: readonly Place[], marked: boolean): readonly string[] {
+  return places.filter(({ notForK2 }) => notForK2 === marked).map(({ cell }) => cell);
+}
+
+/** Whether these places of one number give it one name, once `look` has gone over each. */
+function agree(places: readonly Place[], look = (name: string): string => name): boolean {
+  return new Set(places.map(({ description }) => look(description))).size === 1;
+}
+
+/** A name without what a person does not see in it: how many spaces stand in a row, and of which kind, those first and last, and how a letter is written in Unicode. */
+function asItLooks(name: string): string {
+  return name.normalize("NFC").replace(/\s+/gu, " ").trim();
 }
 
 /** Why the places of a number give no account, or why the row that the operator names for it is no choice. No answer when all is well. */
@@ -201,12 +211,15 @@ function conflictOf(number: number, places: readonly Place[], chosen: number | u
   const byRow = Map.groupBy(places, ({ row }) => row);
   const rows = [...byRow.keys()];
   const choices = [...byRow].filter(([, inRow]) => agree(inRow)).map(([row]) => row);
+  const alike = agree(places, asItLooks) ? " The names look the same: they differ in their spaces, or in how a letter is written." : "";
   if (choices.length === 0) {
-    return `Account ${String(number)} has different names within ${rowsInWords(rows)}, so no --use-row can choose. Correct it in the file.`;
+    return `Account ${String(number)} has different names within ${rowsInWords(rows)}, so no --use-row can choose.${alike} Correct it in the file.`;
   }
   if (chosen === undefined) {
     const ways = choices.map((row) => `${option}${String(row)}`);
-    return `Account ${String(number)} has different names in ${rowsInWords(rows)}. Say which row counts${ways.length > MOST_NAMED ? `, as in ${String(ways[0])}` : `: ${ways.join(" or ")}`}.`;
+    const [withMark, without] = [cellsOf(places, true), cellsOf(places, false)];
+    const mark = withMark.length === 0 || without.length === 0 ? "" : ` The # for K2 stands in ${firstInWords(withMark)} and not in ${firstInWords(without)}, and the row that counts decides that too.`;
+    return `Account ${String(number)} has different names in ${rowsInWords(rows)}.${alike}${mark} Say which row counts${ways.length > MOST_NAMED ? `, as in ${String(ways[0])}` : `: ${ways.join(" or ")}`}.`;
   }
   if (!rows.includes(chosen)) {
     return `${option}${String(chosen)}: row ${String(chosen)} does not hold account ${String(number)}, which stands in ${rowsInWords(rows)}.`;
@@ -227,11 +240,6 @@ function readRow({ number, cells, isGroup }: FilledRow, look: Looks): (Place | s
     return others(new Set(PAIRS[0]), "holds something, and its row is an account group.");
   }
   return [...others(new Set(PAIRS.flat()), "is outside the chart's columns, A to D."), ...PAIRS.flatMap((pair) => placeIn(number, cells, pair, look))];
-}
-
-/** The cells of these places that have the mark for K2, or that have it not. */
-function cellsOf(places: readonly Place[], marked: boolean): readonly string[] {
-  return places.filter(({ notForK2 }) => notForK2 === marked).map(({ cell }) => cell);
 }
 
 /**
@@ -262,10 +270,14 @@ export function readChartRows(sheet: readonly SheetRow[], useRows: ReadonlyMap<n
     ...[...useRows].filter(([number]) => !byNumber.has(number)).map(([number, row]) => `--use-row ${String(number)}=${String(row)}: the file has no account ${String(number)}.`),
     ...numbers.flatMap(({ number, places, chosen }) => conflictOf(number, places, chosen) ?? []),
   ]);
-  // The places that count: all of a number's, or those in the row that the operator chose.
-  const kept = numbers.map(({ number, places, chosen }) => ({ number, chosen, places: places.filter(({ row }) => chosen === undefined || row === chosen) }));
+  // The places that count: all of a number's, or those in the row that the operator chose. The others are left out.
+  const kept = numbers.map(({ number, places: all, chosen }) => {
+    const counts = ({ row }: Place): boolean => chosen === undefined || row === chosen;
+    const places = all.filter(counts);
+    return { number, chosen, places, leftOut: all.filter((place) => !counts(place)), marked: places.some(({ notForK2 }) => notForK2) };
+  });
   return {
-    accounts: kept.flatMap(({ number, places }) => places.slice(0, 1).map(({ description }) => ({ number, description, active: true, sru: null, vatCode: null, notForK2: places.some(({ notForK2 }) => notForK2) }))),
+    accounts: kept.flatMap(({ number, places, marked }) => places.slice(0, 1).map(({ description }) => ({ number, description, active: true, sru: null, vatCode: null, notForK2: marked }))),
     head: head.map(({ number }) => number),
     accountsInHead: head.filter((row) => holdsAccount(row, look)).map(({ number }) => number),
     groups: body.filter(({ isGroup }) => isGroup).map(({ number }) => number),
@@ -274,6 +286,6 @@ export function readChartRows(sheet: readonly SheetRow[], useRows: ReadonlyMap<n
     markedInPart: kept
       .map(({ number, places }) => ({ number, withMark: cellsOf(places, true), without: cellsOf(places, false) }))
       .filter(({ withMark, without }) => withMark.length > 0 && without.length > 0),
-    chosen: numbers.flatMap(({ number, places, chosen }) => (chosen === undefined ? [] : [{ number, row: chosen, leftOut: rowsOf(places).filter((row) => row !== chosen) }])),
+    chosen: kept.flatMap(({ number, chosen, leftOut, marked }) => (chosen === undefined ? [] : [{ number, row: chosen, leftOut: rowsOf(leftOut), marked, otherMark: cellsOf(leftOut, !marked) }])),
   };
 }

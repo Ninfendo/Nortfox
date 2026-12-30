@@ -295,8 +295,18 @@ function sheetReport({ head, accountsInHead, groups, joined, repeated, markedInP
           `${counted(markedInPart.length, "account has the # for K2 in one place and not in another, and is marked", "accounts have the # for K2 in one place and not in another, and are marked")}: ` +
             `${inWords(markedInPart.map(({ number, withMark, without }) => `${String(number)} (with it in ${inWords(withMark)}, without it in ${inWords(without)})`))}.`,
         ]),
-    ...chosen.map(({ number, row, leftOut }) => `--use-row chose row ${String(row)} for account ${String(number)}. ${leftOut.length === 1 ? "Row" : "Rows"} ${inWords(leftOut)} ${leftOut.length === 1 ? "is" : "are"} left out.`),
+    ...chosen.map(
+      ({ number, row, leftOut, marked, otherMark }) =>
+        `--use-row chose row ${String(row)} for account ${String(number)}. ${leftOut.length === 1 ? "Row" : "Rows"} ${inWords(leftOut)} ${leftOut.length === 1 ? "is" : "are"} left out.` +
+        (otherMark.length === 0 ? "" : ` ${otherMarkWords(marked, otherMark)}`),
+    ),
   ];
+}
+
+/** That cells which are left out say another thing of the mark for K2 than the account has. */
+function otherMarkWords(marked: boolean, cells: readonly string[]): string {
+  const [name, are, have, lack] = cells.length === 1 ? ["Cell", "is", "has", "does not have"] : ["Cells", "are", "have", "do not have"];
+  return `${name} ${inWords(cells)}, which ${are} left out, ${marked ? lack : have} the # for K2, and the account is ${marked ? "marked" : "not marked"}.`;
 }
 
 /** What the command prints of a run. */

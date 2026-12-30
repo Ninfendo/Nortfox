@@ -11,13 +11,15 @@
 // and no number, a character that is written as an escape of the
 // spreadsheet's own (_x000D_), encryption, the ZIP64 form and a DOCTYPE. The
 // rest of a spreadsheet, such as its colours, says nothing of a value, and is
-// passed by.
+// passed by. So is the number format of a cell, though it can show something
+// else than the cell holds: reference-data/README.md tells the operator.
 //
 // It reads what a spreadsheet program shows: the workbook, the sheet and the
 // list of shared texts that the file's relations name, whatever other parts
 // it holds, and in each of them the elements of the part's own namespace,
 // whatever their prefix. White space first or last in a text is no part of it
-// when the file does not say to keep it. And it refuses what such a program
+// when the file does not say to keep it, nor is any around a number, and a
+// value with nothing in it is none. And it refuses what such a program
 // keeps and does not show: a hidden sheet or row, and a value in a hidden
 // column or under a merged cell. A row or a column that is less than a pixel
 // high or wide does not show either.
@@ -61,8 +63,9 @@ function refuse(problem: string): never {
   throw new ChartFileRefusal([problem]);
 }
 
+/** Refuses a file that is not whole, or that says two things. A spreadsheet program mends such a file by leaving out what it cannot read. So only a file that it opens with nothing to mend is safe to save again. */
 function damaged(what: string): never {
-  return refuse(`The spreadsheet is damaged: ${what}.`);
+  return refuse(`The spreadsheet is damaged: ${what}. If a spreadsheet program opens the file and finds nothing to repair, save it again there as .xlsx. If not, fetch the file again.`);
 }
 
 /** Refuses a file that is sound and in a form that the reader does not take, and says how the operator gets it in one that it takes. */
@@ -493,7 +496,7 @@ function* tokensOf(name: string, xml: string): Generator<XmlToken, void, undefin
 }
 
 function unread(name: string): never {
-  return refuse(`${name} holds something that the command does not read.`);
+  return otherForm(`${name} holds something that the command does not read.`);
 }
 
 // The workbook ----------------------------------------------------------------------------------
@@ -525,6 +528,19 @@ function elementsAt(name: string, xml: string, path: string): Attributes[] {
   return found;
 }
 
+/** The name of the part at `target`, a path from the root when it starts with a slash and else from `folder`. */
+function partAt(target: string, folder: string): string {
+  const steps: string[] = [];
+  for (const step of `${target.startsWith("/") ? "" : folder}${target}`.split("/")) {
+    if (step === "..") {
+      steps.pop();
+    } else if (step !== "" && step !== ".") {
+      steps.push(step);
+    }
+  }
+  return steps.join("/");
+}
+
 /** The relations in the part `name`, of a part that stands in `folder`. */
 function relationsIn(name: string, xml: string, folder: string): Relation[] {
   return elementsAt(name, xml, "/Relationships/Relationship").map((relation) => {
@@ -534,7 +550,7 @@ function relationsIn(name: string, xml: string, folder: string): Relation[] {
       id: relation.get("Id"),
       // A type is an address, which starts in another way in the strict form of the format.
       type: relation.get("Type")?.split("/").at(-1) ?? "",
-      part: !inFile ? undefined : target.startsWith("/") ? target.slice(1) : `${folder}${target}`,
+      part: inFile ? partAt(target, folder) : undefined,
     };
   });
 }
@@ -757,7 +773,7 @@ function valueOf({ place, type, value: { text: value } }: OpenCell, texts: reado
 }
 
 function noValue(place: string): never {
-  return refuse(`Cell ${place} is neither a text nor a number.`);
+  return refuse(`Cell ${place} holds neither a text nor a number that the command can read. Type in a spreadsheet program what should stand there, and save the file as .xlsx.`);
 }
 
 // What does not show ----------------------------------------------------------------------------
@@ -815,7 +831,8 @@ interface Merged {
 const RANGE = /^\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6})(?::\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6}))?$/;
 
 function mergedOf(attributes: Attributes): Merged {
-  const [, column = "", row = "", otherColumn = column, otherRow = row] = RANGE.exec(attributes.get("ref") ?? "") ?? damaged("it merges cells and does not say which");
+  const [, column = "", row = "", otherColumn = column, otherRow = row] =
+    RANGE.exec(attributes.get("ref") ?? "") ?? otherForm("The sheet merges cells, and says in no form that the command reads which they are.");
   const [columns, rows] = [[column, otherColumn].map(columnNumber), [Number(row), Number(otherRow)]];
   return { left: Math.min(...columns), right: Math.max(...columns), top: Math.min(...rows), bottom: Math.max(...rows) };
 }
@@ -892,8 +909,11 @@ function checkShown(cells: readonly FilledCell[], look: Look): void {
 
 /** The number of the row that starts, which comes after the row `before`. */
 function rowNumber(attributes: Attributes, before: number): number {
-  const number = attributes.get("r") ?? otherForm(`${before === 0 ? "The first row" : `The row after row ${String(before)}`} is written without its number.`);
-  if (!ROW_NUMBER.test(number) || Number(number) <= before) {
+  const number = attributes.get("r") ?? "";
+  if (!ROW_NUMBER.test(number)) {
+    otherForm(`${before === 0 ? "The first row" : `The row after row ${String(before)}`} is written without a number that the command reads.`);
+  }
+  if (Number(number) <= before) {
     outOfOrder();
   }
   if (isHidden(attributes, attributes.get("ht"), LEAST_HEIGHT)) {
@@ -904,8 +924,9 @@ function rowNumber(attributes: Attributes, before: number): number {
 
 /** The cell that starts, which stands in `row` and after the cell in the column `before`. */
 function cellAt(attributes: Attributes, row: number, before: string): OpenCell {
-  const place = attributes.get("r") ?? otherForm(`${before === "" ? `The first cell of row ${String(row)}` : `The cell after ${before}${String(row)}`} is written without its place.`);
-  const [, column = "", number = ""] = PLACE.exec(place) ?? [];
+  const [place, column = "", number = ""] =
+    PLACE.exec(attributes.get("r") ?? "") ??
+    otherForm(`${before === "" ? `The first cell of row ${String(row)}` : `The cell after ${before}${String(row)}`} is written without a place that the command reads.`);
   // Z comes before AA.
   if (Number(number) !== row || column.length < before.length || (column.length === before.length && column <= before)) {
     outOfOrder();
@@ -941,9 +962,10 @@ function sheetRows(name: string, xml: string, texts: readonly CellValue[]): Shee
       }
     } else if (token.kind === "end") {
       if (path === VALUE || TEXT_PARTS.includes(path)) {
-        // White space beside a number is not taken away: no spreadsheet program writes it, and the number is then refused.
-        cell.value.end(path === VALUE || token.keepsSpace);
-      } else if (path === CELL && cell.filled) {
+        // In a v too: white space around a number, or around the place of a shared text, is no part of it.
+        cell.value.end(token.keepsSpace);
+      } else if (path === CELL && cell.filled && (cell.type === "inlineStr" || cell.value.text !== "")) {
+        // A v with nothing in it is no value. An inline text with nothing in it is the empty text.
         const { value, blank } = valueOf(cell, texts);
         cells.set(cell.column, value);
         if (!blank) {

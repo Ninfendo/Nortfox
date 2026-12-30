@@ -71,7 +71,7 @@ Without `--store` the command reads, checks and shows, and stores nothing. It pr
 | `<file>` | The chart's file |
 | `--store` | Stores the template |
 | `--name`, `--version-label`, `--publisher`, `--source-address`, `--fetched-on`, `--terms`, `--numbering` | Where a spreadsheet comes from: the fields `name` to `numbering` above, by the same rules. All seven are needed. A file in the template format says them itself, and is refused with one of them |
-| `--use-row <account>=<row>` | The row that counts for an account that a spreadsheet gives different names. It may stand more than once, for one account each |
+| `--use-row <account>=<row>` | The row that counts for an account that a spreadsheet gives different names. The number's other rows then give no account, so when one of them only has a wrong number, correct it in a copy of the file instead. It may stand more than once, for one account each |
 | `--active-numbers <file>` | A file of account numbers, one on each line and nothing else. These accounts start active and the rest inactive, also when a template file says another thing. Each number is an account of the chart, and stands once |
 
 The template keeps the SHA-256 of its file, and what the operator chose: each `--use-row`, and the SHA-256 of the file of `--active-numbers`. Of a copy that the operator has changed, it is the copy's SHA-256, and not the one of the publisher's file. A second run with the same name is held against all of it. When the file, a part of where it comes from, a choice or an account differs, the command says what, changes nothing and exits with 1. Two forms of one name in Unicode are the same name.
@@ -82,9 +82,10 @@ The template keeps the SHA-256 of its file, and what the operator chose: each `-
 - An account is four digits, and the first is not 0. A `#` after them marks it as not for a company under K2 (`notForK2`).
 - A row with two digits in column A is an account group. The groups, and the rows above the first one, are left out. The command says which rows above the first group hold an account number and a name all the same: when the row of the first group is written wrong, its accounts are among them.
 - White space that holds a line break becomes one space in a name. Nothing else is changed in a name as a spreadsheet program shows it.
-- An account that stands more than once with one name is one account. When only some of its places have the `#`, it has the mark, and the command says in which cells. With two names it is refused, until `--use-row` says which row counts.
-- A row with nothing in it is skipped. Any other row is refused, with its number. So are a second sheet, a formula, and a cell that holds a date, a truth value or an error.
-- What the file holds and a spreadsheet program does not show is refused too: a hidden sheet, a hidden row, and a value in a hidden column or under a merged cell. A row with no height and a column with no width are hidden.
+- An account that stands more than once with one name is one account. When only some of its places have the `#`, it has the mark, and the command says in which cells. With two names it is refused, until `--use-row` says which row counts. That row alone then gives the name and the mark, and the command says which of the cells that are left out differ in the mark.
+- A row with nothing in it is skipped. Any other row is refused, with its number. So are a second sheet, a formula, and a cell that holds a truth value or an error.
+- The number format of a cell is not read. When a format shows something else than the cell holds, the command takes what the cell holds, and does not say so: a number without the `#` that the format puts after it, a value that the format hides, and a date as the number that a spreadsheet program keeps for it. The command prints how many accounts are marked as not for K2, to hold against the file.
+- What the file holds and a spreadsheet program does not show for another reason is refused: a hidden sheet, a hidden row, and a value in a hidden column or under a merged cell. A row with no height and a column with no width are hidden.
 - A file with a password and a file in the old `.xls` form are refused, and so is a form of `.xlsx` that the command does not read. The refusal then says how to save the file again in a spreadsheet program.
 - The spreadsheet has no VAT codes and no SRU codes. An account gets its VAT code from the VAT code map when a year is filled, with `--numbering bas`. Every account starts active, unless `--active-numbers` is given.
 

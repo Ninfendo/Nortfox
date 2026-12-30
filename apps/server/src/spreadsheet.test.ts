@@ -85,7 +85,10 @@ function withEntry(name: string, change: Partial<ZipEntry>): Buffer {
   return zipOf(entriesOf(partsOf(ROWS)).map((entry) => (entry.name === name ? { ...entry, ...change } : entry)));
 }
 
-const DAMAGED = "The spreadsheet is damaged: ";
+/** The refusal of a damaged file, with the way on. */
+function damaged(what: string): string {
+  return `The spreadsheet is damaged: ${what}. If a spreadsheet program opens the file and finds nothing to repair, save it again there as .xlsx. If not, fetch the file again.`;
+}
 
 /** How the refusal of a file ends that a spreadsheet program can put right. */
 const SAVE_AGAIN = "Open the file in a spreadsheet program and save it again as .xlsx.";
@@ -110,6 +113,20 @@ describe("a spreadsheet", () => {
   it("leaves out a cell with no value, and keeps the empty text", () => {
     const sheet = '<row r="2"><c r="A2" s="4"/><c r="B2" t="s"></c><c r="C2" t="b"/><c r="AB2" t="inlineStr"><is><t></t></is></c></row>';
     expect(read(spreadsheetOf([], { [SHEET]: sheetXml(sheet) }))).toEqual([{ row: 2, cells: { AB: "" } }]);
+  });
+
+  it("takes a cell whose value is written with nothing in it, or with white space alone, as one with no value, as a spreadsheet program does", () => {
+    for (const cell of ['r="C4"><v/>', 'r="C4"><v></v>', 'r="C4"><v> \n</v>', 'r="C4" t="n"><v/>', 'r="C4" t="s"><v/>', 'r="C4" t="s"><v>\t</v>']) {
+      const sheet = `<row r="4"><c r="A4"><v>1010</v></c><c ${cell}</c></row>`;
+      expect(read(spreadsheetOf([], { [SHEET]: sheetXml(sheet) })), cell).toEqual([{ row: 4, cells: { A: 1010 } }]);
+      // It holds nothing that a hidden column could hide.
+      expect(withPart(SHEET, sheetXml(sheet, '<col min="3" max="3" width="9" hidden="1"/>')), cell).toBe("taken");
+    }
+  });
+
+  it("takes away the white space around a number and around the place of a shared text, as a spreadsheet program does", () => {
+    const sheet = '<row r="4"><c r="A4"><v> 1010 </v></c><c r="B4" t="s"><v>\n  1\n</v></c><c r="C4" t="n"><v>\t-0.5&#13;</v></c></row>';
+    expect(read(spreadsheetOf([], { [SHARED_STRINGS]: stringsXml(["<t>Noll</t>", "<t>Ett</t>"]), [SHEET]: sheetXml(sheet) }))).toEqual([{ row: 4, cells: { A: 1010, B: "Ett", C: -0.5 } }]);
   });
 
   it("joins the runs of a text, and leaves out how it is pronounced", () => {
@@ -177,8 +194,17 @@ describe("a spreadsheet", () => {
     expect(read(spreadsheetOf([], { [SHEET]: '<worksheet><sheetData><row r="7"><c r="B7"><v>5</v></c></row></sheetData></worksheet>' }))).toEqual([{ row: 7, cells: { B: 5 } }]);
   });
 
-  it("finds its sheet by the workbook's relation, by a path from the part or from the root", () => {
-    for (const target of ["/xl/worksheets/sheet1.xml", "worksheets/sheet1.xml"]) {
+  it("finds its sheet by the workbook's relation, by a path from the part or from the root, with the steps that a path may have", () => {
+    for (const target of [
+      "/xl/worksheets/sheet1.xml",
+      "worksheets/sheet1.xml",
+      "./worksheets/sheet1.xml",
+      "../xl/worksheets/sheet1.xml",
+      "worksheets/../worksheets/./sheet1.xml",
+      "worksheets//sheet1.xml",
+      "../../../xl/worksheets/sheet1.xml",
+      "/xl/./worksheets/sheet1.xml",
+    ]) {
       const relations = relationsXml(`<Relationship Target="${target}" Type="http://purl.oclc.org/ooxml/officeDocument/relationships/worksheet" Id="rId1"/>`);
       expect(read(spreadsheetOf(ROWS, { [WORKBOOK_RELATIONS]: relations })), target).toEqual(ROWS);
     }
@@ -193,6 +219,8 @@ describe("a spreadsheet", () => {
     for (const target of ["texts.xml", "/xl/texts.xml"]) {
       expect(read(renamed({ [SHARED_STRINGS]: "xl/texts.xml" }, { [WORKBOOK_RELATIONS]: relationsXml(undefined, relationXml("rId2", "sharedStrings", target)) })), target).toEqual(ROWS);
     }
+    const dotted = { [ROOT_RELATIONS]: rootRelationsXml(relationXml("rId1", "officeDocument", "./xl/workbook.xml")), [WORKBOOK_RELATIONS]: relationsXml(undefined, relationXml("rId2", "sharedStrings", "./sharedStrings.xml")) };
+    expect(read(spreadsheetOf(ROWS, dotted))).toEqual(ROWS);
   });
 
   it("may name a part in another letter case than its relation does, since no two parts differ in that alone", () => {
@@ -284,6 +312,8 @@ describe("a spreadsheet", () => {
     const flags = 0x0008;
     const later = entriesOf(partsOf(ROWS)).map((entry) => ({ ...entry, local: { flags, crc: 0, packed: 0, size: 0 }, central: { flags } }));
     expect(read(zipOf(later, { comment: "Påhittad" }))).toEqual(ROWS);
+    // The longest that a ZIP file can have.
+    expect(read(zipOf(later, { comment: "a".repeat(0xffff) }))).toEqual(ROWS);
   });
 
   it("may have bytes of a program's own beside the name of a part, in both of its headers, and a comment on it", () => {
@@ -310,9 +340,9 @@ describe("the file of a spreadsheet", () => {
   it("is refused when it is cut short, wherever it is cut", () => {
     const file = spreadsheetOf(ROWS);
     for (let length = 0; length < file.length; length += 1) {
-      expect(refusal(file.subarray(0, length)), String(length)).toBe(`${DAMAGED}it has no end, as a file that was cut short.`);
+      expect(refusal(file.subarray(0, length)), String(length)).toBe(damaged("it has no end, as a file that was cut short"));
     }
-    expect(refusal(Buffer.concat([file, Buffer.from("x")]))).toBe(`${DAMAGED}it has no end, as a file that was cut short.`);
+    expect(refusal(Buffer.concat([file, Buffer.from("x")]))).toBe(damaged("it has no end, as a file that was cut short"));
   });
 
   it("is refused when a byte of a part that is read has changed", () => {
@@ -323,7 +353,7 @@ describe("the file of a spreadsheet", () => {
     for (let at = start; at < end; at += 1) {
       const changed = Buffer.from(file);
       changed.writeUInt8(changed.readUInt8(at) ^ 0x10, at);
-      expect(refusal(changed), String(at)).toMatch(/^The spreadsheet is damaged: xl\/worksheets\/sheet1\.xml (?:does not unpack|unpacks to more than the file says|is not what the file says of it)\.$/);
+      expect(refusal(changed), String(at)).toBeOneOf(["does not unpack", "unpacks to more than the file says", "is not what the file says of it"].map((what) => damaged(`${SHEET} ${what}`)));
     }
   });
 
@@ -351,11 +381,11 @@ describe("the file of a spreadsheet", () => {
   }, 60_000);
 
   it("is refused when a part unpacks to more, or to less, than the file says", () => {
-    const more = `${DAMAGED}${SHEET} unpacks to more than the file says.`;
+    const more = damaged(`${SHEET} unpacks to more than the file says`);
     for (const size of [0, 1, 100]) {
       expect(refusal(withEntry(SHEET, { central: { size }, local: { size } })), String(size)).toBe(more);
     }
-    const other = `${DAMAGED}${SHEET} is not what the file says of it.`;
+    const other = damaged(`${SHEET} is not what the file says of it`);
     expect(refusal(withEntry(SHEET, { central: { size: 100_000 }, local: { size: 100_000 } }))).toBe(other);
     expect(refusal(withEntry(SHEET, { stored: true, central: { size: 100 }, local: { size: 100 } }))).toBe(other);
   });
@@ -363,21 +393,37 @@ describe("the file of a spreadsheet", () => {
   it("is refused when a part has another checksum than the file says", () => {
     const crc = crc32("something else");
     for (const name of [ROOT_RELATIONS, WORKBOOK, WORKBOOK_RELATIONS, SHARED_STRINGS, SHEET]) {
-      expect(refusal(withEntry(name, { central: { crc }, local: { crc } })), name).toBe(`${DAMAGED}${name} is not what the file says of it.`);
+      expect(refusal(withEntry(name, { central: { crc }, local: { crc } })), name).toBe(damaged(`${name} is not what the file says of it`));
     }
   });
 
   it("is refused when the two headers of a part differ", () => {
-    const words = `${DAMAGED}its two headers of ${SHEET} differ.`;
+    const words = damaged(`its two headers of ${SHEET} differ`);
     for (const local of [{ name: "xl/worksheets/sheet2.xml" }, { name: "xl/worksheets/sheet1.xml.bak" }, { method: 0 }, { flags: 0x0800 }, { crc: 1 }, { size: 1 }, { packed: 1 }]) {
       expect(refusal(withEntry(SHEET, { local })), JSON.stringify(local)).toBe(words);
     }
     expect(refusal(withEntry(SHEET, { central: { offset: 1 } }))).toBe(words);
   });
 
+  it("is refused when a header of a part, or its line in the directory, does not start as one", () => {
+    const file = spreadsheetOf(ROWS);
+    // The name stands after the 30 bytes of the one, and after the 46 of the other.
+    for (const [at, what] of [
+      [file.indexOf(SHEET) - 30, `its two headers of ${SHEET} differ`],
+      [file.lastIndexOf(SHEET) - 46, "its directory does not fit the file"],
+    ] as const) {
+      expect(file.toString("latin1", at, at + 2)).toBe("PK");
+      for (let byte = at; byte < at + 4; byte += 1) {
+        const changed = Buffer.from(file);
+        changed.writeUInt8(changed.readUInt8(byte) ^ 0x01, byte);
+        expect(refusal(changed), `${what}, ${String(byte - at)}`).toBe(damaged(what));
+      }
+    }
+  });
+
   it("is refused when two parts have one name, in any letter case", () => {
     for (const name of [SHEET, "xl/worksheets/SHEET1.xml"]) {
-      expect(refusal(zipOf([...entriesOf(partsOf(ROWS)), { name, data: sheetXml("") }])), name).toBe(`${DAMAGED}two of its parts have one name.`);
+      expect(refusal(zipOf([...entriesOf(partsOf(ROWS)), { name, data: sheetXml("") }])), name).toBe(damaged("two of its parts have one name"));
     }
   });
 
@@ -405,7 +451,7 @@ describe("the file of a spreadsheet", () => {
   });
 
   it("is refused when its directory does not fit the file", () => {
-    const words = `${DAMAGED}its directory does not fit the file.`;
+    const words = damaged("its directory does not fit the file");
     const entries = entriesOf(partsOf(ROWS));
     const size = zipOf(entries).length;
     for (const end of [
@@ -440,22 +486,22 @@ describe("the file of a spreadsheet", () => {
     expect(withPart(ROOT_RELATIONS, rootRelationsXml(relationXml("rId1", "officeDocument", WORKBOOK).repeat(2)))).toBe(none);
     expect(withPart(ROOT_RELATIONS, rootRelationsXml(relationXml("rId1", "officeDocument", WORKBOOK).replace("/>", ' TargetMode="External"/>')))).toBe(none);
     expect(withPart(WORKBOOK, undefined)).toBe(none);
-    expect(withPart(WORKBOOK_RELATIONS, undefined)).toBe(`${DAMAGED}it has no ${WORKBOOK_RELATIONS}.`);
-    expect(withPart(SHEET, undefined)).toBe(`${DAMAGED}its workbook names no sheet of the file.`);
+    expect(withPart(WORKBOOK_RELATIONS, undefined)).toBe(damaged(`it has no ${WORKBOOK_RELATIONS}`));
+    expect(withPart(SHEET, undefined)).toBe(damaged("its workbook names no sheet of the file"));
   });
 
   it("is refused when its workbook does not say in one way where its texts are", () => {
     const texts = (relations: string, others: Readonly<Record<string, string | undefined>> = {}): string => refusal(spreadsheetOf(ROWS, { [WORKBOOK_RELATIONS]: relationsXml(undefined, relations), ...others }));
     const one = relationXml("rId2", "sharedStrings", "sharedStrings.xml");
-    const absent = `${DAMAGED}its workbook names a list of texts that is not there.`;
+    const absent = damaged("its workbook names a list of texts that is not there");
     expect(withPart(SHARED_STRINGS, undefined)).toBe(absent);
     expect(texts(one.replace("/>", ' TargetMode="External"/>'), { [SHARED_STRINGS]: undefined })).toBe(absent);
-    expect(texts(one + relationXml("rId3", "sharedStrings", "texts.xml"), { "xl/texts.xml": stringsXml(["<t>x</t>"]) })).toBe(`${DAMAGED}its workbook names more than one list of texts.`);
+    expect(texts(one + relationXml("rId3", "sharedStrings", "texts.xml"), { "xl/texts.xml": stringsXml(["<t>x</t>"]) })).toBe(damaged("its workbook names more than one list of texts"));
     // A list that nothing names, which a spreadsheet program would not show, is never read and never left out in silence.
-    const unnamed = `${DAMAGED}it holds ${SHARED_STRINGS}, and its workbook does not name it.`;
+    const unnamed = damaged(`it holds ${SHARED_STRINGS}, and its workbook does not name it`);
     expect(texts("")).toBe(unnamed);
     expect(texts(relationXml("rId2", "sharedStrings", "texts.xml"), { "xl/texts.xml": stringsXml(["<t>x</t>"]) })).toBe(unnamed);
-    expect(texts("", { [SHARED_STRINGS]: undefined })).toBe(`${DAMAGED}cell A1 names a text that is not there.`);
+    expect(texts("", { [SHARED_STRINGS]: undefined })).toBe(damaged("cell A1 names a text that is not there"));
   });
 });
 
@@ -484,7 +530,7 @@ describe("the workbook of a spreadsheet", () => {
   });
 
   it("names a sheet that is in the file", () => {
-    const words = `${DAMAGED}its workbook names no sheet of the file.`;
+    const words = damaged("its workbook names no sheet of the file");
     const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
     const relation = (attributes: string): string => withPart(WORKBOOK_RELATIONS, relationsXml(`<Relationship ${attributes}/>`));
     expect(withPart(WORKBOOK, workbookXml(["rId2"]))).toBe(words);
@@ -493,7 +539,8 @@ describe("the workbook of a spreadsheet", () => {
     expect(refusal(spreadsheetOf(ROWS, { [WORKBOOK]: workbookXml().replace("r:id", "r:other"), [WORKBOOK_RELATIONS]: relationsXml(`<Relationship Type="${type}" Target="worksheets/sheet1.xml"/>`) }))).toBe(words);
     for (const attributes of [
       `Id="rId1" Type="${type}" Target="worksheets/sheet2.xml"`,
-      `Id="rId1" Type="${type}" Target="../xl/worksheets/sheet1.xml"`,
+      `Id="rId1" Type="${type}" Target="../worksheets/sheet1.xml"`,
+      `Id="rId1" Type="${type}" Target="worksheets/sheet1.xml/.."`,
       `Id="rId1" Type="${type}" Target="https://example.com/sheet1.xml" TargetMode="External"`,
       `Id="rId1" Type="${type}" Target="worksheets/sheet1.xml" TargetMode="External"`,
       `Id="rId1" Type="${type}"`,
@@ -517,9 +564,9 @@ describe("the workbook of a spreadsheet", () => {
       });
       return refusal(zipOf(entries));
     };
-    expect(damagedSheet("worksheets/Sheet-1_b.xml")).toBe(`${DAMAGED}xl/worksheets/Sheet-1_b.xml is not whole XML.`);
+    expect(damagedSheet("worksheets/Sheet-1_b.xml")).toBe(damaged("xl/worksheets/Sheet-1_b.xml is not whole XML"));
     for (const target of ["worksheets/\u00C2\u009B2J.xml", "worksheets/a\nb.xml", "worksheets/a b.xml", `worksheets/${"a".repeat(101)}.xml`]) {
-      expect(damagedSheet(target), JSON.stringify(target)).toBe(`${DAMAGED}its workbook names no sheet of the file.`);
+      expect(damagedSheet(target), JSON.stringify(target)).toBe(damaged("its workbook names no sheet of the file"));
     }
   });
 });
@@ -580,11 +627,11 @@ describe("the sheet of a spreadsheet", () => {
     it("is refused as damaged when it does not say which columns it means, or means more than there are", () => {
       for (const place of ["", 'min="3"', 'max="3"', 'min="0" max="3"', 'min="4" max="3"', 'min="x" max="3"', 'min="2.5" max="3"']) {
         for (const look of ['hidden="1"', 'width="9"']) {
-          expect(withColumns(`<col ${place} ${look}/>`), `${place} ${look}`).toBe(`${DAMAGED}it says how a column looks and not which.`);
+          expect(withColumns(`<col ${place} ${look}/>`), `${place} ${look}`).toBe(damaged("it says how a column looks and not which"));
         }
       }
       expect(withColumns('<col min="2" max="2" hidden="1"/>'.repeat(16_384))).toBe("taken");
-      expect(withColumns('<col min="2" max="2" hidden="1"/>'.repeat(16_385))).toBe(`${DAMAGED}it says how more columns look than a sheet has.`);
+      expect(withColumns('<col min="2" max="2" hidden="1"/>'.repeat(16_385))).toBe(damaged("it says how more columns look than a sheet has"));
     });
   });
 
@@ -623,11 +670,12 @@ describe("the sheet of a spreadsheet", () => {
       expect(merging("B7", "C7:C7")).toBe("taken");
     });
 
-    it("is refused as damaged when it does not say which cells are merged, and when there are more than a chart has", () => {
+    it("is refused when it does not say in a form that the reader knows which cells are merged, and when there are more than a chart has", () => {
+      const form = `The sheet merges cells, and says in no form that the command reads which they are. ${SAVE_AGAIN}`;
       for (const range of ["", "B7:", ":D7", "B7:D7:E7", "7:7", "B:D", "b7:d7", "B7 D7", "B0:D0", "B7:ABCD7", "Blad1!B7:D7"]) {
-        expect(merging(range), range).toBe(`${DAMAGED}it merges cells and does not say which.`);
+        expect(merging(range), range).toBe(form);
       }
-      expect(withPart(SHEET, sheetXml(rows, undefined, ["x"]).replace('ref="x"', ""))).toBe(`${DAMAGED}it merges cells and does not say which.`);
+      expect(withPart(SHEET, sheetXml(rows, undefined, ["x"]).replace('ref="x"', ""))).toBe(form);
       expect(MOST_MERGED).toBe(20_000);
       const many = (count: number): string => merging(...Array.from({ length: count }, (_, index) => `A${String(index + 100)}:XFD${String(index + 100)}`));
       expect(many(MOST_MERGED)).toBe("taken");
@@ -643,33 +691,40 @@ describe("the sheet of a spreadsheet", () => {
 
   it("holds only texts and numbers", () => {
     const cells = ['t="b"><v>1</v>', 't="e"><v>#REF!</v>', 't="str"><is><t>x</t></is>', 't="d"><v>2026-01-02</v>', 't="S"><v>0</v>', 't="inlineStr"><v>x</v>', 't="s"><is><t>x</t></is>', "><is><t>x</t></is>"];
-    for (const cell of [...cells, "><v></v>", "><v>x</v>", "><v>0x10</v>", "><v> 1</v>", "><v>1e999</v>", "><v>Infinity</v>", "><v>1,5</v>"]) {
-      expect(withRows(`<row r="2"><c r="B2" ${cell}</c></row>`), cell).toBe("Cell B2 is neither a text nor a number.");
+    for (const cell of [...cells, "><v>x</v>", "><v>0x10</v>", "><v>1 0</v>", "><v>\u00A01</v>", "><v>1e999</v>", "><v>Infinity</v>", "><v>1,5</v>"]) {
+      expect(withRows(`<row r="2"><c r="B2" ${cell}</c></row>`), cell).toBe(
+        "Cell B2 holds neither a text nor a number that the command can read. Type in a spreadsheet program what should stand there, and save the file as .xlsx.",
+      );
     }
   });
 
-  it("says in true words that it does not take a text of the form that a formula gives, or a row or a cell without its place", () => {
+  it("says in true words that it does not take a text of the form that a formula gives, or a row or a cell with no place that it reads", () => {
     expect(withRows('<row r="9"><c r="B9" t="str"><v>x</v></c></row>')).toBe(`Cell B9 holds a text in a form that the command does not read. ${SAVE_AGAIN}`);
     for (const [rows, words] of [
-      ["<row/>", "The first row is written without its number."],
-      ['<row r="3"/><row><c r="A4"/></row>', "The row after row 3 is written without its number."],
-      ['<row r="4"><c><v>1</v></c></row>', "The first cell of row 4 is written without its place."],
-      ['<row r="3"><c r="B3"/></row><row r="4"><c><v>1</v></c></row>', "The first cell of row 4 is written without its place."],
-      ['<row r="4"><c r="AB4"/><c t="n"/></row>', "The cell after AB4 is written without its place."],
+      ["<row/>", "The first row"],
+      ['<row r="3"/><row><c r="A4"/></row>', "The row after row 3"],
+      ['<row r="4"><c><v>1</v></c></row>', "The first cell of row 4"],
+      ['<row r="3"><c r="B3"/></row><row r="4"><c><v>1</v></c></row>', "The first cell of row 4"],
+      ['<row r="4"><c r="AB4"/><c t="n"/></row>', "The cell after AB4"],
+      // One that is there, and in another form. Excel opens some of these.
+      ...["", "0", "01", " 1", "x", "1.0", "12345678"].map((number) => [`<row r="${number}"/>`, "The first row"] as const),
+      ['<row r="3"/><row r="04"/>', "The row after row 3"],
+      ...["", "a4", "$A$4", "4A", "A", "A04", "ABCD4", "\u00C54"].map((place) => [`<row r="4"><c r="${place}"><v>1</v></c></row>`, "The first cell of row 4"] as const),
+      ['<row r="4"><c r="A4"/><c r="b4"/></row>', "The cell after A4"],
     ] as const) {
-      expect(withRows(rows), rows).toBe(`${words} ${SAVE_AGAIN}`);
+      expect(withRows(rows), rows).toBe(`${words} is written without a ${words.includes("cell") ? "place" : "number"} that the command reads. ${SAVE_AGAIN}`);
     }
   });
 
   it("holds one value in each cell", () => {
     for (const cell of ["><v>1</v><v>2</v>", 't="inlineStr"><is><t>a</t></is><is><t>b</t></is>']) {
-      expect(withRows(`<row r="2"><c r="B2" ${cell}</c></row>`), cell).toBe(`${DAMAGED}cell B2 holds two values.`);
+      expect(withRows(`<row r="2"><c r="B2" ${cell}</c></row>`), cell).toBe(damaged("cell B2 holds two values"));
     }
   });
 
   it("names only texts that are there", () => {
-    for (const index of ["5", "99999999999", "-1", "1.0", "", "x", "length"]) {
-      expect(withRows(`<row r="2"><c r="B2" t="s"><v>${index}</v></c></row>`), index).toBe(`${DAMAGED}cell B2 names a text that is not there.`);
+    for (const index of ["5", "99999999999", "-1", "1.0", "1 1", "x", "length"]) {
+      expect(withRows(`<row r="2"><c r="B2" t="s"><v>${index}</v></c></row>`), index).toBe(damaged("cell B2 names a text that is not there"));
     }
     expect(withRows('<row r="2"><c r="B2" t="s"><v>4</v></c></row>')).toBe("taken");
   });
@@ -719,20 +774,11 @@ describe("the sheet of a spreadsheet", () => {
   });
 
   it("has its rows and cells in order, each once and each in its place", () => {
-    const words = `${DAMAGED}its rows and cells are not in order.`;
+    const words = damaged("its rows and cells are not in order");
     for (const rows of [
       '<row r="2"/><row r="1"/>',
       '<row r="2"/><row r="2"/>',
-      '<row r=""/>',
-      '<row r="0"/>',
-      '<row r="01"/>',
-      '<row r="x"/>',
-      '<row r="12345678"/>',
-      '<row r="1"><c r=""><v>1</v></c></row>',
       '<row r="1"><c r="A2"><v>1</v></c></row>',
-      '<row r="1"><c r="a1"><v>1</v></c></row>',
-      '<row r="1"><c r="1A"><v>1</v></c></row>',
-      '<row r="1"><c r="$A$1"><v>1</v></c></row>',
       '<row r="1"><c r="B1"><v>1</v></c><c r="A1"><v>1</v></c></row>',
       '<row r="1"><c r="A1"><v>1</v></c><c r="A1"><v>2</v></c></row>',
       '<row r="1"><c r="AA1"/><c r="Z1"/></row>',
@@ -750,7 +796,7 @@ describe("the sheet of a spreadsheet", () => {
   });
 
   it("holds nothing inside its rows, its cells and its texts that the reader would leave out", () => {
-    const words = (name: string): string => `${name} holds something that the command does not read.`;
+    const words = (name: string): string => `${name} holds something that the command does not read. ${SAVE_AGAIN}`;
     for (const rows of [
       "<choice/>",
       '<choice><row r="1"/></choice>',
@@ -813,7 +859,7 @@ describe("the XML of a spreadsheet", () => {
   });
 
   it("is refused when it is not whole", () => {
-    const words = `${DAMAGED}${SHEET} is not whole XML.`;
+    const words = damaged(`${SHEET} is not whole XML`);
     const sheet = sheetXml('<row r="1"/>');
     for (const xml of [
       "",
@@ -897,7 +943,7 @@ describe("the XML of a spreadsheet", () => {
     };
     const many = "holds more than 1000000 elements, attributes, references and carriage returns.";
     const forms: readonly (readonly [string, Readonly<Record<string, string>>, string])[] = [
-      ["references that are none", { [SHEET]: sheetXml("@&#@") }, `${DAMAGED}${SHEET} is not whole XML.`],
+      ["references that are none", { [SHEET]: sheetXml("@&#@") }, damaged(`${SHEET} is not whole XML`)],
       ["references in an attribute", { [SHEET]: sheetXml("").replace("<sheetPr/>", '<sheetPr a="@&amp;@"/>') }, `${SHEET} ${many}`],
       ["references in a shared text", { [SHARED_STRINGS]: stringsXml(["<t>@&amp;@</t>"]) }, `${SHARED_STRINGS} ${many}`],
       ["carriage returns between two elements", { [SHEET]: sheetXml("@\r@") }, `${SHEET} ${many}`],
@@ -912,7 +958,7 @@ describe("the XML of a spreadsheet", () => {
   }, 300_000);
 
   it("is refused when an element stands under names of more than 500 characters", () => {
-    const words = `${SHEET} holds something that the command does not read.`;
+    const words = `${SHEET} holds something that the command does not read. ${SAVE_AGAIN}`;
     const inside = (xml: string): string => withPart(SHEET, sheetXml("").replace("</worksheet>", `${xml}</worksheet>`));
     // /worksheet/ is 11 characters of the 500.
     expect(inside(`<${"a".repeat(489)}/>`)).toBe("taken");
@@ -940,6 +986,8 @@ describe("the XML of a spreadsheet", () => {
       ["elements that never end", { [SHEET]: `<a>${"<b>".repeat(large / 4)}` }, "is not whole XML"],
       ["an attribute that never ends", { [SHEET]: `<a b="${"&amp;".repeat(large / 5)}` }, "is not whole XML"],
       ["a text that many cells share", { [SHARED_STRINGS]: stringsXml([`<t>${"a".repeat(large)}</t>`]), [SHEET]: sheetXml(cells(' t="s"')) }, "holds a text of more than 32767 characters"],
+      // Each of them is short enough for a cell. A look for the white space last in it that starts anew at each space would take seconds for each.
+      ["white space inside many texts", { [SHARED_STRINGS]: stringsXml(Array.from({ length: 20 }, () => `<t>a${" ".repeat(32_000)}b</t>`)) }, "taken"],
       ["the longest text, shared by many cells", { [SHARED_STRINGS]: stringsXml([`<t>${"a".repeat(MOST_TEXT)}</t>`]), [SHEET]: sheetXml(cells(' t="s"')) }, "taken"],
       ["many elements in one with a long name", { [SHEET]: `<worksheet><${long}>${"<c/>".repeat(large / 2)}</${long}></worksheet>` }, "holds something that the command does not read"],
       ["long names in each other", { [SHEET]: `<worksheet>${nested.join("")}` }, "holds something that the command does not read"],

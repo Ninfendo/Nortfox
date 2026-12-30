@@ -3,11 +3,21 @@
 // How the command that loads a chart template reads a file of the disk: whole
 // when it takes it, and no more of a larger one than it needs to refuse it.
 
+import type * as Fs from "node:fs";
 import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ChartFileRefusal, MOST_FILE_BYTES, checkFileSize, readChartFile } from "./chart-file.ts";
+
+/** The most bytes that the system gives in one read. A test makes them few: the system may give less than it is asked for. */
+const system = vi.hoisted(() => ({ most: Number.POSITIVE_INFINITY }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const real = await importOriginal<typeof Fs>();
+  const readSync = (file: number, into: Uint8Array, offset: number, length: number, position: number | null): number => real.readSync(file, into, offset, Math.min(length, system.most), position);
+  return { ...real, readSync };
+});
 
 describe("a refusal", () => {
   it("holds every problem, and the first hundred in its message", () => {
@@ -49,6 +59,17 @@ describe("a file that the command reads", () => {
     expect(() => {
       checkFileSize(largest);
     }).not.toThrow();
+  });
+
+  it("is read whole also when the system gives less of it than it is asked for", async () => {
+    const bytes = Buffer.from("1110\n1120\n1130\n1140\n");
+    const path = await fileOf("in-parts", bytes);
+    system.most = 7;
+    try {
+      expect(readChartFile(path)).toEqual(bytes);
+    } finally {
+      system.most = Number.POSITIVE_INFINITY;
+    }
   });
 
   it("is read no further than one byte past what the command takes, which is enough to refuse it", async () => {

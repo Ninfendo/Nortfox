@@ -145,21 +145,21 @@ describe("a row of the publisher's spreadsheet", () => {
 
   it("is refused with its number when it is any other row, and every such row is named at once", () => {
     const wrong: readonly (readonly [Row["cells"], string])[] = [
-      [{ A: "Hyllor" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: 1, B: "Hyllor" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: "111", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: "11100", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: "0111", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: "1110-1119", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: "#1110", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: "1110##", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: "11 10", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: "\u0661\u0661\u0661\u0660", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: 1110.5, B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ A: -1110, B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
-      [{ C: "12", D: "Verktyg" }, "Cell C7 is no account: four digits, with or without a # after them."],
-      [{ C: "12\u00A0", D: "Verktyg" }, "Cell C7 is no account: four digits, with or without a # after them."],
-      [{ C: "x", D: "Verktyg" }, "Cell C7 is no account: four digits, with or without a # after them."],
+      [{ A: "Hyllor" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: 1, B: "Hyllor" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: "111", B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: "11100", B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: "0111", B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: "1110-1119", B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: "#1110", B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: "1110##", B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: "11 10", B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: "\u0661\u0661\u0661\u0660", B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: 1110.5, B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ A: -1110, B: "Verktyg" }, "Cell A7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ C: "12", D: "Verktyg" }, "Cell C7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ C: "12\u00A0", D: "Verktyg" }, "Cell C7 is no account: four digits, the first not 0, with or without a # after them."],
+      [{ C: "x", D: "Verktyg" }, "Cell C7 is no account: four digits, the first not 0, with or without a # after them."],
       [{ A: "1110" }, "Cell A7 holds an account, and cell B7 no name."],
       [{ A: "1110", B: " " }, "Cell A7 holds an account, and cell B7 no name."],
       [{ C: "1110" }, "Cell C7 holds an account, and cell D7 no name."],
@@ -182,7 +182,7 @@ describe("a row of the publisher's spreadsheet", () => {
         { row: 9, cells: { E: 1 } },
       ]),
     ).toEqual([
-      "Cell A7 is no account: four digits, with or without a # after them.",
+      "Cell A7 is no account: four digits, the first not 0, with or without a # after them.",
       "Cell C7 holds an account, and cell D7 no name.",
       "Cell E9 is outside the chart's columns, A to D.",
     ]);
@@ -209,7 +209,7 @@ describe("a row of the publisher's spreadsheet", () => {
     expect(refused([{ row: 7, cells: { A: "12\u200B", B: "Hyllor" } }])).toEqual([words("A7", "U+200B", "two")]);
     // What is no number without them either.
     for (const number of ["\u200B", "111\u200B", "1110\u200Bx", "0110\u200B", "\u200B1"]) {
-      expect(refused([{ row: 7, cells: { A: number, B: "Verktyg" } }]), JSON.stringify(number)).toEqual(["Cell A7 is no account: four digits, with or without a # after them."]);
+      expect(refused([{ row: 7, cells: { A: number, B: "Verktyg" } }]), JSON.stringify(number)).toEqual(["Cell A7 is no account: four digits, the first not 0, with or without a # after them."]);
     }
   });
 });
@@ -291,12 +291,52 @@ describe("a number that stands twice in the publisher's spreadsheet", () => {
       { number: 1110, withMark: ["C7"], without: ["A7"] },
       { number: 1120, withMark: ["A8"], without: ["A9", "C10"] },
     ]);
-    // Only the places that count are compared: the operator chose the row.
-    const chosen: readonly Row[] = [
+  });
+
+  it("has the mark for K2 of the row that the operator chooses, and the report can name the cells that are left out and say another thing", () => {
+    const rows: readonly Row[] = [
       { row: 7, cells: { A: "1110", B: "Verktyg" } },
-      { row: 8, cells: { A: "1110#", B: "Stegar" } },
+      { row: 8, cells: { A: "1110", B: "Stegar" } },
+      { row: 9, cells: { A: "1110#", B: "Verktyg", C: "1110 #", D: "Verktyg" } },
     ];
-    expect(chartWith(chosen, [[1110, 7]])).toMatchObject({ accounts: [account(1110, "Verktyg")], markedInPart: [] });
+    expect(chartWith(rows, [[1110, 7]])).toMatchObject({
+      accounts: [account(1110, "Verktyg")],
+      chosen: [{ number: 1110, row: 7, leftOut: [8, 9], marked: false, otherMark: ["A9", "C9"] }],
+      markedInPart: [],
+    });
+    expect(chartWith(rows, [[1110, 9]])).toMatchObject({
+      accounts: [account(1110, "Verktyg", true)],
+      chosen: [{ number: 1110, row: 9, leftOut: [7, 8], marked: true, otherMark: ["A7", "A8"] }],
+      markedInPart: [],
+    });
+    // The chosen row has the mark in one of its two places. The account then has it, as when nothing is chosen.
+    const inPart: readonly Row[] = [
+      { row: 7, cells: { A: "1110", B: "Verktyg", C: "1110#", D: "Verktyg" } },
+      { row: 8, cells: { A: "1110#", B: "Stegar", C: "1110", D: "Stegar" } },
+    ];
+    expect(chartWith(inPart, [[1110, 7]])).toMatchObject({
+      accounts: [account(1110, "Verktyg", true)],
+      chosen: [{ number: 1110, row: 7, leftOut: [8], marked: true, otherMark: ["C8"] }],
+      markedInPart: [{ number: 1110, withMark: ["C7"], without: ["A7"] }],
+    });
+  });
+
+  it("has the difference in the mark for K2 told by the refusal that asks for a row, since the choice decides it too", () => {
+    const mark = (withMark: string, without: string): string => `The # for K2 stands in ${withMark} and not in ${without}, and the row that counts decides that too.`;
+    const ask = (...choices: readonly number[]): string => `Say which row counts: ${choices.map((row) => `--use-row 1110=${String(row)}`).join(" or ")}.`;
+    const rows: readonly Row[] = [
+      { row: 7, cells: { A: "1110", B: "Verktyg" } },
+      { row: 8, cells: { A: "1110", B: "Stegar" } },
+      { row: 9, cells: { A: "1110#", B: "Verktyg" } },
+    ];
+    expect(refused(rows)).toEqual([`Account 1110 has different names in the rows 7, 8 and 9. ${mark("A9", "A7 and A8")} ${ask(7, 8, 9)}`]);
+    const twice: readonly Row[] = [
+      { row: 7, cells: { A: "1110#", B: "Verktyg", C: "1110#", D: "Verktyg" } },
+      { row: 8, cells: { C: "1110", D: "Stegar" } },
+    ];
+    expect(refused(twice)).toEqual([`Account 1110 has different names in the rows 7 and 8. ${mark("A7 and C7", "C8")} ${ask(7, 8)}`]);
+    // Nothing of it when all of them have the mark.
+    expect(refused(rows.map(({ row, cells }) => ({ row, cells: { ...cells, A: "1110#" } })))).toEqual([`Account 1110 has different names in the rows 7, 8 and 9. ${ask(7, 8, 9)}`]);
   });
 
   const TWICE: readonly Row[] = [
@@ -305,31 +345,57 @@ describe("a number that stands twice in the publisher's spreadsheet", () => {
   ];
 
   it("is refused when it has two names, with both rows named and no name shown", () => {
-    expect(refused(TWICE)).toEqual(["Account 1111 has different names in the rows 7 and 8. Say which row counts: --use-row 1111=7 or --use-row 1111=8."]);
-    expect(refused([...TWICE, { row: 9, cells: { A: "1111", B: "Verktyg i boden" } }])).toEqual([
+    const plain = TWICE.map(({ row, cells }) => ({ row, cells: { ...cells, C: "1111" } }));
+    expect(refused(plain)).toEqual(["Account 1111 has different names in the rows 7 and 8. Say which row counts: --use-row 1111=7 or --use-row 1111=8."]);
+    expect(refused([...plain, { row: 9, cells: { A: "1111", B: "Verktyg i boden" } }])).toEqual([
       "Account 1111 has different names in the rows 7, 8 and 9. Say which row counts: --use-row 1111=7 or --use-row 1111=8 or --use-row 1111=9.",
     ]);
-    // A capital letter, one more space and another Unicode form each make another name.
-    for (const other of ["verktyg", "Verktyg ", "Verktyg\u00A0"]) {
-      expect(refused([{ row: 7, cells: { A: "1110", B: "Verktyg", C: "1110", D: other } }])).toHaveLength(1);
-    }
-    expect(
+  });
+
+  it("is refused with a word on it when its names look the same, since the operator then sees no difference", () => {
+    const alike = "The names look the same: they differ in their spaces, or in how a letter is written.";
+    const ask = "Say which row counts: --use-row 1110=7 or --use-row 1110=8.";
+    const two = (one: string, other: string): readonly string[] =>
       refused([
-        { row: 7, cells: { A: "1110", B: "B\u00F6ckling" } },
-        { row: 8, cells: { A: "1110", B: "Bo\u0308ckling" } },
-      ]),
-    ).toHaveLength(1);
+        { row: 7, cells: { A: "1110", B: one } },
+        { row: 8, cells: { C: "1110", D: other } },
+      ]);
+    for (const [one, other] of [
+      ["Rostfria verktyg", "Rostfria verktyg "],
+      ["Rostfria verktyg", "\u00A0Rostfria verktyg"],
+      ["Rostfria verktyg", "Rostfria\u00A0verktyg"],
+      ["Rostfria verktyg", "Rostfria  verktyg"],
+      ["B\u00F6ckling", "Bo\u0308ckling"],
+      ["\u00C5l", "\u212Bl"],
+    ] as const) {
+      expect(two(one, other), JSON.stringify(other)).toEqual([`Account 1110 has different names in the rows 7 and 8. ${alike} ${ask}`]);
+    }
+    // What a person sees: a capital letter, a letter without its dots, and a space that only one of them has.
+    for (const [one, other] of [
+      ["Rostfria verktyg", "Rostfria Verktyg"],
+      ["B\u00F6ckling", "Bockling"],
+      ["Rostfria verktyg", "Rostfriaverktyg"],
+    ] as const) {
+      expect(two(one, other), JSON.stringify(other)).toEqual([`Account 1110 has different names in the rows 7 and 8. ${ask}`]);
+    }
+    // Three names, of which two look the same: the third is another one.
+    const three: readonly Row[] = ["Verktyg", "Verktyg ", "Stegar"].map((name, index) => ({ row: 7 + index, cells: { A: "1110", B: name } }));
+    expect(refused(three)).toEqual([`Account 1110 has different names in the rows 7, 8 and 9. Say which row counts: --use-row 1110=7 or --use-row 1110=8 or --use-row 1110=9.`]);
+    // Within one row, where no row can be chosen.
+    expect(refused([{ row: 7, cells: { A: "1110", B: "Verktyg", C: "1110", D: "Verktyg\u00A0" } }])).toEqual([
+      `Account 1110 has different names within row 7, so no --use-row can choose. ${alike} Correct it in the file.`,
+    ]);
   });
 
   it("is the account of the row that the operator names, and the other row is left out", () => {
     const first = chartWith(TWICE, [[1111, 7]]);
     expect(first.accounts).toEqual([account(1111, "Verktyg i boden")]);
-    expect(first.chosen).toEqual([{ number: 1111, row: 7, leftOut: [8] }]);
+    expect(first.chosen).toEqual([{ number: 1111, row: 7, leftOut: [8], marked: false, otherMark: ["C8"] }]);
     // The name in row 8 has a line break, and the row is left out.
     expect(first.joined).toEqual([]);
     const second = chartWith(TWICE, [[1111, 8]]);
     expect(second.accounts).toEqual([account(1111, "Verktyg på taket", true)]);
-    expect(second.chosen).toEqual([{ number: 1111, row: 8, leftOut: [7] }]);
+    expect(second.chosen).toEqual([{ number: 1111, row: 8, leftOut: [7], marked: true, otherMark: ["C7"] }]);
     expect(second.joined).toEqual([{ number: 1111, row: 8 }]);
     expect(second.repeated).toEqual([]);
   });
@@ -354,7 +420,9 @@ describe("a number that stands twice in the publisher's spreadsheet", () => {
     expect(refused([row], [[1110, 7]])).toEqual([words]);
     expect(refused([row, { ...row, row: 8 }])).toEqual([words.replace("row 7", "the rows 7 and 8")]);
     const later: Row = { row: 8, cells: { A: "1110", B: "Verktyg", C: "1110#", D: "Verktyg" } };
-    expect(refused([row, later])).toEqual(["Account 1110 has different names in the rows 7 and 8. Say which row counts: --use-row 1110=8."]);
+    expect(refused([row, later])).toEqual([
+      "Account 1110 has different names in the rows 7 and 8. The # for K2 stands in C8 and not in A7, C7 and A8, and the row that counts decides that too. Say which row counts: --use-row 1110=8.",
+    ]);
     expect(refused([row, later], [[1110, 7]])).toEqual(["--use-row 1110=7: row 7 itself gives account 1110 different names."]);
     const chart = chartWith([row, later], [[1110, 8]]);
     expect(chart.accounts).toEqual([account(1110, "Verktyg", true)]);

@@ -261,6 +261,19 @@ describe("the command that loads a chart template", () => {
     );
   });
 
+  it("says when a row that --use-row leaves out has the # for K2 and the chosen one does not, or the other way round", async () => {
+    const chosen = async (...digits: readonly string[]): Promise<string | undefined> => {
+      const rows: readonly Row[] = [{ row: 1, cells: { A: 11, B: "Hyllor" } }, ...digits.map((number, index) => ({ row: 2 + index, cells: { A: number, B: `Skylt ${String(index)}` } }))];
+      return loadReport(await runSheet([...provenance("Påhittad plan, vald rad"), "--use-row", "3331=2"], rows)).at(-2);
+    };
+    const left = "--use-row chose row 2 for account 3331. Rows 3 and 4 are left out.";
+    expect(await chosen("3331", "3331", "3331")).toBe(left);
+    expect(await chosen("3331", "3331", "3331#")).toBe(`${left} Cell A4, which is left out, has the # for K2, and the account is not marked.`);
+    expect(await chosen("3331", "3331#", "3331#")).toBe(`${left} Cells A3 and A4, which are left out, have the # for K2, and the account is not marked.`);
+    expect(await chosen("3331#", "3331", "3331#")).toBe(`${left} Cell A3, which is left out, does not have the # for K2, and the account is marked.`);
+    expect(await chosen("3331#", "3331", "3331")).toBe(`${left} Cells A3 and A4, which are left out, do not have the # for K2, and the account is marked.`);
+  });
+
   it("tells of each account above the first group, which a group's row that is written wrong would leave out", async () => {
     const wrong: Row = { row: 2, cells: { A: "1O", B: "Hyllor" } };
     const [first, second]: [Row, Row] = [
