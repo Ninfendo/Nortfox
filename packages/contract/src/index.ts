@@ -32,6 +32,8 @@ export {
 } from "./access/permissions.ts";
 export type { AdminLevel } from "./access/permissions.ts";
 export { assistantOperations } from "./assistant.ts";
+export { DEVICE_BROWSERS, DEVICE_PLATFORMS } from "./device-codes.ts";
+export type { DeviceBrowser, DevicePlatform } from "./device-codes.ts";
 export {
   IDEMPOTENCY_KEY_ARGUMENT,
   IDEMPOTENCY_KEY_DESCRIPTION,

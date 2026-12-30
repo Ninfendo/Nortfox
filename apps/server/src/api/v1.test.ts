@@ -630,6 +630,19 @@ describe("the shapes of slice 2c on /v1", () => {
         expect(shapes.log.calls[0]?.request, remoteAddress).toEqual({ ipAddress: given });
       }
     });
+
+    it("gives its handler the browser and the platform that the User-Agent header tells of, and never the header's text", async () => {
+      const shapes = shapeApp();
+      const userAgent = "Mozilla/5.0 (Windows NT 10.0; made-up-marker) AppleWebKit/501.2 (KHTML, like Gecko) Chrome/101.0.0.0 Safari/501.2";
+      expect((await postJson(shapes, "/v1/test-sign-ins", { email: "anna@example.com" }, { "user-agent": userAgent })).status).toBe(200);
+      expect((await postJson(shapes, "/v1/test-sign-ins", { email: "anna@example.com" }, { "user-agent": "made-up-marker" })).status).toBe(200);
+      expect((await postJson(shapes, "/v1/test-sign-ins", { email: "anna@example.com" })).status).toBe(200);
+      expect(shapes.log.calls.map((call) => call.request)).toEqual([
+        { deviceKind: { browser: "chrome", platform: "windows" } },
+        { deviceKind: { browser: "unknown", platform: "unknown" } },
+        {},
+      ]);
+    });
   });
 
   describe("a signed-in person's operation", () => {

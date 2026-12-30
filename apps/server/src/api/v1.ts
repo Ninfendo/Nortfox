@@ -100,6 +100,7 @@ import type { Context, Hono, Handler as RouteHandler, MiddlewareHandler } from "
 import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
 import { DEVICE_COOKIE, LOGIN_COOKIE, readCookie, setCookieHeader } from "../auth/cookies.ts";
+import { deviceKindOf } from "../auth/device-kind.ts";
 import { carriesBearer, crossSiteRefused } from "../auth/origin.ts";
 import { parseJsonFloats } from "../modules/compatible-api/wire/parse.ts";
 import type { AfterAnswerQueue } from "./after-answer.ts";
@@ -264,7 +265,9 @@ function successResponse(outcome: Extract<Outcome, { readonly ok: true }>): Resp
 
 /**
  * What /v1 knows of a request besides its input: its Origin, its address,
- * its device cookie and its login cookie. The address is the socket's, when
+ * its device cookie, the browser and the platform that its User-Agent header
+ * tells of, and its login cookie. The header's text stops here: no handler
+ * gets it (auth/device-kind.ts). The address is the socket's, when
  * the server runs on Node, or the proxy's hop of X-Forwarded-For with
  * NORTFOX_TRUST_PROXY (rate-limit.ts); none through app.request, as in most
  * tests. The server listens on IPv6 and IPv4 at once, so the socket gives an
@@ -277,11 +280,13 @@ function factsOf(c: Context<V1Env>, trustProxy: boolean): RequestFacts {
   const origin = headers.get("origin");
   const ipAddress = clientAddress(headers, c.env, trustProxy);
   const device = readCookie(headers, DEVICE_COOKIE);
+  const userAgent = headers.get("user-agent");
   const login = readCookie(headers, LOGIN_COOKIE);
   return {
     ...(origin === null ? {} : { origin }),
     ...(ipAddress === undefined ? {} : { ipAddress }),
     ...(device === undefined ? {} : { device }),
+    ...(userAgent === null ? {} : { deviceKind: deviceKindOf(userAgent) }),
     ...(login === undefined ? {} : { login }),
   };
 }
