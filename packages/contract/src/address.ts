@@ -186,9 +186,9 @@ function domainOf(address: string): string {
   return address.slice(address.lastIndexOf("@") + 1);
 }
 
-/** The check of an address's length in the form the server stores, NFC: at most 254 characters. One that is longer as it is sent has the length's own problem alone. */
+/** The check of an address's length in the form the server stores, NFC: at most 254 characters. One that is longer as it is sent does not come here (addressOf). */
 function storedFits(): z.core.$ZodCheck<string> {
-  return z.refine((address: string) => address.length > EMAIL_MAX || address.normalize("NFC").length <= EMAIL_MAX, {
+  return z.refine((address: string) => address.normalize("NFC").length <= EMAIL_MAX, {
     params: { text: "email-stored-length", data: { maximum: EMAIL_MAX } },
   });
 }
@@ -260,11 +260,16 @@ function formChecks(rules: readonly FormRule[]): z.core.$ZodCheck<string>[] {
   );
 }
 
-/** An address of one mailbox, at most 254 characters, also in NFC, that keeps `rules`, with `pattern` as its published pattern. The schema gives it in NFC, the form the server stores. */
+/**
+ * An address of one mailbox, at most 254 characters, also in NFC, that keeps
+ * `rules`, with `pattern` as its published pattern. The schema gives it in
+ * NFC, the form the server stores. A longer text ends at its length's check,
+ * and is never normalised, as a password that is too long is not.
+ */
 function addressOf(pattern: string, rules: readonly FormRule[]): z.ZodEmail {
   return z
     .email({ pattern: MAILBOX })
-    .max(EMAIL_MAX)
+    .max(EMAIL_MAX, { abort: true })
     .check(noNul(), wellFormed(), storedFits(), ...formChecks(rules))
     .normalize("NFC")
     .meta({ format: "idn-email", pattern });

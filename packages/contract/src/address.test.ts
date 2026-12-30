@@ -16,7 +16,7 @@
 // another control character and a control of the text's direction are
 // refused, with invalid-value, in every field that takes one.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { INVITED_PATTERN, MAILBOX, MAILBOX_PATTERN, emailAddress, foldsAsLowerCase, identityAddress, invitedAddress, localPartInAscii, writtenAsMailed } from "./address.ts";
 import { bodySchema } from "./operation.ts";
@@ -244,6 +244,22 @@ describe("an e-mail address", () => {
 
   it.each([...MAILBOXES, ...WIDE_MAILBOXES])("takes %j, whose domain a mail reaches as it is written", (address) => {
     expect(emailAddress().safeParse(address).success).toBe(true);
+  });
+
+  it.each([emailAddress, identityAddress, invitedAddress])("never puts an address of more than 254 characters in NFC, and says that it is too long: %o", (address) => {
+    const more = "b".repeat(1000);
+    const normalize = vi.spyOn(String.prototype, "normalize");
+    try {
+      for (const long of [`a${more}@example.com`, `anna.lind@a${more}.example.com`, `${"a".repeat(255 - "@example.com".length)}@example.com`, "a".repeat(255), `\0\uD800${more}`]) {
+        const { error } = address().safeParse(long);
+        expect(error?.issues.map(({ code }) => code)).toContain("too_big");
+      }
+      expect(normalize).not.toHaveBeenCalled();
+      expect(address().safeParse(`${"a".repeat(64)}@${LONG_DOMAIN}`).success).toBe(true);
+      expect(normalize).toHaveBeenCalled();
+    } finally {
+      normalize.mockRestore();
+    }
   });
 
   it("names its domain as it is written: the labels in Unicode, or in ASCII, in any letter case", () => {
