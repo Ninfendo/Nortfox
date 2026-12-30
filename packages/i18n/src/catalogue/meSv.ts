@@ -292,7 +292,8 @@ export const meSv = {
   "me.activity.account": "{provider}, {label}",
 
   // Data och integritet (issue #245): the heading and the link are
-  // established. The text is provisional: it says who wrote the notice.
+  // established. The text is provisional: it says who wrote the notice. So
+  // is the last one, in their place when the address could not be read.
   "me.privacy.notice": "Integritetsmeddelande",
   "me.privacy.intro": "Här kan du läsa hur dina personuppgifter behandlas. Integritetsmeddelandet kommer från den som driver den här installationen av NortFox.",
   "me.privacy.read": "Läs hela integritetsmeddelandet",
