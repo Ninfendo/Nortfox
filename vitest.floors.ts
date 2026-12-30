@@ -69,6 +69,7 @@ export const COVERAGE_EXCLUDE: readonly string[] = [
   "apps/server/src/main.ts",
   "apps/server/src/setup-main.ts",
   "apps/server/src/rekey-main.ts",
+  "apps/server/src/load-account-chart-main.ts",
   "apps/server/src/db/migrate-main.ts",
   "apps/web/src/main.tsx",
   "packages/client/scripts/generate.ts",

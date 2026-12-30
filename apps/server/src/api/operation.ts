@@ -54,12 +54,12 @@
 //    the query and the body by the operation's schemas, with the problems the
 //    surface's reader found, and a write's idempotency key when the
 //    operation takes one and the surface passes a key policy
-//    (idempotency.ts). Any problem is one 400 with every field problem. Then
-//    a list's cursor, which must be one this server made for this list and
-//    company; or the offset of its page, which only the compatible surface
-//    gives, and only to a list whose handler takes one (plan 2.6). Any other
-//    offset is a fault of the surface, which throws before the database is
-//    asked.
+//    (idempotency.ts). Any problem is one 400 with the field problems, at
+//    most FIELD_PROBLEMS_MAX of them. Then a list's cursor, which must be one
+//    this server made for this list and company; or the offset of its page,
+//    which only the compatible surface gives, and only to a list whose
+//    handler takes one (plan 2.6). Any other offset is a fault of the
+//    surface, which throws before the database is asked.
 // 4. An operation that runs before sign-in: its handler runs, with no
 //    transaction of the runner's, and its output is checked. It sees the
 //    principal of a session, and none of a token's call: a token is no

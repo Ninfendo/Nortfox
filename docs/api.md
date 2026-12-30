@@ -547,7 +547,7 @@ Every error on `/v1` is problem details (RFC 9457), as `application/problem+json
 - `type` is always `about:blank`, so `title` is the status's phrase.
 - `code` is stable and kebab-case. Programs rely on `code`, never on `detail`.
 - `detail` comes from `packages/i18n`, in the language of the request's person, their Språk (`sv` or `en`, `language` in `updateMe`), by REST and through MCP alike. A request that names no person gets Swedish: a sign-in from a browser with no session, a request before the server knows who sends it, such as one over the limit of its address, and one whose credential names no actor. A sign-in from a browser that has a session gets the language of that session's person. A field problem's `detail` follows the same rule. `title` and `code` never change with the language.
-- `errors` lists every field problem of a 400 `invalid-request`. Each has its own `code`, a `detail`, a `pointer` and, when there are any, its facts in `data`: `expected` (the JSON type the field takes), `minimum`, `maximum`, `allowed` (the values it takes) and `format` (the format a text lacks).
+- `errors` lists the field problems of a 400 `invalid-request`: all of them, or the first 100 when there are more. Each has its own `code`, a `detail`, a `pointer` and, when there are any, its facts in `data`: `expected` (the JSON type the field takes), `minimum`, `maximum`, `allowed` (the values it takes) and `format` (the format a text lacks).
 - `permission` names the permission a 403 `permission-missing` lacks, and `scope` the scope a 403 `scope-missing` lacks.
 - `answer` holds, for a 409 `answer-shown-once`, the first answer to the key without its secret.
 - A rule's refusal, 422, has the rule's `code`, its facts in `data`, and a `pointer` when it is about one field, so a screen can show it on that field.
@@ -566,7 +566,7 @@ A pointer is a JSON Pointer (RFC 6901), in its string form, into the operation's
 - `/idempotencyKey` is the `Idempotency-Key` header on REST and the argument on MCP;
 - `""`, the root, is a body that is not an object.
 
-The registry keeps the names apart, so a pointer is never ambiguous. The same request gives the same problem details by REST and by MCP, with two exceptions. A query name that the operation does not declare is `unknown-parameter` on REST, and `unknown-field` on MCP, where it is an argument. And MCP's SDK drops an argument named `__proto__` before the tool sees it, so MCP neither refuses nor uses it, where REST refuses such a body field with `unknown-field`.
+The registry keeps the names apart, so a pointer is never ambiguous. The same request gives the same problem details by REST and by MCP, with three exceptions. A query name that the operation does not declare is `unknown-parameter` on REST, and `unknown-field` on MCP, where it is an argument. And MCP's SDK drops an argument named `__proto__` before the tool sees it, so MCP neither refuses nor uses it, where REST refuses such a body field with `unknown-field`. And when a request has more than 100 field problems, the two can name different ones: REST names the undeclared query names first, and MCP names them after the declared fields.
 
 ### Codes
 

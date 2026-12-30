@@ -174,7 +174,12 @@ const DECIMAL = /^-?[0-9]+(\.[0-9]+)?$/;
 export function readQuery(url: string, fields: QueryFields, others: "refuse" | "ignore" = "refuse"): QueryRead {
   const given = new Map<string, string[]>();
   for (const [name, text] of new URL(url).searchParams) {
-    given.set(name, [...(given.get(name) ?? []), text]);
+    const texts = given.get(name);
+    if (texts === undefined) {
+      given.set(name, [text]);
+    } else {
+      texts.push(text);
+    }
   }
   const values: Record<string, unknown> = {};
   const problems: FieldIssue[] = [];
