@@ -31,6 +31,7 @@ import {
   type VerificationServer,
 } from "../../../test/bankid-verification.ts";
 import { seeCaches } from "../../../test/cached.ts";
+import { asksToDelete, deleteDialog, deletionServer, showsDeletion } from "../../../test/deletion.ts";
 import { NO_METHODS, SESSION, SIGNED_OUT, deferred, refusal } from "../../../test/fake-client.ts";
 import type { HeldClock } from "../../../test/held-clock.ts";
 import { heldByReact } from "../../../test/in-memory.ts";
@@ -145,12 +146,33 @@ const CHANGES: readonly {
   },
 ];
 
+/** Every dialog that offers the choice, its text in a session from a BankID login, and the one in any other. The deletion's is its own in both, and its order is in privacy/delete.browser.test.tsx. */
+const OFFERED: readonly {
+  readonly what: string;
+  readonly asks: (session?: Session) => Promise<unknown>;
+  readonly itsDialog: typeof dialog;
+  readonly text: string;
+  readonly textOfOthers: string;
+}[] = [
+  ...CHANGES.map(({ what, asks }) => ({ what, asks, itsDialog: dialog, text: EITHER, textOfOthers: "Ange ditt lösenord för att spara ändringen." })),
+  {
+    what: "Radera NortFox ID",
+    asks: async (session = BANKID_SESSION) => {
+      await showsDeletion(deletionServer(session).client(order.operations));
+      await asksToDelete();
+    },
+    itsDialog: deleteDialog,
+    text: t("me.privacy.delete-text"),
+    textOfOthers: t("me.privacy.delete-text"),
+  },
+];
+
 describe("the choice (V2)", () => {
-  it.each(CHANGES)("a BankID session gets it for $what, with the password first and the text that names both", async ({ asks }) => {
+  it.each(OFFERED)("a BankID session gets it for $what, with the password first and the text of such a session", async ({ asks, itsDialog, text }) => {
     await asks();
     await expect.element(password()).toHaveFocus();
     await expect.element(password()).not.toHaveAccessibleDescription();
-    await expect.element(dialog()).toHaveAccessibleDescription(EITHER);
+    await expect.element(itsDialog()).toHaveAccessibleDescription(text);
     await expect.element(choice.bankId()).toBeVisible();
     await expect.element(choice.password()).not.toBeInTheDocument();
     expect(order.calls).toEqual([]);
@@ -204,13 +226,13 @@ describe("the choice (V2)", () => {
   });
 
   it.each(
-    CHANGES.flatMap(({ what, asks }) => (["password-email", "password-personnummer", "oidc"] as const).map((method) => ({ what, asks, method }))),
-  )("any other session sees only the password: $what in a session of $method", async ({ asks, method }) => {
+    OFFERED.flatMap((offered) => (["password-email", "password-personnummer", "oidc"] as const).map((method) => ({ ...offered, method }))),
+  )("any other session sees only the password: $what in a session of $method", async ({ asks, itsDialog, textOfOthers, method }) => {
     await asks({ ...SESSION, method });
     await expect.element(password()).toHaveFocus();
     await expect.element(password()).not.toHaveAccessibleDescription();
-    await expect.element(dialog()).toHaveAccessibleDescription("Ange ditt lösenord för att spara ändringen.");
-    expect(dialog().element().textContent).not.toContain("BankID");
+    await expect.element(itsDialog()).toHaveAccessibleDescription(textOfOthers);
+    expect(itsDialog().element().textContent).not.toContain("BankID");
   });
 
   it("Verifiera med BankID sends nothing: it changes the password's place alone, and the way back is an empty field", async () => {

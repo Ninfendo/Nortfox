@@ -23,7 +23,7 @@ import { CALLBACK, LINK_LOCATION, NEW_PASSWORD, PROVIDERS, callbackOf, card, lin
 import { leaving } from "../../api/navigate.ts";
 
 /** Every write of the table. */
-const WRITES = ["updateMe", "confirmPersonalEmail", "addPersonalIdentityNumber", "changePassword", "updateTwoStep", "enrolTotp", "confirmTotp", "createRecoveryCode", "startOidcLink", "linkOidc", "unlinkOidc"] as const satisfies readonly (keyof Operations)[];
+const WRITES = ["updateMe", "confirmPersonalEmail", "addPersonalIdentityNumber", "changePassword", "updateTwoStep", "enrolTotp", "confirmTotp", "createRecoveryCode", "startOidcLink", "linkOidc", "unlinkOidc", "deleteMe"] as const satisfies readonly (keyof Operations)[];
 
 const MOBILE = "070-174 06 07";
 const NEW_EMAIL = "elin.ny@example.com";
@@ -49,7 +49,7 @@ afterEach(() => {
 
 /** A made-up client that writes down each write as it goes to the server. */
 function writes(session: Session = SESSION, more: Partial<Me> = {}, methods = PROVIDERS): Operations {
-  const client = securityServer(session, { oidcLinks: [linkOf("google", "elin.sten@example.com")], ...more }).client({ ...order.operations, getLoginMethods: () => Promise.resolve(methods) });
+  const client = securityServer(session, { oidcLinks: [linkOf("google", "elin.sten@example.com")], ...more }).client({ ...order.operations, getLoginMethods: () => Promise.resolve(methods), deleteMe: () => Promise.resolve() });
   return new Proxy(client, {
     get(target, name) {
       const call: unknown = Reflect.get(target, name);
@@ -81,9 +81,9 @@ async function proves(at = password(), typed: string = PASSWORD) {
 }
 
 /** Has BankID verify the change of the dialog that is open. */
-async function signsWithBankId() {
+async function signsWithBankId(name?: string) {
   await choosesBankId();
-  await userEvent.click(primary());
+  await userEvent.click(primary(name));
   await expect.element(choice.code()).toBeVisible();
   expect(sent).toEqual([]);
   signs(order);
@@ -151,6 +151,15 @@ const ROWS: readonly Row[] = [
         await gives();
       },
       bodies: [["unlinkOidc", { provider: "google", ...by }]],
+    },
+    {
+      change: `Radera NortFox ID, with ${proof}`,
+      makes: async () => {
+        await shows("/me/privacy", "Radera NortFox ID", writes(session));
+        await userEvent.click(button("Radera NortFox ID"));
+        await gives("Radera NortFox ID");
+      },
+      bodies: [["deleteMe", { confirmation: true, ...by }]],
     },
   ]),
   {
