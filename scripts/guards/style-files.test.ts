@@ -14,13 +14,48 @@
 // ships, so classes that stand beside each other may share a rule: the tests
 // read each class of it by itself.
 
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { build, type Rolldown } from "vite";
+import { promisify } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
 
 const REPOSITORY = fileURLToPath(new URL("../..", import.meta.url)).replaceAll("\\", "/");
 const WEB = `${REPOSITORY}apps/web`;
+
+/** What the tests read of a build: its page, its style files by their names, and each script with what it loads and what it is made of. */
+interface Build {
+  readonly html: string;
+  readonly styles: Readonly<Record<string, string>>;
+  readonly chunks: readonly {
+    readonly fileName: string;
+    readonly isEntry: boolean;
+    readonly imports: readonly string[];
+    readonly dynamicImports: readonly string[];
+    readonly moduleIds: readonly string[];
+    /** The style files that come with it. */
+    readonly css: readonly string[];
+  }[];
+}
+
+/**
+ * Builds the web app and prints it as a Build. It runs in a Node.js process
+ * of its own, as `pnpm build` does: Vite loads the app's config, and the
+ * fonts' plugin with it, with Node.js itself. In the test's process the
+ * coverage of that plugin (packages/ui/scripts/font-licences.ts) would be
+ * counted from two texts of one file, and would miss what its own test runs.
+ */
+const BUILD = `
+import { build } from "vite";
+const [root] = process.argv.slice(1);
+const { output } = await build({ root, configFile: root + "/vite.config.ts", logLevel: "silent", build: { write: false, minify: false, cssMinify: "lightningcss" } });
+const assets = output.filter((file) => file.type === "asset");
+process.stdout.write(JSON.stringify({
+  html: String(assets.find((file) => file.fileName === "index.html").source),
+  styles: Object.fromEntries(assets.filter((file) => file.fileName.endsWith(".css")).map((file) => [file.fileName, String(file.source)])),
+  chunks: output.filter((file) => file.type === "chunk").map(({ fileName, isEntry, imports, dynamicImports, moduleIds, viteMetadata }) => ({ fileName, isEntry, imports, dynamicImports, moduleIds, css: [...viteMetadata.importedCss] })),
+}));
+`;
 
 /** What brings the second file. */
 const SIGNED_IN = ["apps/web/src/companies/companies-page.tsx", "apps/web/src/frame/frame.tsx", "apps/web/src/me/routes.tsx"];
@@ -113,18 +148,13 @@ let second = "";
 let without: string[] = [];
 
 beforeAll(async () => {
-  const built = await build({ root: WEB, configFile: `${WEB}/vite.config.ts`, logLevel: "silent", build: { write: false, minify: false, cssMinify: "lightningcss" } });
-  const { output } = built as Rolldown.RolldownOutput;
-  const chunks = new Map(output.filter((file) => file.type === "chunk").map((chunk) => [chunk.fileName, chunk]));
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "NODE_OPTIONS")), NODE_ENV: "production" };
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", BUILD, WEB], { cwd: REPOSITORY, env, maxBuffer: 64 * 1024 * 1024 });
+  const built = JSON.parse(stdout) as Build;
+  const chunks = new Map(built.chunks.map((chunk) => [chunk.fileName, chunk]));
   // Vite names the second file by the files that bring it, so it is known by what it holds: the app's classes, as the first does.
-  const styles = new Map(
-    output
-      .filter((file) => file.type === "asset" && file.fileName.endsWith(".css"))
-      .map((file) => [file.fileName, String((file as Rolldown.OutputAsset).source)] as const)
-      .filter(([, css]) => inLayer(css, "utilities").length > 0),
-  );
-  const html = output.find((file) => file.fileName === "index.html") as Rolldown.OutputAsset;
-  const firsts = [...styles.keys()].filter((name) => String(html.source).includes(`href="/${name}"`));
+  const styles = new Map(Object.entries(built.styles).filter(([, css]) => inLayer(css, "utilities").length > 0));
+  const firsts = [...styles.keys()].filter((name) => built.html.includes(`href="/${name}"`));
   const seconds = [...styles.keys()].filter((name) => !firsts.includes(name));
   expect([firsts.length, seconds.length], "the style files of the app's classes: those that index.html loads, and the others").toEqual([1, 1]);
   const [name1 = "", name2 = ""] = [...firsts, ...seconds];
@@ -141,7 +171,7 @@ beforeAll(async () => {
     }
     return seen;
   };
-  const bringsSecond = (names: ReadonlySet<string>) => [...names].some((name) => chunks.get(name)?.viteMetadata?.importedCss.has(name2) === true);
+  const bringsSecond = (names: ReadonlySet<string>) => [...names].some((name) => chunks.get(name)?.css.includes(name2) === true);
   const shown = new Set<string>();
   const visit = (name: string) => {
     const files = withImports(name);
