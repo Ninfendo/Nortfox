@@ -47,6 +47,7 @@ import { open, seal } from "./auth/secret-box.ts";
 import { commit, type Database } from "./db/database.ts";
 import { qrContext, startAddressContext } from "./modules/auth/bankid/orders.ts";
 import { requestContext } from "./modules/auth/oidc-login.ts";
+import { counted, inWords } from "./words.ts";
 
 /** The kinds of sealed value that the command moves, as access.sealed_values_to_move names them. */
 export type SealedKind = "totp-secret" | "bankid-qr-start-secret" | "bankid-start-address" | "oidc-code-verifier" | "oidc-authorization-request";
@@ -175,16 +176,6 @@ export async function rekey(database: Database, key: InstallKey, now: () => Date
   return { keyId: key.keyId, moved, unmoved, oldKeys };
 }
 
-/** `count` of a thing, with its name in the singular or the plural. */
-function counted(count: number, one: string, many: string): string {
-  return `${String(count)} ${count === 1 ? one : many}`;
-}
-
-/** The parts of a list, as a sentence joins them: a, b and c. */
-function joined(parts: readonly string[]): string {
-  return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${String(parts.at(-1))}`;
-}
-
 /** What the command prints of a run: one line for the moves, one for each key id whose values did not open, and one for each old key id. */
 export function rekeyReport(outcome: RekeyOutcome): string[] {
   const lines: string[] = [];
@@ -222,7 +213,7 @@ export function rekeyReport(outcome: RekeyOutcome): string[] {
       ];
       const hmac = old.recoveryCodes + old.emailChanges > 0;
       lines.push(
-        `Key id ${id}: ${counted(total, "row still needs", "rows still need")} it: ${joined(parts)}. ` +
+        `Key id ${id}: ${counted(total, "row still needs", "rows still need")} it: ${inWords(parts)}. ` +
           (hmac
             ? `A recovery code or an e-mail code is kept as an HMAC, which only its code makes again. Keep the file of key id ${id} until they are used or have ended, and run the command again.`
             : `Keep the file of key id ${id}, and run the command again.`),
