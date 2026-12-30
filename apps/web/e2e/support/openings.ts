@@ -7,6 +7,7 @@
 // konton of Säkerhet has one of its own: each of its openings loads the page
 // once more, with a made-up provider.
 
+import { PRIVACY_OPENINGS } from "./deletion.ts";
 import { LINKS_OPENINGS } from "./linked-accounts.ts";
 import { PERSONAL_OPENINGS, type Opening } from "./personal.ts";
 import { SECURITY_OPENINGS } from "./security.ts";
@@ -16,4 +17,5 @@ export const OPENED: readonly { readonly section: string; readonly openings: rea
   { section: "Personuppgifter", openings: PERSONAL_OPENINGS },
   { section: "Säkerhet", openings: SECURITY_OPENINGS },
   { section: "Kopplade konton", openings: LINKS_OPENINGS },
+  { section: "Data och integritet", openings: PRIVACY_OPENINGS },
 ];

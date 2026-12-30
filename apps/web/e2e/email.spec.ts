@@ -11,12 +11,10 @@
 // page too: the user menu shows no address (D54). Each test has a person of
 // its own, at example.org. The texts come from the catalogues.
 
-import { ApiError } from "@nortfox/client";
 import { formatInstant } from "@nortfox/i18n";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
-import { newAddress } from "./support/invite.ts";
-import { roomFor } from "./support/pace.ts";
+import { newAddress, signsInWith } from "./support/invite.ts";
 import { expectNoAxeViolations } from "./support/pages.ts";
 import {
   WRONG_PASSWORD,
@@ -38,7 +36,7 @@ import {
 } from "./support/personal.ts";
 import { meTexts, sectionSelect } from "./support/profile.ts";
 import { sidewaysScrollers } from "./support/sideways.ts";
-import { Jar, mailedCode } from "./support/stack.ts";
+import { mailedCode } from "./support/stack.ts";
 
 const { t } = meTexts;
 
@@ -59,20 +57,6 @@ const codeOf = (page: Page) => fieldOf(page, EMAIL, t("recovery.email-code"));
 async function sendCode(page: Page, code: string): Promise<void> {
   await codeOf(page).fill(code);
   await rowOf(page, EMAIL).getByRole("button", { name: t("recovery.verify"), exact: true }).click();
-}
-
-/** Whether the password step of a sign-in takes this address with the person's password. */
-async function signsInWith(identifier: string, password: string): Promise<boolean> {
-  await roomFor(1);
-  try {
-    await new Jar().client().loginWithPassword({ identifier, password });
-    return true;
-  } catch (error) {
-    if (error instanceof ApiError && error.problem?.code === "sign-in-failed") {
-      return false;
-    }
-    throw error;
-  }
 }
 
 test("the new address holds only with the mailed code, and the old one before it; a wrong password begins no change (U3, V1)", async ({ page }) => {
