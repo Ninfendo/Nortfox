@@ -327,6 +327,13 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
           settle();
           list?.chosen();
           onChosen(session);
+        } else {
+          // An earlier try of the company that got no answer is over with this one: no choice that starts from now on counts it.
+          for (const one of earlier) {
+            if (one.to === companyId && one.over !== undefined) {
+              live.delete(one);
+            }
+          }
         }
       };
       /** A read of the session has answered since the choice failed. */

@@ -7,7 +7,8 @@
 // session once behind it. When the session works in the company chosen, the
 // company opens as if the answer had come: from the switcher in its frame,
 // and from the picker's page on Startsida; no failure of the choice is left
-// or carried, and the other tabs hear of it once. When the session works
+// or carried, and the other tabs hear of it once, also when the server has
+// answered another choice of the same company. When the session works
 // where it did, or cannot be read, the failure stays with its "Försök igen",
 // which sends the same key, and the tab reads nothing more by itself. A
 // refusal needs no read, and takes nothing from an earlier try that still waits
@@ -544,18 +545,23 @@ describe("a choice of company that got no answer, when the read does not say tha
   });
 });
 
-describe("two choices of the same company at once, from the switcher and then from Välj företag, that both got no answer (#208)", () => {
-  it.each([
-    ["the later one fails first", ["later", "earlier"]],
-    ["the earlier one fails first", ["earlier", "later"]],
-  ] as const)("opens the company on Startsida, as the later one does, with one read, and tells the other tabs once: %s", async (_case, order) => {
-    const { server, location, heard, reads } = await open("the switcher");
+describe("two choices of the same company at once, from the switcher and then from Välj företag, of which one or both got no answer (#208)", () => {
+  /** B in the switcher, and then B on Välj företag: both run. */
+  async function chooseBTwice(server: Server, location: () => string) {
     await choose("the switcher", COMPANY_B);
     await popover().getByRole("link", { name: t("companies.all") }).click();
     await expect.poll(location).toBe("/companies");
     await choose("Välj företag, from another company", COMPANY_B);
     await expect.poll(() => server.choices.length).toBe(2);
     expect(server.choices[1]?.key).not.toBe(server.choices[0]?.key);
+  }
+
+  it.each([
+    ["the later one fails first", ["later", "earlier"]],
+    ["the earlier one fails first", ["earlier", "later"]],
+  ] as const)("opens the company on Startsida, as the later one does, with one read, and tells the other tabs once: %s", async (_case, order) => {
+    const { server, location, heard, reads } = await open("the switcher");
+    await chooseBTwice(server, location);
     server.choices[0]?.take();
     for (const which of order) {
       expect(reads()).toBe(0);
@@ -567,19 +573,143 @@ describe("two choices of the same company at once, from the switcher and then fr
     expect(heard).toEqual([{ news: "company" }]);
   });
 
-  it("opens the company on Startsida when the later one gets no answer and the earlier one's answer comes after it", async () => {
-    const { server, location, reads } = await open("the switcher");
-    await choose("the switcher", COMPANY_B);
-    await popover().getByRole("link", { name: t("companies.all") }).click();
-    await expect.poll(location).toBe("/companies");
-    await choose("Välj företag, from another company", COMPANY_B);
-    await expect.poll(() => server.choices.length).toBe(2);
+  it("opens the company on Startsida when the later one gets no answer and the earlier one's answer comes after it, and tells the other tabs once", async () => {
+    const { server, location, heard, reads } = await open("the switcher");
+    await chooseBTwice(server, location);
     server.choices[1]?.fail(FAILED());
     await expect.element(failure()).toBeVisible();
     server.choices[0]?.take();
     server.choices[0]?.answer();
     await worksInB(location);
     expect(reads()).toBe(1);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("opens the company on Startsida when the earlier one's answer comes first and the later one gets none, and tells the other tabs once, at that answer", async () => {
+    const { server, location, heard, reads } = await open("the switcher");
+    await chooseBTwice(server, location);
+    server.choices[0]?.take();
+    server.choices[0]?.answer();
+    await settle();
+    // The later one still runs, so the tab waits for it. The other tabs do not.
+    expect(location()).toBe("/companies");
+    expect(heard).toEqual([{ news: "company" }]);
+    server.choices[1]?.fail(FAILED());
+    await worksInB(location);
+    expect(reads()).toBe(1);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("shows the failure of a choice made while the read behind both runs in the company that it finds, since the later one still waits for it", async () => {
+    const { server, location, reads } = await open("the switcher");
+    await chooseBTwice(server, location);
+    server.choices[1]?.fail(FAILED());
+    await expect.element(failure()).toBeVisible();
+    server.choices[0]?.take();
+    const read = server.holdRead();
+    server.choices[0]?.answer();
+    await expect.poll(reads).toBe(1);
+    await choose("Välj företag, from another company", COMPANY_C);
+    await expect.poll(() => server.choices.length).toBe(3);
+    server.choices[2]?.fail(NOT_AVAILABLE());
+    await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+    const [before] = alerts();
+    // The read began before that choice, so it is made again.
+    read.resolve(server.now());
+    await expect.poll(() => before?.isConnected).toBe(false);
+    await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+    await settle();
+    expect(reads()).toBe(2);
+    expect(alerts()).toHaveLength(1);
+  });
+
+  it("shows the failure of a choice made after one of the two was answered in the company that the other one, which still runs, brings", async () => {
+    const { server, location } = await open("Välj företag, from another company");
+    await choose("Välj företag, from another company", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    await page.getByRole("link", { name: t("user-menu.nortfox-id"), exact: true }).click();
+    await page.getByRole("link", { name: `Tillbaka till ${COMPANY.name}`, exact: true }).click();
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(2);
+    await popover().getByRole("link", { name: t("companies.all") }).click();
+    await expect.poll(location).toBe("/companies");
+    await choose("Välj företag, from another company", COMPANY_C);
+    await expect.poll(() => server.choices.length).toBe(3);
+    server.choices[1]?.take();
+    server.choices[1]?.answer();
+    server.choices[2]?.fail(NOT_AVAILABLE());
+    await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+    await choose("Välj företag, from another company", COMPANY_C);
+    await expect.poll(() => server.choices.length).toBe(4);
+    server.choices[3]?.fail(NOT_AVAILABLE());
+    await settle();
+    const [before] = alerts();
+    server.choices[0]?.answer();
+    await expect.poll(() => before?.isConnected).toBe(false);
+    await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+    await settle();
+    expect(alerts()).toHaveLength(1);
+  });
+
+  it.each([
+    ["once, when the session has worked there since", false],
+    ["again, when another tab has chosen another company since", true],
+  ] as const)("stays in the company that the later one's answer opened when the earlier one gets no answer after it, and tells the other tabs %s", async (_what, moved) => {
+    const { server, location, heard, other, reads } = await open("the switcher");
+    await chooseBTwice(server, location);
+    server.choices[1]?.take();
+    server.choices[1]?.answer();
+    await worksInB(location);
+    expect(heard).toEqual([{ news: "company" }]);
+    if (moved) {
+      // The server takes the earlier one only after the other tab's choice. This tab has not read the session meanwhile, since that one still runs.
+      server.move(COMPANY);
+      other.postMessage({ news: "company" });
+      await settle();
+      server.choices[0]?.take();
+    }
+    server.choices[0]?.fail(NO_ANSWER["no answer in 30 seconds"]());
+    await expect.poll(reads).toBe(1);
+    await worksInB(location);
+    expect(reads()).toBe(1);
+    expect(heard).toEqual(moved ? [{ news: "company" }, { news: "company" }] : [{ news: "company" }]);
+  });
+
+  it("goes back to the company, and tells the other tabs again, when the server took the earlier one after a third choice, of another company, that they have heard of since", async () => {
+    const { server, location, heard } = await open("the switcher");
+    await chooseBTwice(server, location);
+    server.choices[1]?.take();
+    server.choices[1]?.answer();
+    await worksInB(location);
+    await openSwitcher(COMPANY_B);
+    await popover().getByRole("option", { name: starting(COMPANY_C) }).click();
+    await expect.poll(() => server.choices.length).toBe(3);
+    server.choices[2]?.take();
+    server.choices[2]?.answer();
+    await expect.element(switcherOf(COMPANY_C)).toBeVisible();
+    await settle();
+    expect(heard).toEqual([{ news: "company" }, { news: "company" }]);
+    server.choices[0]?.take();
+    server.choices[0]?.fail(NO_ANSWER["no answer in 30 seconds"]());
+    await worksInB(location);
+    expect(heard).toEqual([{ news: "company" }, { news: "company" }, { news: "company" }]);
+  });
+
+  it("tells the other tabs again of a later choice of the company that the tab works in, whose answer does not come: the server took the person's permissions anew", async () => {
+    const { server, location, heard, reads } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    server.choices[0]?.take();
+    server.choices[0]?.answer();
+    await worksInB(location);
+    await openSwitcher(COMPANY_B);
+    await popover().getByRole("option", { name: starting(COMPANY_B) }).click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    server.choices[1]?.fail(FAILED());
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await worksInB(location);
+    expect(reads()).toBe(1);
+    expect(heard).toEqual([{ news: "company" }, { news: "company" }]);
   });
 });
 
@@ -599,6 +729,12 @@ describe("a choice of company that got no answer, once the reads behind the tab'
     await popover().getByRole("option", { name: starting(company) }).click();
     await expect.poll(() => server.choices.length).toBe(made + 1);
     return server.choices[made];
+  }
+
+  /** A choice in the switcher of COMPANY's frame, which the test opens first. */
+  async function openAndChoose(server: Server, company: Company) {
+    await openSwitcher(COMPANY);
+    return chooseNext(server, company);
   }
 
   /** Another tab chooses a company, and this one follows. */
@@ -692,6 +828,78 @@ describe("a choice of company that got no answer, once the reads behind the tab'
     await userEvent.keyboard("{Escape}");
     chooseElsewhere(server, other, COMPANY_B);
     await showsNoFailureInB();
+  });
+
+  it.each(["is refused, and the tab's return finds the company", "is answered while that choice runs"] as const)("also once a second try has brought one, which %s: the next choice's failure stays behind when another tab chooses the company again", async (end) => {
+    const { server, other } = await open("the switcher");
+    // The server took B, and the read behind it fails, so B's first try has not heard of it.
+    const read = await loseAnswer(server, "the switcher");
+    read.reject(FAILED());
+    await settle();
+    await retry().click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    if (end === "is answered while that choice runs") {
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+      await openSwitcher(COMPANY);
+      const chosen = await chooseNext(server, COMPANY_C);
+      server.choices[1]?.answer();
+      await settle();
+      chosen?.fail(NOT_AVAILABLE());
+    } else {
+      server.choices[1]?.fail(TOO_MANY());
+      await expect.element(failure()).toHaveTextContent(t("problem.too-many-requests"));
+      const chosen = await chooseNext(server, COMPANY_C);
+      chosen?.fail(NOT_AVAILABLE());
+      await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+      await userEvent.keyboard("{Escape}");
+      window.dispatchEvent(new Event("focus"));
+    }
+    // The move is B's, so C's failure comes with it, this once.
+    await expect.element(switcherOf(COMPANY_B)).toBeVisible();
+    await settle();
+    await openSwitcher(COMPANY_B);
+    await expect.element(popover().getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    await userEvent.keyboard("{Escape}");
+    chooseElsewhere(server, other, COMPANY);
+    await expect.element(switcherOf(COMPANY)).toBeVisible();
+    await settle();
+    await openSwitcher(COMPANY);
+    const refused = await chooseNext(server, COMPANY_C);
+    refused?.fail(NOT_AVAILABLE());
+    await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+    await userEvent.keyboard("{Escape}");
+    chooseElsewhere(server, other, COMPANY_B);
+    await showsNoFailureInB();
+  });
+
+  it("also when the server has answered a choice of a third company meanwhile, from which another tab then moved the session back", async () => {
+    const { server, other, reads } = await open("the switcher");
+    const toC = await openAndChoose(server, COMPANY_C);
+    server.holdRead().reject(FAILED());
+    toC?.fail(FAILED());
+    await expect.element(failure()).toBeVisible();
+    await settle();
+    // B, and then the frame's own company from the switcher opened again, while B runs.
+    const toB = await chooseNext(server, COMPANY_B);
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    const last = await openAndChoose(server, COMPANY);
+    toB?.take();
+    toB?.answer();
+    await settle();
+    server.move(COMPANY);
+    last?.fail(TOO_MANY());
+    await expect.element(failure()).toHaveTextContent(t("problem.too-many-requests"));
+    await expect.poll(reads).toBe(2);
+    await settle();
+    await userEvent.keyboard("{Escape}");
+    chooseElsewhere(server, other, COMPANY_C);
+    await expect.element(switcherOf(COMPANY_C)).toBeVisible();
+    await settle();
+    await switcherOf(COMPANY_C).click();
+    await expect.element(popover().getByRole("option", { name: starting(COMPANY_B) })).toBeVisible();
+    expect(alerts()).toEqual([]);
   });
 
   it.each(["before that choice started", "while that choice ran"] as const)("nor does one that the server refused %s, when the read behind that choice finds its company, which another tab has chosen", async (when) => {
@@ -896,6 +1104,20 @@ describe("two choices of company at once, of which one got no answer (#208)", ()
     await settle(200);
     await expect.element(switcherOf(COMPANY_C)).toBeVisible();
     expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("opens the earlier one's company, and tells the other tabs of it too, when the server took it after the later one, whose answer they have heard of", async () => {
+    const { server, location, heard } = await open("the switcher");
+    await chooseBThenC(server);
+    server.choices[1]?.take();
+    server.choices[1]?.answer();
+    await expect.element(switcherOf(COMPANY_C)).toBeVisible();
+    await settle();
+    expect(heard).toEqual([{ news: "company" }]);
+    server.choices[0]?.take();
+    server.choices[0]?.fail(NO_ANSWER["no answer in 30 seconds"]());
+    await worksInB(location);
+    expect(heard).toEqual([{ news: "company" }, { news: "company" }]);
   });
 
   it("tells nothing of an earlier choice whose company the session does not work in, and leaves its failure behind", async () => {

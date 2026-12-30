@@ -896,14 +896,14 @@ describe("the other tabs", () => {
 
   it("tells the other tabs of a sign-in, a choice and a logout, and never hears its own news", async () => {
     let signedIn = false;
-    const { getSession } = await renderTab(() => (signedIn ? Promise.resolve(SESSION) : Promise.reject(SIGNED_OUT())));
+    const { getSession } = await renderTab(() => (signedIn ? Promise.resolve(SESSION) : Promise.reject(SIGNED_OUT())), () => Promise.resolve(SESSION_IN_B));
     const other = anotherTab();
     signedIn = true;
     await api?.signedIn();
     await expect.poll(() => other.heard).toEqual([{ news: "signed-in" }]);
-    api?.chose(SESSION_IN_COMPANY);
+    choose?.(COMPANY_B.id);
     await expect.poll(() => other.heard).toEqual([{ news: "signed-in" }, { news: "company" }]);
-    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: SESSION_IN_COMPANY });
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: SESSION_IN_B });
     api?.loggedOut();
     await expect.poll(() => other.heard).toEqual([{ news: "signed-in" }, { news: "company" }, { news: "signed-out" }]);
     await expect.poll(shownStatus).toBe("signed-out");

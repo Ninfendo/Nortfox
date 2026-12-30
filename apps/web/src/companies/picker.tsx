@@ -50,8 +50,10 @@
 // the lists at once, where it names no company and the leave's confirmation
 // stands right there; and under a row when the lists, read again, have no row
 // of the company and say the same. Any other leave ends nothing, so nobody
-// misses the refusal, which goes above the lists when its row goes. The
-// confirmation of a leave goes when the person's next choice starts, so no
+// misses the refusal, which goes above the lists when its row goes. It stays
+// there when a search ends, though the rows from before the search may hold one
+// of the company until the lists have been read again. The confirmation of a
+// leave goes when the person's next choice starts, so no
 // search brings a refusal of that choice under it. A leave that ends after the
 // choice started, before its refusal has come or while it shows, confirms all
 // the same: then the refusal can stand right under the words about another
@@ -168,8 +170,10 @@ interface ShownLists {
  * stays, and what stood at a row has gone with it. While the lists are read
  * again, what stood at a row that has gone waits for the other list, and a
  * refusal that says that the person is not in the company any more, once it
- * has shown, for lists that failed too. That refusal has no place any more
- * above the lists once a leave that started after it had shown has succeeded.
+ * has shown, for lists that failed too. Above the lists that refusal stays
+ * while they are read again after a search, whatever rows they show meanwhile,
+ * and it has no place there any more once a leave that started after it had
+ * shown has succeeded.
  */
 function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, readAgain, failed, lastLeave }: ShownLists, was: Place | undefined): Place {
   const has = (at: string | undefined) => rows.some((row) => row.key === at);
@@ -186,6 +190,10 @@ function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, rea
     }
     if (here && (kept.at === ABOVE_LISTS || has(kept.at) || loading || readAgain || (shown !== undefined && failed))) {
       return kept.at;
+    }
+    // The search has changed, and its rows may be from before the refusal.
+    if (kept?.at === ABOVE_LISTS && shown !== undefined && readAgain) {
+      return ABOVE_LISTS;
     }
     const row = has(key) ? key : rows.find(({ choice }) => choice.company.id === companyId)?.key;
     return row ?? ABOVE_LISTS;

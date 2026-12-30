@@ -22,10 +22,11 @@
 // taken; nor a refusal that says that the person is not in the company any
 // more, once it has shown and is over: the person has left another company
 // since, by a leave that started after it had shown, and the refusal stood above
-// the lists, or the lists say so too. The confirmation of a leave from before a
-// choice goes as the choice starts, so no search brings a refusal of it under
-// that. The first tests of the
-// carry are in switch.browser.test.tsx. The companies are made up, and so is
+// the lists, or the lists say so too. That refusal goes back to no row that a
+// search which ends shows from before it. The confirmation of a leave from
+// before a choice goes as the choice starts, so no search brings a refusal of
+// it under that, and stays when a choice that ran already ends. The first tests
+// of the carry are in switch.browser.test.tsx. The companies are made up, and so is
 // the server, which moves Senaste with each choice that it takes.
 
 import type { Company, Session } from "@nortfox/client";
@@ -1305,16 +1306,84 @@ describe("the place of a choice's failure on the picker's page when its row has 
     expect(alerts()).toEqual([]);
   });
 
-  it("keeps a leave's confirmation when a click on a row starts no choice, since one runs", async () => {
+  it.each(["is refused", "fails"] as const)("keeps a leave's confirmation when a click on a row starts no choice, since one runs, and when that one %s", async (end) => {
     const server = madeUpServer(FOUR);
     await open(server, "/companies");
     await buttonIn(all(), COMPANY_C).click();
     await leaveFrom(all(), COMPANY_D);
     await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    const status = confirmation(COMPANY_D).element();
     await buttonIn(all(), COMPANY_B).click();
     await settle();
     expect(server.choices).toHaveLength(1);
     await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    // Each text that the status has from now on: a screen reader may not have said the first one yet.
+    const texts: (string | null)[] = [];
+    const watch = new MutationObserver(() => {
+      texts.push(status.textContent);
+    });
+    watch.observe(status, { childList: true, characterData: true, subtree: true });
+    onTestFinished(() => {
+      watch.disconnect();
+    });
+    if (end === "is refused") {
+      server.choices[0]?.refuse();
+    } else {
+      server.choices[0]?.fail();
+    }
+    await expect.element(rowIn(all(), COMPANY_C).getByRole("alert").getByText(end === "is refused" ? t("companies.not-available") : t("companies.choose-failed"))).toBeVisible();
+    await settle();
+    await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    expect(confirmation(COMPANY_D).element()).toBe(status);
+    expect(texts).toEqual([]);
+  });
+
+  it.each(ORDERS)("that says that the person is not in the company any more stays above the lists, and is heard there once, when a search that took its row away ends, and Senaste, not read again yet, still has the row (#299): %s", async (_order, order) => {
+    const server = madeUpServer(FOUR, [COMPANY, COMPANY_D, COMPANY_C]);
+    await open(server, "/companies");
+    await buttonIn(recent(), COMPANY_C).click();
+    server.lose(COMPANY_C);
+    server.choices[0]?.refuse();
+    await expect.element(rowIn(recent(), COMPANY_C).getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    const heard = said();
+    await search().fill("My");
+    await expect.poll(() => standsAboveTheLists(alerts()[0])).toBe(true);
+    const [refused] = alerts();
+    const holds = { recent: deferred<undefined>(), all: deferred<undefined>() };
+    server.lists.recent = holds.recent.promise;
+    server.lists.all = holds.all.promise;
+    await search().fill("");
+    await expect.element(buttonIn(recent(), COMPANY_C)).toBeVisible();
+    for (const list of order) {
+      await settle();
+      expect(alerts()).toEqual([refused]);
+      holds[list].resolve(undefined);
+    }
+    await expect.poll(() => page.getByRole("button", { name: starting(COMPANY_C.name) }).elements().length).toBe(0);
+    await settle();
+    expect(alerts()).toEqual([refused]);
+    expect(standsAboveTheLists(refused)).toBe(true);
+    expect(heard).toEqual([refused]);
+    // With no leave the refusal stays, and the next one ends it.
+    delete server.lists.recent;
+    delete server.lists.all;
+    await leaveFrom(all(), COMPANY_D);
+    await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    expect(alerts()).toEqual([]);
+  });
+
+  it("that says that the person is not in the company any more goes from above the lists to the company's row when a new search finds it, since the person has got the company back", async () => {
+    // The lists hold C all the while: as the server refuses the choice, the person is not in it.
+    const server = madeUpServer(FOUR, [COMPANY, COMPANY_D, COMPANY_C]);
+    await open(server, "/companies");
+    await buttonIn(recent(), COMPANY_C).click();
+    server.choices[0]?.refuse();
+    await expect.element(rowIn(recent(), COMPANY_C).getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    await search().fill("My");
+    await expect.poll(() => standsAboveTheLists(alerts()[0])).toBe(true);
+    await search().fill("Nummer");
+    await expect.element(rowIn(all(), COMPANY_C).getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    expect(alerts()).toHaveLength(1);
   });
 
   it.each(["is taken", "is refused"] as const)("that says that the person is not in the company any more stays above the lists when a leave that ran before it showed %s, and ends with the next leave (#299)", async (end) => {
