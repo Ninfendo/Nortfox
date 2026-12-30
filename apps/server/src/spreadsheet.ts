@@ -15,10 +15,12 @@
 //
 // It reads what a spreadsheet program shows: the workbook, the sheet and the
 // list of shared texts that the file's relations name, whatever other parts
-// it holds, and in each of them the elements of the part's own namespace. And
-// it refuses what such a program keeps and does not show: a hidden sheet or
-// row, and a value in a hidden column or under a merged cell. A row or a
-// column that is less than a pixel high or wide does not show either.
+// it holds, and in each of them the elements of the part's own namespace,
+// whatever their prefix. White space first or last in a text is no part of it
+// when the file does not say to keep it. And it refuses what such a program
+// keeps and does not show: a hidden sheet or row, and a value in a hidden
+// column or under a merged cell. A row or a column that is less than a pixel
+// high or wide does not show either.
 //
 // The file may be damaged, or made to do harm. So each size and each offset
 // is checked before it is used, both headers of a part must agree, a part is
@@ -295,12 +297,37 @@ type Attributes = ReadonlyMap<string, string>;
  * element that it is or stands in: /worksheet/sheetData/row, by the names
  * without their prefixes. An element of another namespace than the part's
  * root has its whole name there, after a colon: /worksheet/:x14ac:row. So it
- * has no path that the reader knows.
+ * has no path that the reader knows. `keepsSpace` is whether the white space
+ * first and last in the element's text is a part of it (xml:space).
  */
 type XmlToken =
   | { readonly kind: "start"; readonly path: string; readonly parent: string; readonly name: string; readonly attributes: Attributes }
   | { readonly kind: "text"; readonly path: string; readonly text: string }
-  | { readonly kind: "end"; readonly path: string };
+  | { readonly kind: "end"; readonly path: string; readonly keepsSpace: boolean };
+
+/** An element that is open. */
+interface OpenElement {
+  /** Its name as it is written. */
+  readonly written: string;
+  readonly path: string;
+  readonly keepsSpace: boolean;
+  /** The prefixes that it gives a namespace. The empty one is that of the names with no prefix. */
+  readonly prefixes: readonly string[];
+}
+
+/** The namespace of a spreadsheet's parts, and the one that they have in the strict form of the format. A spreadsheet program reads each as the other, also in one part. */
+const SPREADSHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+const STRICT_SPREADSHEET = "http://purl.oclc.org/ooxml/spreadsheetml/main";
+
+function namespaceOf(value: string): string {
+  return value === STRICT_SPREADSHEET ? SPREADSHEET : value;
+}
+
+/** The attribute that gives the names with no prefix a namespace, and how the one for a prefix starts. */
+const XMLNS = "xmlns";
+
+/** The elements that say what a file holds and what of it shows, but for those inside sheetData and a list of texts, where the reader refuses all that it does not know (INSIDE). */
+const LOOKED_FOR: ReadonlySet<string> = new Set(["sheets", "sheet", "sheetFormatPr", "cols", "col", "sheetData", "mergeCells", "mergeCell"]);
 
 const NAME = /[^\s=/<>"']+/y;
 const ATTRIBUTE = /\s+([^\s=/<>"']+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
@@ -351,10 +378,33 @@ function* tokensOf(name: string, xml: string): Generator<XmlToken, void, undefin
     const found = xml.indexOf(mark, from);
     return found === -1 ? broken() : found + mark.length;
   };
-  // The elements that are open: the name of each as it is written, and its path.
-  const open: { readonly written: string; readonly path: string }[] = [];
-  // The root's prefix, and the namespace that it stands for.
-  let root: { readonly prefix: string; readonly namespace: string | undefined } | undefined;
+  const open: OpenElement[] = [];
+  // The part's own namespace, which is its root's.
+  let own: string | undefined;
+  // Whether each prefix stands for that namespace, by each element that is open and says what the prefix stands for. The innermost is last, and it counts.
+  const scopes = new Map<string, boolean[]>();
+  /** Takes in what an element that starts says of prefixes, and gives those. A namespace is compared here alone, and not for each element that has its prefix: it may be a text of megabytes. */
+  const enter = (attributes: Attributes): string[] => {
+    const prefixes: string[] = [];
+    for (const [key, value] of attributes) {
+      if (key === XMLNS || key.startsWith(`${XMLNS}:`)) {
+        const prefix = key.slice(XMLNS.length + 1);
+        const scope = scopes.get(prefix) ?? [];
+        scope.push(namespaceOf(value) === own);
+        scopes.set(prefix, scope);
+        prefixes.push(prefix);
+      }
+    }
+    return prefixes;
+  };
+  /** Forgets what an element that ends said of these prefixes. */
+  const leave = (prefixes: readonly string[]): void => {
+    for (const prefix of prefixes) {
+      scopes.get(prefix)?.pop();
+    }
+  };
+  /** Whether a prefix stands for the part's own namespace. One that no element says anything of is not whole XML, but for the empty one. */
+  const isOwn = (prefix: string): boolean => scopes.get(prefix)?.at(-1) ?? (prefix === "" ? own === "" : broken());
   let roots = 0;
   let at = 0;
   while (at < xml.length) {
@@ -383,11 +433,13 @@ function* tokensOf(name: string, xml: string): Generator<XmlToken, void, undefin
       refuse(`${name} holds a DOCTYPE, which the command does not read.`);
     } else if (xml.startsWith("</", at)) {
       const end = after(">", at);
-      if (open.pop()?.written !== xml.slice(at + 2, end - 1).trimEnd()) {
-        broken();
+      const element = open.pop();
+      if (element?.written !== xml.slice(at + 2, end - 1).trimEnd()) {
+        return broken();
       }
       at = end;
-      yield { kind: "end", path };
+      leave(element.prefixes);
+      yield { kind: "end", path, keepsSpace: element.keepsSpace };
     } else {
       NAME.lastIndex = at + 1;
       const written = NAME.exec(xml)?.[0] ?? broken();
@@ -416,15 +468,21 @@ function* tokensOf(name: string, xml: string): Generator<XmlToken, void, undefin
       }
       const colon = written.indexOf(":");
       const prefix = written.slice(0, Math.max(0, colon));
-      const namespace = attributes.get(prefix === "" ? "xmlns" : `xmlns:${prefix}`);
-      root ??= { prefix, namespace };
-      const local = prefix === root.prefix && (namespace ?? root.namespace) === root.namespace ? written.slice(colon + 1) : `:${written}`;
-      const own = `${path}/${local}`;
+      own ??= namespaceOf(attributes.get(prefix === "" ? XMLNS : `${XMLNS}:${prefix}`) ?? "");
+      const prefixes = enter(attributes);
+      const local = isOwn(prefix) ? written.slice(colon + 1) : `:${written}`;
+      if (LOOKED_FOR.has(local) && path.includes("/:")) {
+        // Such as a choice between two forms, of which a spreadsheet program reads one.
+        otherForm(`${name} holds a ${local} element in a form that the command does not read.`);
+      }
+      const space = attributes.get("xml:space");
+      const element = { written, path: `${path}/${local}`, prefixes, keepsSpace: space === undefined ? open.at(-1)?.keepsSpace === true : space === "preserve" };
       roots += path === "" ? 1 : 0;
-      yield { kind: "start", path: own, parent: path, name: local, attributes };
+      yield { kind: "start", path: element.path, parent: path, name: local, attributes };
       if (empty) {
-        yield { kind: "end", path: own };
-      } else if (open.push({ written, path: own }) > DEPTH_MAX) {
+        leave(prefixes);
+        yield { kind: "end", path: element.path, keepsSpace: element.keepsSpace };
+      } else if (open.push(element) > DEPTH_MAX) {
         broken();
       }
     }
@@ -517,12 +575,13 @@ function oneSheet(sheets: readonly Attributes[]): Attributes {
 function sheetName(workbook: { readonly name: string; readonly xml: string }, relations: readonly Relation[]): string {
   const sheet = oneSheet(elementsAt(workbook.name, workbook.xml, "/workbook/sheets/sheet"));
   // The relation's id has the prefix that the workbook gives the relations' namespace, most often r:id.
-  const ids: readonly (string | undefined)[] = [...sheet].filter(([key]) => key.endsWith(":id")).map(([, id]) => id);
-  const [relation, ...others] = relations.filter(({ id }) => ids.includes(id));
-  if (ids.length !== 1 || others.length > 0 || relation?.type !== "worksheet" || relation.part === undefined) {
+  const [id, ...more] = [...sheet].filter(([key]) => key.endsWith(":id")).map(([, value]) => value);
+  if (id === undefined || more.length > 0) {
+    // Before the relations are looked through: a file may have half a million of both.
     return noSheet();
   }
-  return relation.part;
+  const [relation, ...others] = relations.filter((each) => each.id === id);
+  return others.length > 0 || relation?.type !== "worksheet" || relation.part === undefined ? noSheet() : relation.part;
 }
 
 function noSheet(): never {
@@ -545,6 +604,9 @@ const CELL = `${ROW}/c`;
 const VALUE = `${CELL}/v`;
 const FORMULA = `${CELL}/f`;
 const INLINE_TEXT = `${CELL}/is`;
+
+/** The parts of a text: the text itself, or one of its runs. */
+const TEXT_PARTS: readonly string[] = [SHARED_TEXT, INLINE_TEXT].flatMap((path) => [`${path}/t`, `${path}/r/t`]);
 
 /** What may stand inside each element that holds the texts and the values, by its path. In any other element, the reader passes by what it does not know. */
 const INSIDE: ReadonlyMap<string, readonly string[]> = new Map([
@@ -579,26 +641,61 @@ function textValue(text: string): CellValue {
   return { value: text, escaped: ESCAPE.test(text), blank: text.trim() === "" };
 }
 
-/** Refuses a value that is longer than a cell can hold. `place` starts the sentence about it. */
-function checkLength(value: string, place: string): void {
-  if (value.length > MOST_TEXT) {
-    refuse(`${place} more than ${String(MOST_TEXT)} characters, which is more than a cell can hold.`);
+/** The white space that XML has: a space, a tab, a line feed and a carriage return. */
+const XML_SPACE = " \t\n\r";
+
+/** A text without the white space first and last in it. It goes over that once from each end, however much there is. */
+function withoutOuterSpace(text: string): string {
+  let [from, to] = [0, text.length];
+  while (from < to && XML_SPACE.includes(text.charAt(from))) {
+    from += 1;
+  }
+  while (to > from && XML_SPACE.includes(text.charAt(to - 1))) {
+    to -= 1;
+  }
+  return text.slice(from, to);
+}
+
+/** A value as it is read, from one element or from the parts of a text, each in a t of its own. */
+class WrittenValue {
+  /** The parts that have ended, and the one that has not. */
+  #ended = "";
+  #part = "";
+
+  /** Adds what stands in the part. It refuses a value that is longer than a cell can hold: `place` starts the sentence about it. */
+  add(text: string, place: string): void {
+    this.#part += text;
+    if (this.#ended.length + this.#part.length > MOST_TEXT) {
+      refuse(`${place} more than ${String(MOST_TEXT)} characters, which is more than a cell can hold.`);
+    }
+  }
+
+  /** Ends the part. A spreadsheet program shows no white space first or last in one that does not say to keep it. */
+  end(keepsSpace: boolean): void {
+    this.#ended += keepsSpace ? this.#part : withoutOuterSpace(this.#part);
+    this.#part = "";
+  }
+
+  /** The value, once each part of it has ended. */
+  get text(): string {
+    return this.#ended;
   }
 }
 
 /** The texts that the cells share, in their order, from the part `name`. */
 function sharedTexts(name: string, xml: string): CellValue[] {
   const texts: CellValue[] = [];
-  let text = "";
+  let written = new WrittenValue();
   for (const token of tokensOf(name, xml)) {
     if (token.kind === "end") {
-      if (token.path === SHARED_TEXT) {
-        texts.push(textValue(text));
-        text = "";
+      if (TEXT_PARTS.includes(token.path)) {
+        written.end(token.keepsSpace);
+      } else if (token.path === SHARED_TEXT) {
+        texts.push(textValue(written.text));
+        written = new WrittenValue();
       }
-    } else if (token.kind === "text" && (token.path === `${SHARED_TEXT}/t` || token.path === `${SHARED_TEXT}/r/t`)) {
-      text += token.text;
-      checkLength(text, `${name} holds a text of`);
+    } else if (token.kind === "text" && TEXT_PARTS.includes(token.path)) {
+      written.add(token.text, `${name} holds a text of`);
     } else {
       checkKnown(name, token);
     }
@@ -630,17 +727,17 @@ const PLACE = /^([A-Z]{1,3})([1-9][0-9]{0,6})$/;
 /** A number as a spreadsheet writes it. */
 const NUMBER = /^-?[0-9]+(?:\.[0-9]+)?(?:[Ee][+-]?[0-9]+)?$/;
 
-/** A cell that is being read: where it is, its type, whether it has a value, and the value as it is written. */
+/** A cell that is being read: where it is, its type, whether it has a value, and the value. */
 interface OpenCell {
   readonly place: string;
   readonly column: string;
   readonly type: string;
+  readonly value: WrittenValue;
   filled: boolean;
-  value: string;
 }
 
 /** The value of a cell, from its type and its value as it is written. */
-function valueOf({ place, type, value }: OpenCell, texts: readonly CellValue[]): CellValue {
+function valueOf({ place, type, value: { text: value } }: OpenCell, texts: readonly CellValue[]): CellValue {
   if (type === "n") {
     const number = Number(value);
     return NUMBER.test(value) && Number.isFinite(number) ? { value: number, escaped: false, blank: false } : noValue(place);
@@ -813,7 +910,7 @@ function cellAt(attributes: Attributes, row: number, before: string): OpenCell {
   if (Number(number) !== row || column.length < before.length || (column.length === before.length && column <= before)) {
     outOfOrder();
   }
-  return { place, column, type: attributes.get("t") ?? "n", filled: false, value: "" };
+  return { place, column, type: attributes.get("t") ?? "n", value: new WrittenValue(), filled: false };
 }
 
 function outOfOrder(): never {
@@ -833,18 +930,20 @@ function sheetRows(name: string, xml: string, texts: readonly CellValue[]): Shee
   const filled: FilledCell[] = [];
   let row = 0;
   let cells = new Map<string, string | number>();
-  let cell: OpenCell = { place: "", column: "", type: "", filled: false, value: "" };
+  let cell: OpenCell = { place: "", column: "", type: "", value: new WrittenValue(), filled: false };
   for (const token of tokensOf(name, xml)) {
     const { path } = token;
     if (token.kind === "text") {
-      if (path === VALUE || path === `${INLINE_TEXT}/t` || path === `${INLINE_TEXT}/r/t`) {
-        cell.value += token.text;
-        checkLength(cell.value, `Cell ${cell.place} holds`);
+      if (path === VALUE || TEXT_PARTS.includes(path)) {
+        cell.value.add(token.text, `Cell ${cell.place} holds`);
       } else {
         checkKnown(name, token);
       }
     } else if (token.kind === "end") {
-      if (path === CELL && cell.filled) {
+      if (path === VALUE || TEXT_PARTS.includes(path)) {
+        // White space beside a number is not taken away: no spreadsheet program writes it, and the number is then refused.
+        cell.value.end(path === VALUE || token.keepsSpace);
+      } else if (path === CELL && cell.filled) {
         const { value, blank } = valueOf(cell, texts);
         cells.set(cell.column, value);
         if (!blank) {

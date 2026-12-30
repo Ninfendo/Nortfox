@@ -12,8 +12,7 @@
 // give cells, rows and account numbers, and never a name (chart-file.ts).
 
 import { accountDescription } from "@nortfox/contract";
-import type { z } from "zod";
-import { faultsOf, type ChartAccount } from "./account-chart-format.ts";
+import { codePointOf, faultsOf, type ChartAccount } from "./account-chart-format.ts";
 import { ChartFileRefusal } from "./chart-file.ts";
 import type { SheetRow } from "./spreadsheet.ts";
 import { MOST_NAMED, firstInWords } from "./words.ts";
@@ -65,6 +64,9 @@ const GROUP = /^[0-9]{2}$/u;
 
 const DESCRIPTION = accountDescription();
 
+/** A character that is no plain printable one. Many of them do not show, such as the zero-width space, which a text that was copied from a web page may hold. */
+const NOT_PLAIN = /[^\x20-\x7E]/gu;
+
 /** `look`, which is done once for each text: many cells of a file may share one long text. */
 function onceEach<T>(look: (text: string) => T): (text: string) => T {
   const seen = new Map<string, { readonly answer: T }>();
@@ -83,15 +85,35 @@ function onOneLine(name: string): string {
   return name.replace(/\s+/gu, (space) => (/[\r\n]/u.test(space) ? " " : space));
 }
 
-/** An account's name as the chart has it, or what is wrong with it. */
+/** An account's name as the chart has it, and what is wrong with it. Each fault is the end of a sentence that starts with the cell, as " is missing.": many cells may share the name. */
 interface ReadName {
   readonly description: string;
-  readonly error: z.ZodError | undefined;
+  readonly faults: readonly string[];
 }
 
 function readName(name: string): ReadName {
   const description = onOneLine(name);
-  return { description, error: DESCRIPTION.safeParse(description, { reportInput: true }).error };
+  const { error } = DESCRIPTION.safeParse(description, { reportInput: true });
+  return { description, faults: error === undefined ? [] : faultsOf(error, () => "") };
+}
+
+/** An account's digits and whether it has the mark for K2, or why the text is no account, as the end of such a sentence. */
+type ReadNumber = { readonly digits: string; readonly marked: boolean } | { readonly fault: string };
+
+function readNumber(text: string): ReadNumber {
+  const [, digits, mark] = ACCOUNT.exec(text.trim()) ?? [];
+  if (digits !== undefined) {
+    return { digits, marked: mark !== undefined };
+  }
+  // The number that a spreadsheet program shows, when what is wrong with it does not show. Then the operator is told what it is.
+  const shown = text.replace(NOT_PLAIN, "").trim();
+  const count = shown === text.trim() ? undefined : ACCOUNT.test(shown) ? "four" : GROUP.test(shown) ? "two" : undefined;
+  return {
+    fault:
+      count === undefined
+        ? " is no account: four digits, with or without a # after them."
+        : ` is no account: it holds ${firstInWords([...new Set(text.match(NOT_PLAIN))].map(codePointOf))} beside its ${count} digits. Type the number again.`,
+  };
 }
 
 /** The questions that the reader asks of a cell's text, each asked once for each text. */
@@ -99,8 +121,9 @@ function looks() {
   return {
     /** Whether the text is nothing: only white space. */
     isBlank: onceEach((text) => text.trim() === ""),
-    /** An account's digits and its mark, with the whole of it first; nothing when it is no account. */
-    account: onceEach((text): readonly (string | undefined)[] => ACCOUNT.exec(text.trim()) ?? []),
+    /** Whether the text is that of an account group: two digits. */
+    isGroup: onceEach((text) => GROUP.test(text.trim())),
+    account: onceEach(readNumber),
     name: onceEach(readName),
   };
 }
@@ -115,11 +138,11 @@ interface FilledRow {
   readonly isGroup: boolean;
 }
 
-function filled({ number, cells }: SheetRow, { isBlank }: Looks): FilledRow {
+function filled({ number, cells }: SheetRow, { isBlank, isGroup }: Looks): FilledRow {
   return {
     number,
     cells: new Map([...cells].filter(([, value]) => typeof value === "number" || !isBlank(value))),
-    isGroup: GROUP.test(String(cells.get("A") ?? "").trim()),
+    isGroup: isGroup(String(cells.get("A") ?? "")),
   };
 }
 
@@ -131,9 +154,9 @@ function placeIn(row: number, cells: Cells, [numberColumn, nameColumn]: (typeof 
   if (value === undefined) {
     return name === undefined ? [] : [`Cell ${nameCell} holds something, and cell ${numberCell} no account.`];
   }
-  const [, digits, mark] = look.account(String(value));
-  if (digits === undefined) {
-    return [`Cell ${numberCell} is no account: four digits, with or without a # after them.`];
+  const account = look.account(String(value));
+  if ("fault" in account) {
+    return [`Cell ${numberCell}${account.fault}`];
   }
   if (name === undefined) {
     return [`Cell ${numberCell} holds an account, and cell ${nameCell} no name.`];
@@ -141,16 +164,17 @@ function placeIn(row: number, cells: Cells, [numberColumn, nameColumn]: (typeof 
   if (typeof name === "number") {
     return [`Cell ${nameCell} is a number, and no name.`];
   }
-  const { description, error } = look.name(name);
-  if (error !== undefined) {
-    return faultsOf(error, () => `Cell ${nameCell} (account ${digits})`);
+  const { digits, marked } = account;
+  const { description, faults } = look.name(name);
+  if (faults.length > 0) {
+    return faults.map((words) => `Cell ${nameCell} (account ${digits})${words}`);
   }
-  return [{ row, cell: numberCell, number: Number(digits), notForK2: mark !== undefined, description, joined: description !== name }];
+  return [{ row, cell: numberCell, number: Number(digits), notForK2: marked, description, joined: description !== name }];
 }
 
 /** Whether a row holds an account with a text beside it, as a row of the chart does. A year beside a text looks the same, so it is no fault in a row above the first group. */
 function holdsAccount({ cells }: FilledRow, { account }: Looks): boolean {
-  return PAIRS.some(([number, name]) => account(String(cells.get(number) ?? "")).length > 0 && typeof cells.get(name) === "string");
+  return PAIRS.some(([number, name]) => "digits" in account(String(cells.get(number) ?? "")) && typeof cells.get(name) === "string");
 }
 
 /** "row 7", "the rows 7 and 8", "the rows 7, 8 and 9", and no more than the first ten. */

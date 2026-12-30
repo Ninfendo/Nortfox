@@ -18,8 +18,9 @@ export const MOST_PROBLEMS = 100;
  * is wrong with it, each in a sentence with its place. The sentences are
  * printed, and logs are copied. So none of them holds a text of the file or
  * of an argument: no account's name, and no character that could make a
- * terminal show something else. A character that a name may not hold is
- * given by its number in Unicode.
+ * terminal show something else. A character that a name may not hold, or
+ * that stands beside the digits of an account's number, is given by its
+ * number in Unicode.
  */
 export class ChartFileRefusal extends Error {
   /** All of them. The message has the first MOST_PROBLEMS: a wrong file may have a million, and nothing prints more. */

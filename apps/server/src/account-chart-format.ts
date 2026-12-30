@@ -166,7 +166,7 @@ function placesOfKeys(object: unknown): (key: string) => string {
 type Place = (path: readonly PropertyKey[]) => string;
 
 /** A character by its number in Unicode, as U+00AD: many do not show, and one that does could be a terminal's own command. */
-function codePointOf(character: string): string {
+export function codePointOf(character: string): string {
   return `U+${Number(character.codePointAt(0)).toString(16).toUpperCase().padStart(4, "0")}`;
 }
 

@@ -218,7 +218,7 @@ describe("an account's name", () => {
   const account = z.strictObject({ description: accountDescription() });
 
   it("is 1 to 200 characters of the set, and not only white space", () => {
-    for (const description of ["K", "a".repeat(200), " Kassa ", "\u00C5rets resultat\n(se not)", "Bo\u0308cker"]) {
+    for (const description of ["K", "a".repeat(200), " Kassa ", "\u00C5ngande kittlar\n(se not)", "Bo\u0308cker"]) {
       expect(problemsOf(account, { description }), JSON.stringify(description)).toEqual([]);
     }
     expect(problemsOf(account, { description: "" })).toEqual([["too-short", "/description", "too-short-characters"]]);

@@ -115,7 +115,39 @@ describe("a spreadsheet", () => {
   it("joins the runs of a text, and leaves out how it is pronounced", () => {
     const texts = stringsXml(['<r><t>Verk</t></r><r><rPr><b/><sz val="9"/></rPr><t xml:space="preserve">tyg </t></r><rPh sb="0" eb="1"><t>x</t></rPh><phoneticPr fontId="1"/>', "", "<t>i</t>"]);
     const sheet = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row>';
-    expect(read(spreadsheetOf([], { [SHARED_STRINGS]: texts, [SHEET]: sheetXml(sheet) }))).toEqual([{ row: 1, cells: { A: "Verktyg ", B: "", C: "i" } }]);
+    // An empty text counts in the list, in each way that XML writes it: without it, each later cell would get the text of another.
+    for (const empty of ["<si></si>", "<si/>", "<si><t/></si>"]) {
+      expect(read(spreadsheetOf([], { [SHARED_STRINGS]: texts.replace("<si></si>", empty), [SHEET]: sheetXml(sheet) })), empty).toEqual([{ row: 1, cells: { A: "Verktyg ", B: "", C: "i" } }]);
+    }
+  });
+
+  it("leaves out the white space first and last in each part of a text that does not say to keep it, as a spreadsheet program does", () => {
+    // Excel shows a text in each of these forms so.
+    const texts: readonly (readonly [string, string])[] = [
+      ["<t>Verktyg </t>", "Verktyg"],
+      ["<t>\n    Stegar  av trä\n  </t>", "Stegar  av trä"],
+      ["<t>\t&#32;Verktyg&#13;&#10;</t>", "Verktyg"],
+      ["<t> <!-- a --><![CDATA[ Verktyg ]]><!-- b --> </t>", "Verktyg"],
+      ["<t>\u00A0Verktyg\u2003</t>", "\u00A0Verktyg\u2003"],
+      ["<t> </t>", ""],
+      ['<t xml:space="default"> Verktyg </t>', "Verktyg"],
+      ['<t xml:space="Preserve"> Verktyg </t>', "Verktyg"],
+      ['<t xml:space="preserve"> Verktyg\n</t>', " Verktyg\n"],
+      ["<r><t>Verk </t></r><r><t> tyg </t></r>", "Verktyg"],
+      ['<r><t xml:space="preserve">Verktyg </t></r><r><t> av trä </t></r>', "Verktyg av trä"],
+      // An element inside takes it over, unless it says another thing itself.
+      ['<r xml:space="preserve"><t>Verktyg </t></r><r><t> av trä </t></r>', "Verktyg av trä"],
+      ['<r xml:space="preserve"><t xml:space="default">Verk </t></r><r><t> tyg</t></r>', "Verktyg"],
+    ];
+    const cells = (cell: (index: number) => string): string => sheetXml(texts.map((_, index) => `<row r="${String(index + 1)}">${cell(index)}</row>`).join(""));
+    const shared = cells((index) => `<c r="A${String(index + 1)}" t="s"><v>${String(index)}</v></c>`);
+    const inline = cells((index) => `<c r="A${String(index + 1)}" t="inlineStr"><is>${texts[index]?.[0] ?? ""}</is></c>`);
+    const list = stringsXml(texts.map(([xml]) => xml));
+    const shown = texts.map(([, text], index) => ({ row: index + 1, cells: { A: text } }));
+    expect(read(spreadsheetOf([], { [SHARED_STRINGS]: list, [SHEET]: shared }))).toEqual(shown);
+    expect(read(spreadsheetOf([], { [SHEET]: inline }))).toEqual(shown);
+    // The list says it for all of its texts.
+    expect(read(spreadsheetOf([], { [SHARED_STRINGS]: list.replace("<sst ", '<sst xml:space="preserve" '), [SHEET]: shared }))[0]).toEqual({ row: 1, cells: { A: "Verktyg " } });
   });
 
   it("reads the references, the line breaks, the comments and the CDATA of XML as XML has them", () => {
@@ -130,7 +162,7 @@ describe("a spreadsheet", () => {
       ["Verk<?mark a > b?>tyg", "Verktyg"],
     ];
     for (const [xml, text] of texts) {
-      expect(read(spreadsheetOf([], { [SHARED_STRINGS]: stringsXml([`<t>${xml}</t>`]), [SHEET]: sheetXml('<row r="1"><c r="A1" t="s"><v>0</v></c></row>') })), xml).toEqual([
+      expect(read(spreadsheetOf([], { [SHARED_STRINGS]: stringsXml([`<t xml:space="preserve">${xml}</t>`]), [SHEET]: sheetXml('<row r="1"><c r="A1" t="s"><v>0</v></c></row>') })), xml).toEqual([
         { row: 1, cells: { A: text } },
       ]);
     }
@@ -141,6 +173,8 @@ describe("a spreadsheet", () => {
       "\u{FEFF}<?xml version='1.0' encoding='utf-8'?>\n<x:worksheet xmlns:x = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'>\n<x:sheetData\n>\n" +
       "<x:row  r = '7' hidden='0' ><x:c r=\"B7\"  >\n<x:v >5</x:v ></x:c ></x:row>\n</x:sheetData></x:worksheet>\n<!-- end -->\n";
     expect(read(spreadsheetOf([], { [SHEET]: sheet }))).toEqual([{ row: 7, cells: { B: 5 } }]);
+    // One with no namespace at all is read by its names.
+    expect(read(spreadsheetOf([], { [SHEET]: '<worksheet><sheetData><row r="7"><c r="B7"><v>5</v></c></row></sheetData></worksheet>' }))).toEqual([{ row: 7, cells: { B: 5 } }]);
   });
 
   it("finds its sheet by the workbook's relation, by a path from the part or from the root", () => {
@@ -172,6 +206,68 @@ describe("a spreadsheet", () => {
     const rows = `<row r="1" x14ac:dyDescent="0.25" x14ac:hidden="1"><c r="A1"><v>1</v></c></row>`;
     const sheet = `<worksheet xmlns="${main}" ${other}><x14ac:sheetData><row r="9"><c r="A9"><v>9</v></c></row></x14ac:sheetData><sheetData xmlns="${main}">${rows}</sheetData></worksheet>`;
     expect(read(spreadsheetOf([], { [SHEET]: sheet }))).toEqual([{ row: 1, cells: { A: 1 } }]);
+  });
+
+  describe("with an element of its own namespace under another prefix", () => {
+    const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    // Excel reads the namespace of the format's strict form as the other, also beside it.
+    const namespaces = [main, "http://purl.oclc.org/ooxml/spreadsheetml/main"];
+    const rows = '<row r="7"><c r="A7"><v>1010</v></c></row><row r="8"><c r="A8"><v>1020</v></c></row>';
+    /** A sheet with `before` and `after` its rows, and with `xmlns:x` in its root. */
+    const sheet = (namespace: string, before: string, after = ""): string =>
+      `<worksheet xmlns="${main}" xmlns:x="${namespace}">${before}<sheetData>${rows}</sheetData>${after}</worksheet>`;
+
+    it("reads it as any other", () => {
+      const column = "Column A is hidden, or has no width. The command reads no column that a person does not see. Show it, or take it away, and save the file.";
+      for (const namespace of namespaces) {
+        expect(withPart(SHEET, sheet(namespace, '<x:cols><x:col min="1" max="2" width="9" hidden="1"/></x:cols>')), namespace).toBe(column);
+        expect(withPart(SHEET, sheet(namespace, '<cols><x:col min="1" max="2" width="9" hidden="1"/></cols>')), namespace).toBe(column);
+        expect(withPart(SHEET, sheet(namespace, '<x:sheetFormatPr defaultColWidth="0"/>')), namespace).toBe(column);
+        expect(withPart(SHEET, sheet("http://example.com/other", `<y:cols xmlns:y="${namespace}"><y:col min="1" max="2" width="9" hidden="1"/></y:cols>`)), namespace).toBe(column);
+        expect(withPart(SHEET, sheet(namespace, "", '<x:mergeCells><x:mergeCell ref="A7:A8"/></x:mergeCells>')), namespace).toMatch(/^Cell A8 holds a value and is merged with the cells beside or above it/);
+        const workbook = workbookXml().replace("<workbook ", `<workbook xmlns:x="${namespace}" `).replace("</sheets>", '<x:sheet name="Blad2" sheetId="2" state="hidden" r:id="rId3"/></sheets>');
+        expect(withPart(WORKBOOK, workbook), namespace).toMatch(/^The spreadsheet has 2 sheets, and 1 of them is hidden\./);
+        expect(withPart(SHEET, sheet(namespace, "").replace("<row r=\"8\">", '<x:row r="8" hidden="1">').replace(/<\/row>(?=<\/sheetData>)/, "</x:row>")), namespace).toMatch(/^Row 8 is hidden/);
+      }
+    });
+
+    it("passes by an element that has the names of its own and stands for another namespace, by what the nearest element around it says", () => {
+      const hidden = '<cols><col min="1" max="2" width="9" hidden="1"/></cols>';
+      expect(withPart(SHEET, sheet("http://example.com/other", '<x:cols><x:col min="1" max="2" width="9" hidden="1"/></x:cols>'))).toBe("taken");
+      expect(withPart(SHEET, sheet(main, `<x:a xmlns="http://example.com/other">${hidden}</x:a>`))).toBe("taken");
+      expect(withPart(SHEET, sheet(main, `<x:a xmlns:x="http://example.com/other"><x:b>${hidden.replace(/(?<=<\/?)(?=col)/g, "x:")}</x:b></x:a>`))).toBe("taken");
+      // What an element says of a prefix ends with it.
+      for (const ended of ['<a xmlns="http://example.com/other"/>', '<a xmlns="http://example.com/other"></a>']) {
+        expect(withPart(SHEET, sheet(main, `${ended}${hidden}`)), ended).toMatch(/^Column A is hidden/);
+      }
+    });
+  });
+
+  it("is refused when an element that it looks for stands inside one of another namespace, which a spreadsheet program may look into", () => {
+    const words = (name: string, element: string): string => `${name} holds a ${element} element in a form that the command does not read. ${SAVE_AGAIN}`;
+    // How a spreadsheet program writes what an older one does not know. It reads one of the two.
+    const either = (xml: string): string =>
+      '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">' +
+      `<mc:Choice xmlns:x15="http://example.com/x15" Requires="x15">${xml}</mc:Choice><mc:Fallback/></mc:AlternateContent>`;
+    const inSheet = (xml: string): string => withPart(SHEET, sheetXml('<row r="7"><c r="A7"><v>1010</v></c></row>').replace("<sheetPr/>", xml));
+    for (const [element, xml] of [
+      ["cols", '<cols><col min="1" max="1" hidden="1"/></cols>'],
+      ["sheetFormatPr", '<sheetFormatPr defaultColWidth="0"/>'],
+      ["mergeCells", '<mergeCells><mergeCell ref="A7:B7"/></mergeCells>'],
+      ["sheetData", '<sheetData><row r="9"/></sheetData>'],
+    ] as const) {
+      expect(inSheet(either(xml)), element).toBe(words(SHEET, element));
+      expect(inSheet(`<x:any xmlns:x="http://example.com/other"><x:inner>${xml}</x:inner></x:any>`), element).toBe(words(SHEET, element));
+    }
+    expect(inSheet(`<cols>${either('<col min="1" max="1" hidden="1"/>')}</cols>`)).toBe(words(SHEET, "col"));
+    expect(inSheet(`<mergeCells>${either('<mergeCell ref="A7:B7"/>')}</mergeCells>`)).toBe(words(SHEET, "mergeCell"));
+    const second = '<sheet name="Blad2" sheetId="2" r:id="rId1"/>';
+    expect(withPart(WORKBOOK, workbookXml().replace("</sheets>", `${either(second)}</sheets>`))).toBe(words(WORKBOOK, "sheet"));
+    expect(withPart(WORKBOOK, workbookXml().replace("<sheets>", `${either(`<sheets>${second}</sheets>`)}<sheets>`))).toBe(words(WORKBOOK, "sheets"));
+    // Excel writes the first in each workbook that it saves, and the second in a sheet with a button. Neither hides a value.
+    const path = either('<x15ac:absPath xmlns:x15ac="http://example.com/x15ac" url="C:\\Påhittad\\"/>');
+    expect(withPart(WORKBOOK, workbookXml().replace("<bookViews>", `${path}<bookViews>`))).toBe("taken");
+    expect(inSheet(either('<controls><control shapeId="1" r:id="rId4" name="Knapp"/></controls>'))).toBe("taken");
   });
 
   it("may hold other parts, with any name and in any form, which are never unpacked", () => {
@@ -737,6 +833,9 @@ describe("the XML of a spreadsheet", () => {
       "< a/>",
       "<a><b></a></b>",
       "<x:a></y:a>",
+      "<x:a/>",
+      "<a><x:b/></a>",
+      '<a><x:b xmlns:x="http://example.com/other"/><x:b/></a>',
       "<a b/>",
       "<a b=c/>",
       '<a b="c/>',
@@ -823,11 +922,16 @@ describe("the XML of a spreadsheet", () => {
   });
 
   it("is read once and in one pass, however it is made to be slow", () => {
-    // Read in one pass, each takes a second or two at most. A reader that went back over what it has read would need minutes, and gigabytes for the last two.
+    // Read in one pass, each takes a second or two at most. A reader that went back over what it has read would need minutes, and gigabytes for the names.
     const large = 1_000_000;
     const cells = (type: string): string => Array.from({ length: 20_000 }, (_, row) => `<row r="${String(row + 1)}">${["A", "B", "C", "D"].map((column) => `<c r="${column}${String(row + 1)}"${type}><v>0</v></c>`).join("")}</row>`).join("");
     const long = "a".repeat(large / 2);
     const nested = Array.from({ length: 98 }, (_, index) => `<${long}${String(index)}>`);
+    const namespaces = Array.from({ length: 40_000 }, (_, index) => ` xmlns:a${String(index)}="b"`).join("");
+    const ids = {
+      [WORKBOOK]: workbookXml().replace('r:id="rId1"', Array.from({ length: large / 10 }, (_, index) => `a${String(index)}:id="x"`).join(" ")),
+      [WORKBOOK_RELATIONS]: relationsXml('<Relationship Id="y"/>'.repeat(large / 10)),
+    };
     const forms: readonly (readonly [string, Readonly<Record<string, string>>, string])[] = [
       ["spaces in an element", { [SHEET]: `<a ${" ".repeat(large)}b/>` }, "is not whole XML"],
       ["a long name", { [SHEET]: `<${"a".repeat(large)} /` }, "is not whole XML"],
@@ -839,6 +943,9 @@ describe("the XML of a spreadsheet", () => {
       ["the longest text, shared by many cells", { [SHARED_STRINGS]: stringsXml([`<t>${"a".repeat(MOST_TEXT)}</t>`]), [SHEET]: sheetXml(cells(' t="s"')) }, "taken"],
       ["many elements in one with a long name", { [SHEET]: `<worksheet><${long}>${"<c/>".repeat(large / 2)}</${long}></worksheet>` }, "holds something that the command does not read"],
       ["long names in each other", { [SHEET]: `<worksheet>${nested.join("")}` }, "holds something that the command does not read"],
+      ["many ids of one sheet, and many relations", ids, "its workbook names no sheet of the file"],
+      ["many elements that each say what a prefix stands for, inside one that says it of many", { [SHEET]: `<worksheet${namespaces}>${'<b xmlns:x="c"/>'.repeat(40_000)}</worksheet>` }, "taken"],
+      ["many elements whose prefix stands for a long namespace, which is the sheet's own", { [SHEET]: `<worksheet xmlns="${long.repeat(2)}" xmlns:x="${long.repeat(2)}">${"<x:c/>".repeat(large / 2)}</worksheet>` }, "taken"],
     ];
     for (const [form, parts, words] of forms) {
       const file = zipOf(entriesOf(partsOf(ROWS)).map((entry) => ({ ...entry, ...(parts[entry.name] === undefined ? {} : { data: parts[entry.name] ?? "", bytes: deflateRawSync(parts[entry.name] ?? "") }) })));
@@ -847,5 +954,5 @@ describe("the XML of a spreadsheet", () => {
       expect(performance.now() - from, form).toBeLessThan(20_000);
     }
     // The limit is each form's own, above, and not the test's five seconds, which a busy computer needs for them all.
-  }, 220_000);
+  }, 280_000);
 });

@@ -4,7 +4,7 @@
 // #294, "Chart templates", item 3. The spreadsheets are made here, with
 // made-up names and numbers, and go through the reader of their bytes too.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { spreadsheetOf, type Row } from "../test/spreadsheet.ts";
 import { readChartRows, type SpreadsheetChart } from "./account-chart-spreadsheet.ts";
 import { ChartFileRefusal } from "./chart-file.ts";
@@ -157,6 +157,8 @@ describe("a row of the publisher's spreadsheet", () => {
       [{ A: "\u0661\u0661\u0661\u0660", B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
       [{ A: 1110.5, B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
       [{ A: -1110, B: "Verktyg" }, "Cell A7 is no account: four digits, with or without a # after them."],
+      [{ C: "12", D: "Verktyg" }, "Cell C7 is no account: four digits, with or without a # after them."],
+      [{ C: "12\u00A0", D: "Verktyg" }, "Cell C7 is no account: four digits, with or without a # after them."],
       [{ C: "x", D: "Verktyg" }, "Cell C7 is no account: four digits, with or without a # after them."],
       [{ A: "1110" }, "Cell A7 holds an account, and cell B7 no name."],
       [{ A: "1110", B: " " }, "Cell A7 holds an account, and cell B7 no name."],
@@ -184,6 +186,31 @@ describe("a row of the publisher's spreadsheet", () => {
       "Cell C7 holds an account, and cell D7 no name.",
       "Cell E9 is outside the chart's columns, A to D.",
     ]);
+  });
+
+  it("is refused by the number of each character that a spreadsheet program does not show beside its digits, since the operator sees nothing wrong", () => {
+    const words = (cell: string, characters: string, digits = "four"): string => `Cell ${cell} is no account: it holds ${characters} beside its ${digits} digits. Type the number again.`;
+    for (const [number, characters] of [
+      ["1110\u200B", "U+200B"],
+      [" 1110 \u200B ", "U+200B"],
+      ["\u200E1110 #", "U+200E"],
+      ["1111\u00AD#", "U+00AD"],
+      ["11\uFEFF10", "U+FEFF"],
+      ["11\n10", "U+000A"],
+      ["1\u200B1\u00AD1\u200B0", "U+200B and U+00AD"],
+      ["1110\u0661", "U+0661"],
+      ["1110\u{1F600}", "U+1F600"],
+      [`1110${String.fromCodePoint(...Array.from({ length: 12 }, (_, index) => 0xe000 + index))}`, "U+E000, U+E001, U+E002, U+E003, U+E004, U+E005, U+E006, U+E007, U+E008, U+E009 and 2 more"],
+    ] as const) {
+      expect(refused([{ row: 7, cells: { A: number, B: "Verktyg" } }]), JSON.stringify(number)).toEqual([words("A7", characters)]);
+      expect(refused([{ row: 7, cells: { C: number, D: "Verktyg" } }]), JSON.stringify(number)).toEqual([words("C7", characters)]);
+    }
+    // The row of an account group, below the first.
+    expect(refused([{ row: 7, cells: { A: "12\u200B", B: "Hyllor" } }])).toEqual([words("A7", "U+200B", "two")]);
+    // What is no number without them either.
+    for (const number of ["\u200B", "111\u200B", "1110\u200Bx", "0110\u200B", "\u200B1"]) {
+      expect(refused([{ row: 7, cells: { A: number, B: "Verktyg" } }]), JSON.stringify(number)).toEqual(["Cell A7 is no account: four digits, with or without a # after them."]);
+    }
   });
 });
 
@@ -352,23 +379,46 @@ describe("a spreadsheet with a row that is refused", () => {
 });
 
 describe("a spreadsheet whose cells share one long text", () => {
+  /** As many characters that are not allowed as a cell can hold, each of them another. Each takes two of the 32,767. */
+  const odd = String.fromCodePoint(...Array.from({ length: 16_383 }, (_, index) => 0xf0000 + index));
+
   it("has the text looked at once, and not once for each cell", () => {
-    const long = "a".repeat(32_767);
-    const spaces = " ".repeat(32_767);
-    const names: readonly Row[] = Array.from({ length: 8_000 }, (_, index) => ({ row: 7 + index, cells: { A: 1000 + index, B: long, C: 1000 + index, D: long } }));
-    const columns = ["E", "F", "G", "H", "I", "J", "K", "L"];
-    const blank: readonly Row[] = Array.from({ length: 19_990 }, (_, index) => ({ row: 7 + index, cells: Object.fromEntries(columns.map((column) => [column, spaces])) }));
-    for (const [rows, problems] of [
-      [names, 16_000],
-      [blank, 1],
-    ] as const) {
-      const sheet = readSpreadsheet(spreadsheetOf([group(6), ...rows]));
-      const from = performance.now();
-      expect(problemsOf(() => readChartRows(sheet, new Map()))).toHaveLength(problems);
-      // Once for each cell, the names would need half a minute on an idle computer.
-      expect(performance.now() - from).toBeLessThan(10_000);
+    const [blank, long, number] = [" ".repeat(32_767), "a".repeat(32_767), `1110${odd.slice(4)}`];
+    const rows = Array.from({ length: 50 }, (_, index): readonly Row[] => [
+      { row: 7 + 2 * index, cells: { A: blank, C: 1000 + index, D: long, E: blank } },
+      { row: 8 + 2 * index, cells: { A: 1100 + index, B: odd, C: number, D: "Verktyg" } },
+    ]);
+    const sheet = readSpreadsheet(spreadsheetOf([group(6), ...rows.flat()]));
+    // What goes through a whole text: a look for the white space around it, a change of what is in it, and a walk over its characters.
+    const spies = [vi.spyOn(String.prototype, "trim"), vi.spyOn(String.prototype, "replace"), vi.spyOn(String.prototype, Symbol.iterator)];
+    let problems: readonly string[];
+    let looks: readonly string[];
+    try {
+      problems = problemsOf(() => readChartRows(sheet, new Map()));
+      looks = spies.flatMap(({ mock }) => mock.contexts.map(String));
+    } finally {
+      for (const spy of spies) {
+        spy.mockRestore();
+      }
+    }
+    // A name of the characters that are not allowed is too long as well.
+    expect(problems).toHaveLength(200);
+    for (const [what, text] of Object.entries({ blank, long, odd, number })) {
+      const times = looks.filter((look) => look === text).length;
+      // Each text stands in 50 rows, the white space in two cells of each.
+      expect(times, what).toBeGreaterThan(0);
+      expect(times, what).toBeLessThan(5);
     }
     expect(refused([{ row: 7, cells: { A: "1110", B: long } }])).toEqual(["Cell B7 (account 1110) must be at most 200 characters long."]);
+  });
+
+  it("is refused in a moment, however much is wrong with the text", () => {
+    const rows: readonly Row[] = Array.from({ length: 1_000 }, (_, index) => ({ row: 7 + index, cells: { A: 1000 + index, B: odd, C: 1000 + index, D: odd } }));
+    const sheet = readSpreadsheet(spreadsheetOf([group(6), ...rows]));
+    const from = performance.now();
+    expect(problemsOf(() => readChartRows(sheet, new Map()))).toHaveLength(4_000);
+    // Worked out for each cell, the words would need most of a minute.
+    expect(performance.now() - from).toBeLessThan(10_000);
   }, 120_000);
 });
 

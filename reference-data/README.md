@@ -64,7 +64,7 @@ The name, the version, the publisher and the address each stand on one line, wit
 
 [deploy/README.md](../deploy/README.md#the-chart-templates) says how an operator runs it. It tells the two kinds of file apart by their first bytes, not by their name. A file is at most 5 MB.
 
-Without `--store` the command reads, checks and shows, and stores nothing. It prints the numbers of accounts and rows, and never an account's name. So a key of a template file that the format does not have shows as `?`. A character that an account's name may not hold is given by its number in Unicode, such as `U+00AD`, since many of them do not show. Of a file with many faults it prints the first 100, and how many more there are.
+Without `--store` the command reads, checks and shows, and stores nothing. It prints the numbers of accounts and rows, and never an account's name. So a key of a template file that the format does not have shows as `?`. A character that an account's name may not hold is given by its number in Unicode, such as `U+00AD`, since many of them do not show. So is one that stands beside the digits of an account's number in a spreadsheet. Of a file with many faults it prints the first 100, and how many more there are.
 
 | Argument | What it is |
 | --- | --- |
@@ -74,14 +74,14 @@ Without `--store` the command reads, checks and shows, and stores nothing. It pr
 | `--use-row <account>=<row>` | The row that counts for an account that a spreadsheet gives different names. It may stand more than once, for one account each |
 | `--active-numbers <file>` | A file of account numbers, one on each line and nothing else. These accounts start active and the rest inactive, also when a template file says another thing. Each number is an account of the chart, and stands once |
 
-The template keeps the SHA-256 of its file, and what the operator chose: each `--use-row`, and the SHA-256 of the file of `--active-numbers`. A second run with the same name is held against all of it. When the file, a part of where it comes from, a choice or an account differs, the command says what, changes nothing and exits with 1. Two forms of one name in Unicode are the same name.
+The template keeps the SHA-256 of its file, and what the operator chose: each `--use-row`, and the SHA-256 of the file of `--active-numbers`. Of a copy that the operator has changed, it is the copy's SHA-256, and not the one of the publisher's file. A second run with the same name is held against all of it. When the file, a part of where it comes from, a choice or an account differs, the command says what, changes nothing and exits with 1. Two forms of one name in Unicode are the same name.
 
 **The publisher's spreadsheet** (`.xlsx`) has one sheet, and is read so:
 
 - Column A holds an account and B its name. Column C holds an account under it and D its name. A row may hold one of the two, or both.
 - An account is four digits, and the first is not 0. A `#` after them marks it as not for a company under K2 (`notForK2`).
 - A row with two digits in column A is an account group. The groups, and the rows above the first one, are left out. The command says which rows above the first group hold an account number and a name all the same: when the row of the first group is written wrong, its accounts are among them.
-- White space that holds a line break becomes one space in a name. Nothing else in a name is changed.
+- White space that holds a line break becomes one space in a name. Nothing else is changed in a name as a spreadsheet program shows it.
 - An account that stands more than once with one name is one account. When only some of its places have the `#`, it has the mark, and the command says in which cells. With two names it is refused, until `--use-row` says which row counts.
 - A row with nothing in it is skipped. Any other row is refused, with its number. So are a second sheet, a formula, and a cell that holds a date, a truth value or an error.
 - What the file holds and a spreadsheet program does not show is refused too: a hidden sheet, a hidden row, and a value in a hidden column or under a merged cell. A row with no height and a column with no width are hidden.
