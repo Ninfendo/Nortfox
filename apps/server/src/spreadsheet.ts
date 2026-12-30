@@ -746,7 +746,8 @@ function lastColumn(cells: readonly FilledCell[]): number {
 /** The columns that hold a value and do not show, each with what the command says of it. */
 function hiddenColumns(cells: readonly FilledCell[], { columns, othersHidden }: Look): string[] {
   // Of each column, by its number: whether the sheet says that it shows, and whether it says that it does not. Each col is gone through once, and not once for each column that holds a value.
-  const [shown, hidden] = [new Uint8Array(lastColumn(cells) + 1), new Uint8Array(lastColumn(cells) + 1)];
+  const length = lastColumn(cells) + 1;
+  const [shown, hidden] = [new Uint8Array(length), new Uint8Array(length)];
   for (const each of columns) {
     (each.hidden ? hidden : shown).fill(1, each.min, each.max + 1);
   }
@@ -773,11 +774,11 @@ function coveredCells(cells: readonly FilledCell[], { merged }: Look): string[] 
     .filter(({ row, column }) => {
       for (let cover = covers[next]; cover !== undefined && cover.top <= row; cover = covers[next]) {
         for (let at = cover.left; at <= cover.right && at < last.length; at += 1) {
-          last[at] = Math.max(last[at] ?? 0, cover.bottom);
+          last[at] = Math.max(Number(last[at]), cover.bottom);
         }
         next += 1;
       }
-      return (last[columnNumber(column)] ?? 0) >= row;
+      return Number(last[columnNumber(column)]) >= row;
     })
     .map(({ place }) => `Cell ${place} holds a value and is merged with the cells beside or above it, so the value does not show. Unmerge them, take away what should not count, and save the file.`);
 }

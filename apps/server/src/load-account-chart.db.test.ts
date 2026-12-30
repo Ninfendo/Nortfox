@@ -270,17 +270,18 @@ describe("the command that loads a chart template", () => {
     const rest: readonly Row[] = [
       { row: 5, cells: { A: 11, B: "Skyltar" } },
       { row: 6, cells: { A: "1110", B: "Neonskyltar" } },
+      { row: 7, cells: { A: 12, B: "Vagnar" } },
     ];
     const told = async (rows: readonly Row[]): Promise<string[]> => loadReport(await runSheet(provenance("Påhittad plan, med fel grupp"), rows)).slice(12, -1);
     expect(await told([wrong, first, second, ...rest])).toEqual([
       "3 rows above the first account group are left out: 2, 3 and 4.",
       "2 of these rows hold an account number and a name, and are left out all the same: 3 and 4. Check that row 5 is the first account group of the file.",
-      "1 row of an account group is left out: 5.",
+      "2 rows of account groups are left out: 5 and 7.",
     ]);
     expect(await told([wrong, first, ...rest])).toEqual([
       "2 rows above the first account group are left out: 2 and 3.",
       "1 of these rows holds an account number and a name, and is left out all the same: 3. Check that row 5 is the first account group of the file.",
-      "1 row of an account group is left out: 5.",
+      "2 rows of account groups are left out: 5 and 7.",
     ]);
   });
 

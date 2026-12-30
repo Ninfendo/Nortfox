@@ -167,7 +167,7 @@ type Place = (path: readonly PropertyKey[]) => string;
 
 /** A character by its number in Unicode, as U+00AD: many do not show, and one that does could be a terminal's own command. */
 function codePointOf(character: string): string {
-  return `U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
+  return `U+${Number(character.codePointAt(0)).toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
 /** What an issue of zod says, in sentences that start with its place: in words of the command's own where the API's do not fit a file, else in the API's. */
