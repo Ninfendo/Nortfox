@@ -898,6 +898,7 @@ describe("Avbryt on the link page", () => {
   it("while the link runs says nothing of one that another tab takes away before getMe is read again", async () => {
     const { answers, server } = await runs();
     await userEvent.click(cancel());
+    await expect.element(card(LINKS)).toBeVisible();
     await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
     const reads = server.getMe.mock.calls.length;
     answers();
@@ -914,12 +915,14 @@ describe("Avbryt on the link page", () => {
     let slow = false;
     const { answers } = await runs(server, { getMe: () => (slow ? new Promise((resolve) => reads.push(() => { resolve(server.me()); })) : Promise.resolve(server.me())) });
     await userEvent.click(cancel());
+    await expect.element(card(LINKS)).toBeVisible();
     await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
     await leavesProfile();
     slow = true;
     answers();
     await aWhile();
     history.back();
+    await expect.element(card(LINKS)).toBeVisible();
     await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
     const seen = watchesRow("Google");
     await expect.poll(() => reads.length).toBeGreaterThan(0);
@@ -995,15 +998,19 @@ describe("getMe that fails after the link", () => {
   it("lets Kopplade konton say it with no label while the browser is offline, and no longer once getMe tells that another tab has unlinked it", async () => {
     const { answers, server } = await runs();
     await userEvent.click(cancel());
+    await expect.element(card(LINKS)).toBeVisible();
     await expect.poll(() => rowOf("Google")).toEqual(NOT_LINKED);
     goOffline();
     answers();
     await expect.element(said(LINKED_ALONE)).toBeVisible();
     expect(rowOf("Google")).toEqual(NOT_LINKED);
     server.becomes({ ...server.me(), oidcLinks: [] });
+    const reads = server.getMe.mock.calls.length;
     goOnline();
-    await expect.poll(allStatuses).toBe("");
+    await expect.poll(() => server.getMe.mock.calls.length).toBeGreaterThan(reads);
+    await aWhile();
     expect(rowOf("Google")).toEqual(NOT_LINKED);
+    expect(allStatuses()).toBe("");
   });
 
   it("lets the section that the person goes to meanwhile say it", async () => {

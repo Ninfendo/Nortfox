@@ -27,10 +27,10 @@
 //
 // What the card says of an account waits for its row to say the same, which
 // comes a moment after the change, so the two change as one, and a card that
-// goes with its last row leaves the words to the page's notice alone. They wait
-// for no row while getMe cannot be read, since the row is old then. Once
-// the row says the opposite, or names another account, as after a change in
-// another tab, the words go, and do not come back.
+// goes with its last row leaves the words to the page's notice alone. That an
+// account is linked waits for no row while getMe cannot be read, since the row
+// is old then. Once the row says the opposite, or names another account, as
+// after a change in another tab, the words go, and do not come back.
 //
 // The link page sends the person back here (oidc/way-back.tsx), and the card
 // says in the same way what became of the link: that it is made, once getMe
@@ -175,8 +175,8 @@ export function LinkedAccounts({ session, links = [], unread, methods, showMeanw
   if (!agrees && told !== undefined && agreed === told) {
     forget();
   }
-  /** Whether the words wait for the row. While getMe cannot be read, the row cannot say what became of the account, so the words do not wait. */
-  const isEarly = told !== undefined && !agrees && !unread;
+  /** Whether the words wait for the row. While getMe cannot be read, no row can say that an account has been linked, so the words do not wait. That it is unlinked the row says without getMe (gone). */
+  const isEarly = told !== undefined && !agrees && !(unread && told.of?.linked === true);
   /** The link page's link is made: the card says it with the account's label, once getMe gives it. */
   const says = async ({ provider, name }: Provider) => {
     const ofProvider = (link: OidcLink) => link.provider === provider;

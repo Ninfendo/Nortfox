@@ -498,6 +498,20 @@ describe("Koppla bort", () => {
     expect(seen.filter(([, said]) => said !== "")).toEqual([[row, `${name}-kontot är bortkopplat.`]]);
   });
 
+  it("is said with the row's change also when getMe has failed since the page showed the account", async () => {
+    const server = serverWith({ google: LABEL });
+    let fails = false;
+    await shows(server.client({ getMe: () => (fails ? Promise.reject(refusal(500, "internal-error", DETAIL)) : Promise.resolve(server.me())) }));
+    fails = true;
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(page.getByRole("alert").filter({ hasText: "Det som visas kan vara gammalt." })).toBeVisible();
+    await asks("Google");
+    const seen = watchesRow("Google");
+    await verify();
+    await expect.element(status(UNLINKED)).toBeVisible();
+    expect(seen.filter(([, said]) => said !== "")).toEqual([[NOT_LINKED, UNLINKED]]);
+  });
+
   it("shows a wrong password on Lösenord, changes nothing, and the right one then sends the same change with its key (V1's half)", async () => {
     const { client, unlinkOidc } = serverWith({ google: LABEL });
     unlinkOidc.mockRejectedValueOnce(wrong());
