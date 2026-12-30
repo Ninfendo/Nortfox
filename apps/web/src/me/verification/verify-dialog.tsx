@@ -17,10 +17,15 @@
 //   shows its notice and the saved value, the page brings that control into
 //   the window (shared/in-view.ts). A press outside does nothing, and leaves
 //   the focus in the field: the second half of a double-click on "Spara"
-//   falls there, and what was typed must not go with a stray one.
+//   falls there, and what was typed must not go with a stray one. Only the
+//   dialog that deletes the NortFox ID closes on one, as on "Avbryt"
+//   (`closesOutside`; issue #148).
 // - An empty password sends nothing. A wrong one shows on the field, and a
 //   refusal with no field at the top (change-failure.tsx). A field of the
 //   opener's page, such as a name's, shows its own: the dialog closes.
+// - An opener may read what its words of a refusal need before the refusal
+//   shows, such as a company's name (`beforeRefusal`), and draw it
+//   (`draw`). The dialog is busy until then.
 // - "Försök igen" and a new password send the same change with the same key
 //   (use-change.ts).
 // - A dialog that closes while its change runs sends no more, but the change
@@ -76,7 +81,7 @@ import { useMeTexts } from "../texts.ts";
 import { BankIdPlace, ORDER_FAILED, useBankIdChoice, type AskedOrder, type BankIdChange } from "./bankid-choice.tsx";
 import { ChangeFailure, saysNotDone } from "./change-failure.tsx";
 import { fieldText } from "./refusal-texts.ts";
-import { isUnanswered, useChange, useClosed, type ChangeOptions } from "./use-change.ts";
+import { isUnanswered, useChange, useClosed, type ChangeOptions, type Heard } from "./use-change.ts";
 
 /** The fields of a change that has them in its dialog. What they hold is the opener's, which drops it when the dialog closes. */
 export interface OwnFields {
@@ -105,10 +110,16 @@ export interface VerifyDialogProps<B extends object, T, H = undefined> {
   readonly onDone: (answer: T, had: H, late: boolean) => void;
   /** Whether the opener shows this refusal itself, on a field of its page. The dialog then closes. */
   readonly onRefused?: ((problem: Problem) => boolean) | undefined;
+  /** Hears each refusal of the change before it shows, and what it gives back is waited for (use-change.ts). */
+  readonly beforeRefusal?: Heard | undefined;
+  /** The look of a refusal that the opener draws itself, at the top of the dialog; undefined for the others (change-failure.tsx). */
+  readonly draw?: ((problem: Problem) => ReactNode) | undefined;
   /** The person gave up on the change after a try that got no answer, so it may be made: for an opener that says so, as no read tells what became of it, or none has yet (use-change.ts). */
   readonly onUnsure?: (() => void) | undefined;
   /** Closes the dialog. */
   readonly onClose: () => void;
+  /** Whether a press outside closes the dialog too. */
+  readonly closesOutside?: true | undefined;
   /** What takes the focus when the dialog has closed, asked then; null for what had it before. */
   readonly finalFocus: () => HTMLElement | null;
   /** The dialog's title, text and primary button, when the change has its own. */
@@ -123,7 +134,7 @@ export interface VerifyDialogProps<B extends object, T, H = undefined> {
 }
 
 export function VerifyDialog<B extends object, T, H = undefined>(props: VerifyDialogProps<B, T, H>) {
-  const { open, onClose, finalFocus, fields } = props;
+  const { open, onClose, closesOutside, finalFocus, fields } = props;
   const password = useRef<HTMLInputElement>(null);
   // Set while the dialog is open.
   const closes = open ? onClose : undefined;
@@ -134,7 +145,7 @@ export function VerifyDialog<B extends object, T, H = undefined>(props: VerifyDi
   // The key takes the form, with the password, from the document as the dialog closes, not when it has faded.
   return (
     // The dialog opens from the opener alone, so it asks for one change only: to close.
-    <Dialog open={shows} onOpenChange={onClose} onOpenChangeComplete={bringsFocusIntoView} disablePointerDismissal>
+    <Dialog open={shows} onOpenChange={onClose} onOpenChangeComplete={bringsFocusIntoView} disablePointerDismissal={closesOutside !== true}>
       <DialogContent
         showCloseButton={false}
         keepMounted={keepMounted}
@@ -167,12 +178,12 @@ interface Proof<B, T> {
 
 /** What the dialog holds while it is open, with the password and the order in its state. */
 function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFormProps<B, T, H>) {
-  const { session, change, send, had, bankId, onDone, onRefused, onUnsure, onClose, title, text, primary, notDone, mayBeMade, fields } = dialog;
+  const { session, change, send, had, bankId, onDone, onRefused, beforeRefusal, draw, onUnsure, onClose, title, text, primary, notDone, mayBeMade, fields } = dialog;
   const texts = useMeTexts();
   const { t } = texts;
   const [password, setPassword] = useState("");
   const [missing, setMissing] = useState(false);
-  const own = useChange(({ send: sends }: Try<B, T>, options) => sends(options), had && (({ change: goes }) => had(goes)), onUnsure);
+  const own = useChange(({ send: sends }: Try<B, T>, options) => sends(options), had && (({ change: goes }) => had(goes)), onUnsure, beforeRefusal);
   const { run, waits, unsure, online, clear } = own;
   const choice = useBankIdChoice(session.method === "bankid" ? bankId : undefined, change);
   // Whether an order was the proof of the last try, and that order, when the try got no answer.
@@ -318,6 +329,7 @@ function VerifyForm<B extends object, T, H>({ dialog, passwordField }: VerifyFor
           notDone={choice.failure === undefined ? (notDone ?? t("me.verify.not-saved")) : t("me.verify.bankid-failed")}
           busy={busy}
           onRetry={retry}
+          draw={draw}
         />
       </GivesFocus>
       {fields?.draw(refused, busy)}

@@ -296,6 +296,38 @@ export const meSv = {
   "me.privacy.notice": "Integritetsmeddelande",
   "me.privacy.intro": "Här kan du läsa hur dina personuppgifter behandlas. Integritetsmeddelandet kommer från den som driver den här installationen av NortFox.",
   "me.privacy.read": "Läs hela integritetsmeddelandet",
+  "me.privacy.failed": "Servern svarade inte som väntat. Det gick inte att se om det finns ett integritetsmeddelande.",
+
+  // The deletion: its heading, which its button and its dialog have too, and
+  // the texts on the page are established, but for what would not be true
+  // here. The first list names no name, since that stays, and its last line
+  // is NortFox's own; so are the last two of the second, which names no
+  // subscription and no invoicing. The dialog's text, what it says after a
+  // try that got no answer, and its two texts for the last system
+  // administrator of a company, with the company's name and without it, are
+  // NortFox's own. The one with the name, and the dialog's text on what each
+  // company keeps, are the owner's choice, and the rest is provisional.
+  "me.privacy.delete": "Radera NortFox ID",
+  "me.privacy.delete-intro": "Det är viktigt att förstå vad som försvinner och inte försvinner om du raderar ditt NortFox ID.",
+  "me.privacy.delete-final": "Observera: När ditt NortFox ID raderats kan du inte ångra den handlingen.",
+  "me.privacy.removed": "Följande tas bort:",
+  "me.privacy.removed-details": "Dina personuppgifter i NortFox ID - personnummer, e-post, mobilnummer",
+  "me.privacy.removed-sign-in": "Dina inloggningsuppgifter",
+  "me.privacy.removed-activity": "Din kontohistorik",
+  "me.privacy.removed-programs": "Dina API-nycklar och programs åtkomst",
+  "me.privacy.kept": "Följande påverkas inte:",
+  "me.privacy.kept-company": "Information i NortFox kring ditt företag (bokföring, register och så vidare)",
+  "me.privacy.kept-name": "Ditt namn i historiken, eftersom det är du som har gjort de registreringarna",
+  "me.privacy.kept-history": "Företagens behandlingshistorik, med dina inloggningar där, personnummer och IP-adress när de användes, och dina behörigheter",
+  "me.privacy.delete-means":
+    "Detta innebär alltså att om du raderar ditt NortFox ID så kan du inte längre logga in i NortFox och hantera dina företag. Tänk på att ditt NortFox ID kan vara knutet till flera företag, så detta innebär inte att du tar bort kopplingen till ett specifikt företag, utan hela din inloggning till NortFox. Du kommer att få möjlighet att bekräfta raderingen innan ditt NortFox ID faktiskt raderas om du går vidare.",
+  "me.privacy.delete-text":
+    "Ditt NortFox ID raderas direkt och går inte att återställa. Du lämnar alla företag och loggas ut. Företagens behandlingshistorik finns också kvar, med dina inloggningar där, personnummer och IP-adress när de användes, och dina behörigheter. Den sparas så länge bokföringslagen kräver det, och företaget ansvarar för den.",
+  "me.privacy.delete-unsure": "Det är inte säkert att ditt NortFox ID är raderat.",
+  "me.privacy.last-administrator":
+    "Du är den sista systemadministratören i {company}. Utse en till innan du raderar ditt NortFox ID. Finns ingen annan att utse kan den som driver installationen hjälpa dig.",
+  "me.privacy.last-administrator-unnamed":
+    "Du är den sista systemadministratören i ett av dina företag. Utse en till innan du raderar ditt NortFox ID. Finns ingen annan att utse kan den som driver installationen hjälpa dig.",
 
   // Avtal och villkor (issue #245). Provisional.
   "me.terms.intro": "Här hittar du villkoren för att använda NortFox. De kommer från den som driver den här installationen.",

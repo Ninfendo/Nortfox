@@ -5,8 +5,8 @@
 // (texts.ts): each section of sections.ts at its own address, in the page
 // that they share (profile-layout.tsx). Any other address under /me goes to
 // Personuppgifter, in its place in the history, and so does a section's
-// address before the section is built, or when the link that the section
-// shows is not set. The router gives them to a person who is signed in,
+// address before the section is built, or when the link that the section is
+// there for is not set. The router gives them to a person who is signed in,
 // with a company or with none (app/router.tsx).
 //
 // The pages are the person's: a company that another tab chooses leaves them
@@ -70,7 +70,7 @@ const PAGES = {
       <ActivityPage key={keyOf(session)} />
     </Anew>
   ),
-  "/me/privacy": (_, links) => <PrivacyPage links={links} />,
+  "/me/privacy": (session, links) => <PrivacyPage session={session} links={links} />,
   "/me/terms": (_, links) => <TermsPage links={links} />,
   "/me/about": () => <AboutPage />,
 } as const satisfies Record<Section["path"], (session: Session, links: UseQueryResult<OperatorLinks>) => ReactNode>;

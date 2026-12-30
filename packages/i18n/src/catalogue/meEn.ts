@@ -215,6 +215,28 @@ export const meEn = {
   "me.privacy.notice": "Privacy notice",
   "me.privacy.intro": "Here you can read how your personal data is handled. The privacy notice comes from whoever runs this installation of NortFox.",
   "me.privacy.read": "Read the full privacy notice",
+  "me.privacy.failed": "The server did not answer as expected. It was not possible to see whether there is a privacy notice.",
+  "me.privacy.delete": "Delete NortFox ID",
+  "me.privacy.delete-intro": "It is important to understand what disappears and what does not if you delete your NortFox ID.",
+  "me.privacy.delete-final": "Note: Once your NortFox ID has been deleted, you cannot undo it.",
+  "me.privacy.removed": "The following is removed:",
+  "me.privacy.removed-details": "Your personal information in NortFox ID - personal identity number, email, mobile number",
+  "me.privacy.removed-sign-in": "Your sign-in details",
+  "me.privacy.removed-activity": "Your account history",
+  "me.privacy.removed-programs": "Your API keys and the access of programs",
+  "me.privacy.kept": "The following is not affected:",
+  "me.privacy.kept-company": "Information in NortFox about your company (bookkeeping, registers and so on)",
+  "me.privacy.kept-name": "Your name in the history, since it was you who made those entries",
+  "me.privacy.kept-history": "The companies' processing history, with your sign-ins there, your personal identity number and IP address when they were used, and your permissions",
+  "me.privacy.delete-means":
+    "This means that if you delete your NortFox ID, you can no longer sign in to NortFox and manage your companies. Keep in mind that your NortFox ID may be tied to several companies, so this does not mean that you remove the link to one particular company, but your whole sign-in to NortFox. You will be able to confirm the deletion before your NortFox ID is actually deleted if you go on.",
+  "me.privacy.delete-text":
+    "Your NortFox ID is deleted at once and cannot be restored. You leave all companies and are signed out. The companies' processing history also remains, with your sign-ins there, your personal identity number and IP address when they were used, and your permissions. It is kept for as long as the Swedish Bookkeeping Act requires, and the company is responsible for it.",
+  "me.privacy.delete-unsure": "It is not certain that your NortFox ID is deleted.",
+  "me.privacy.last-administrator":
+    "You are the last system administrator of {company}. Appoint another one before you delete your NortFox ID. If there is nobody else to appoint, whoever runs the installation can help you.",
+  "me.privacy.last-administrator-unnamed":
+    "You are the last system administrator of one of your companies. Appoint another one before you delete your NortFox ID. If there is nobody else to appoint, whoever runs the installation can help you.",
 
   // Terms and conditions.
   "me.terms.intro": "Here you find the terms for using NortFox. They come from whoever runs this installation.",
