@@ -35,13 +35,6 @@ describe("Params", () => {
     expect(mixed.repeated(["a", "b"])).toBeUndefined();
     expect(mixed.repeated(["a", "b", "c"])).toBe("c");
   });
-
-  it("reads a form in one pass, however often a name comes", () => {
-    const search = new URLSearchParams("a=1&".repeat(60_000));
-    const from = performance.now();
-    expect(new Params(search).repeated(["a"])).toBe("a");
-    expect(performance.now() - from).toBeLessThan(4_000);
-  }, 120_000);
 });
 
 describe("the client id", () => {

@@ -1142,7 +1142,7 @@ export interface Problem {
    */
   readonly code: string;
   /**
-   * For invalid-request: what is wrong with each field.
+   * For invalid-request: what is wrong with each field, the first 100 when there are more.
    */
   readonly errors?: readonly FieldProblem[];
   /**
