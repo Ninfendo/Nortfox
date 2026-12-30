@@ -498,15 +498,14 @@ describe("a spreadsheet of many long texts", () => {
   ];
 
   it("is refused in a moment when the texts have one length and differ at their end, which V8 gives one hash", () => {
-    const texts = Array.from({ length: 500 }, (_, index) => `${"a".repeat(16_381)}${String(index).padStart(3, "0")}`);
+    const texts = Array.from({ length: 2_000 }, (_, index) => `${"a".repeat(16_380)}${String(index).padStart(4, "0")}`);
     const rowOf = (text: string, index: number) => [["A", text], ["C", 1000 + index], ["D", text]] as const;
-    // Every text once, and then the first again and again: it is the last that a look through them all comes to.
-    const sheet = sheetOf([...texts, ...Array.from({ length: 1_000 }, () => texts[0] ?? "")].map(rowOf));
+    const sheet = sheetOf(texts.map(rowOf));
     const from = performance.now();
-    expect(problemsOf(() => readChartRows(sheet, new Map()))).toHaveLength(3_000);
-    // Compared with each other, the texts would need most of a minute.
-    expect(performance.now() - from).toBeLessThan(10_000);
-  }, 120_000);
+    expect(problemsOf(() => readChartRows(sheet, new Map()))).toHaveLength(4_000);
+    // It takes about three seconds of a processor's time. Compared with each other, the texts took 65, so the limit tells the two apart on a fast computer and on a busy one.
+    expect(performance.now() - from).toBeLessThan(20_000);
+  }, 240_000);
 
   it("has each text read as itself, however late two of them differ", () => {
     for (const length of [16_383, 16_384, 32_766, 32_767]) {

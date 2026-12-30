@@ -33,7 +33,7 @@ export interface SpreadsheetChart {
   readonly repeated: readonly { readonly number: number; readonly rows: readonly number[] }[];
   /** The accounts that have the mark for K2 in one place and not in another, each with the cells of both. Such an account has the mark. */
   readonly markedInPart: readonly { readonly number: number; readonly withMark: readonly string[]; readonly without: readonly string[] }[];
-  /** The numbers whose row the operator chose, with the rows that are left out. `marked` is whether the account has the mark for K2, which the chosen row says alone, and `otherMark` the cells of the other rows that say another thing. */
+  /** The numbers whose row the operator chose, with the other rows that hold the number. What they say of it is left out, and another account in them is not. `marked` is whether the account has the mark for K2, which the chosen row says alone, and `otherMark` the cells of the other rows that say another thing. */
   readonly chosen: readonly { readonly number: number; readonly row: number; readonly leftOut: readonly number[]; readonly marked: boolean; readonly otherMark: readonly string[] }[];
 }
 
