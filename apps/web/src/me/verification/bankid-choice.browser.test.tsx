@@ -317,6 +317,17 @@ describe("the order (V3)", () => {
     expect(updateMe.mock.calls.map(([{ verification }]) => verification)).toEqual([{ password: "another-made-up-password" }, { bankIdOrderId: orderId(1) }, { bankIdOrderId: orderId(2) }]);
   });
 
+  it("the form sent again while the order runs, as a password manager may do past the busy button, starts no other", async () => {
+    await showsRows();
+    await asksForName();
+    await startsOrder();
+    const drawn = choice.drawn();
+    document.querySelector<HTMLFormElement>("[role=dialog] form")?.requestSubmit();
+    await clock.pass(0);
+    expect(order.calls).toEqual(["start 1"]);
+    expect(choice.drawn()).toBe(drawn);
+  });
+
   it("a collect waits a second after each answer, and never goes beside another", async () => {
     await showsRows();
     await asksForName();
