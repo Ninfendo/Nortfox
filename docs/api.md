@@ -552,7 +552,7 @@ A pointer is a JSON Pointer (RFC 6901), in its string form, into the operation's
 - `/idempotencyKey` is the `Idempotency-Key` header on REST and the argument on MCP;
 - `""`, the root, is a body that is not an object.
 
-The registry keeps the names apart, so a pointer is never ambiguous. The same request gives the same problem details by REST and by MCP, with two exceptions. A query name that the operation does not declare is `unknown-parameter` on REST, and `unknown-field` on MCP, where it is an argument. And MCP's SDK drops an argument named `__proto__` before the tool sees it, so MCP neither refuses nor uses it, where REST refuses such a body field with `unknown-field`.
+The registry keeps the names apart, so a pointer is never ambiguous. The same request gives the same problem details by REST and by MCP, with three exceptions. A query name that the operation does not declare is `unknown-parameter` on REST, and `unknown-field` on MCP, where it is an argument. And MCP's SDK drops an argument named `__proto__` before the tool sees it, so MCP neither refuses nor uses it, where REST refuses such a body field with `unknown-field`. And when a request has more than 100 field problems, the two can name different ones: REST names the undeclared query names first, and MCP names them after the declared fields.
 
 ### Codes
 
