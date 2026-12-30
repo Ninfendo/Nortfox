@@ -329,7 +329,22 @@ describe("a change that its order verified, and that fails", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("the order's id, which the dialog holds until an answer tells, goes with it as the browser leaves the page", async () => {
+  it.each<readonly [string, () => Promise<void>]>([
+    [
+      "as the browser leaves the page",
+      async () => {
+        window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+        await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      },
+    ],
+    [
+      "with Använd lösenord i stället",
+      async () => {
+        await userEvent.click(choice.password());
+        await expect.element(password()).toHaveFocus();
+      },
+    ],
+  ])("the order's id, which the dialog holds until an answer tells, goes %s", async (_, goes) => {
     const { calls, last, ...props } = write();
     await opens(props);
     await startsOrder();
@@ -337,8 +352,7 @@ describe("a change that its order verified, and that fails", () => {
     last().reject(refusal(500, "internal-error", DETAIL));
     await expect.element(retry()).toBeVisible();
     expect(heldByReact(orderId(1))).not.toEqual([]);
-    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await goes();
     expect(heldByReact(orderId(1))).toEqual([]);
   });
 
