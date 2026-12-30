@@ -1000,7 +1000,7 @@ describe("the lookup functions", () => {
       expect(named(readers)).toEqual(expect.arrayContaining(["known_device", "remember_device", "session_by_token"]));
       // A whole row of a table, or a record with no columns named, could hold a hash too.
       expect(named(readers.filter((row) => /\b(bytea|record)\b|access\./.test(row.result)))).toEqual([]);
-      expect(named(found.rows.filter((row) => /\bdevice_hash bytea\b/.test(row.result)))).toEqual(["challenge_by_token", "use_oidc_login"]);
+      expect(named(found.rows.filter((row) => /\bdevice_hash bytea\b/.test(row.result)))).toEqual(["challenge_by_token", "hold_oidc_device", "use_oidc_login"]);
     });
 
     function openSession(hash: Buffer, person: string, device: string | null, at = T0, method = "password-email"): Promise<string | null | undefined> {

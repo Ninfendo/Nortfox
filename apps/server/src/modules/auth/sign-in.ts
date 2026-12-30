@@ -123,8 +123,10 @@ function deviceTokenOf(kept: Buffer | undefined): { readonly hash: Buffer; reado
  * on, the one way that a session opens. The device is made when the person
  * has none with this token, and gets the browser and the platform, as two
  * codes, and the time of its last use; only a right code sets or moves the
- * time of the last code. Undefined, with nothing opened, when the identity is
- * no longer active: the caller then rolls back.
+ * time of the last code. A sign-in with a linked account that is away at its
+ * provider in the same browser is told of a new cookie, since its return
+ * cannot see it (oidc-login.ts). Undefined, with nothing opened, when the
+ * identity is no longer active: the caller then rolls back.
  */
 export async function openSession(tx: Queryable, { identityId, method, secondStep, keptDevice, request }: PassedSignIn, at: Date): Promise<OpenedSession | undefined> {
   const device = deviceTokenOf(keptDevice);
@@ -152,7 +154,13 @@ export async function openSession(tx: Queryable, { identityId, method, secondSte
   ]);
   // A SELECT of one function call gives one row: the session's id, or NULL.
   const [session] = opened.rows as [{ readonly id: string | null }];
-  return session.id === null ? undefined : { session: token, newDevice: row.made ? kind : undefined, deviceToken: device.token };
+  if (session.id === null) {
+    return undefined;
+  }
+  if (device.token !== undefined && request.login !== undefined) {
+    await tx.query("SELECT access.keep_oidc_device($1, $2, $3)", [tokenHash(request.login), device.hash, at]);
+  }
+  return { session: token, newDevice: row.made ? kind : undefined, deviceToken: device.token };
 }
 
 /** The cookies of an opened session: the session's, and a new device's. */

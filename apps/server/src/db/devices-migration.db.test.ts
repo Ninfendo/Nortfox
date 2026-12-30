@@ -13,6 +13,8 @@
 //   nothing of the device that it started on. It gets a hash that no cookie
 //   has, so it ends on a new device and sets no cookie over the one that the
 //   browser may hold.
+// - The server of the version before still runs, and purges every ten minutes.
+//   A purge at work and the migration take turns, and both finish.
 //
 // And what the database itself refuses, for every role: a code outside the
 // two lists, and a hash that is none.
@@ -22,7 +24,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool } from "../../test/api.ts";
-import { CHECK_VIOLATION, emptyDatabase, expectError, freshDatabase, type TestDatabase } from "../../test/database.ts";
+import { CHECK_VIOLATION, backendPid, emptyDatabase, expectError, freshDatabase, untilWaitingForLock, type TestDatabase } from "../../test/database.ts";
 import { addIdentity, anonymously, later } from "../../test/identities.ts";
 import { addSignInIdentity, getAs, passwordStep, setCookiesOf, signInApp, testClock } from "../../test/sign-in.ts";
 import { newToken, tokenHash } from "../auth/tokens.ts";
@@ -220,6 +222,29 @@ describe("the migration of the devices on an install in use", () => {
     ]);
     expect(returned?.request_id).toBe(waiting);
     expect(`\\x${String(returned?.device_hash.toString("hex"))}`).toBe(hashOf(waiting));
+  });
+
+  // The purge locks the sessions early and the devices last, and the migration needs both, the devices first. So the migration waits for a
+  // purge that has begun before it locks anything of its own, or PostgreSQL ends one of the two (40P01).
+  it("waits for a purge of the server that still runs, and both finish", async () => {
+    const { db, owner, app, superuser, upgrade } = await anInstall();
+    const person = await addSignInIdentity(owner);
+    const device = await aKnownDevice(app, person.id, T0);
+    const live = await aSession(app, person.id, "password-email", device.id, { started: T0, seen: T0 });
+    const gone = await aSession(app, person.id, "password-email", device.id, { started: later(T0, -40 * DAY), seen: later(T0, -40 * DAY), ended: later(T0, -40 * DAY) });
+    const watcher = await db.admin();
+    const [purgePid, ownerPid] = [await backendPid(app), await backendPid(owner)];
+    // The purge stops between the two tables: the counters that it deletes after the sessions are locked.
+    await superuser.query("BEGIN");
+    await superuser.query("LOCK TABLE access.attempt_counters IN ACCESS EXCLUSIVE MODE");
+    const purge = anonymously(app, "SELECT access.purge_expired($1)", [T0]);
+    await untilWaitingForLock(watcher, purgePid);
+    const upgraded = upgrade();
+    await untilWaitingForLock(watcher, ownerPid);
+    await superuser.query("COMMIT");
+    expect((await Promise.allSettled([purge, upgraded])).map((ended) => (ended.status === "rejected" ? String(ended.reason) : "finished"))).toEqual(["finished", "finished"]);
+    const sessions = await rowsOf(superuser, "access.sessions");
+    expect([sessions.has(live.id), sessions.has(gone.id)]).toEqual([true, false]);
   });
 });
 

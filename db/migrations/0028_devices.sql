@@ -11,6 +11,17 @@
 -- The functions run as the owner, with their search path pinned, and only
 -- the app may call them.
 
+-- The server of the version before runs until this has ended, and purges every
+-- ten minutes. The purge locks the sessions early and the devices last, and
+-- the statements below lock the devices before the sessions, as a sign-in with
+-- a code does. So the migration first takes the lock that the purge takes
+-- first: it waits for a purge that has begun, and the next one waits for it.
+-- A password reset and the deletion of an identity lock the sessions before
+-- the devices too, for some milliseconds. When one of them meets the lines
+-- below, PostgreSQL ends one of the two (40P01). Nothing of it is then done,
+-- and it can be run again.
+LOCK TABLE access.setup_tokens IN SHARE ROW EXCLUSIVE MODE;
+
 -- The devices -------------------------------------------------------------------------
 --
 -- What is kept of a device besides its token's hash: its browser and its
@@ -47,10 +58,12 @@ DELETE FROM access.sessions WHERE device_id IS NULL AND ended_at IS NULL;
 -- 0006's gives it. last_totp_at is NULL when no code has passed on it. It
 -- locks the device's row until the transaction ends: a sign-in on a device
 -- that is just being removed waits, and then finds none, and a removal waits
--- for the sign-in, and then sees its session. A transaction that locks more
--- than one takes the identity first, then the device, then the session. The
--- TOTP step does not hold the identity: it needs no more than a key share of
--- it after the device, which goes together with the others' locks.
+-- for the sign-in, and then sees its session. A sign-in locks the identity
+-- first, then the device, and then adds its session, and waits for no session
+-- that is there already. The TOTP step does not hold the identity: it needs no
+-- more than a key share of it after the device. That goes together with the
+-- others' locks, but not with FOR UPDATE, so nothing may lock an identity FOR
+-- UPDATE and then wait for its device.
 CREATE OR REPLACE FUNCTION access.known_device(person uuid, device_hash bytea)
 RETURNS TABLE (device_id uuid, status text, last_totp_at timestamptz)
 LANGUAGE sql VOLATILE SECURITY DEFINER
@@ -93,8 +106,10 @@ END;
 -- A sign-in with a linked account leaves the site and comes back, and the
 -- device cookie, which is SameSite=Strict, does not come back with it. So the
 -- start keeps the cookie's hash in the login request, for the request's 10
--- minutes, and the return reads it there. A link request keeps none: nobody
--- signs in with it. The rest of the link's form is 0024's.
+-- minutes, and the return reads it there. When the browser held none at the
+-- start, another sign-in there may set one before the return, and then keeps
+-- its hash in the request (access.keep_oidc_device, below). A link request
+-- keeps none: nobody signs in with it. The rest of the link's form is 0024's.
 ALTER TABLE access.oidc_requests
   ADD COLUMN device_hash bytea CONSTRAINT oidc_requests_device_hash_form CHECK (octet_length(device_hash) = 32),
   DROP CONSTRAINT oidc_requests_link_form,
@@ -103,8 +118,8 @@ ALTER TABLE access.oidc_requests
     AND oauth_request_token IS NULL AND device_hash IS NULL
   ));
 
--- No hash means that the browser held no device cookie at the start, and then
--- the return sets one. A sign-in that is on its way now kept nothing, and its
+-- No hash means that the browser has had no device cookie since the start, and
+-- then the return sets one. A sign-in that is on its way now kept nothing, and its
 -- browser may hold a cookie that must not be replaced. So it gets a hash that
 -- no cookie has: it ends on a new device, and sets no cookie.
 UPDATE access.oidc_requests SET device_hash = sha256(uuid_send(gen_random_uuid())) WHERE purpose = 'login' AND used_at IS NULL;
@@ -133,7 +148,7 @@ BEGIN ATOMIC
 END;
 
 -- Uses a live login request once, as 0024's does, and gives the hash of the
--- device that it started on too, or none. It takes the place of 0024's.
+-- device that it keeps too, or none. It takes the place of 0024's.
 DROP FUNCTION access.use_oidc_login(bytea, bytea, text, timestamptz);
 CREATE FUNCTION access.use_oidc_login(state_hash bytea, binding_hash bytea, provider text, at timestamptz)
 RETURNS TABLE (
@@ -154,6 +169,54 @@ BEGIN ATOMIC
     AND r.used_at IS NULL AND r.expires_at > use_oidc_login.at
   LEFT JOIN (access.compatible_requests AS q JOIN access.compatible_clients AS p ON p.id = q.compatible_client_id)
     ON q.id = u.compatible_request_id AND q.binding_hash = u.binding_hash AND access.compatible_request_lives(q, p, use_oidc_login.at);
+END;
+
+-- A login request that keeps no device yet, by its login cookie, for the two
+-- functions below. Anybody can start a sign-in, so there can be many requests.
+CREATE INDEX oidc_requests_no_device ON access.oidc_requests (binding_hash) WHERE purpose = 'login' AND device_hash IS NULL;
+
+-- A sign-in sets a new device cookie, and the same browser may have a sign-in
+-- away at a provider. That one's return cannot see the new cookie, and would
+-- set one over it. So this keeps the new cookie's hash in each login request
+-- of the browser that keeps none and has not passed its end. The login cookie
+-- names the browser: it comes with every request, and a return must show it.
+-- A used request gets the hash too: its return may still wait for the
+-- provider's answer.
+--
+-- This and access.hold_oidc_device lock the requests by their ids, in one
+-- order, so two that share a login cookie wait for each other in no circle.
+-- The caller has locked its identity and its device before, and waits for
+-- nothing else after.
+CREATE FUNCTION access.keep_oidc_device(binding_hash bytea, device_hash bytea, at timestamptz) RETURNS void
+LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  UPDATE access.oidc_requests AS o SET device_hash = keep_oidc_device.device_hash
+  WHERE o.id IN (
+    SELECT x.id FROM access.oidc_requests AS x
+    WHERE x.purpose = 'login' AND x.binding_hash = keep_oidc_device.binding_hash AND x.device_hash IS NULL AND x.expires_at > keep_oidc_device.at
+    ORDER BY x.id FOR NO KEY UPDATE
+  );
+END;
+
+-- The device that a used login request keeps by now, for its return, which
+-- found none when it used the request: the hash, or NULL when no sign-in has
+-- set a cookie since. It first locks the requests of the login cookie that
+-- keep none, until the transaction ends. So a sign-in that is about to keep
+-- its device there either has done so, and this waited for it, or waits and
+-- finds the device of this return. The return asks for its device after this:
+-- one that it makes, or one whose cookie the browser has not shown yet, so no
+-- transaction that waits here holds it.
+CREATE FUNCTION access.hold_oidc_device(binding_hash bytea, request uuid, at timestamptz) RETURNS TABLE (device_hash bytea)
+LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT x.id FROM access.oidc_requests AS x
+  WHERE x.purpose = 'login' AND x.binding_hash = hold_oidc_device.binding_hash AND x.device_hash IS NULL
+    AND (x.expires_at > hold_oidc_device.at OR x.id = hold_oidc_device.request)
+  ORDER BY x.id FOR NO KEY UPDATE;
+  SELECT o.device_hash FROM access.oidc_requests AS o
+  WHERE o.id = hold_oidc_device.request AND o.purpose = 'login' AND o.binding_hash = hold_oidc_device.binding_hash;
 END;
 
 -- The events that the page lists ----------------------------------------------------------
@@ -193,6 +256,8 @@ GRANT EXECUTE ON FUNCTION
   access.remember_device(uuid, bytea, text, text, boolean, timestamptz),
   access.open_oidc_login(bytea, text, bytea, text, bytea, uuid, bytea, timestamptz, timestamptz, uuid, bytea),
   access.use_oidc_login(bytea, bytea, text, timestamptz),
+  access.keep_oidc_device(bytea, bytea, timestamptz),
+  access.hold_oidc_device(bytea, uuid, timestamptz),
   access.is_listed_event(text, jsonb)
 TO nortfox_app;
 

@@ -49,7 +49,7 @@ function navigation(login: string | undefined, { device, userAgent, site }: Navi
 
 /** What a sign-in's start takes besides its provider: the login cookie the browser holds, an authorization request's id, the address, and what the browser sends. */
 export interface OidcStart extends NavigatingBrowser {
-  readonly login?: string;
+  readonly login?: string | undefined;
   readonly authorizationRequestId?: string;
   readonly ipAddress?: string;
 }

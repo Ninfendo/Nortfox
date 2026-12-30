@@ -268,13 +268,15 @@ describe("the purge of expired login rows", () => {
 
     it("are kept to the 100 latest of them too, each person's by its own", async () => {
       const [person, other] = [await addIdentity(owner), await addIdentity(owner)];
+      // Older than a hundred of the person's own, and older than the hundred listed ones that another person has: its place is counted among its own.
       await add(other, 1, "password-changed");
+      await add(other, 100, "logout");
       await add(person, 3, "password-changed", { mark: "old" });
       await add(person, 100, "password-changed");
       await add(person, 100, "logout");
       await purge(T0);
       expect(await kept(person)).toEqual({ "password-changed": 100, logout: 100 });
-      expect(await kept(other)).toEqual({ "password-changed": 1 });
+      expect(await kept(other)).toEqual({ "password-changed": 1, logout: 100 });
     });
 
     // A sign-in from before the devices says nothing of its device, and an old event may say nothing at all: then nobody knows, and it is

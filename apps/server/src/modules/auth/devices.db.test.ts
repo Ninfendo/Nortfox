@@ -13,6 +13,9 @@
 //   of a code. So a password on a device of theirs still asks for the code.
 // - A mailed link's new password and the deletion of the identity take each
 //   of the person's devices, whatever way made it.
+// - A sign-in with a linked account that is away at its provider is told of a
+//   device cookie that another sign-in in the browser sets meanwhile. It is
+//   then on that device, and leaves the cookie as it is.
 // - The sign-in's event in Kontoaktivitet says when its device is new, with
 //   its two codes, and nothing of a device that the person had. No entry of
 //   a behandlingshistorik holds anything of a device.
@@ -27,14 +30,15 @@
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { appPool, appPoolRewriting, problemIn, type AppPool } from "../../../test/api.ts";
+import { appPool, appPoolRewriting, gate, problemIn, untilAtGate, type AppPool } from "../../../test/api.ts";
 import { BANKID_PACE_MS, collectLogin, confirmLogin, freeNumber, startedLogin, turnOnBankId } from "../../../test/bankid.ts";
+import { CLIENT_KINDS } from "../../../test/client-kinds.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
 import { aCompany, addMembership, changeMembership } from "../../../test/memberships.ts";
 import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
-import { expectRefusedTo, oidcSignIn } from "../../../test/oidc.ts";
+import { backAt, callbackOidc, expectRefusedTo, oidcSignIn, startOidc, type OidcStart, type StartedOidc } from "../../../test/oidc.ts";
 import { resetTokenFor, signedOut } from "../../../test/profile.ts";
 import {
   DAY,
@@ -59,14 +63,16 @@ import {
   type TestIdentity,
 } from "../../../test/sign-in.ts";
 import { tokenHash } from "../../auth/tokens.ts";
+import { OidcProviders } from "./oidc.ts";
 
 /** User-Agent headers in the form that browsers send, with made-up versions. */
 const CHROME_ON_WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/501.2 (KHTML, like Gecko) Chrome/101.0.0.0 Safari/501.2";
 const SAFARI_ON_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/501.2 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/501.2";
 
-/** The browser of a sign-in: the device cookie that it holds, if any, and its User-Agent header. */
+/** The browser of a sign-in: the device cookie and the login cookie that it holds, if any, and its User-Agent header. */
 interface TestBrowser {
   readonly device?: string | undefined;
+  readonly login?: string | undefined;
   readonly userAgent?: string;
 }
 
@@ -140,8 +146,8 @@ describe("the device of a sign-in", () => {
   }
 
   /** The browser as the helpers of the password and the code take it. */
-  function browserOf({ device, userAgent }: TestBrowser): Browser {
-    return { cookies: device === undefined ? {} : { device }, ...(userAgent === undefined ? {} : { userAgent }) };
+  function browserOf({ device, login, userAgent }: TestBrowser): Browser {
+    return { cookies: { ...(device === undefined ? {} : { device }), ...(login === undefined ? {} : { login }) }, ...(userAgent === undefined ? {} : { userAgent }) };
   }
 
   /** The answer of a sign-in with the password and a right code, a minute after the last sign-in. */
@@ -461,6 +467,106 @@ describe("the device of a sign-in", () => {
         // An identity with a membership is not deleted, and the test's end deletes this one to free its personnummer.
         await changeMembership(app, company, membership, "status = 'removed'");
       }
+    });
+  });
+
+  // The device cookie is SameSite=Strict, so it does not come back with the browser from a provider: the return cannot see one that another
+  // tab's sign-in set meanwhile. The login cookie, which is Lax, comes with every request, so that sign-in tells the login requests of its
+  // browser of the device (issue 247, point 5).
+  describe("a linked account's sign-in that is away at its provider while another sign-in sets the browser's device cookie", () => {
+    /** The start of a sign-in in a browser with no device cookie, from the login page or a client's consent page. */
+    async function away(options: OidcStart = {}): Promise<StartedOidc> {
+      server.clock.advance(MINUTE);
+      const started = await startOidc(server, "test-idp", { site: "same-origin", ...options });
+      expect(setCookiesOf(started.response)["__Host-nortfox-device"]).toBeUndefined();
+      return started;
+    }
+
+    /** The answer of its return, after the person's press at the provider: no Strict cookie follows it. */
+    async function returned(person: Everyone, started: StartedOidc, target: SignInApp = server): Promise<Response> {
+      const back = await backAt(target, await idp.browse(started.location, person.account));
+      return callbackOidc(target, "test-idp", back.search, started.login, undefined, { site: "cross-site" });
+    }
+
+    it.each([{ way: "a password and a code", bankIdOn: true, signIn: withCode }, ...WITHOUT_CODE.filter(({ method }) => method === "bankid")])(
+      "is on that device in a row of the person's own, and leaves the cookie as it is, after $way",
+      async ({ bankIdOn, signIn }) => {
+        const [person, other] = [await everyone(), await everyone(bankIdOn)];
+        const started = await away();
+        const device = newDeviceOf(await signIn(other, { login: started.login }));
+        const others = await devicesOf(other);
+        expect(deviceSetBy(await returned(person, started))).toBeUndefined();
+        expect(await devicesOf(person)).toEqual([expect.objectContaining({ device_hash: tokenHash(device), last_totp_at: null })]);
+        expect(await devicesOf(other)).toEqual(others);
+      },
+    );
+
+    it("does not take another person's 90 days: their next password there asks for no code, and is not on a new device", async () => {
+      const [person, other] = [await everyone(), await everyone()];
+      const started = await away();
+      const device = newDeviceOf(await withCode(other, { login: started.login }));
+      // The cookie that the browser holds in the end: the return's, when it sets one.
+      const last = deviceSetBy(await returned(person, started)) ?? device;
+      expect(await jsonOf(await withPassword(other, { device: last }))).toEqual({ outcome: "signed-in" });
+      expect(await devicesNamed(other)).toEqual([expect.objectContaining({ device: "new" }), { outcome: "succeeded" }]);
+    });
+
+    it("is told also when the code passes while the server waits for the provider's answer to the exchange", async () => {
+      const [person, other] = [await everyone(), await everyone()];
+      const exchange = gate();
+      const holding = new OidcProviders(idp.entries(), {
+        fetch: async (url, options) => {
+          const answer = await idp.hereFetch(url, options);
+          if (new URL(url).pathname.endsWith("/token")) {
+            await exchange.pass();
+          }
+          return answer;
+        },
+      });
+      const slow = signInApp(pool.database, { clock: server.clock, options: { oidc: holding } });
+      const started = await away();
+      const returning = returned(person, started, slow);
+      try {
+        await untilAtGate(exchange, returning);
+        const device = newDeviceOf(await withCode(other, { login: started.login }));
+        exchange.open();
+        expect(deviceSetBy(await returning)).toBeUndefined();
+        expect((await devicesOf(person)).map((row) => row.device_hash)).toEqual([tokenHash(device)]);
+      } finally {
+        exchange.open();
+        await returning;
+      }
+    });
+
+    it.each(CLIENT_KINDS)(
+      "is told by another such sign-in at the consent page of $named, which keeps the login cookie: one of the two sets the cookie, and both are on its device",
+      async ({ register, open }) => {
+        const [person, other] = [await everyone(), await everyone()];
+        const request = await open(server, await register(server, app));
+        const atStep = { login: request.binding, authorizationRequestId: request.request };
+        const [first, second] = [await away(atStep), await away(atStep)];
+        expect([first.login, second.login]).toEqual([request.binding, request.binding]);
+        const device = newDeviceOf(await returned(person, first));
+        expect(deviceSetBy(await returned(other, second))).toBeUndefined();
+        expect((await devicesOf(other)).map((row) => row.device_hash)).toEqual([tokenHash(device)]);
+        // Two that come back at once: neither waits for the other in a circle.
+        const [third, fourth] = [await away(atStep), await away(atStep)];
+        const answers = await Promise.all([returned(person, third), returned(other, fourth)]);
+        const set = answers.map(deviceSetBy).filter((token) => token !== undefined);
+        expect(set).toHaveLength(1);
+        const hash = tokenHash(set[0] ?? "");
+        expect([(await devicesOf(person)).at(-1)?.device_hash, (await devicesOf(other)).at(-1)?.device_hash]).toEqual([hash, hash]);
+      },
+    );
+
+    it("sets its own cookie when the other sign-in was in another browser", async () => {
+      const [person, other] = [await everyone(), await everyone()];
+      const [started, elsewhere] = [await away(), await away()];
+      for (const browser of [{}, { login: elsewhere.login }]) {
+        newDeviceOf(await withCode(other, browser));
+      }
+      const device = newDeviceOf(await returned(person, started));
+      expect((await devicesOf(person)).map((row) => row.device_hash)).toEqual([tokenHash(device)]);
     });
   });
 

@@ -161,13 +161,22 @@ describe("Kontoaktivitet", () => {
     /** An event as a test adds it and reads it back: its kind and its details. */
     type Added = readonly [kind: string, details: Readonly<Record<string, string>>];
 
-    /** Adds events to the person's Kontoaktivitet, one after the other. */
+    /**
+     * Adds events to the person's Kontoaktivitet, each a millisecond after the
+     * one before, from the person's latest. The database stamps an event with
+     * its clock, which a computer may set back a little, and two events in a
+     * row would then change places. So the trigger that stamps them is off here.
+     */
     async function add(person: string, events: readonly Added[]): Promise<void> {
-      await asPerson(app, person, async () => {
-        for (const [kind, details] of events) {
-          await app.query("INSERT INTO access.account_events (identity_id, kind, details) VALUES ($1, $2, $3)", [person, kind, details]);
-        }
-      });
+      await superuser.query("BEGIN");
+      await superuser.query("SET LOCAL session_replication_role = replica");
+      await superuser.query(
+        `INSERT INTO access.account_events (identity_id, kind, details, at)
+         SELECT $1, e.event ->> 0, e.event -> 1, (SELECT max(a.at) FROM access.account_events AS a WHERE a.identity_id = $1) + e.place * interval '1 millisecond'
+         FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS e(event, place)`,
+        [person, JSON.stringify(events)],
+      );
+      await superuser.query("COMMIT");
     }
 
     /** The events of the session's person in the list that the call asks for, the newest first, each as it was added. */
