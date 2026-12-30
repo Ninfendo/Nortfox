@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The one module that sends the browser away from the app (plan 2.12), in
-// two ways, and no other module navigates (eslint.config.js):
+// three ways, and no other module navigates (eslint.config.js):
 //
 // - goToServer: to an operation of the server that answers 303, such as an
 //   OIDC sign-in's start. A browser cannot read such an answer through
@@ -13,6 +13,10 @@
 //   the address that the server gave once. Only https, or http to this
 //   machine, as the registration of each kind takes. Only the consent page
 //   uses it (apps/web/src/oauth/).
+// - leaveForProvider: to the provider whose account the person links, at the
+//   address of startOidcLink's answer, and only https (issue #148). Only
+//   apps/web/src/me/security/start-link.ts uses it, so no other part of
+//   Hantera NortFox ID can send the browser to an address.
 
 import { REDIRECTS, type RedirectId } from "@nortfox/client/redirects";
 import { parseUrl } from "../url.ts";
@@ -69,4 +73,13 @@ export function leaveAddress(address: string): string {
 /** Sends the browser back to the client whose request the person answered, at an address that leaveAddress takes. */
 export function leaveFor(address: string): void {
   leaving.to(leaveAddress(address));
+}
+
+/** Sends the browser to a provider, at the address of startOidcLink's answer. Throws on any but https, and on one with a user in it. */
+export function leaveForProvider(address: string): void {
+  const url = parseUrl(address);
+  if (url?.protocol !== "https:" || url.username !== "" || url.password !== "") {
+    throw new Error("The browser leaves for a provider only at an https address with no user in it.");
+  }
+  leaving.to(address);
 }

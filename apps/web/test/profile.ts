@@ -3,13 +3,13 @@
 // What the tests of Hantera NortFox ID, the pages of /me, share (issue
 // #148): the texts that those pages show, the first file's and their own
 // (@nortfox/i18n/me), and a made-up client of the person on them. A test
-// gives the calls that its page makes beyond getSession, getMe,
-// getOperatorLinks, which every page of /me makes, and getLoginMethods, which
-// Personuppgifter makes: the first answers that the install has set no
-// address, and the second that it has no way to sign in but the password. Any
-// other call fails the test. The pages load in a file of their own, and this
-// module imports that file, so it is there before the first test, and no
-// test's wait holds the load.
+// gives the calls that its page makes beyond getSession, getMe and
+// getOperatorLinks, which every section makes, and getLoginMethods, which
+// Personuppgifter, Säkerhet and the link page make: getOperatorLinks answers
+// that the install has set no address, and getLoginMethods that it has no way
+// to sign in but the password. Any other call fails the test. The pages load
+// in a file of their own, and this module imports that file, so it is there
+// before the first test, and no test's wait holds the load.
 
 import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";

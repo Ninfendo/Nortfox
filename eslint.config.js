@@ -1277,9 +1277,17 @@ function reachesServer(text, relativeToo) {
   });
 }
 
+/** A key of what a call of an operation answers, for the options but and answerKey. */
+const ANSWER_KEY = {
+  type: "object",
+  properties: { key: { type: "string" }, answerOf: { type: "string" } },
+  required: ["key", "answerOf"],
+  additionalProperties: false,
+};
+
 /**
  * A list of refusals under a rule of its own, so a block that sets it
- * leaves the four guards' options alone. Each is one of thirteen:
+ * leaves the four guards' options alone. Each is one of fourteen:
  *
  * - { selector, message }: a selector, as no-restricted-syntax takes it.
  * - { global, message, beforeADot, members }: the global of that name, not
@@ -1343,7 +1351,11 @@ function reachesServer(text, relativeToo) {
  *   class's name, and the name of the binding that a function or a class
  *   with no name of its own is put in (its name), a JSX attribute's name
  *   (the keys of a component's props), an export's name (the keys of a
- *   namespace), and a regular expression's pattern (its source).
+ *   namespace), and a regular expression's pattern (its source). With
+ *   { but: { key, answerOf } } one key passes: what answerKey refuses.
+ * - { answerKey: { key, answerOf }, message }: a key of a destructuring that
+ *   takes it from what a call of the operation answerOf answers, as it
+ *   stands (isKeyOfAnswer).
  * - { linkTo, message }: a <Link> or <NavLink> whose to is neither a path of
  *   the app as it stands (isAppPath) nor a call of appPath, imported under
  *   its own name from that module by a relative path, which checks the
@@ -1424,8 +1436,14 @@ const wayToServerRule = {
           },
           {
             type: "object",
-            properties: { namedAs: { type: "string" }, message: { type: "string" } },
+            properties: { namedAs: { type: "string" }, but: ANSWER_KEY, message: { type: "string" } },
             required: ["namedAs", "message"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { answerKey: ANSWER_KEY, message: { type: "string" } },
+            required: ["answerKey", "message"],
             additionalProperties: false,
           },
           {
@@ -1486,6 +1504,12 @@ const wayToServerRule = {
         });
       });
     const keyOf = (node) => writtenKey(node, constOf);
+    // Whether a destructuring takes that key, into one name, from what a call of the operation answers, as it stands: const { location: address } = await client.startOidcLink(input, options).
+    const isKeyOfAnswer = (node, { key, answerOf }) => {
+      const declared = node.parent.parent;
+      const call = declared.type === "VariableDeclarator" && declared.id === node.parent && declared.init?.type === "AwaitExpression" ? declared.init.argument : undefined;
+      return node.parent.type === "ObjectPattern" && keyOf(node) === key && node.value.type === "Identifier" && call?.type === "CallExpression" && call.callee.type === "MemberExpression" && !call.callee.computed && call.callee.property.name === answerOf;
+    };
     // A literal and the global undefined give nothing.
     const givesNothing = (node) => node.type === "Literal" || (node.type === "Identifier" && node.name === "undefined" && (variableOf(sourceCode, node)?.defs.length ?? 0) === 0);
     // A value that lint cannot read on: no const, no object literal, no branch to follow (valueFields).
@@ -1742,7 +1766,7 @@ const wayToServerRule = {
           return inner.type === "ArrowFunctionExpression" || ((inner.type === "FunctionExpression" || inner.type === "ClassExpression") && inner.id === null);
         };
         on(":matches(Property, PropertyDefinition, MethodDefinition, AccessorProperty, TSAbstractPropertyDefinition, TSAbstractMethodDefinition, TSAbstractAccessorProperty)", (node) => {
-          if (named(keyOf(node))) {
+          if (named(keyOf(node)) && !(option.but !== undefined && isKeyOfAnswer(node, option.but))) {
             report(node);
           }
         });
@@ -1779,6 +1803,12 @@ const wayToServerRule = {
         on("Literal", (node) => {
           if (node.regex !== undefined && named(node.regex.pattern)) {
             report(node);
+          }
+        });
+      } else if ("answerKey" in option) {
+        on("ObjectPattern > Property", (node) => {
+          if (isKeyOfAnswer(node, option.answerKey)) {
+            context.report({ node, message: option.message });
           }
         });
       } else if ("linkTo" in option) {
@@ -2415,6 +2445,9 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  */
 const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}]${NAMES_NO_WAY}`, `TemplateElement[value.cooked=${WAY_MEMBERS}]`, { namedAs: `^(${WAY_NAMES.join("|")})$` }];
 
+/** The one location that is no part of the browser's: the provider's address in startOidcLink's answer (issue #148). The always group leaves it to the linkAddress group. */
+const LINK_ADDRESS = { key: "location", answerOf: "startOidcLink" };
+
 /**
  * The browser's other ways to the server, and away from the page, in the
  * source of apps/web and packages/ui (plan 2.12, issue #13 I2). They are a
@@ -2546,6 +2579,13 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  *   it.
  * - leaveFor: the way back to the program that asked, which only the consent page,
  *   apps/web/src/oauth/, takes, and navigate.ts declares.
+ * - leaveForProvider: the way to a provider whose account the person links,
+ *   which only apps/web/src/me/security/start-link.ts takes, with the
+ *   address of startOidcLink's answer, and navigate.ts declares (issue #148).
+ * - linkAddress: that address, the location of startOidcLink's answer, taken
+ *   from the call as it stands, which only start-link.ts reads: it leaves
+ *   for it at once and gives it to nobody. Every other location stays in
+ *   always, in start-link.ts too.
  * - console: the console anywhere but before a dot, so no token reaches it
  *   under another name or by a destructuring, and the console read as a
  *   member of any object, such as an event's view or this in a listener,
@@ -2621,19 +2661,19 @@ const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}
  * path to another part of the repository is refused everywhere, by
  * no-path-to-another-part.
  *
- * A name in the navigate, go, reload, client and leaveFor groups is refused
- * wherever it is written: imported, under another name, passed on, read by
- * a destructuring or as a computed member. Like the other guards, it reads
- * what is written: a name built from parts at run time is not seen. The
- * browser suite's fixture finds at run time what lint cannot see
- * (apps/web/e2e/support).
+ * A name in the navigate, go, reload, client, leaveFor and leaveForProvider
+ * groups is refused wherever it is written: imported, under another name,
+ * passed on, read by a destructuring or as a computed member. Like the other
+ * guards, it reads what is written: a name built from parts at run time is
+ * not seen. The browser suite's fixture finds at run time what lint cannot
+ * see (apps/web/e2e/support).
  */
 const WAY_TO_SERVER = {
   always: [
     ...AMBIENT,
     // The network names and the other windows as globals here too, so a declaration or a type-only import hides none (isAmbient).
     ...[...networkGlobals, ...otherWindows].map((name) => ({ global: name, beforeADot: false })),
-    ...NETWORK_MEMBERS,
+    ...NETWORK_MEMBERS.map((refusal) => (typeof refusal === "string" ? refusal : { ...refusal, but: LINK_ADDRESS })),
     memberNamed(WINDOW_MEMBERS),
     { global: "location", beforeADot: true, members: LOCATION_MEMBERS },
     { global: "Location", beforeADot: false },
@@ -2696,6 +2736,8 @@ const WAY_TO_SERVER = {
   redirects: loadsModule("/^@nortfox\\x2Fclient\\x2Fredirects([?#]|$)/"),
   openapi: loadsModule("/^@nortfox\\x2Fclient\\x2Fopenapi\\.json([?#]|$)/"),
   leaveFor: nameAnywhere('"leaveFor"'),
+  leaveForProvider: nameAnywhere('"leaveForProvider"'),
+  linkAddress: [{ answerKey: LINK_ADDRESS }],
   console: [
     { global: "console", beforeADot: true },
     memberNamed('"console"'),
@@ -2756,6 +2798,8 @@ const WAY_MESSAGES = {
   openapi:
     "No browser code imports openapi.json, the named modules neither: apps/web/src/frame/menu.ts reads the client's operation map, a few KB, and apps/web/src/api/navigate.ts its redirects (plan 2.12, D27).",
   leaveFor: "Only the consent page, apps/web/src/oauth/, sends the browser back to the program that asked (plan 2.12).",
+  leaveForProvider: "Only apps/web/src/me/security/start-link.ts sends the browser to a provider that the person links an account of (plan 2.12, issue #148): use its useStartLink.",
+  linkAddress: "Only apps/web/src/me/security/start-link.ts reads the address that startOidcLink answers, and leaves for it at once (issue #148): use its useStartLink.",
   console: "The web app and packages/ui write nothing to the console, so no token from an address reaches it (plan 2.12): not under another name either.",
   tests:
     "The source of apps/web and packages/ui imports no test, no test's support and nothing of the browser suite: the browser guard does not read them, and the suite may use fetch (plan 2.12).",
@@ -2969,7 +3013,7 @@ export default defineConfig(
   // No comment in the source turns a rule off there, nor sets one.
   { ...BROWSER_SOURCE, linterOptions: { noInlineConfig: true }, rules: { "nortfox/no-way-to-server": wayToServer() } },
   { files: ["apps/web/src/api/client.ts"], rules: { "nortfox/no-way-to-server": wayToServer("client") } },
-  { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "redirects", "leaveFor") } },
+  { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "redirects", "leaveFor", "leaveForProvider") } },
   { files: ["apps/web/src/frame/menu.ts"], rules: { "nortfox/no-way-to-server": wayToServer("operationMap") } },
   { files: ["apps/web/src/oauth/**"], ignores: RUN_TESTS, rules: { "nortfox/no-way-to-server": wayToServer("leaveFor") } },
   { files: ["apps/web/src/app/chunk-reload.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("reload") } },
@@ -2978,6 +3022,7 @@ export default defineConfig(
   { files: ["packages/ui/src/brands/logo.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("logoSrc") } },
   { files: ["apps/web/src/shared/operator-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref") } },
   { files: ["apps/web/src/me/security/code-file.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "codeFile") } },
+  { files: ["apps/web/src/me/security/start-link.ts"], rules: { "nortfox/no-way-to-server": wayToServer("leaveForProvider", "linkAddress") } },
   { files: ["apps/web/src/bankid/app-link.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("operatorHref", "bankidApp") } },
   {
     files: ["scripts/**"],

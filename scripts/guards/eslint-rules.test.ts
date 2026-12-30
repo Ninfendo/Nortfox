@@ -922,6 +922,8 @@ const OPERATION_MAP: Refusal = [WAY_RULE, "Only apps/web/src/frame/menu.ts reads
 const REDIRECTS: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts reads the client's redirects"];
 const OPENAPI: Refusal = [WAY_RULE, "No browser code imports openapi.json"];
 const LEAVE_FOR: Refusal = [WAY_RULE, "Only the consent page, apps/web/src/oauth/, sends the browser back to the program that asked"];
+const LEAVE_FOR_PROVIDER: Refusal = [WAY_RULE, "Only apps/web/src/me/security/start-link.ts sends the browser to a provider that the person links an account of"];
+const LINK_ADDRESS: Refusal = [WAY_RULE, "Only apps/web/src/me/security/start-link.ts reads the address that startOidcLink answers"];
 const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an element that loads a file"];
 const GO: Refusal = [WAY_RULE, "Only apps/web/src/app/go.tsx moves the app to another of its pages"];
 const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
@@ -2385,11 +2387,15 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["apps/web/src/api/client.ts", 'import { createClient } from "@nortfox/client";\nexport const client = createClient({ baseUrl: "" });'],
     [
       "apps/web/src/api/navigate.ts",
-      "export const leaving = { to: location.assign.bind(location) };\nexport const go = (address: string) => { location.assign(address); };\nexport function leaveFor(address: string) { leaving.to(address); }",
+      "export const leaving = { to: location.assign.bind(location) };\nexport const go = (address: string) => { location.assign(address); };\nexport function leaveFor(address: string) { leaving.to(address); }\nexport function leaveForProvider(address: string) { leaving.to(address); }",
     ],
     ["apps/web/src/api/navigate.ts", 'import { REDIRECTS } from "@nortfox/client/redirects";\nexport const x = REDIRECTS;'],
     ["apps/web/src/frame/menu.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
     ["apps/web/src/oauth/consent.tsx", 'import { leaveFor } from "../api/navigate.ts";\nexport const go = (url: string) => { leaveFor(url); };'],
+    [
+      "apps/web/src/me/security/start-link.ts",
+      'import type { Operations } from "@nortfox/client";\nimport { leaveForProvider } from "../../api/navigate.ts";\nexport async function go(client: Operations, provider: string, idempotencyKey: string) {\n  const { location: address } = await client.startOidcLink({ provider }, { idempotencyKey });\n  leaveForProvider(address);\n}',
+    ],
     [
       "apps/web/src/app/chunk-reload.tsx",
       "export const reloading = { reload: location.reload.bind(location) };\nlocation.reload();\nexport function chunkFailed() { reloading.reload(); }\nexport function chunksLoaded() { chunkFailed(); }",
@@ -2460,6 +2466,20 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["the way back by a destructuring", 'import * as navigate from "../api/navigate.ts";\nconst { leaveFor: go } = navigate;\nexport const x = go;', LEAVE_FOR],
     ["the way back by a template", 'import * as navigate from "../api/navigate.ts";\nexport const x = navigate[`leaveFor`];', LEAVE_FOR],
     ["the way back passed on", 'export { leaveFor as go } from "../api/navigate.ts";', LEAVE_FOR],
+    ["the way to a provider", 'import { leaveForProvider } from "../api/navigate.ts";\nexport const go = (url: string) => { leaveForProvider(url); };', LEAVE_FOR_PROVIDER],
+    ["the way to a provider under another name", 'import { leaveForProvider as away } from "../api/navigate.ts";\nexport const go = (url: string) => { away(url); };', LEAVE_FOR_PROVIDER],
+    ["the way to a provider through a namespace", 'import * as navigate from "../api/navigate.ts";\nexport const go = (url: string) => { navigate.leaveForProvider(url); };', LEAVE_FOR_PROVIDER],
+    ["the way to a provider by a destructuring", 'import * as navigate from "../api/navigate.ts";\nconst { leaveForProvider: away } = navigate;\nexport const x = away;', LEAVE_FOR_PROVIDER],
+    ["the way to a provider by a destructuring of what import() gives", 'export async function go(url: string) {\n  const { leaveForProvider } = await import("../api/navigate.ts");\n  leaveForProvider(url);\n}', LEAVE_FOR_PROVIDER],
+    ["the way to a provider by a string", 'import * as navigate from "../api/navigate.ts";\nconst NAME = "leaveForProvider";\nexport const x = navigate[NAME];', LEAVE_FOR_PROVIDER],
+    ["the way to a provider by a template", 'import * as navigate from "../api/navigate.ts";\nexport const x = navigate[`leaveForProvider`];', LEAVE_FOR_PROVIDER],
+    ["the way to a provider passed on", 'export { leaveForProvider } from "../api/navigate.ts";', LEAVE_FOR_PROVIDER],
+    ["the way to a provider passed on under another name", 'export { leaveForProvider as go } from "../api/navigate.ts";', LEAVE_FOR_PROVIDER],
+    [
+      "the address that startOidcLink answers",
+      'import type { Operations } from "@nortfox/client";\nexport async function addressOf(client: Operations, provider: string, idempotencyKey: string) {\n  const { location: address } = await client.startOidcLink({ provider }, { idempotencyKey });\n  return address;\n}',
+      LINK_ADDRESS,
+    ],
     ["a reload", "export const reload = location.reload.bind(location);", RELOAD],
     ["the reload of chunk-reload.tsx", 'import { reloading } from "../app/chunk-reload.tsx";\nexport const again = () => { reloading.reload(); };', RELOAD],
     ["the reload of chunk-reload.tsx through a namespace", 'import * as chunks from "../app/chunk-reload.tsx";\nexport const again = () => { chunks["reloading"].reload(); };', RELOAD],
@@ -2515,6 +2535,73 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     }
   });
 
+  // The way to a provider is start-link.ts's alone (issue #148, X1): every
+  // other file of Hantera NortFox ID is as any other file, and so is the
+  // consent page, whose way back is another one.
+  it.each([
+    "apps/web/src/me/probe.tsx",
+    "apps/web/src/me/me-page.tsx",
+    "apps/web/src/me/security/linked-accounts.tsx",
+    "apps/web/src/me/security/start-link.tsx",
+    "apps/web/src/me/security/start-links.ts",
+    "apps/web/src/me/security/code-file.tsx",
+    "apps/web/src/me/oidc/link-page.tsx",
+    "apps/web/src/oauth/consent.tsx",
+    "apps/web/src/api/client.ts",
+    "apps/web/src/app/go.tsx",
+  ])("refuses the way to a provider in %s", async (path) => {
+    for (const code of [
+      'import { leaveForProvider } from "../../api/navigate.ts";\nexport const go = (url: string) => { leaveForProvider(url); };',
+      'import * as navigate from "../../api/navigate.ts";\nexport const x = navigate.leaveForProvider;',
+      'export async function go(url: string) {\n  const { leaveForProvider: away } = await import("../../api/navigate.ts");\n  away(url);\n}',
+      'import * as navigate from "../../api/navigate.ts";\nexport const x = navigate["leaveForProvider"];',
+      "import * as navigate from \"../../api/navigate.ts\";\nexport const x = navigate[`leaveForProvider`];",
+      'export { leaveForProvider as go } from "../../api/navigate.ts";',
+    ]) {
+      expect(await refusedBy(path, code, LEAVE_FOR_PROVIDER), `${path}: ${code}`).toBe(true);
+    }
+  });
+
+  // The page's own way out takes any address, so no file of Hantera NortFox
+  // ID has it, and start-link.ts neither: it leaves through leaveForProvider,
+  // which takes only https.
+  it.each(["apps/web/src/me/probe.tsx", "apps/web/src/me/security/linked-accounts.tsx", "apps/web/src/me/oidc/link-page.tsx", "apps/web/src/me/security/start-link.ts"])("refuses leaving.to in %s", async (path) => {
+    for (const code of [
+      'import { leaving } from "../../api/navigate.ts";\nexport const go = (x: string) => { leaving.to(x); };',
+      'import * as navigate from "../../api/navigate.ts";\nexport const go = (x: string) => { navigate.leaving.to(x); };',
+      'import * as navigate from "../../api/navigate.ts";\nconst { leaving: away } = navigate;\nexport const go = (x: string) => { away.to(x); };',
+      'export async function go(x: string) {\n  const { leaving } = await import("../../api/navigate.ts");\n  leaving.to(x);\n}',
+      "export const go = (x: string) => { location.assign(x); };",
+    ]) {
+      expect(await refusedBy(path, code, NAVIGATE), `${path}: ${code}`).toBe(true);
+    }
+  });
+
+  // The answer of startOidcLink names its address location, as the browser
+  // names the page's own: start-link.ts reads that one key of that one
+  // answer, as it stands, and no location of any other value.
+  it("lets start-link.ts read the address of startOidcLink's answer, and no other location; navigate.ts neither", async () => {
+    const answer = "export async function go(client: { startOidcLink(): Promise<{ location: string }>; getMe(): Promise<{ location: string }> }) {";
+    for (const code of [`${answer}\n  const { location: address } = await client.startOidcLink();\n  return address;\n}`, `${answer}\n  const { location } = await client.startOidcLink();\n  return location;\n}`]) {
+      expect((await refusals("apps/web/src/me/security/start-link.ts", code)).filter((found) => found.rule === WAY_RULE), code).toEqual([]);
+      expect(await refusedBy("apps/web/src/api/navigate.ts", code, LINK_ADDRESS), code).toBe(true);
+    }
+    for (const code of [
+      `${answer}\n  const { location: here } = await client.getMe();\n  return here;\n}`,
+      `${answer}\n  const { location: { length } } = await client.startOidcLink();\n  return length;\n}`,
+      `${answer}\n  const { location: here = "" } = await client.startOidcLink();\n  return here;\n}`,
+      `${answer}\n  const { location: here } = client.startOidcLink() as unknown as Window;\n  here.href = "x";\n}`,
+      `${answer}\n  const { location: here } = await client["startOidcLink"]();\n  return here;\n}`,
+      `${answer}\n  const start = await client.startOidcLink();\n  const { location: here } = start;\n  return here;\n}`,
+      `${answer}\n  let here;\n  ({ location: here } = await client.startOidcLink());\n  return here;\n}`,
+      `${answer}\n  return (await client.startOidcLink()).location;\n}`,
+      "export const go = (address: string) => { const { location: here } = document; here.href = address; };",
+      "export const go = (event: UIEvent, address: string) => { Object.assign(event.view as Window, { location: address }); };",
+    ]) {
+      expect(await refusedBy("apps/web/src/me/security/start-link.ts", code, WAY), code).toBe(true);
+    }
+  });
+
   // import() gives a module's namespace, whose values a loop reads with no
   // name written, and so do import = require() and a module that passes all
   // of it on.
@@ -2524,6 +2611,8 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["apps/web/src/api/probe.ts", "./navigate.ts", NAVIGATE],
     ["apps/web/src/oauth/consent.tsx", "../api/navigate.ts", NAVIGATE],
     ["apps/web/src/app/chunk-reload.tsx", "../api/navigate.ts", NAVIGATE],
+    ["apps/web/src/me/security/start-link.ts", "../../api/navigate.ts", NAVIGATE],
+    ["apps/web/src/me/security/probe.tsx", "../../api/navigate.ts", NAVIGATE],
     ["apps/web/src/login/probe.ts", "../api/Navigate.ts", NAVIGATE],
     ["apps/web/src/login/probe.ts", "../api/navigate.ts?x", NAVIGATE],
     ["apps/web/src/login/probe.ts", "../app/chunk-reload.tsx", RELOAD],
@@ -2557,6 +2646,7 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     for (const [path, code] of [
       ["apps/web/src/login/probe.ts", 'import { goToServer } from "../api/navigate.ts";\nexport const go = goToServer;'],
       ["apps/web/src/oauth/consent.tsx", 'import { leaveFor } from "../api/navigate.ts";\nexport const go = (url: string) => { leaveFor(url); };'],
+      ["apps/web/src/me/security/start-link.ts", 'import { leaveForProvider } from "../../api/navigate.ts";\nexport const go = (location: string) => { leaveForProvider(location); };'],
       // Another file of nearly the same name, and a name with a % that is no escape.
       ["apps/web/src/bankid/bankid-view.tsx", 'export const load = () => [import("./app-link.css"), import("./app-link.browser.js"), import("./app-links.js"), import("./app%link.js")];'],
       ["apps/web/src/bankid/bankid-view.tsx", 'import { AppLink } from "./app-link.tsx";\nexport const Link = ({ token }: { token: string }) => <AppLink token={token} />;'],
@@ -2591,7 +2681,7 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
   });
 
   it("holds each named module to every other rule", async () => {
-    for (const path of ["apps/web/src/api/client.ts", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/oauth/consent.tsx", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/shared/operator-link.tsx", "apps/web/src/me/security/code-file.tsx", "apps/web/src/bankid/app-link.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
+    for (const path of ["apps/web/src/api/client.ts", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/oauth/consent.tsx", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/shared/operator-link.tsx", "apps/web/src/me/security/code-file.tsx", "apps/web/src/me/security/start-link.ts", "apps/web/src/bankid/app-link.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
       expect(await refused(path, "export const x = document.location;"), path).toBe(true);
       expect(await refused(path, "export const go = (url: string) => { location.href = url; };"), path).toBe(true);
       expect(await refused(path, "const here = location;\nexport const go = (url: string) => { here.href = url; };"), path).toBe(true);
@@ -2610,6 +2700,13 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     expect(await refusedBy("apps/web/src/app/chunk-reload.tsx", 'import { leaving } from "../api/navigate.ts";\nexport const x = leaving;', NAVIGATE)).toBe(true);
     expect(await refusedBy("apps/web/src/api/client.ts", 'import { leaveFor } from "./navigate.ts";\nexport const x = leaveFor;', LEAVE_FOR)).toBe(true);
     expect(await refusedBy("apps/web/src/oauth/consent.tsx", 'import { leaving } from "../api/navigate.ts";\nexport const x = leaving;', NAVIGATE)).toBe(true);
+    // start-link.ts gives the browser to a provider, and does nothing else that a named module does.
+    expect(await refusedBy("apps/web/src/me/security/start-link.ts", 'import { leaveFor } from "../../api/navigate.ts";\nexport const x = leaveFor;', LEAVE_FOR)).toBe(true);
+    expect(await refusedBy("apps/web/src/me/security/start-link.ts", "location.reload();", RELOAD)).toBe(true);
+    expect(await refusedBy("apps/web/src/me/security/start-link.ts", 'import { useNavigate } from "react-router";\nexport const useGo = () => useNavigate();', GO)).toBe(true);
+    expect(await refusedBy("apps/web/src/me/security/start-link.ts", 'import { createClient } from "@nortfox/client";\nexport const client = createClient({ baseUrl: "" });', CLIENT)).toBe(true);
+    expect(await refusedBy("apps/web/src/me/security/start-link.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;', OPERATION_MAP)).toBe(true);
+    expect(await refusedBy("apps/web/src/me/security/start-link.ts", "export const go = (anchor: HTMLAnchorElement, address: string) => { anchor.href = address; };", LINK)).toBe(true);
     expect(await refusedBy("packages/ui/src/brands/logo.tsx", 'export const x = document.createElement("link");', LINK)).toBe(true);
     expect(await refusedBy("packages/ui/src/brands/logo.tsx", "export const Go = (address: string) => <a href={address} />;", HREF)).toBe(true);
     expect(await refusedBy("packages/ui/src/theme/apply.ts", 'export const css = "url(/x.png)";', WAY)).toBe(true);
@@ -2618,7 +2715,7 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
       expect(await refusedBy(path, "export const Logo = (address: string) => <img src={address} alt='' />;", LOGO_SRC), path).toBe(true);
     }
     // codeFile holds in each named module but code-file.tsx: operator-link.tsx and app-link.tsx give an href too, and make no file and no download.
-    for (const path of ["apps/web/src/api/navigate.ts", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/oauth/consent.tsx", "apps/web/src/shared/operator-link.tsx", "apps/web/src/bankid/app-link.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
+    for (const path of ["apps/web/src/api/navigate.ts", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/oauth/consent.tsx", "apps/web/src/shared/operator-link.tsx", "apps/web/src/me/security/start-link.ts", "apps/web/src/bankid/app-link.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
       expect(await refusedBy(path, "export const make = (text: string) => URL.createObjectURL(new Blob([text]));", CODE_FILE), path).toBe(true);
       expect(await refusedBy(path, 'export const name = (link: HTMLAnchorElement) => { link.download = "code.txt"; };', CODE_FILE), path).toBe(true);
     }
@@ -2628,7 +2725,7 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
       expect(await refusedBy(path, "export const Go = (address: string) => <a href={address} />;", HREF), path).toBe(true);
     }
     // bankidApp holds in each but app-link.tsx, operator-link.tsx and code-file.tsx among them.
-    for (const path of ["apps/web/src/api/navigate.ts", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/oauth/consent.tsx", "apps/web/src/shared/operator-link.tsx", "apps/web/src/me/security/code-file.tsx", "packages/ui/src/brands/logo.tsx"]) {
+    for (const path of ["apps/web/src/api/navigate.ts", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "apps/web/src/oauth/consent.tsx", "apps/web/src/shared/operator-link.tsx", "apps/web/src/me/security/code-file.tsx", "apps/web/src/me/security/start-link.ts", "packages/ui/src/brands/logo.tsx"]) {
       expect(await refusedBy(path, 'import { opening } from "../bankid/app-link.tsx";\nexport const x = opening;', BANKID_APP), path).toBe(true);
     }
     for (const code of [
