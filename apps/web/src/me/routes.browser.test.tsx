@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The routes of Hantera NortFox ID (issue #148, E2's half; docs/design/
-// screens/profile.md, The page): each section of the issue that is built
-// shows at its own address, with a company and with none, and sets the
-// document's title; any other address under /me goes to
+// screens/profile.md, The page): each section of the issue that is built,
+// and the link page, shows at its own address, with a company and with none,
+// and sets the document's title; any other address under /me goes to
 // Personuppgifter; a signed-out visit shows the login
 // page and keeps nothing; a signed-in one never goes to the company picker;
 // and the title that stood before comes back when the person leaves. The
@@ -25,6 +25,7 @@ import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { CODE, EXPIRES_AT, PASSWORD, changeEnded, field, notice, open, password, profileOf, row, verify } from "../../test/personal-rows.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells, profileClient } from "../../test/profile.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+import { CALLBACK, PROVIDERS, callbackOf } from "../../test/security-cards.ts";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
 
 const { t } = ME_TEXTS.sv;
@@ -74,13 +75,30 @@ describe("the routes of /me", () => {
     expect(document.title).toBe(`${meSv[label]} | Hantera NortFox ID`);
   });
 
+  it.each([
+    ["in a company", SESSION_IN_COMPANY],
+    ["with no company", SESSION],
+  ])("the link page shows with and without a company, and its title names the provider, or the card when the install has no such one: %s (E2)", async (_where, session) => {
+    document.title = TITLE;
+    const client = profileClient(session, { getLoginMethods: () => Promise.resolve(PROVIDERS) });
+    const known = await renderApp(client, callbackOf());
+    await expect.element(page.getByRole("heading", { level: 1, name: "Koppla Google-kontot", exact: true })).toBeVisible();
+    await expect.poll(known.location).toBe("/me/oidc/google/callback");
+    expect(document.title).toBe("Koppla Google-kontot | Hantera NortFox ID");
+    await known.shown.unmount();
+    expect(document.title).toBe(TITLE);
+    await renderApp(client, "/me/oidc/none/callback");
+    await expect.element(page.getByRole("heading", { level: 1, name: "Kopplade konton", exact: true })).toBeVisible();
+    expect(document.title).toBe("Kopplade konton | Hantera NortFox ID");
+  });
+
   it("sets the title in the person's language", async () => {
     await renderApp(profileClient({ ...SESSION, user: { ...SESSION.user, language: "en" } }, CALLS), "/me/activity");
     await expect.element(page.getByRole("heading", { level: 2, name: meEn["me.sections.activity"], exact: true })).toBeVisible();
     expect(document.title).toBe(`${meEn["me.sections.activity"]} | Manage NortFox ID`);
   });
 
-  it.each(["/me/privacy", "/me/terms", "/me/oidc/google/callback", "/me/none", "/me/activity/more", "/me/%FF"])(
+  it.each(["/me/privacy", "/me/terms", "/me/oidc/google", "/me/oidc/google/callback/more", "/me/none", "/me/activity/more", "/me/%FF"])(
     "another path under /me, the two whose link is not set among them, goes to /me in place of its own address: %s",
     async (path) => {
       const length = history.length;
@@ -92,13 +110,19 @@ describe("the routes of /me", () => {
     },
   );
 
-  it.each(SECTIONS.map(([path]) => path))("a signed-out visit shows the login page and keeps nothing: %s", async (path) => {
-    const value = "made-up-value-of-an-address";
-    const app = await renderAppInHistory(profileClient(SESSION, { getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS) }), `${path}?code=${value}`);
+  it.each([...SECTIONS.map(([path]) => path), "/me/oidc/google/callback"])("a signed-out visit shows the login page and keeps nothing: %s", async (path) => {
+    const values = ["made-up-value-of-an-address", CALLBACK.state];
+    const [code, state] = values;
+    const app = await renderAppInHistory(
+      profileClient(SESSION, { getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS) }),
+      `${path}?code=${String(code)}&state=${String(state)}`,
+    );
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     expect(app.location()).toBe("/login");
-    expect(location.href).not.toContain(value);
-    await expectNowhere(value);
+    for (const value of values) {
+      expect(location.href).not.toContain(value);
+      await expectNowhere(value);
+    }
     expect(document.title).not.toContain("NortFox ID");
   });
 

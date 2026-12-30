@@ -48,7 +48,7 @@ export function SignedInAs({ user, online, onOffline, failureElsewhere = false }
           <span>{t("signed-in.as", { name: user.name })}</span>
           <span className="text-muted-foreground">{user.email}</span>
         </div>
-        <Button ref={own} type="button" variant="link" className="ms-auto h-auto p-0" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
+        <Button ref={own} type="button" variant="link" className="ms-auto h-auto max-w-full p-0 whitespace-normal" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
           {t("session.logout")}
         </Button>
       </div>

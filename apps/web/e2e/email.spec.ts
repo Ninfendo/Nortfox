@@ -36,7 +36,7 @@ import {
   verifyWith,
   writesOf,
 } from "./support/personal.ts";
-import { meTexts } from "./support/profile.ts";
+import { meTexts, sectionSelect } from "./support/profile.ts";
 import { sidewaysScrollers } from "./support/sideways.ts";
 import { Jar, mailedCode } from "./support/stack.ts";
 
@@ -135,6 +135,8 @@ test("after a reload the waiting address and its code step show, and after the c
   await expect(codeOf(page)).toHaveValue("");
   await expect(changeOf(page, EMAIL)).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 800 });
+  // The page puts "Avsnitt" in place of the side menu only once it has heard of the new width.
+  await expect(sectionSelect(page)).toBeVisible();
   expect(await sidewaysScrollers(page)).toEqual([]);
   await expectNoAxeViolations(page);
   await page.setViewportSize({ width: 1280, height: 720 });

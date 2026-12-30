@@ -59,7 +59,7 @@ All four share one size and one weight: 40 px tall, full column width, 14/20 px 
 - **A long title.** A title that is wider than its button breaks onto more lines, clear of the logo or the icon at its left, and the button grows with it. The install names its own providers, with up to 100 characters. The brands' titles fit on one line at the browser's own text size, 16 px, so their buttons are 40 px tall there. With a larger text in the browser the buttons grow with it, and a brand's title may need more lines. A title that does not fit first takes the room at its right, which else keeps it in the middle, so a brand's name stays whole up to a text of 32 px.
 - **No provider code.** No provider script, button-image service or font is loaded. Each button is NortFox's own, built to these rules.
 - **BankID.** The button shows only on an install with a BankID provider ([deploy/README.md](../../../deploy/README.md), BankID), and opens the view of [section 4](#4-bankid). Without the install's BankID file it is NortFox's own button with `Logga in med BankID`, as for the other brands.
-- **Where they show.** The login page (all four and other providers); the consent page's sign-in form (all but BankID); the linked accounts in [profile.md](profile.md) as logo tiles on white, inside the frame in the person's own style.
+- **Where they show.** The login page (all four and other providers); the consent page's sign-in form (all but BankID); the linked accounts in [profile.md](profile.md) as logo tiles on white, on a page outside the frame, in the person's own style.
 
 ### QR codes
 
