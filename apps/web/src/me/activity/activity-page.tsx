@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Kontoaktivitet (docs/design/screens/profile.md, section 3; issue #148):
-// the person's own 100 latest events, in every company, newest first, as
-// listMyActivity gives them, with no paging and no sorting. As on the
-// established page, a list with one card for each event: what happened, in
-// bold, and its time under it. Nothing else that the server gives shows,
-// such as an IP address. The list is read again at each visit. It shows as
-// soon as it has come: the names of the providers that its events name by
-// their ids come after it, from calls that are made only when an event
-// shows one, and their failure leaves the id.
+// the person's own events, in every company, newest first, as
+// listMyActivity gives them, with no paging and no sorting. The page asks
+// for the short list (issue #247): the 100 latest without what a person does
+// every day, such as a sign-in on a known device or a logout, so an event
+// that matters is easy to find. The server leaves those out before it
+// counts. As on the established page, a list with one card for each event:
+// what happened, in bold, and its time under it. Nothing else that the
+// server gives shows, such as an IP address. The list is read again at each
+// visit. It shows as soon as it has come: the names of the providers that
+// its events name by their ids come after it, from calls that are made only
+// when an event shows one, and their failure leaves the id.
 
 import type { AccountEvent } from "@nortfox/client";
 import { formatInstant } from "@nortfox/i18n";
@@ -26,7 +29,7 @@ export function ActivityPage() {
   const { t } = useMeTexts();
   const client = useClient();
   // A key of its own, not one under ["me"], which the session empties when another tab's news comes (app/session.tsx).
-  const activity = useQuery({ queryKey: ["account-activity"], queryFn: ({ signal }) => call((options) => client.listMyActivity({}, options), { signal }) });
+  const activity = useQuery({ queryKey: ["account-activity"], queryFn: ({ signal }) => call((options) => client.listMyActivity({ list: "short" }, options), { signal }) });
   return (
     <>
       <h3 className="text-base font-semibold">{t("me.activity.title")}</h3>
