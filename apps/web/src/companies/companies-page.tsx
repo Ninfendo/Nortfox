@@ -133,7 +133,17 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     },
     [go, chose],
   );
-  const { choice, choose, replace, forget } = useChoose("picker", onChosen);
+  const { choice, choose, change, owner } = useChoose("picker", onChosen);
+  /** The person is not in the company any more: the tab keeps no choice of it, of any kind of list. */
+  const forget = useCallback(
+    (companyId: string) => {
+      change(
+        (one) => one.choice.companyId === companyId,
+        () => undefined,
+      );
+    },
+    [change],
+  );
   const [left, setLeft] = useState<readonly LeftCompany[]>([]);
   // Whether the page confirms the last leave: no choice has started since.
   const [confirms, setConfirms] = useState(false);
@@ -204,7 +214,11 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
       setLeaves(leaves + 1);
       setActed((was) => ({ ...was, leave: row.key, last: "leave" }));
       if (choseHere) {
-        replace();
+        // The leave takes the place of the choice's failure, also of one that is still to come.
+        change(
+          (one) => one.owner === owner,
+          (one) => ({ ...one, replaced: true, choice: { ...one.choice, failure: undefined } }),
+        );
       }
     }
   };

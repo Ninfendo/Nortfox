@@ -28,7 +28,8 @@
 
 import type { Company, Session } from "@nortfox/client";
 import { useQuery } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { startTransition } from "react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ANOTHER_IN_COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, WHOLE_NAME_ONLY, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { isNews } from "../../test/tab-news.ts";
@@ -263,6 +264,74 @@ describe("the other tabs", () => {
     await ended;
     // The page has the last one's answer by then.
     expect(companies).toEqual([COMPANY_B.id]);
+  });
+
+  /**
+   * A page in A that takes long to draw, in parts, whose session the server
+   * reads as given. `tasks` gets the browser's task of each part: React draws
+   * what comes at once in one task, and lets others run between the parts of
+   * what comes in a transition.
+   */
+  async function renderSlowPage(read: Session) {
+    let task = 0;
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      task += 1;
+      port2.postMessage(null);
+    };
+    onTestFinished(() => {
+      port1.close();
+    });
+    const tasks: number[] = [];
+    function Part() {
+      useSession();
+      const until = performance.now() + 20;
+      while (performance.now() < until);
+      tasks.push(task);
+      return null;
+    }
+    function ShownCompany() {
+      const { state } = useSession();
+      return <p data-testid="shown-company">{state.status === "signed-in" && state.session.company?.name}</p>;
+    }
+    let answer = SESSION_IN_COMPANY;
+    await renderSession(
+      fakeClient({ getSession: () => Promise.resolve(answer) }),
+      <>
+        <Grab />
+        <Part />
+        <Part />
+        <Part />
+        <ShownCompany />
+      </>,
+    );
+    const shown = () => document.querySelector("[data-testid=shown-company]")?.textContent;
+    await expect.poll(shown).toBe(SESSION_IN_COMPANY.company?.name);
+    await pause(100);
+    answer = read;
+    port2.postMessage(null);
+    tasks.length = 0;
+    return { shown, tasks };
+  }
+
+  it("says that the reads have ended once the page shows the company that the last one found, also when the tab moves there in a transition, as the picker does", async () => {
+    const { shown, tasks } = await renderSlowPage(SESSION_IN_B);
+    startTransition(() => {
+      api?.chose(SESSION_IN_B);
+    });
+    window.dispatchEvent(new Event("focus"));
+    await api?.readsEnded();
+    expect(shown()).toBe(COMPANY_B.name);
+    expect(new Set(tasks).size).toBeGreaterThan(1);
+  });
+
+  it("draws at once what a read says of the company that the page shows", async () => {
+    const { tasks } = await renderSlowPage({ ...SESSION_IN_COMPANY, idleTimeout: 60 });
+    window.dispatchEvent(new Event("focus"));
+    await api?.readsEnded();
+    expect(api?.idleTimeout).toBe(60);
+    expect(tasks).toHaveLength(3);
+    expect(new Set(tasks).size).toBe(1);
   });
 
   it("reads once more when another tab's news comes while a read runs, and shows the last session (T1)", async () => {

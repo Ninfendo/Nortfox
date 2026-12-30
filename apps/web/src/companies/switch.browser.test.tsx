@@ -1016,15 +1016,19 @@ describe("a switch of company", () => {
       await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_C.name);
     });
 
+    /** When the read of the session after the three choices answers: at once, so before the page has drawn the move that a third choice has just begun, or once the page shows it. */
+    type ReadAnswers = "at once" | "once the page has moved";
+
     /** B, Esc and C from the switcher, then B again on the picker's page, and the steps given, one by one: each choice by its place among the three. Then the switcher of B, whose frame the third choice brings. */
-    async function thirdChoiceMoves(steps: readonly (readonly [number, keyof Held])[]) {
+    async function thirdChoiceMoves(steps: readonly (readonly [number, keyof Held])[], answers: ReadAnswers) {
       const held = await renderHeld();
-      // A read of the session takes a while, as a server's does: the page has moved by then.
       const read = held.getSession.getMockImplementation();
-      held.getSession.mockImplementation(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        return read?.() ?? SESSION_IN_COMPANY;
-      });
+      if (answers === "once the page has moved") {
+        held.getSession.mockImplementation(async () => {
+          await expect.poll(() => here).toBe("/");
+          return read?.() ?? SESSION_IN_COMPANY;
+        });
+      }
       await chooseTwice(COMPANY_B);
       await popover().getByRole("link", { name: t("companies.all") }).click();
       await expect.poll(() => here).toBe("/companies");
@@ -1041,15 +1045,19 @@ describe("a switch of company", () => {
       return held;
     }
 
-    it.each([
+    const STEPS = [
       ["the first B, then the third, then C fails", [[1, "take"], [3, "take"], [2, "fail"]]],
       ["the third, then the first B, then C fails", [[3, "take"], [1, "answer"], [2, "fail"]]],
       ["the third, then C fails, then the first B", [[3, "take"], [2, "fail"], [1, "answer"]]],
       ["C fails, then the third, then the first B", [[2, "fail"], [3, "take"], [1, "answer"]]],
       ["C fails, then the first B, then the third", [[2, "fail"], [1, "take"], [3, "take"]]],
       ["the first B, then C fails, then the third", [[1, "take"], [2, "fail"], [3, "take"]]],
-    ] as const)("shows the later choice's failure in the frame that a third choice brings, of the earlier one's company, in each order of the answers (#217): %s", async (_order, steps) => {
-      const { calls, keys } = await thirdChoiceMoves(steps);
+    ] as const;
+
+    it.each(
+      STEPS.flatMap(([order, steps]) => (["at once", "once the page has moved"] as const).map((answers) => [order, answers, steps] as const)),
+    )("shows the later choice's failure in the frame that a third choice brings, of the earlier one's company, in each order of the answers (#217): %s, and the read after them answers %s", async (_order, answers, steps) => {
+      const { calls, keys } = await thirdChoiceMoves(steps, answers);
       await expect.element(popover().getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
       await popover().getByRole("button", { name: t("outside.retry") }).click();
       await expect.poll(() => keys.length).toBe(4);
@@ -1059,7 +1067,7 @@ describe("a switch of company", () => {
     });
 
     it("leaves the later choice's failure behind when the server had refused the earlier one, of the company that a third choice brings", async () => {
-      await thirdChoiceMoves([[2, "fail"], [1, "refuse"], [3, "take"]]);
+      await thirdChoiceMoves([[2, "fail"], [1, "refuse"], [3, "take"]], "once the page has moved");
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(popover().getByRole("alert").elements()).toEqual([]);
     });

@@ -36,7 +36,11 @@
 // company, the choice takes it as its answer (choose.tsx, issue #208). When
 // that read fails, the page stays as it is, and the next read tells the
 // choice: the tab makes none by itself until the browser, which was offline,
-// is online again. A choice of the company that the page
+// is online again. Of two choices of the same company that wait so, the later
+// one hears it, whichever failed first. A read may answer before the page has
+// drawn the picker's move (startTransition) to the company that it finds. What
+// it says comes on the page with the move: before it, the picker's page would
+// show in the new company. A choice of the company that the page
 // shows keeps its key and its cache, but the server took the permissions
 // anew: getMe's answer goes, and the frame reads it again (plan 2.6).
 // After a leave the tab reads the session, once its choices that run have
@@ -82,7 +86,7 @@
 
 import type { Me, Session, User } from "@nortfox/client";
 import { QueryClient, QueryClientProvider, hashKey } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { call, failureOf, onSignedOut, sessionOfNow, signedInOnPage, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
@@ -196,13 +200,15 @@ export interface Choosing {
    * when the call failed. When a later choice started meanwhile, the session
    * is read once all the tab's choices have ended, and a choice that the
    * server took is told to the other tabs, though its answer is dropped.
-   * `taken` is given when the call got no answer, so that the server may
-   * have taken the choice: the session is read once, and `taken` gets it
-   * before the page does, when it works in the choice's company. While the
-   * choice is `current`, `taken` gives it to chose(), and the read changes
-   * nothing more; after a later choice the other tabs hear of it here.
+   * `unanswered` says that the call got no answer, so that the server may
+   * have taken the choice: the session is read once, and `told` gets it
+   * before the page does. When it works in the choice's company and the
+   * choice is `current`, `told` gives it to chose(), and the read changes
+   * nothing more; after a later choice the other tabs hear of it here. A
+   * refusal says nothing of an earlier try of the same company that got no
+   * answer: when that try still waits for a read, `told` hears it instead.
    */
-  readonly done: (took?: Session, taken?: (session: Session) => void) => void;
+  readonly done: (took: Session | undefined, told: (session: Session) => void, unanswered: boolean) => void;
 }
 
 const SessionContext = createContext<SessionApi | undefined>(undefined);
@@ -286,9 +292,9 @@ function newCache(): QueryClient {
 /** Why the tab reads the session: its own read or another tab's news, the tab's return, a leave of a company, or, with nothing else to read, "Fortsätt" of the idle warning, and a change or a choice of company with no answer. */
 type Why = "news" | "back" | "left" | "kept";
 
-/** What the tab's return does with its read of the session when nothing asks first: it runs it. */
-const atOnce = (read: () => void) => {
-  read();
+/** Runs it at once: what the tab's return does with its read of the session when nothing asks first, and most reads with their answer. */
+const atOnce = (run: () => void) => {
+  run();
 };
 
 export function SessionProvider({ children }: { readonly children: ReactNode }) {
@@ -321,9 +327,9 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   // session it gives has ended.
   const ends = useRef(0);
   const [logouts, setLogouts] = useState(0);
-  // The choices whose calls got no answer, by their companies, and what each does once a read finds the session there.
-  // Until a read that began after them has answered.
-  const unanswered = useRef(new Map<string, (session: Session) => void>());
+  // The choices whose calls got no answer, by their companies: the start of the last one of each, and what hears where the
+  // session works. Until a read that began after them has answered.
+  const waits = useRef(new Map<string, readonly [number, (session: Session) => void]>());
   // Each change of the person's own data that the tab took from updateMe's
   // answer, and each change or choice of company that got no answer. A
   // read's answer that comes after one may be from before it: the read is
@@ -413,7 +419,13 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         next = failure.kind === "signed-out" ? { status: "signed-out" } : why === "news" ? { status: "failed", failure } : undefined;
       }
       reading.current -= 1;
-      setReadsDone((count) => count + 1);
+      // The picker moves with startTransition: a read that finds the company which the tab has taken, and the page does not
+      // show yet, comes on the page with that move, and not before it.
+      const key = next && cacheKeyOf(next);
+      const show = key === cacheKeyOf(taken.current) && key !== shown.current?.key ? startTransition : atOnce;
+      show(() => {
+        setReadsDone((count) => count + 1);
+      });
       // A choice started, the person's data changed, or a page signed a person in itself, while the read ran: the read is made again, as it was asked.
       if (sets.current === at.sets && (starts.current !== at.starts || users.current !== at.users || !ofLiveSession())) {
         queue(why);
@@ -422,12 +434,17 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       }
       if (sets.current === at.sets && next?.status === "signed-in") {
         // The read tells each choice with no answer, once. The last choice takes the session itself (chose), and so sets it.
-        const asked = unanswered.current;
-        unanswered.current = new Map();
-        asked.get(next.session.company?.id ?? "")?.(next.session);
+        const asked = waits.current;
+        waits.current = new Map();
+        for (const [, tell] of asked.values()) {
+          tell(next.session);
+        }
       }
       if (sets.current === at.sets && next !== undefined) {
-        take(next);
+        const answer = next;
+        show(() => {
+          take(answer);
+        });
         // News is a choice, a sign-in or a logout, the tab's own choices among them: a choice may have kept the key.
         if (why === "news" && next.status === "signed-in") {
           takePermissionsAnew(shown.current, next.session);
@@ -487,7 +504,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   /** The session that the tab's choices were made in is over. */
   const endChoices = useCallback(() => {
     ends.current += 1;
-    unanswered.current = new Map();
+    waits.current = new Map();
   }, []);
   const ended = useCallback(() => {
     sets.current += 1;
@@ -533,7 +550,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       }
     };
     const online = () => {
-      if (unsure.current || unanswered.current.size > 0) {
+      if (unsure.current || waits.current.size > 0) {
         reads.run("kept");
       }
     };
@@ -585,21 +602,32 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       return {
         current,
         later,
-        done: (took, taken) => {
+        done: (took, told, unanswered) => {
           choices.current -= 1;
-          if (taken === undefined) {
-            // The answer tells also of an earlier try of the same choice that got none.
-            unanswered.current.delete(companyId);
-          } else if (current() || later()) {
-            // A read that runs may have begun before the server took it.
-            users.current += 1;
-            unanswered.current.set(companyId, (session) => {
-              if (!current()) {
-                tellChoice(session);
+          if (current() || later()) {
+            if (unanswered) {
+              // A read that runs may have begun before the server took it.
+              users.current += 1;
+              reads.queue("kept");
+            }
+            const waiting = waits.current.get(companyId)?.[0] ?? 0;
+            // A later choice of the same company, from another list, waits on.
+            if (waiting < at.starts) {
+              if (took !== undefined) {
+                // The answer tells also of an earlier try of the company that got none.
+                waits.current.delete(companyId);
+              } else if (unanswered || waiting > 0) {
+                waits.current.set(companyId, [
+                  at.starts,
+                  (session) => {
+                    if (session.company?.id === companyId && !current()) {
+                      tellChoice(session);
+                    }
+                    told(session);
+                  },
+                ]);
               }
-              taken(session);
-            });
-            reads.queue("kept");
+            }
           }
           // A later choice started while this one ran: the session is read
           // once both have ended, since the server may have taken either last.

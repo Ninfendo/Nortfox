@@ -2,14 +2,18 @@
 
 // A choice of company that got no answer, while the server may have taken
 // it (issue #208; choose.tsx, session.tsx; login.md, section 5): a timeout,
-// the network, or a 5xx. The failure shows at once, and the tab reads the
+// the network, a 5xx, or a 409 that says that the first request with the key
+// still runs. The failure shows at once, and the tab reads the
 // session once behind it. When the session works in the company chosen, the
 // company opens as if the answer had come: from the switcher in its frame,
 // and from the picker's page on Startsida; no failure of the choice is left
 // or carried, and the other tabs hear of it once. When the session works
 // where it did, or cannot be read, the failure stays with its "Försök igen",
 // which sends the same key, and the tab reads nothing more by itself. A
-// refusal needs no read. A read that answers from before the server took the
+// refusal needs no read, and takes nothing from an earlier try that still waits
+// for one. Once the reads behind the tab's choices have answered, a choice with
+// no answer brings no other choice's failure to its company. A read that
+// answers from before the server took the
 // choice says the old company, and the tab's next read, such as the one on
 // its return, puts it right. A read that failed tells the choice nothing, so
 // the next one does: once the browser, which was offline, is online again, or
@@ -54,6 +58,9 @@ const [COMPANY_C] = madeUpCompanies(1) as [Company];
 const FAILED = () => refusal(500, "internal-error", t("problem.internal-error"));
 const NOT_AVAILABLE = () => refusal(422, "company-not-available", t("problem.company-not-available", { field: "companyId" }), { pointer: "/companyId" });
 
+const KEY_IN_USE = () => refusal(409, "idempotency-key-in-use", t("problem.idempotency-key-in-use"));
+const TOO_MANY = () => refusal(429, "too-many-requests", t("problem.too-many-requests"), {}, 1);
+
 /** Each end of a call that tells nothing of what the server did. */
 const NO_ANSWER = {
   "no answer in 30 seconds": () => new CallFailed({ kind: "timeout" }),
@@ -61,6 +68,8 @@ const NO_ANSWER = {
   "a 500": FAILED,
   "a 502 of a proxy": () => new ApiError(502, "answered 502."),
   "a 503 of a busy server": () => refusal(503, "server-busy", t("problem.server-busy"), {}, 1),
+  // The first try with the key still runs, so the server may take it at any moment.
+  "a 409 of a key in use": KEY_IN_USE,
 } as const;
 type NoAnswer = keyof typeof NO_ANSWER;
 const ENDS = Object.keys(NO_ANSWER) as NoAnswer[];
@@ -322,6 +331,39 @@ describe("a choice of company that got no answer, and that the server took (#208
     expect(reads()).toBe(2);
     expect(heard).toEqual([{ news: "company" }]);
   });
+
+  it.each([
+    ["the key is in use", KEY_IN_USE, t("problem.idempotency-key-in-use")],
+    ["too many requests", TOO_MANY, t("problem.too-many-requests")],
+  ] as const)("opens the company on Startsida when Försök igen is refused while the read behind the first try runs: %s", async (_why, refuse, words) => {
+    const { server, location, heard, reads } = await open("Välj företag, from another company");
+    const read = await loseAnswer(server, "Välj företag, from another company");
+    await retry().click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    server.choices[1]?.fail(refuse());
+    await expect.element(failure()).toHaveTextContent(words);
+    // The read began before the second try, so it is made again.
+    read.resolve(server.now());
+    await worksInB(location);
+    expect(reads()).toBe(2);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("opens the company on Startsida when the first read had said the old company, and the read after a second try whose key is in use finds the new one", async () => {
+    const { server, location, heard, reads } = await open("Välj företag, from another company");
+    await choose("Välj företag, from another company", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    server.choices[0]?.fail(NO_ANSWER["no answer in 30 seconds"]());
+    await expect.poll(reads).toBe(1);
+    await settle();
+    await retry().click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    server.choices[0]?.take();
+    server.choices[1]?.fail(KEY_IN_USE());
+    await worksInB(location);
+    expect(reads()).toBe(2);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
 });
 
 describe("a choice of company that got no answer, when the read does not say that the server took it (#208)", () => {
@@ -397,8 +439,7 @@ describe("a choice of company that got no answer, when the read does not say tha
   it.each([
     ["the person is not in the company any more", NOT_AVAILABLE],
     ["a 403", () => refusal(403, "permission-missing", "Made-up detail of permission-missing.", { permission: "made-up" })],
-    ["the key is in use", () => refusal(409, "idempotency-key-in-use", t("problem.idempotency-key-in-use"))],
-    ["too many requests", () => refusal(429, "too-many-requests", t("problem.too-many-requests"), {}, 1)],
+    ["too many requests", TOO_MANY],
   ] as const)("reads nothing after a refusal, which says that the server did not take the choice: %s", async (_why, refuse) => {
     const { server, reads } = await open("Välj företag, from another company");
     await choose("Välj företag, from another company", COMPANY_B);
@@ -417,6 +458,24 @@ describe("a choice of company that got no answer, when the read does not say tha
     read.reject(NO_ANSWER["a network failure"]());
     await settle();
     await expect.element(retry()).toBeVisible();
+    window.dispatchEvent(new Event("focus"));
+    await worksInB(location);
+    expect(reads()).toBe(2);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("opens the company on Startsida when the read has failed, Försök igen is refused with a 429, and the read on the tab's return finds it there: the other tabs hear of it once", async () => {
+    const { server, location, heard, reads } = await open("Välj företag, from another company");
+    const read = await loseAnswer(server, "Välj företag, from another company");
+    read.reject(NO_ANSWER["a network failure"]());
+    await settle();
+    await retry().click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    server.choices[1]?.fail(TOO_MANY());
+    await expect.element(failure()).toHaveTextContent(t("problem.too-many-requests"));
+    await settle();
+    // A 429 brings no read of its own.
+    expect(reads()).toBe(1);
     window.dispatchEvent(new Event("focus"));
     await worksInB(location);
     expect(reads()).toBe(2);
@@ -482,6 +541,230 @@ describe("a choice of company that got no answer, when the read does not say tha
     const read = await loseAnswer(server, "the switcher");
     read.reject(SIGNED_OUT());
     await expect.poll(location).toBe("/login");
+  });
+});
+
+describe("two choices of the same company at once, from the switcher and then from Välj företag, that both got no answer (#208)", () => {
+  it.each([
+    ["the later one fails first", ["later", "earlier"]],
+    ["the earlier one fails first", ["earlier", "later"]],
+  ] as const)("opens the company on Startsida, as the later one does, with one read, and tells the other tabs once: %s", async (_case, order) => {
+    const { server, location, heard, reads } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await popover().getByRole("link", { name: t("companies.all") }).click();
+    await expect.poll(location).toBe("/companies");
+    await choose("Välj företag, from another company", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(2);
+    expect(server.choices[1]?.key).not.toBe(server.choices[0]?.key);
+    server.choices[0]?.take();
+    for (const which of order) {
+      expect(reads()).toBe(0);
+      server.choices[which === "earlier" ? 0 : 1]?.fail(FAILED());
+      await settle();
+    }
+    await worksInB(location);
+    expect(reads()).toBe(1);
+    expect(heard).toEqual([{ news: "company" }]);
+  });
+
+  it("opens the company on Startsida when the later one gets no answer and the earlier one's answer comes after it", async () => {
+    const { server, location, reads } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await popover().getByRole("link", { name: t("companies.all") }).click();
+    await expect.poll(location).toBe("/companies");
+    await choose("Välj företag, from another company", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(2);
+    server.choices[1]?.fail(FAILED());
+    await expect.element(failure()).toBeVisible();
+    server.choices[0]?.take();
+    server.choices[0]?.answer();
+    await worksInB(location);
+    expect(reads()).toBe(1);
+  });
+});
+
+describe("a choice of company that got no answer, once the reads behind the tab's choices have answered: it brings no later choice's failure to its company (#208)", () => {
+  /** B, which gets no answer; the read behind it says A. */
+  async function loseB(server: Server) {
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    server.choices[0]?.fail(FAILED());
+    await expect.element(failure()).toBeVisible();
+    await settle();
+  }
+
+  /** The next choice in the switcher that is open, or that the test opens. */
+  async function chooseNext(server: Server, company: Company) {
+    const made = server.choices.length;
+    await popover().getByRole("option", { name: starting(company) }).click();
+    await expect.poll(() => server.choices.length).toBe(made + 1);
+    return server.choices[made];
+  }
+
+  /** Another tab chooses a company, and this one follows. */
+  function chooseElsewhere(server: Server, other: BroadcastChannel, company: Company) {
+    server.move(company);
+    other.postMessage({ news: "company" });
+  }
+
+  /** The tab works in B, whose switcher shows no failure. */
+  async function showsNoFailureInB() {
+    await expect.element(switcherOf(COMPANY_B)).toBeVisible();
+    await settle();
+    await openSwitcher(COMPANY_B);
+    expect(alerts()).toEqual([]);
+  }
+
+  it.each(["the switcher", "Välj företag"] as const)("also when that choice got no answer either, and another tab then chooses the company: a list in %s", async (list) => {
+    const { server, location, other, reads } = await open("the switcher");
+    await loseB(server);
+    if (list === "the switcher") {
+      const chosen = await chooseNext(server, COMPANY_C);
+      chosen?.fail(FAILED());
+    } else {
+      await popover().getByRole("link", { name: t("companies.all") }).click();
+      await expect.poll(location).toBe("/companies");
+      await choose("Välj företag, from another company", COMPANY_C);
+      await expect.poll(() => server.choices.length).toBe(2);
+      server.choices[1]?.fail(FAILED());
+    }
+    await expect.poll(reads).toBe(2);
+    await expect.element(failure()).toBeVisible();
+    await settle();
+    const heardAlerts = said();
+    chooseElsewhere(server, other, COMPANY_B);
+    if (list === "the switcher") {
+      await showsNoFailureInB();
+    } else {
+      await expect.poll(alerts).toEqual([]);
+      await expect.element(all().getByRole("button", { name: starting(COMPANY_C) })).toBeVisible();
+      await settle();
+      expect(alerts()).toEqual([]);
+    }
+    expect(heardAlerts).toEqual([]);
+  });
+
+  it.each(["the server refuses that choice", "that choice gets no answer, and the read behind it finds the company that another tab has chosen"] as const)("also when the person has worked on in other companies since, and %s", async (end) => {
+    const { server, other } = await open("the switcher");
+    await loseB(server);
+    const toC = await chooseNext(server, COMPANY_C);
+    toC?.take();
+    toC?.answer();
+    await expect.element(switcherOf(COMPANY_C)).toBeVisible();
+    await openSwitcher(COMPANY_C);
+    const toA = await chooseNext(server, COMPANY);
+    toA?.take();
+    toA?.answer();
+    await expect.element(switcherOf(COMPANY)).toBeVisible();
+    await openSwitcher(COMPANY);
+    const last = await chooseNext(server, COMPANY_C);
+    if (end === "the server refuses that choice") {
+      last?.fail(NOT_AVAILABLE());
+      await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+      await userEvent.keyboard("{Escape}");
+      chooseElsewhere(server, other, COMPANY_B);
+    } else {
+      server.move(COMPANY_B);
+      last?.fail(FAILED());
+    }
+    await showsNoFailureInB();
+  });
+
+  it("also once it has brought one: the next choice's failure stays behind when another tab chooses the company again", async () => {
+    const { server, other } = await open("the switcher");
+    await loseB(server);
+    // The server takes B only now, so the read behind C finds it, and C's failure comes with the move.
+    server.choices[0]?.take();
+    const late = await chooseNext(server, COMPANY_C);
+    late?.fail(FAILED());
+    await expect.element(switcherOf(COMPANY_B)).toBeVisible();
+    await settle();
+    await openSwitcher(COMPANY_B);
+    await expect.element(popover().getByRole("alert")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    chooseElsewhere(server, other, COMPANY);
+    await expect.element(switcherOf(COMPANY)).toBeVisible();
+    await settle();
+    await openSwitcher(COMPANY);
+    const refused = await chooseNext(server, COMPANY_C);
+    refused?.fail(NOT_AVAILABLE());
+    await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+    await userEvent.keyboard("{Escape}");
+    chooseElsewhere(server, other, COMPANY_B);
+    await showsNoFailureInB();
+  });
+
+  it.each(["before that choice started", "while that choice ran"] as const)("nor does one that the server refused %s, when the read behind that choice finds its company, which another tab has chosen", async (when) => {
+    const { server } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    if (when === "before that choice started") {
+      server.choices[0]?.fail(NOT_AVAILABLE());
+      await expect.element(failure()).toBeVisible();
+    } else {
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+      await openSwitcher(COMPANY);
+    }
+    const chosen = await chooseNext(server, COMPANY_C);
+    if (when === "while that choice ran") {
+      server.choices[0]?.fail(NOT_AVAILABLE());
+      await settle();
+    }
+    server.move(COMPANY_B);
+    chosen?.fail(FAILED());
+    await showsNoFailureInB();
+  });
+
+  it.each([
+    ["before that choice was refused", false],
+    ["after that choice was refused", true],
+  ] as const)("also when its read answered %s", async (_when, late) => {
+    const { server, other, reads } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    const read = server.holdRead();
+    server.choices[0]?.fail(FAILED());
+    await expect.element(failure()).toBeVisible();
+    if (!late) {
+      read.resolve(server.now());
+      await settle();
+    }
+    const chosen = await chooseNext(server, COMPANY_C);
+    chosen?.fail(NOT_AVAILABLE());
+    await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+    if (late) {
+      // The read began before that choice, so it is made again, and says A.
+      read.resolve(server.now());
+      await expect.poll(reads).toBe(2);
+    }
+    await settle();
+    await userEvent.keyboard("{Escape}");
+    chooseElsewhere(server, other, COMPANY_B);
+    await showsNoFailureInB();
+  });
+
+  it("also when Försök igen was refused, and the read that both tries waited for says the old company", async () => {
+    const { server, other } = await open("the switcher");
+    await choose("the switcher", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    const read = server.holdRead();
+    server.choices[0]?.fail(FAILED());
+    await expect.element(failure()).toBeVisible();
+    read.reject(FAILED());
+    await settle();
+    await retry().click();
+    await expect.poll(() => server.choices.length).toBe(2);
+    server.choices[1]?.fail(TOO_MANY());
+    await expect.element(failure()).toHaveTextContent(t("problem.too-many-requests"));
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    const chosen = await chooseNext(server, COMPANY_C);
+    chosen?.fail(NOT_AVAILABLE());
+    await expect.element(failure()).toHaveTextContent(t("companies.not-available"));
+    await userEvent.keyboard("{Escape}");
+    chooseElsewhere(server, other, COMPANY_B);
+    await showsNoFailureInB();
   });
 });
 
@@ -552,6 +835,30 @@ describe("two choices of company at once, of which one got no answer (#208)", ()
     await expect.poll(() => server.choices.length).toBe(3);
     expect(server.choices[2]?.key).toBe(server.choices[1]?.key);
     expect(server.choices[2]?.company).toBe(COMPANY_C.name);
+  });
+
+  it("shows the later one's failure on Välj företag, where its own read brings the tab of a person who had chosen no company yet, when the server took the earlier one after that one's read", async () => {
+    const { server, location } = await open("Välj företag, with no company yet");
+    await choose("Välj företag, with no company yet", COMPANY_B);
+    await expect.poll(() => server.choices.length).toBe(1);
+    server.choices[0]?.fail(NO_ANSWER["no answer in 30 seconds"]());
+    await expect.element(failure()).toBeVisible();
+    await settle();
+    server.choices[0]?.take();
+    await choose("Välj företag, with no company yet", COMPANY_C);
+    await expect.poll(() => server.choices.length).toBe(2);
+    const read = server.holdRead();
+    server.choices[1]?.fail(FAILED());
+    await expect.element(failure()).toBeVisible();
+    const [before] = alerts();
+    read.resolve(server.now());
+    // The page of B is a new one, with C's failure under its row there.
+    await expect.poll(() => before?.isConnected).toBe(false);
+    await expect.element(failure()).toBeVisible();
+    await settle();
+    expect(location()).toBe("/companies");
+    expect(alerts()).toHaveLength(1);
+    await expect.element(all().getByRole("listitem").filter({ hasText: COMPANY_C.name }).getByRole("alert")).toBeVisible();
   });
 
   it("leaves the later one's failure behind when the person chooses the earlier one's company again, though the server may have taken that choice late", async () => {

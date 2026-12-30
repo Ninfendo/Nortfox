@@ -22,9 +22,12 @@
 // once behind it (session.tsx). When it works in the choice's company, the
 // choice ends as if the answer had come, and its failure goes; else, and
 // when the read fails, the failure stays (issue #208). A refusal, a 4xx,
-// says that the server did not take the choice. While a
-// company's choice runs, its key is in flight, and the server would refuse a
-// second request with it. So the mount of a list that made the choice
+// needs no read: the server did not take that request. But the 409 of a key
+// whose first request still runs, as when "Försök igen" follows a timeout,
+// counts as no answer. And no refusal says anything of an earlier try that got
+// no answer: when that one still waits for a read, the refused one waits in its
+// place. While a company's choice runs, its key is in flight, and the server would
+// refuse a second request with it. So the mount of a list that made the choice
 // chooses that company no second time meanwhile, and another mount, such as
 // the one that a move brings, sends a key of its own.
 // The tab keeps the choice that started last of each kind of list, the
@@ -40,15 +43,18 @@
 // igen" sends its key. On the picker's page the row that the person used may
 // have gone by then (companies-page.tsx). An earlier choice that still runs
 // counts as taken too, when a third one, of its company, moves the tab: so
-// the order of their answers changes nothing. And so does one that got no
-// answer, which the server may take late, when a read finds its company, but
-// not when the person chooses that company again. The other kind's choice is left
-// behind, and so are both when the tab moves on a page with no list, such as
-// Hantera NortFox ID: no list that opens later shows them. When a
-// third choice brings the move while the later choice still runs, the new
-// mount takes its key over only once it has failed: meanwhile the key is
-// in flight, so a choice of its company from the new mount starts with a
-// key of its own. A later choice of the company that the move brings stays
+// the order of their answers changes nothing, nor does a read of the session
+// that answers before the page has drawn the move (session.tsx). An earlier
+// one that got no answer, which the server may take late, brings a move only
+// by a read that a choice waits for: its own, or that of a later choice with
+// no answer. Once those have answered, or the server has taken a later choice,
+// another tab may choose its company, and no failure comes along
+// (Started.over). The other kind's choice is left behind, and so are both when
+// the tab moves on a page with no list, such as Hantera NortFox ID: no list that
+// opens later shows them. When a third choice brings the move while the later
+// choice still runs, the new mount takes its key over only once it has failed:
+// meanwhile the key is in flight, so a choice of its company from the new mount
+// starts with a key of its own. A later choice of the company that the move brings stays
 // with the old mount: the tab works in that company. Any other move of the
 // tab leaves it behind, as a new frame leaves the old one's. The tab's
 // move out of the session, at a logout, at the end of the session or to
@@ -58,8 +64,8 @@
 // its company: no failure from before it shows, and no key from before it is
 // sent again. A tab that does not hear of it keeps its choices until it reads
 // that the session has ended. The picker's page drops more (companies-page.tsx):
-// each kept choice of a company that the person leaves, or whose refusal is
-// over since the person is not in the company any more (picker.tsx), and the
+// each kept choice of a company that the person leaves, or whose refusal, that
+// the person is not in the company any more, is over (picker.tsx), and the
 // failure of a choice whose place a leave from the same row takes. None of
 // them comes back with a search or a move.
 
@@ -75,9 +81,9 @@ export function refusalTextOf(code: string, { t }: Translator): string | undefin
   return code === "company-not-available" ? t("companies.not-available") : undefined;
 }
 
-/** Whether a call that failed so got no answer from which to tell if the server took the choice: a timeout, the network, a 5xx, or an answer with no problem details, such as a proxy's. */
+/** Whether a call that failed so got no answer from which to tell if the server took the choice: a timeout, the network, a 5xx, an answer with no problem details, such as a proxy's, or the refusal of a key whose first request still runs. */
 function isUnanswered(failure: Failure): boolean {
-  return failure.kind !== "signed-out" && !("problem" in failure && failure.problem.status < 500);
+  return failure.kind !== "signed-out" && !("problem" in failure && failure.problem.status < 500 && failure.problem.code !== "idempotency-key-in-use");
 }
 
 /** The choice in flight or the one that failed, by its company. */
@@ -106,12 +112,11 @@ export interface Chooser {
   readonly choose: (companyId: string, list?: ChoiceList, at?: string) => boolean;
 }
 
-/** The chooser of a list whose rows do more than choose: it tells the tab what became of a kept choice. */
+/** The chooser of a list whose rows do more than choose: it can tell the tab what became of a kept choice (companies-page.tsx). */
 export interface ChoiceKeeper extends Chooser {
-  /** Another action of the person's takes the place of `choice`'s failure, also of one that is still to come: `choice` stays, with no failure. */
-  readonly replace: () => void;
-  /** The person is not in the company any more: the tab keeps no choice of it, of any kind of list. */
-  readonly forget: (companyId: string) => void;
+  readonly change: ChangeKept;
+  /** The mount of the list, as the choices that it shows know it. */
+  readonly owner: object;
 }
 
 /** The kinds of list that choose a company: the switcher's, in the frame, and the picker's page. */
@@ -119,31 +124,46 @@ export type ChooserName = "switcher" | "picker";
 
 const NAMES: readonly ChooserName[] = ["switcher", "picker"];
 
-/** A choice as the tab's later ones see it. It changes as its call ends. */
+/** A choice as the tab's later ones see it. */
 interface Started {
-  /** The company that the server may have taken by it; "" once it has refused. */
-  to: string;
-  /** Whether its call got no answer: the server may take it late. */
-  unanswered?: boolean;
+  /** The company that the server may take by it. */
+  readonly to: string;
+  /**
+   * Whether no move of the tab is this choice's any more. None while its call
+   * runs. True once the server refused it. False once it got no answer; then
+   * true when the server took a later one, and at each read of the session
+   * that answers, unless the read finds its company: that move is its own.
+   */
+  over?: boolean;
 }
 
 /** The choice of a kind of list that started last, as the tab keeps it. */
 interface Kept {
   readonly choice: Choice;
-  /** Whether another action has taken the place of its failure (ChoiceKeeper.replace). */
+  /** Whether another action of the person's has taken the place of its failure, also of one that is still to come. */
   readonly replaced: boolean;
   /** Its call with its key, which "Försök igen" sends again. */
   readonly keyed: KeyedWrite<Session>;
   readonly started: Started;
   /** The mount of the list that shows it. */
   readonly owner: object;
-  /** The earlier choices that the server could take after this one started: a move of the tab to the company of one may be theirs. */
+  /** The earlier choices that the server may take after this one started: a move of the tab to the company of one may be theirs. */
   readonly earlier: readonly Started[];
   /** Whether the tab moved to one of them, and the list that the move brings has not mounted yet: it takes the choice over, if it is of the same kind. */
   readonly carried: boolean;
 }
 
-type KeptChoices = Readonly<Record<ChooserName, Kept | undefined>>;
+/** The kept choice of each kind of list. */
+type KeptChoices = Readonly<Partial<Record<ChooserName, Kept | undefined>>>;
+
+/** The kept choices, with the choices that the server may take and the company, as the tab had them when these were last looked at. */
+interface TabKept extends KeptChoices {
+  readonly live: Set<Started>;
+  readonly company: string | undefined;
+}
+
+/** Changes each kept choice that `which` names, through `update`, which gives none to drop it. */
+type ChangeKept = (which: (one: Kept, name: ChooserName) => boolean, update: (one: Kept, name: ChooserName) => Kept | undefined) => void;
 
 interface TabChoices {
   readonly kept: KeptChoices;
@@ -151,26 +171,20 @@ interface TabChoices {
   readonly live: Set<Started>;
   /** Keeps the choice that started last of a kind of list, made from the one before it. */
   readonly keep: (name: ChooserName, make: (was: Kept | undefined) => Kept) => void;
-  /** Changes the kind's kept choice while it is this one: only the state of the choice that started last shows. */
-  readonly change: (name: ChooserName, started: Started, change: (kept: Kept) => Kept | undefined) => void;
-  /** A list of the kind has mounted, as `owner`: the first one after a move takes the carried choice of its kind over, and leaves the other kind's behind. Gives what ends the mount. */
-  readonly mounted: (name: ChooserName, owner: object) => () => void;
-  /** Takes the failure of the choice that the mount `owner` shows away. */
-  readonly replace: (owner: object) => void;
-  readonly forget: (companyId: string) => void;
+  readonly change: ChangeKept;
+  /** A list of the kind has mounted, as `owner`, in a page that drew the choices as `drawn`: the first one after a move takes the carried choice of its kind over, and leaves the other kind's behind. Gives what ends the mount. */
+  readonly mounted: (name: ChooserName, owner: object, drawn: KeptChoices) => () => void;
 }
-
-const NONE: KeptChoices = { switcher: undefined, picker: undefined };
 
 const ChoicesContext = createContext<TabChoices | undefined>(undefined);
 
-/** Each kind of list's kept choice that `which` names, through `update`, which gives none to drop it; the same object when it names none. */
-function eachKept(kept: KeptChoices, which: (one: Kept) => boolean, update: (one: Kept, name: ChooserName) => Kept | undefined): KeptChoices {
-  let next = kept;
+/** Each kind of list's kept choice that `which` names, through `update`, in a new object. */
+function eachKept(kept: TabKept, ...[which, update]: Parameters<ChangeKept>): TabKept {
+  const next: { -readonly [Key in keyof TabKept]: TabKept[Key] } = { ...kept };
   for (const name of NAMES) {
     const one = kept[name];
-    if (one !== undefined && which(one)) {
-      next = { ...next, [name]: update(one, name) };
+    if (one !== undefined && which(one, name)) {
+      next[name] = update(one, name);
     }
   }
   return next;
@@ -187,73 +201,48 @@ export function ChoicesProvider({ children }: { readonly children: ReactNode }) 
   const { state, logouts } = useSession();
   const company = state.status === "signed-in" ? state.session.company?.id : undefined;
   const live = useMemo(() => new Set<Started>(), [personOf(state), logouts]);
-  const [kept, setKept] = useState<KeptChoices>(NONE);
   // How many lists the page holds. The app stays at its address when the tab moves, or goes to Startsida, in the frame,
   // which has a list. So a move brings a list when the page held one. A page that held none has none after the move, or
   // is a picker's page whose file has never come, so no choice was made on one.
   const [lists, setLists] = useState(0);
-  // React renders again at once with the new state, before the lists render.
-  const [seen, setSeen] = useState({ live, company });
-  if (seen.live !== live || seen.company !== company) {
-    setSeen({ live, company });
-    setKept((was) =>
-      seen.live === live
-        ? eachKept(
-            was,
-            () => true,
-            // A choice of the company that the tab moves to would show a failure where the tab works in it.
-            (one) => ({ ...one, earlier: [], carried: lists > 0 && one.choice.companyId !== company && one.earlier.some(({ to }) => to === company) }),
-          )
-        : NONE,
-    );
+  // React renders again at once with the new state, before the lists render. It may draw a move, as the picker's, in parts,
+  // and let a choice end between two of them. It then forgets what this changed once the move shows, and the company with
+  // it, since they are one state: so this is done again.
+  const [kept, setKept] = useState<TabKept>({ live, company });
+  if (kept.live !== live || kept.company !== company) {
+    setKept((was) => ({
+      ...(was.live === live &&
+        eachKept(
+          was,
+          () => true,
+          // A choice of the company that the tab moves to would show a failure where the tab works in it.
+          (one) => ({ ...one, earlier: [], carried: lists > 0 && one.choice.companyId !== company && one.earlier.some(({ to, over }) => to === company && over !== true) }),
+        )),
+      live,
+      company,
+    }));
   }
   const keep = useCallback((name: ChooserName, make: (was: Kept | undefined) => Kept) => {
     setKept((was) => ({ ...was, [name]: make(was[name]) }));
   }, []);
-  const change = useCallback((name: ChooserName, started: Started, update: (one: Kept) => Kept | undefined) => {
-    // A new object each time, as in `forget` (below).
-    setKept((was) => {
-      const one = was[name];
-      return { ...was, [name]: one?.started === started ? update(one) : one };
-    });
+  const change = useCallback<ChangeKept>((which, update) => {
+    setKept((was) => eachKept(was, which, update));
   }, []);
-  const mounted = useCallback((name: ChooserName, owner: object) => {
-    setLists((was) => was + 1);
-    setKept((was) =>
-      eachKept(
-        was,
-        (one) => one.carried,
-        (one, kind) => ({ ...one, owner: kind === name ? owner : one.owner, carried: false }),
-      ),
-    );
-    return () => {
-      setLists((was) => was - 1);
-    };
-  }, []);
-  const replace = useCallback((owner: object) => {
-    setKept((was) =>
-      eachKept(
-        was,
-        (one) => one.owner === owner,
-        (one) => ({ ...one, replaced: true, choice: { ...one.choice, failure: undefined } }),
-      ),
-    );
-  }, []);
-  const forget = useCallback((companyId: string) => {
-    // A new object each time, also when no choice goes: React may hold an update that changes nothing in its queue, and
-    // then loses what a move changes while it renders (above).
-    setKept((was) => ({
-      ...eachKept(
-        was,
-        (one) => one.choice.companyId === companyId,
-        () => undefined,
-      ),
-    }));
-  }, []);
-  const value = useMemo(
-    () => ({ kept, live, keep, change, mounted, replace, forget }),
-    [kept, live, keep, change, mounted, replace, forget],
+  const mounted = useCallback(
+    (name: ChooserName, owner: object, drawn: KeptChoices) => {
+      setLists((was) => was + 1);
+      // By what the page drew: React may have forgotten what the move changed (above), and does it again only after this.
+      change(
+        (_one, kind) => drawn[kind]?.carried === true,
+        (one, kind) => ({ ...one, owner: kind === name ? owner : one.owner, earlier: [], carried: false }),
+      );
+      return () => {
+        setLists((was) => was - 1);
+      };
+    },
+    [change],
   );
+  const value = useMemo(() => ({ kept, live, keep, change, mounted }), [kept, live, keep, change, mounted]);
   return <ChoicesContext value={value}>{children}</ChoicesContext>;
 }
 
@@ -273,7 +262,7 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
   if (tab === undefined) {
     throw new Error("useChoose needs a ChoicesProvider.");
   }
-  const { live, keep, change, mounted, replace: replaceOf, forget } = tab;
+  const { live, keep, change, mounted } = tab;
   const kept = tab.kept[name];
   // This mount of the list.
   const [owner] = useState(() => ({}));
@@ -286,15 +275,12 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
   );
   // The tab's own earlier choice moved it here: this mount takes the choice over, and its key for "Försök igen" once it
   // has failed. While it runs, its key is in flight, so a choice of its company from this mount takes a key of its own.
-  useLayoutEffect(() => mounted(name, owner), [mounted, name, owner]);
+  useLayoutEffect(() => mounted(name, owner, tab.kept), [mounted, name, owner]);
   useLayoutEffect(() => {
     if (kept?.owner === owner && !kept.choice.running) {
       writes.set(kept.choice.companyId, kept.keyed);
     }
   }, [kept, owner, writes]);
-  const replace = useCallback(() => {
-    replaceOf(owner);
-  }, [replaceOf, owner]);
   const choose = useCallback(
     (companyId: string, list?: ChoiceList, at?: string): boolean => {
       if (lists.has(list) || companies.has(companyId)) {
@@ -318,45 +304,64 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
         lists.delete(list);
         companies.delete(companyId);
       };
+      /** Only the state of the choice that started last shows. */
+      const isMine = (one: Kept) => one.started === mine;
+      /** Each choice with no answer is over: all of them once a later one is taken, and else those whose company is not the one that a read has found. */
+      const settle = (found?: string) => {
+        for (const one of live) {
+          if (one.over !== undefined) {
+            one.over = one.to !== found;
+            if (!one.over || found === undefined) {
+              live.delete(one);
+            }
+          }
+        }
+      };
       /** The server took the choice, as its answer says, or a read of the session after a call with no answer. */
       const taken = (session: Session) => {
         live.delete(mine);
         writes.delete(companyId);
-        change(name, mine, () => undefined);
+        change(isMine, () => undefined);
         if (started.current()) {
-          // The move is this choice's, and not that of an earlier one of the company that got no answer.
-          for (const one of live) {
-            if (one.unanswered === true && one.to === companyId) {
-              one.to = "";
-            }
-          }
+          // The move is this choice's, and not that of an earlier one that got no answer.
+          settle();
           list?.chosen();
           onChosen(session);
+        }
+      };
+      /** A read of the session has answered since the choice failed. */
+      const told = (session: Session) => {
+        const found = session.company?.id ?? "";
+        if (found === companyId) {
+          taken(session);
+        } else {
+          settle(found);
         }
       };
       write.run().then(
         (session) => {
           end();
           taken(session);
-          started.done(session);
+          started.done(session, told, false);
         },
         (error: unknown) => {
           end();
           const failure = failureOf(error);
-          mine.unanswered = isUnanswered(failure);
-          if (!mine.unanswered) {
-            mine.to = "";
+          const unanswered = isUnanswered(failure);
+          mine.over = !unanswered;
+          if (mine.over) {
+            live.delete(mine);
           }
-          change(name, mine, (was) => ({
+          change(isMine, (was) => ({
             ...was,
             choice: { ...was.choice, running: false, failure: was.replaced ? undefined : failureAfter(was.choice.failure, failure) },
           }));
-          started.done(undefined, mine.unanswered ? taken : undefined);
+          started.done(undefined, told, unanswered);
         },
       );
       return true;
     },
     [client, onChosen, choosing, live, keep, change, name, owner, lists, companies, writes],
   );
-  return { choice: shown, choose, replace, forget };
+  return { choice: shown, choose, change, owner };
 }

@@ -46,12 +46,16 @@
 // or searches: a screen reader reads each new place anew, so a list that comes
 // later moves it nowhere. A refusal that says that the person is not in the
 // company any more shows also when its row went before it came. Once it has
-// shown, it ends with the company's rows, since the lists, read again, have
-// none and say the same; and above the lists, where it names no company, with
-// the next leave that starts, once it succeeds: that leave's confirmation
-// stands right there. A leave that ran already as the refusal showed ends
-// nothing, so nobody misses the refusal. The confirmation of a leave goes when
-// the person's next choice starts, so no refusal of that choice stands under it.
+// shown, it ends with the next leave that starts, once that one succeeds: above
+// the lists at once, where it names no company and the leave's confirmation
+// stands right there; and under a row when the lists, read again, have no row
+// of the company and say the same. Any other leave ends nothing, so nobody
+// misses the refusal, which goes above the lists when its row goes. The
+// confirmation of a leave goes when the person's next choice starts, so no
+// search brings a refusal of that choice under it. A leave that ends after the
+// choice started, before its refusal has come or while it shows, confirms all
+// the same: then the refusal can stand right under the words about another
+// company, also with no search.
 
 import type { CompanyChoice, CompanySummary } from "@nortfox/client";
 import { FieldError, Input, Spinner } from "@nortfox/ui";
@@ -162,12 +166,10 @@ interface ShownLists {
  * itself; else, once the lists have come, the company's row in the other
  * list, or above them. While a search loads, what stands above the lists
  * stays, and what stood at a row has gone with it. While the lists are read
- * again, what stood at a row that has gone waits for the other list. A
- * refusal that says that the person is not in the company any more ends once
- * it has shown: when the lists, read again, have no row of the company, for
- * which it waits for lists that failed too, and above the lists when a leave
- * that started after it had shown succeeds, whose confirmation stands right
- * there.
+ * again, what stood at a row that has gone waits for the other list, and a
+ * refusal that says that the person is not in the company any more, once it
+ * has shown, for lists that failed too. That refusal has no place any more
+ * above the lists once a leave that started after it had shown has succeeded.
  */
 function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, readAgain, failed, lastLeave }: ShownLists, was: Place | undefined): Place {
   const has = (at: string | undefined) => rows.some((row) => row.key === at);
@@ -186,7 +188,7 @@ function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, rea
       return kept.at;
     }
     const row = has(key) ? key : rows.find(({ choice }) => choice.company.id === companyId)?.key;
-    return row ?? (here && shown !== undefined ? ENDED : ABOVE_LISTS);
+    return row ?? ABOVE_LISTS;
   };
   const found = next();
   const at = found === ABOVE_LISTS && shown !== undefined && lastLeave > shown ? ENDED : found;
