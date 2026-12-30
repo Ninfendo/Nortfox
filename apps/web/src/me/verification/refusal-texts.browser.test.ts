@@ -25,6 +25,31 @@ describe("the text of a refused change", () => {
     ["verification-required", 422, "Ändringen måste verifieras. Ange ditt lösenord.", "The change must be verified. Enter your password."],
     ["bankid-login-required", 422, "Du har inte loggat in med BankID. Ange ditt lösenord i stället.", "You have not signed in with BankID. Enter your password instead."],
     ["password-verification-required", 422, "BankID räcker inte för den här ändringen. Ange ditt lösenord.", "BankID is not enough for this change. Enter your password."],
+    [
+      "bankid-failed",
+      502,
+      "BankID-verifieringen avbröts eller misslyckades. Försök igen eller använd lösenord.",
+      "The BankID verification was cancelled or failed. Try again or use your password.",
+    ],
+    [
+      "bankid-already-in-progress",
+      422,
+      "En BankID-verifiering pågår redan. Avsluta den i BankID-appen och försök igen.",
+      "A BankID verification is already in progress. End it in the BankID app and try again.",
+    ],
+    [
+      "bankid-unavailable",
+      503,
+      "BankID har underhåll just nu. Vänta en stund och försök igen, eller använd lösenord.",
+      "BankID is down for maintenance right now. Wait a while and try again, or use your password.",
+    ],
+    ["bankid-not-configured", 422, "Den här installationen har inte BankID. Använd lösenord.", "This installation does not have BankID. Use your password."],
+    [
+      "identity-has-memberships",
+      422,
+      "Ditt NortFox ID är kvar, eftersom du har blivit användare i ett företag under tiden. Försök igen.",
+      "Your NortFox ID is still there, since you have become a user in a company in the meantime. Try again.",
+    ],
     ["idempotency-key-in-use", 409, "Ändringen pågår redan. Vänta en stund.", "The change is already being made. Wait a while."],
     ["idempotency-key-reused", 422, "Ändringen kunde inte skickas. Avbryt och börja om.", "The change could not be sent. Cancel and start again."],
     [
@@ -78,6 +103,11 @@ describe("the text of a refused change", () => {
     ["/oldPassword", "Lösenordet stämmer inte.", "The password is not right."],
     ["/password", "Lösenordet stämmer inte.", "The password is not right."],
     ["/code", "Koden stämmer inte.", "The code is not right."],
+    [
+      "/orderId",
+      "BankID-verifieringen avbröts eller misslyckades. Försök igen eller använd lösenord.",
+      "The BankID verification was cancelled or failed. Try again or use your password.",
+    ],
   ])("of a verification that failed at %s says what is wrong there", (pointer, swedish, english) => {
     const problem = problemOf(422, "verification-failed", { pointer });
     expect(inBoth(refusalText(problem))).toEqual([swedish, english]);

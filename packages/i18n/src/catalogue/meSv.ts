@@ -78,11 +78,11 @@ export const meSv = {
   "me.personal.pin-added": "Nästa gång du loggar in med BankID ber vi om ditt lösenord en gång.",
 
   // The verification dialog, which asks for proof of one change: the title
-  // is established, and so is "Avbryt", which the rows have too.
-  // Provisional: the text, the password field's help text and its two
-  // errors, and what did not happen when the server failed. "Lösenord",
-  // "Visa lösenord" and "Verifiera" are the login page's and the recovery
-  // screen's.
+  // is established, and so are the text that names both proofs and
+  // "Avbryt", which the rows have too. Provisional: the text of the password
+  // alone, the password field's help text and its two errors, and what did
+  // not happen when the server failed. "Lösenord", "Visa lösenord" and
+  // "Verifiera" are the login page's and the recovery screen's.
   "me.verify.title": "Verifiera din identitet",
   "me.verify.intro": "Ange ditt lösenord för att spara ändringen.",
   "me.verify.password-only": "Den här ändringen kräver ditt lösenord.",
@@ -90,6 +90,19 @@ export const meSv = {
   "me.verify.password-wrong": "Lösenordet stämmer inte.",
   "me.verify.cancel": "Avbryt",
   "me.verify.not-saved": "Ändringen är inte sparad.",
+
+  // BankID as the proof, in a session from a BankID login: the text of the
+  // dialog, the button that chooses it, the line that stands in the
+  // password's place, with the name of the dialog's button, and the way
+  // back; the QR code's name, what is said while the order waits, and the
+  // one text of an order that failed. Provisional, but for the first.
+  "me.verify.intro-bankid": "För att en ändring av dina uppgifter på ditt NortFox ID ska genomföras krävs det att du verifierar din inloggning med antingen e-legitimation eller lösenord.",
+  "me.verify.with-bankid": "Verifiera med BankID",
+  "me.verify.bankid-chosen": "Du verifierar med BankID när du väljer {button}.",
+  "me.verify.use-password": "Använd lösenord i stället",
+  "me.verify.bankid-code": "QR-kod för BankID",
+  "me.verify.bankid-waits": "Väntar på BankID.",
+  "me.verify.bankid-failed": "BankID-verifieringen avbröts eller misslyckades. Försök igen eller använd lösenord.",
 
   // What a refused change says, by the server's code (the page never shows
   // the server's own text of one), and then by the field that a 400 names.
@@ -99,6 +112,9 @@ export const meSv = {
   "me.refusal.verification-required": "Ändringen måste verifieras. Ange ditt lösenord.",
   "me.refusal.bankid-login-required": "Du har inte loggat in med BankID. Ange ditt lösenord i stället.",
   "me.refusal.password-verification-required": "BankID räcker inte för den här ändringen. Ange ditt lösenord.",
+  "me.refusal.bankid-already-in-progress": "En BankID-verifiering pågår redan. Avsluta den i BankID-appen och försök igen.",
+  "me.refusal.bankid-unavailable": "BankID har underhåll just nu. Vänta en stund och försök igen, eller använd lösenord.",
+  "me.refusal.bankid-not-configured": "Den här installationen har inte BankID. Använd lösenord.",
   "me.refusal.idempotency-key-in-use": "Ändringen pågår redan. Vänta en stund.",
   "me.refusal.idempotency-key-reused": "Ändringen kunde inte skickas. Avbryt och börja om.",
   "me.refusal.mail-not-configured": "Den här installationen kan inte skicka e-post, så e-postadressen går inte att byta. Kontakta den som driver installationen.",
@@ -110,6 +126,7 @@ export const meSv = {
   "me.refusal.oidc-link-failed": "Kopplingen gick inte att slutföra. Den gäller i 10 minuter och bara en gång.",
   "me.refusal.oidc-account-taken": "Kontot är redan kopplat till ett annat NortFox ID.",
   "me.refusal.oidc-provider-linked": "Du har redan kopplat ett konto hos den här leverantören. Koppla bort det först.",
+  "me.refusal.identity-has-memberships": "Ditt NortFox ID är kvar, eftersom du har blivit användare i ett företag under tiden. Försök igen.",
   "me.refusal.first-name": "Ange ett förnamn på högst 100 tecken, på en rad.",
   "me.refusal.last-name": "Ange ett efternamn på högst 100 tecken, på en rad.",
   "me.refusal.email": "Ange en giltig e-postadress. Före @ får den inte ha å, ä eller ö.",
