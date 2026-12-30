@@ -649,8 +649,9 @@ describe("the rekey command", () => {
       }
     });
 
-    // An operator who reads what the owner role and its password are for learns there that a change of install secret needs them.
-    it("names the rekey command wherever a text lists what the owner role and its password are for", () => {
+    // An operator who reads what the owner role and its password are for learns there that a change of install secret needs them, and a
+    // load of a chart template (load-account-chart.ts).
+    it("names the rekey command and the load of a chart template wherever a text lists what the owner role and its password are for", () => {
       const lines = (path: string) => readFileSync(new URL(`../../../../../${path}`, import.meta.url), "utf8").split(/\r?\n/);
       const compose = lines("deploy/compose.yaml");
       const secret = compose.indexOf("  owner-password:");
@@ -670,6 +671,7 @@ describe("the rekey command", () => {
       for (const place of places) {
         expect(place).toMatch(/the migrat(e step|ions)/);
         expect(place).toContain("the rekey command");
+        expect(place).toContain("loads a chart template");
       }
     });
 

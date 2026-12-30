@@ -20,7 +20,7 @@ Make the folder `deploy/secrets` with five files. Git ignores the folder.
 | File | What it holds |
 | --- | --- |
 | `postgres-password` | The password of the superuser `postgres`. Only the first start and the operator use it. |
-| `owner-password` | The password of `nortfox_owner`: the migrations, the rekey command after a change of install secret, and later the restore tool. |
+| `owner-password` | The password of `nortfox_owner`: the migrations, the rekey command after a change of install secret, the command that loads a chart template, and later the restore tool. |
 | `app-password` | The password of `nortfox_app`: the server. |
 | `install-key` | The server's install secret: its key id and the secret (The install secret, below). |
 | `repo2.conf` | The off-site repository's options, in pgBackRest's own form (below). |
@@ -227,6 +227,49 @@ Send the link a `POST` with a JSON body that holds the person's `firstName`, `la
 The server keeps each used setup link, so it can tell the identity a setup link made from every other. Before migration 0008 the purge deleted a used link at its end, 28 days after the command made it. An install set up before 0008 keeps its used link when it still has it, and then the way out works for it too. Without that link, the command makes no new link.
 
 The server purges the login rows that have passed every 10 minutes ([db/README.md](../db/README.md)).
+
+### The chart templates
+
+NortFox comes with no chart of accounts, and [reference-data/bas-chart.md](../reference-data/bas-chart.md) says why. An install loads one from a file, as a chart template, and a new fiscal year gets its accounts from a template. The command takes the BAS chart as its publisher's spreadsheet (`.xlsx`), or a file in NortFox's own template format. [reference-data/README.md](../reference-data/README.md#the-command-that-loads-a-template) says how it reads each, and what every argument is.
+
+**First, look.** Only the owner role, `nortfox_owner`, may write a template. So the command runs in a container of its own of the migrate step, with that step's settings and password. Keep the file outside this repository, here as `chart.xlsx` in your home folder, with mode 0644 so that the container can read it. Give it to the container for this run alone:
+
+```sh
+docker compose run --rm --no-deps \
+  --volume "$HOME/chart.xlsx:/run/chart:ro" \
+  migrate node apps/server/dist/load-account-chart-main.js /run/chart \
+  --name "BAS 2026" \
+  --version-label "<the version, as the file prints it>" \
+  --publisher "<who publishes the chart>" \
+  --source-address "<where you fetched the file>" \
+  --fetched-on 2026-01-02 \
+  --terms "<the terms that you may use it under>" \
+  --numbering bas
+```
+
+It stores nothing. It prints what the template would be: where it comes from, how many accounts it has, and the number of every row that it changed or left out. It prints no account's name, so look the rows up in the file. When it says that rows above the first account group hold accounts, look at the group's row there: a number written wrong, such as `1O` for `10`, leaves out the accounts under it. When the number looks right, type it again: it may hold a character that does not show. The command reads what each cell holds, and not the number format that the cell is shown with. So hold the count of accounts marked as not for K2 against the `#` that you see in the file.
+
+**When the file gives one number two names,** the command stops and names both rows. Look at both, and at the numbers around them. What the row that you do not choose says of that number is left out, and a stored template never gets it later. Another account in the same row is loaded as usual. So when both are accounts, and you can tell which number one of them should have, correct it in a copy of the file (below). Otherwise give the row that counts, such as `--use-row 1930=12`. When the command says that the names look the same, type the name anew in both rows of a copy.
+
+**When the publisher states no terms,** say so in `--terms`, and where you looked: `--terms "The publisher's page states no terms for the file."` The argument may not be left out or be empty. Do not give the terms of another of the publisher's files, since the text stays with the chart for good. The BAS chart's page states no terms for its free spreadsheet, and the terms that it has are for another file ([reference-data/bas-chart.md](../reference-data/bas-chart.md)).
+
+**Which accounts start active.** The publisher's spreadsheet does not say it, so every account starts active. To start only some of them active, write their numbers in a file, one on each line, and give it to the container with a second `--volume`, such as `--volume "$HOME/active.txt:/run/active:ro"`, and `--active-numbers /run/active`. The rest of the accounts then start inactive.
+
+**When the file has to be changed,** such as to show a hidden column or to correct a number or a name, make the change in a copy. Keep the publisher's own file, and a note of what you changed. The template keeps the SHA-256 of the file that it is loaded from, which is then the copy's, so it is not the one of the file at `--source-address`. Nothing in the template says why.
+
+**Then, store.** Run the same command again with `--store` at its end. It stores the template whole, or not at all, and says "The template is stored." A stored template can never be changed or removed, since a company's year may name it, so read the first run's lines with care. A wrong template stays unused, and the right one gets another name. So does a new version of the chart.
+
+A second run with the same name and the same result changes nothing, and says that the template is loaded already. Any other result is refused, with what differs. When the connection broke while the command stored, run it again: it says that the template is loaded already, or stores it.
+
+A file in the template format says itself where it comes from, so it goes with no argument but `--store` and `--active-numbers`:
+
+```sh
+docker compose run --rm --no-deps \
+  --volume "$HOME/chart.json:/run/chart:ro" \
+  migrate node apps/server/dist/load-account-chart-main.js /run/chart
+```
+
+The command exits with 1 when it refuses or fails, and with 0 otherwise. "The chart's file cannot be read (EISDIR)." means that the file was not where `--volume` says: Docker then makes an empty folder of that name on the host. Remove the folder, and give the right path. Connected as any other role, the command stops before it reads or writes a template. While you develop, `pnpm --filter @nortfox/server load-account-chart` runs it with the same arguments, and with the owner's `NORTFOX_DATABASE_URL` and `NORTFOX_DATABASE_PASSWORD_FILE`. It starts in `apps/server`, so give it the file's whole path.
 
 ### The mail
 
@@ -529,7 +572,7 @@ It runs `backup-test/pitr.sh`. The test builds and starts PostgreSQL and the mig
 pnpm compose:test
 ```
 
-It runs `compose-test/run.sh`. The test builds and starts this whole compose file under a project of its own, `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`, with made-up secrets, a second local volume in place of the off-site repository, the site address `localhost`, and two free ports of the machine for Caddy's HTTPS and HTTP. The name must be a compose project name, as for the restore test. It also gives Caddy a logo folder with a made-up logo, as an install's `compose.override.yaml` gives its own, and runs a mail sink, Mailpit, pinned by its digest, beside the stack. The server sends its mail there (`NORTFOX_SMTP_URL` is `smtp://mailpit:1025`), and the sink's web API answers on `127.0.0.1` alone, at a third free port, so the browser suite reads the links of the mails. An install runs no mail sink. The compose test adds it in a file of its own, and `scripts/guards/deploy.ts` lets that file add nothing more, with the sink's image and its one port. The same guard lets the install's compose file run `postgres`, `migrate`, `server` and `caddy` alone, and take in no other compose file, neither by `include` nor by a service's `extends`, so an extra service fails there even when it only builds an image and publishes no port. It reads the file line by line, so it also refuses a second YAML document, a line whose key is in quotes, a value that goes on over the next line and every other form that it cannot read. `scripts/guards/deploy.test.ts` checks that the repository holds no override file, which Compose would read by itself in every install. It looks for the four names in any letter case, since Windows and macOS find a file by its name so. The test sets both addresses of The privacy notice and the terms to a made-up site, `https://operator.example`, and the browser suite answers for that site itself, so no request leaves the machine. The install's compose file pulls no image at all, which `scripts/guards/images.test.ts` checks. It checks that the migrate step finished, that the server is healthy and publishes no port, and that the setup command in the stack prints a link to the install's origin.
+It runs `compose-test/run.sh`. The test builds and starts this whole compose file under a project of its own, `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`, with made-up secrets, a second local volume in place of the off-site repository, the site address `localhost`, and two free ports of the machine for Caddy's HTTPS and HTTP. The name must be a compose project name, as for the restore test. It also gives Caddy a logo folder with a made-up logo, as an install's `compose.override.yaml` gives its own, and runs a mail sink, Mailpit, pinned by its digest, beside the stack. The server sends its mail there (`NORTFOX_SMTP_URL` is `smtp://mailpit:1025`), and the sink's web API answers on `127.0.0.1` alone, at a third free port, so the browser suite reads the links of the mails. An install runs no mail sink. The compose test adds it in a file of its own, and `scripts/guards/deploy.ts` lets that file add nothing more, with the sink's image and its one port. The same guard lets the install's compose file run `postgres`, `migrate`, `server` and `caddy` alone, and take in no other compose file, neither by `include` nor by a service's `extends`, so an extra service fails there even when it only builds an image and publishes no port. It reads the file line by line, so it also refuses a second YAML document, a line whose key is in quotes, a value that goes on over the next line and every other form that it cannot read. `scripts/guards/deploy.test.ts` checks that the repository holds no override file, which Compose would read by itself in every install. It looks for the four names in any letter case, since Windows and macOS find a file by its name so. The test sets both addresses of The privacy notice and the terms to a made-up site, `https://operator.example`, and the browser suite answers for that site itself, so no request leaves the machine. The install's compose file pulls no image at all, which `scripts/guards/images.test.ts` checks. It checks that the migrate step finished, that the server is healthy and publishes no port, that the command that loads a chart template stores the made-up chart of `reference-data/` only with `--store`, and changes nothing the next time, and that the setup command in the stack prints a link to the install's origin.
 
 Then `compose-test/compatible-login.ts` runs against Caddy, trusting Caddy's own root certificate, for the paths alone. `/3/companyinformation` with no token gets the server's 403 with 2000311 as JSON, never the web app's page, and with a made-up bearer token the server's 401. `/3/CompanyInformation` reaches the server, which answers 2000764. `/oauth-v1/auth` with no client id gets the server's 400 with its fixed text. `/3x`, `/3/../v1/health`, `/OAUTH-V1/auth`, `/OAUTH-V1/token`, `/oauth-v1/Revoke` and `/oauth-v1x` get the page. Each of the server's answers carries `Cache-Control: no-store`, and every answer the five headers.
 
