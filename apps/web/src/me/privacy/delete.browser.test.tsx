@@ -833,6 +833,16 @@ describe("the refusals that companies bring (R5)", () => {
     expect(server.listCompanies.mock.calls.map(([input]) => input)).toEqual([{ limit: 500 }]);
   });
 
+  it("a refusal that names no company says nothing of the one that the last refusal named", async () => {
+    const server = deletionServer();
+    await showsDeletion(server.client());
+    await refuses(server, lastAdministrator(COMPANY.id));
+    await expect.element(said()).toHaveTextContent(LAST.named(COMPANY.name));
+    server.deleteMe.mockRejectedValueOnce(refusal(422, "last-system-administrator", DETAIL));
+    await deletes();
+    await expect.element(said()).toHaveTextContent(LAST.unnamed);
+  });
+
   /** A list whose answer never comes, and which its call gives up. */
   function neverAnswers({ listCompanies }: ReturnType<typeof deletionServer>) {
     const given: AbortSignal[] = [];
@@ -859,9 +869,12 @@ describe("the refusals that companies bring (R5)", () => {
       await refuses(server, lastAdministrator(COMPANY.id));
       await expect.poll(() => given.length).toBe(1);
       expect(said().elements()).toEqual([]);
-      vi.advanceTimersByTime(5000);
-      await expect.element(said()).toHaveTextContent(LAST.unnamed);
+      vi.advanceTimersByTime(4000);
+      expect(given[0]?.aborted).toBe(false);
+      // Asked at once: each wait of the test moves the clock on, to the 30 seconds of the call itself in the end.
+      vi.advanceTimersByTime(1000);
       expect(given[0]?.aborted).toBe(true);
+      await expect.element(said()).toHaveTextContent(LAST.unnamed);
     } finally {
       vi.useRealTimers();
     }
@@ -883,8 +896,10 @@ describe("the refusals that companies bring (R5)", () => {
     expect(choice.said()).toBe("");
   });
 
-  it("a refusal that comes once the dialog has closed says nothing, but the page reads all the same what it has left", async () => {
+  it("a refusal that comes once the dialog has closed says nothing and looks for no name, but the page reads all the same what it has left", async () => {
     const server = deletionServer();
+    // The company that the refusal names is on neither page of the list.
+    server.listCompanies.mockImplementation(({ cursor } = {}) => Promise.resolve(cursor === undefined ? companiesPage(madeUpCompanies(2), 3, "2") : companiesPage(madeUpCompanies(1, 9), 3)));
     await showsDeletion(server.client());
     const answer = deferred<undefined>();
     server.deleteMe.mockReturnValueOnce(answer.promise);
@@ -894,8 +909,10 @@ describe("the refusals that companies bring (R5)", () => {
     await userEvent.keyboard("{Escape}");
     await closed();
     answer.reject(lastAdministrator(COMPANY.id));
-    await expect.poll(() => [server.getMe, server.listCompanies, server.getSession].map(({ mock }) => mock.calls.length)).toEqual([1, 1, 2]);
+    const calls = () => [server.getMe, server.listCompanies, server.getSession].map(({ mock }) => mock.calls.length);
+    await expect.poll(calls).toEqual([1, 1, 2]);
     await staysSignedIn();
+    expect(calls()).toEqual([1, 1, 2]);
     expect(page.getByRole("alert").elements()).toEqual([]);
   });
 
