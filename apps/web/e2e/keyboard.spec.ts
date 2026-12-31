@@ -20,13 +20,16 @@
 // what opened it; and so do the cards of Säkerhet, the dialog of its
 // choice, the new authenticator app's secret, and the dialog of the new
 // recovery code, which Esc closes only once its box is ticked, and the rows
-// of Kopplade konton and the link page, with a made-up provider. The link to the
-// operator's site is the last stop of the two sections that have one, and of
-// the login page and the invitation page, also at phone width (issue #245).
+// of Kopplade konton and the link page, with a made-up provider, and the
+// dialog that deletes the NortFox ID. The link to the operator's site is the
+// last stop of Avtal och villkor, and the last before the deletion of Data
+// och integritet, and the last of the login page and the invitation page,
+// also at phone width (issue #245).
 
 import { sv, translator } from "@nortfox/i18n";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
+import { deleteDialog, deleteOf, openPrivacy } from "./support/deletion.ts";
 import { startOf, userMenuButton } from "./support/frame.ts";
 import { invite, newAddress, ownerClient } from "./support/invite.ts";
 import { BACK, BRAND, OWN, answerLinks, linkCancelOf, linkHeading, linkOf, linkPasswordOf, linksCard, offerMethods, offerProviders, startAgainOf, unlinkOf } from "./support/linked-accounts.ts";
@@ -421,8 +424,8 @@ const names = PROFILE_SECTIONS.map(({ name }) => name);
 /** The Tab stops of the profile page's top bar. */
 const bar = [`a ${t("outside.skip")}`, `a ${meTexts.t("me.page.back-to-picker")}`, `button ${meTexts.t("me.page.logout")}`];
 
-/** The Tab stops of a section: its own, and the link that it ends with, whose whole name also says that it opens in a new tab. */
-const stopsOf = ({ stops = [], link }: ProfileSection): unknown[] => [...stops, ...(link === undefined ? [] : [expect.stringMatching(startOf(`a ${link}`))])];
+/** The Tab stops of a section: its own, its link to the operator's site, whose whole name also says that it opens in a new tab, and those after it. */
+const stopsOf = ({ stops = [], link, after = [] }: ProfileSection): unknown[] => [...stops, ...(link === undefined ? [] : [expect.stringMatching(startOf(`a ${link}`))]), ...after];
 
 // A test for each section, so none comes near the 30 seconds that a test has.
 for (const section of PROFILE_SECTIONS) {
@@ -683,6 +686,29 @@ test("the link page with the keyboard alone, in the issue's order and focus move
   await expect(page.getByRole("heading", { level: 2, name: p("me.sections.security"), exact: true })).toBeFocused();
 });
 
+test("Radera NortFox ID and its dialog with the keyboard alone, in the issue's order and focus moves, with that ring (X6)", async ({ page }) => {
+  // A window so low that the page scrolls under the keys, and the dialog on its own.
+  await page.setViewportSize({ width: 1280, height: 240 });
+  await signIn(page, "owner");
+  await openPrivacy(page);
+
+  // Enter on the button opens the dialog on "Lösenord". Tab goes round in it.
+  await deleteOf(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(passwordOf(page)).toBeFocused();
+  const stops = [`input ${t("login.password")}`, `button ${t("login.show-password")}`, `button ${meTexts.t("me.verify.cancel")}`, `button ${meTexts.t("me.privacy.delete")}`];
+  expect(await stopsIn(page, deleteDialog(page))).toEqual({ stops, wrong: [] });
+
+  // Enter in the field sends the form: with no password it says so there, and nothing goes. Esc closes the dialog, with focus back on the button.
+  await expect(passwordOf(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(passwordOf(page)).toHaveAccessibleDescription(meTexts.t("me.verify.password-missing"));
+  await expect(passwordOf(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(deleteDialog(page)).toHaveCount(0);
+  await expect(deleteOf(page)).toBeFocused();
+});
+
 test("a section that the keys choose on the profile page gives its heading focus, from the side menu and from Avsnitt (X6)", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 240 });
   await signIn(page, "owner");
@@ -719,7 +745,7 @@ test("a section that the keys choose on the profile page gives its heading focus
   expect(narrow.wrong).toEqual([]);
   await select.focus();
   await page.keyboard.press("Enter");
-  // The operator's two come with an answer of the server: the keys step through the whole list.
+  // Avtal och villkor comes with an answer of the server: the keys step through the whole list.
   await expect(page.getByRole("option")).toHaveText(names);
   await expect(page.getByRole("option", { name: names[0] ?? "", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
@@ -739,7 +765,7 @@ test("a section that the keys choose on the profile page gives its heading focus
   }
 });
 
-test("the keys reach the link of Data och integritet and of Avtal och villkor last, with that ring, at 320 and 360 px (issue #245)", async ({ page }) => {
+test("the keys reach the link of Data och integritet and then its Radera NortFox ID, and the link of Avtal och villkor last, with that ring, at 320 and 360 px (issue #245)", async ({ page }) => {
   await signIn(page, "owner");
   const withLinks = PROFILE_SECTIONS.filter(({ link }) => link !== undefined);
   expect(withLinks).toHaveLength(2);

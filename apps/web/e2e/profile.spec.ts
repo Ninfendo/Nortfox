@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Hantera NortFox ID through Caddy (issue #148: E1, and the halves of E2 and
-// E3 that slice 2g's part 1 builds; docs/design/screens/profile.md, The
-// page). The user menu's first entry opens Personuppgifter, and the company
-// picker offers the same entry, also to a person with no company, who
-// reaches every section from there. Each section has the document's title.
-// The page greets the person by the first name in its top bar (issue #243),
-// and has its heading, the side menu in the issue's order, one link back, to
-// the company's Startsida or to the company picker's page, and "Logga ut".
-// The issue's list of sections stands here as literals: a part that builds a
-// section adds its line. The person with no company is one of the spec's own, at
-// example.org, invited and then gone from the company. The texts come from
-// the catalogues.
+// Hantera NortFox ID through Caddy (issue #148, E1 to E3; docs/design/
+// screens/profile.md, The page). The user menu's first entry opens
+// Personuppgifter, and the company picker offers the same entry, also to a
+// person with no company, who reaches every section from there. Each section
+// has the document's title. The page greets the person by the first name in
+// its top bar (issue #243), and has its heading, the side menu in the issue's
+// order, one link back, to the company's Startsida or to the company picker's
+// page, and "Logga ut".
+// The issue's list of sections stands here as literals. The person with no
+// company is one of the spec's own, at example.org, invited and then gone
+// from the company. The texts come from the catalogues.
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
@@ -26,7 +25,7 @@ import { SESSION_COOKIE } from "./support/stack.ts";
 
 const { t } = meTexts;
 
-/** The issue's sections that are built, in its order: the address, the name in the side menu, and the heading. */
+/** The issue's sections, in its order: the address, the name in the side menu, and the heading. */
 const SECTIONS = [
   { path: "/me", name: t("me.sections.personal"), heading: t("me.personal.title") },
   { path: "/me/security", name: t("me.sections.security"), heading: t("me.sections.security") },

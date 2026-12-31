@@ -8,7 +8,8 @@
 // marks stacked on its letters never cover the page's own words, as on the
 // consent page (oauth/consent-page.tsx). The box is as wide as the value,
 // and at most as its place, where a longer value goes to a line of its own
-// and breaks there.
+// and breaks there. A full stop right after the value stands in the box too,
+// so it ends the value's last line and never begins the next one.
 
 import type { ReactNode } from "react";
 
@@ -54,9 +55,16 @@ export interface IsolatedProps extends PlacedProps {
 /** The text, with its children isolated in the place of VALUE. */
 export function Isolated({ text, inBox = false, children }: IsolatedProps) {
   if (!inBox) {
+    const stopped = text.includes(`${VALUE}.`);
     return (
-      <Placed text={text}>
-        <Written>{children}</Written>
+      <Placed text={stopped ? text.replace(`${VALUE}.`, VALUE) : text}>
+        {stopped ? (
+          <span className={OWN_BOX}>
+            <bdi>{children}</bdi>.
+          </span>
+        ) : (
+          <Written>{children}</Written>
+        )}
       </Placed>
     );
   }

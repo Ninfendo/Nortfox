@@ -61,6 +61,7 @@
 // The state is the component's own. No change goes through TanStack Query's
 // mutations, whose cache would keep the password.
 
+import type { Problem } from "@nortfox/client";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, failureAfter, failureOf, type Failure } from "../../api/call.ts";
 import { useOnline } from "../../app/online.ts";
@@ -77,6 +78,11 @@ const READ_LATER_MS = MOST_RETRIES * WAIT_MS;
 
 /** The kinds of a try that got no answer. A 401 and a 403 are answers, and made nothing. */
 const UNANSWERED: ReadonlySet<Failure["kind"]> = new Set(["server-failed", "timeout", "offline"]);
+
+/** Whether a try that ended with the failure may have made its change all the same. */
+export function isUnanswered(failure: Failure | undefined): boolean {
+  return failure !== undefined && UNANSWERED.has(failure.kind);
+}
 
 /** What a change sends beside its input: the signal that gives up on it, and its idempotency key. */
 export interface ChangeOptions {
@@ -104,6 +110,9 @@ export interface Change<I, T, H = undefined> {
   /** Ends the change, whatever became of it: its failure goes, and the next try takes a new key. */
   readonly reset: () => void;
 }
+
+/** Hears a refusal of the change before it shows; `gone` says that the view has closed, so that it never does. */
+export type Heard = (problem: Problem, gone: boolean) => Promise<void> | undefined;
 
 /** A change that has not ended, as its last try was sent. */
 interface Kept<H> {
@@ -153,9 +162,13 @@ export function useClosed(): () => boolean {
  * A change of the person's NortFox ID, which `send` sends with its key;
  * `had`, told what goes, gives what the page has of what the answer holds,
  * for a caller that puts the answer there; `onUnsure` hears that the person
- * gave up on the change after a try that got no answer, so it may be made.
+ * gave up on the change after a try that got no answer, so it may be made;
+ * `onRefused` hears each refusal, and whether the view had closed by then.
+ * What it gives back is waited for: until it ends the change is busy, and
+ * its refusal does not show. For a caller whose words of a refusal hold what
+ * it must read first.
  */
-export function useChange<I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, had?: (input: I) => H, onUnsure?: () => void): Change<I, T, H> {
+export function useChange<I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, had?: (input: I) => H, onUnsure?: () => void, onRefused?: Heard): Change<I, T, H> {
   const { online, recheck } = useOnline();
   const [busy, setBusy] = useState(false);
   const [waits, setWaits] = useState(false);
@@ -220,7 +233,7 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
           const conflict = conflictOf(failed);
           const inUse = conflict === "idempotency-key-in-use";
           const left = MOST_RETRIES - retries;
-          if (UNANSWERED.has(failed.kind) || inUse) {
+          if (isUnanswered(failed) || inUse) {
             open.current.add(change.key);
             untold.current = true;
             change.unanswered = true;
@@ -228,6 +241,9 @@ export function useChange<I extends object, T, H = undefined>(send: (input: I, o
             open.current.delete(change.key);
           }
           setUnsure(open.current.size > 0);
+          if (failed.kind === "refused") {
+            await onRefused?.(failed.problem, closed());
+          }
           if (closed()) {
             settle();
             return open.current.size > 0 ? NOTHING : NOT_MADE;

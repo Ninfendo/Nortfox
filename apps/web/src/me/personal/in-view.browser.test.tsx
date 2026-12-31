@@ -185,7 +185,7 @@ describe("what a dialog says of its fields shows, also in a dialog that is highe
     await shown(client());
     await open("Ändra namn");
     await userEvent.fill(field("Förnamn"), "Elina");
-    const look = () => dialogs()[0]?.querySelector("form > [tabindex='-1']");
+    const look = () => dialogs()[0]?.querySelector("form [tabindex='-1']");
     const fails = async () => {
       await userEvent.click(button("Spara"));
       await expect.element(password()).toHaveFocus();

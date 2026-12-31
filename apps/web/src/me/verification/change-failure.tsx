@@ -10,9 +10,11 @@
 // that a field shows is not given here, and one whose look is another's, the
 // login page's after a 401 or the offline bar's, shows nothing. When such a
 // one may have been made all the same, its dialog or card says so itself
-// (saysNotDone).
+// (saysNotDone). A change may draw the look of a refusal itself, where its
+// text holds a name that somebody wrote (`draw`); the focus moves to it alike.
 
-import { useEffect, useRef } from "react";
+import type { Problem } from "@nortfox/client";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { Failure } from "../../api/call.ts";
 import { RowFailure } from "../../companies/row-failure.tsx";
 import { goneFrom } from "../shared/gone-from.ts";
@@ -33,9 +35,11 @@ export interface ChangeFailureProps {
   readonly onRetry: () => void;
   /** Whether the change runs, so "Försök igen" is busy. */
   readonly busy: boolean;
+  /** Draws the look of a refusal whose text holds more than words, such as a company's name, or gives undefined for the others. */
+  readonly draw?: ((problem: Problem) => ReactNode) | undefined;
 }
 
-export function ChangeFailure({ failure, notDone, onRetry, busy }: ChangeFailureProps) {
+export function ChangeFailure({ failure, notDone, onRetry, busy, draw }: ChangeFailureProps) {
   const texts = useMeTexts();
   const { t } = texts;
   const place = useRef<HTMLDivElement>(null);
@@ -49,16 +53,19 @@ export function ChangeFailure({ failure, notDone, onRetry, busy }: ChangeFailure
     return null;
   }
   const words = failure.kind === "refused" ? refusalText(failure.problem) : undefined;
+  const drawn = failure.kind === "refused" ? draw?.(failure.problem) : undefined;
   return (
     <div ref={place} tabIndex={-1} className="rounded-lg">
-      <RowFailure
-        failure={failure}
-        failedText={failure.kind === "timeout" ? t("outside.timeout-then", { what: notDone }) : t("outside.server-failed-then", { what: notDone })}
-        refusalText={() => (words === undefined ? undefined : texts.text(words))}
-        onRetry={onRetry}
-        inForm
-        busy={busy}
-      />
+      {drawn ?? (
+        <RowFailure
+          failure={failure}
+          failedText={failure.kind === "timeout" ? t("outside.timeout-then", { what: notDone }) : t("outside.server-failed-then", { what: notDone })}
+          refusalText={() => (words === undefined ? undefined : texts.text(words))}
+          onRetry={onRetry}
+          inForm
+          busy={busy}
+        />
+      )}
     </div>
   );
 }

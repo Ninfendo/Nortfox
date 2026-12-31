@@ -541,11 +541,11 @@ describe("Koppla bort", () => {
     expect(unlinkOidc).not.toHaveBeenCalled();
   });
 
-  it("says nothing of BankID, nor that the change needs the password, in a session from a BankID login: BankID may verify it, and the choice is part 5's", async () => {
+  it("offers BankID too, and does not say that the change needs the password, in a session from a BankID login alone (verification/bankid-choice.browser.test.tsx)", async () => {
     await shows(serverWith({ google: LABEL }, PROVIDERS, { ...SESSION, method: "bankid" }).client());
     await asks("Google");
     await expect.element(password()).not.toHaveAccessibleDescription();
-    expect(dialog().element().textContent).not.toContain("BankID");
+    await expect.element(dialog().getByRole("button", { name: "Verifiera med BankID", exact: true })).toBeVisible();
   });
 
   it.each([

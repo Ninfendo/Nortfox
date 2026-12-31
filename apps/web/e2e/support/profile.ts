@@ -7,7 +7,7 @@
 // a section once it shows with what it reads. The list stands here as
 // literals, not from the app's own list, and profile.spec.ts writes the
 // issue's list once more by itself, so a section that falls out of the app
-// fails a spec. A part of slice 2g that builds a section adds its line.
+// fails a spec.
 
 import { sv, translator } from "@nortfox/i18n";
 import { withMeTexts } from "@nortfox/i18n/me";
@@ -18,7 +18,7 @@ export const meTexts = withMeTexts(translator("sv", sv));
 
 const { t } = meTexts;
 
-/** A section: its address, its name in the side menu, its heading, a text that it shows once it has read what it shows, its Tab stops in the order of the page, as it opens and as keyboard.spec.ts names them, and the words of the link that it ends with, if it has one. */
+/** A section: its address, its name in the side menu, its heading, a text that it shows once it has read what it shows, its Tab stops in the order of the page, as it opens and as keyboard.spec.ts names them, and the words of its link to the operator's site, if it has one, and its Tab stops after that link. */
 export interface ProfileSection {
   readonly path: string;
   readonly name: string;
@@ -26,6 +26,7 @@ export interface ProfileSection {
   readonly read: string;
   readonly stops?: readonly string[];
   readonly link?: string;
+  readonly after?: readonly string[];
 }
 
 /** The Tab stops of Personuppgifter in Swedish: "Ändra" of each row that can be changed, by its whole name, and Språk's Select, which shows its value. */
@@ -44,12 +45,12 @@ const SECURITY = [
   `button ${t("me.security.recovery-new")}`,
 ];
 
-/** The sections that are built, in the side menu's order. The compose test sets both addresses of the operator, so the two sections that show them are there (issue #245). */
+/** The sections, in the side menu's order. The compose test sets both addresses of the operator, so Avtal och villkor is there, and Data och integritet has its notice above the deletion (issue #245). */
 export const PROFILE_SECTIONS: readonly ProfileSection[] = [
   { path: "/me", name: t("me.sections.personal"), heading: t("me.personal.title"), read: t("me.personal.settings"), stops: PERSONAL },
   { path: "/me/security", name: t("me.sections.security"), heading: t("me.sections.security"), read: t("me.security.two-step-ends"), stops: SECURITY },
   { path: "/me/activity", name: t("me.sections.activity"), heading: t("me.sections.activity"), read: t("me.activity.sign-in.succeeded") },
-  { path: "/me/privacy", name: t("me.sections.privacy"), heading: t("me.sections.privacy"), read: t("me.privacy.intro"), link: t("me.privacy.read") },
+  { path: "/me/privacy", name: t("me.sections.privacy"), heading: t("me.sections.privacy"), read: t("me.privacy.intro"), link: t("me.privacy.read"), after: [`button ${t("me.privacy.delete")}`] },
   { path: "/me/terms", name: t("me.sections.terms"), heading: t("me.sections.terms"), read: t("me.terms.intro"), link: t("me.terms.read") },
   { path: "/me/about", name: t("me.sections.about"), heading: t("me.sections.about"), read: t("me.about.yours") },
 ];
@@ -60,7 +61,7 @@ export const sideMenu = (page: Page) => page.getByRole("navigation", { name: t("
 /** "Avsnitt", the side menu under 768 px. */
 export const sectionSelect = (page: Page) => page.getByRole("combobox", { name: t("me.page.section") });
 
-/** Waits until the side menu has every section: the operator's two come with an answer of the server (issue #245), later than the rest of the page. */
+/** Waits until the side menu has every section: Avtal och villkor comes with an answer of the server (issue #245), later than the rest of the page. */
 export async function wholeSideMenu(page: Page): Promise<void> {
   await expect(sideMenu(page).getByRole("link")).toHaveText(PROFILE_SECTIONS.map(({ name }) => name));
 }

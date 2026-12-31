@@ -27,27 +27,29 @@ import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../test/profile.
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
 import { chooseInUserMenu, openUserMenu } from "../../test/user-menu.ts";
+import { resize } from "../../test/window-size.ts";
 
 const { t } = ME_TEXTS.sv;
 const english = ME_TEXTS.en;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
-/** The issue's sections that are built and always there, in its order, as literals: the address, and the key of the name. A part that adds a section adds its line. */
+/** The issue's sections that are always there, in its order, as literals: the address, and the key of the name. */
 const SECTIONS = [
   ["/me", "me.sections.personal"],
   ["/me/security", "me.sections.security"],
   ["/me/activity", "me.sections.activity"],
+  ["/me/privacy", "me.sections.privacy"],
   ["/me/about", "me.sections.about"],
 ] as const;
 
-const NAMES = ["Personuppgifter", "Säkerhet", "Kontoaktivitet", "Om NortFox ID"] as const;
+const NAMES = ["Personuppgifter", "Säkerhet", "Kontoaktivitet", "Data och integritet", "Om NortFox ID"] as const;
 
 /** The calls of the sections. */
 const CALLS: Partial<Operations> = { listMyActivity: () => Promise.resolve({ events: [] }) };
 
-/** Every section, with the two that show an address that the operator has set (issue #245; operator-links.browser.test.tsx), and the calls that bring them. */
-const ALL_SECTIONS = [...SECTIONS.slice(0, 3), ["/me/privacy", "me.sections.privacy"], ["/me/terms", "me.sections.terms"], ...SECTIONS.slice(3)] as const;
+/** Every section, with the terms, which are there when the operator has set their address (issue #245; operator-links.browser.test.tsx), and the calls that bring them. */
+const ALL_SECTIONS = [...SECTIONS.slice(0, 4), ["/me/terms", "me.sections.terms"], ...SECTIONS.slice(4)] as const;
 const ALL_CALLS: Partial<Operations> = { ...CALLS, getOperatorLinks: () => Promise.resolve(BOTH_LINKS) };
 
 /** A company whose name is wider than any top bar. */
@@ -232,7 +234,8 @@ describe("the page of Hantera NortFox ID", () => {
     ["/me/", NAMES[0]],
     ["/me/security/", NAMES[1]],
     ["/me/activity/", NAMES[2]],
-    ["/me/about/", NAMES[3]],
+    ["/me/privacy/", NAMES[3]],
+    ["/me/about/", NAMES[4]],
   ])("an address with a slash at its end, as a person may type it, marks its section too: %s (profile.md, The page)", async (path, name) => {
     await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), path);
     await expect.element(menu().getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
@@ -368,7 +371,7 @@ describe("the page of Hantera NortFox ID", () => {
     await expect.element(heading(1, english.t("me.page.title"))).toBeVisible();
     await expect.element(page.getByRole("status").filter({ hasText: english.t("user-menu.language-is-en") })).toBeVisible();
     expect(document.documentElement.lang).toBe("en");
-    // Personal information, and then Security, Account activity and About NortFox ID.
+    // Personal information, and the other sections' names in the side menu.
     await expect.element(heading(2, meEn["me.personal.title"])).toBeVisible();
     expect(swedishTexts()).toEqual([]);
     // getMe has answered with the old language, and Språk says the new one all the same.
@@ -419,6 +422,7 @@ describe("the page of Hantera NortFox ID", () => {
     ["en", "/me"],
     ["en", "/me/security"],
     ["en", "/me/activity"],
+    ["en", "/me/privacy"],
     ["en", "/me/about"],
   ] as const)("shows no Swedish text to a person whose language is %s: %s", async (language, path) => {
     const session: Session = { ...SESSION_IN_COMPANY, user: { ...SESSION.user, language } };
@@ -427,8 +431,8 @@ describe("the page of Hantera NortFox ID", () => {
     await expect.poll(() => document.querySelector("[aria-busy=true]")).toBeNull();
     expect(swedishTexts()).toEqual([]);
     await expect.element(page.getByText("Welcome Elin", { exact: true })).toBeVisible();
-    // The established English names of the sections that are built (issue #148, Words).
-    expect(page.getByRole("navigation").getByRole("link").elements().map((link) => link.textContent)).toEqual(["Personal information", "Security", "Account activity", "About NortFox ID"]);
+    // The established English names of the sections (issue #148, Words).
+    expect(page.getByRole("navigation").getByRole("link").elements().map((link) => link.textContent)).toEqual(["Personal information", "Security", "Account activity", "Data and privacy", "About NortFox ID"]);
   });
 
   it("the back link's name holds the whole company name, and a tip shows it whole where the ellipsis cuts it, on hover and on focus", async () => {
@@ -559,7 +563,7 @@ describe("Avsnitt, under 768 px", () => {
   it("focus in the side menu goes to Avsnitt when the window goes under 768 px, and from Avsnitt, closed or open, to the current section's link from 768 px", async () => {
     await page.viewport(768, 800);
     await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/about");
-    const current = () => menu().getByRole("link", { name: NAMES[3], exact: true });
+    const current = () => menu().getByRole("link", { name: NAMES[4], exact: true });
     await expect.element(current()).toBeVisible();
     focus(menu().getByRole("link", { name: NAMES[2], exact: true }));
     await page.viewport(767, 800);
@@ -569,7 +573,7 @@ describe("Avsnitt, under 768 px", () => {
     await page.viewport(767, 800);
     await expect.element(select()).toHaveFocus();
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByRole("option", { name: NAMES[3], exact: true })).toHaveFocus();
+    await expect.element(page.getByRole("option", { name: NAMES[4], exact: true })).toHaveFocus();
     await page.viewport(768, 800);
     await expect.element(current()).toHaveFocus();
     await expect.poll(() => page.getByRole("listbox").elements()).toEqual([]);
@@ -578,7 +582,7 @@ describe("Avsnitt, under 768 px", () => {
   it("focus outside the side menu stays when the window crosses 768 px", async () => {
     await page.viewport(768, 800);
     await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/about");
-    await expect.element(menu().getByRole("link", { name: NAMES[3], exact: true })).toBeVisible();
+    await expect.element(menu().getByRole("link", { name: NAMES[4], exact: true })).toBeVisible();
     for (const width of [767, 768]) {
       focus(logoutButton());
       await page.viewport(width, 800);
@@ -588,7 +592,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("below the breakpoint the Select Avsnitt, whose choice navigates and moves focus to the heading (U5)", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toHaveTextContent(t("me.sections.personal"));
     await select().click();
@@ -609,7 +613,7 @@ describe("Avsnitt, under 768 px", () => {
     "with a large font in the browser, no word of Avsnitt is cut, in the control or in its list, where each option ends before the check: in %s, with a font of %i px, at %i px",
     async (language, font, width) => {
       await setDefaultFontSize(font);
-      await page.viewport(width, 740);
+      await resize(width, 740);
       const texts = ME_TEXTS[language];
       await renderApp(profileClient({ ...SESSION_IN_COMPANY, user: { ...SESSION.user, language } }, ALL_CALLS), "/me");
       const control = page.getByRole("combobox", { name: texts.t("me.page.section") });
@@ -636,7 +640,7 @@ describe("Avsnitt, under 768 px", () => {
   );
 
   it("with the keys: Enter opens it, Down and Enter choose, and Esc gives focus back to it and goes nowhere", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toBeVisible();
     (select().element() as HTMLElement).focus();
@@ -658,15 +662,15 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("the browser's Back with the list open closes it, gives the scroll back, and the section's heading has focus", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderAppInHistory(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toBeVisible();
     const { overflow } = getComputedStyle(document.body);
     await select().click();
-    await page.getByRole("option", { name: NAMES[3], exact: true }).click();
+    await page.getByRole("option", { name: NAMES[4], exact: true }).click();
     await expect.element(heading(2, t("me.sections.about"))).toHaveFocus();
     await select().click();
-    await expect.element(page.getByRole("option", { name: NAMES[3], exact: true })).toHaveFocus();
+    await expect.element(page.getByRole("option", { name: NAMES[4], exact: true })).toHaveFocus();
     history.back();
     await expect.element(heading(2, t("me.personal.title"))).toBeVisible();
     expect(app.location()).toBe("/me");
@@ -678,7 +682,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("a choice of the section that shows closes the list, and leaves the history as it was", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderAppInHistory(profileClient(SESSION_IN_COMPANY, CALLS), "/me/activity");
     await expect.element(select()).toBeVisible();
     const entry: unknown = history.state;
@@ -692,7 +696,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("letters typed on the closed Avsnitt open the list on the section that they start, and Enter goes there (plan, G21)", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toBeVisible();
     focus(select());
@@ -705,7 +709,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it.each(["{ArrowDown}", "{ArrowUp}", "{ArrowLeft}", "{ArrowRight}", "{Home}", "{End}"])("an arrow key on the closed Avsnitt navigates nowhere: %s (U5)", async (key) => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/activity");
     await expect.element(select()).toBeVisible();
     (select().element() as HTMLElement).focus();
@@ -716,7 +720,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("a letter typed on the closed Avsnitt navigates nowhere: it opens the list (U5)", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toBeVisible();
     (select().element() as HTMLElement).focus();

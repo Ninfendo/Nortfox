@@ -4,14 +4,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, renderHook } from "vitest-browser-react";
-import { SESSION, fakeClient, refusal } from "../../../test/fake-client.ts";
+import { SESSION, deferred, fakeClient, refusal } from "../../../test/fake-client.ts";
 import { held } from "../../../test/held.ts";
 import { expectNowhere } from "../../../test/nowhere.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { CallFailed } from "../../api/call.ts";
 import { ClientContext } from "../../api/client.ts";
 import { SessionProvider } from "../../app/session.tsx";
-import { useChange, useClosed, type ChangeOptions } from "./use-change.ts";
+import { useChange, useClosed, type ChangeOptions, type Heard } from "./use-change.ts";
 
 const PASSWORD = "made-up-password-of-elin";
 const SAVED = { saved: true } as const;
@@ -34,8 +34,8 @@ const wrong = () => refusal(422, "verification-failed", "Made-up detail of verif
 const getSession = vi.fn(() => Promise.resolve(SESSION));
 const CLIENT = fakeClient({ getSession });
 
-/** The hook on the write `send`, on a page whose data cache is `cache`; `had` gives what the page has as a change is sent, and `onUnsure` hears of one that the person gave up on and that may be made, with whether it is the function that the view gave last. */
-const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient(), had?: () => H, onUnsure?: (last: boolean) => void) => {
+/** The hook on the write `send`, on a page whose data cache is `cache`; `had` gives what the page has as a change is sent, `onUnsure` hears of one that the person gave up on and that may be made, with whether it is the function that the view gave last, and `onRefused` hears each refusal. */
+const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: ChangeOptions) => Promise<T>, cache = new QueryClient(), had?: () => H, onUnsure?: (last: boolean) => void, onRefused?: Heard) => {
   const given: (() => void)[] = [];
   const tells = () => {
     const tell = () => {
@@ -44,7 +44,7 @@ const hookOf = <I extends object, T, H = undefined>(send: (input: I, options: Ch
     given.push(tell);
     return tell;
   };
-  return renderHook(() => useChange<I, T, H>(send, had, onUnsure && tells()), {
+  return renderHook(() => useChange<I, T, H>(send, had, onUnsure && tells(), onRefused), {
     wrapper: ({ children }) => createElement(ClientContext, { value: CLIENT }, createElement(SessionProvider, null, createElement(QueryClientProvider, { client: cache }, children))),
   });
 };
@@ -748,6 +748,81 @@ describe("a change that may be made though no answer came (issue #148)", () => {
     expect(await second).toEqual({ done: true, answer: SAVED });
     await vi.advanceTimersByTimeAsync(0);
     expect(read()).toEqual(EACH_TWICE);
+  });
+});
+
+describe("a refusal that its caller hears first", () => {
+  /** A change that the server answers with `answer`, whose caller reads something before the refusal shows, until the test ends that read. */
+  async function heardFirst(answer: Error) {
+    const heard: unknown[] = [];
+    const read = deferred<undefined>();
+    const hook = await hookOf<Named, typeof SAVED>(
+      () => Promise.reject(answer),
+      undefined,
+      undefined,
+      undefined,
+      ({ code }, gone) => {
+        heard.push([code, gone]);
+        return gone ? undefined : read.promise;
+      },
+    );
+    return { ...hook, heard, read };
+  }
+
+  it("the change is busy and shows nothing until what the caller waits for has ended", async () => {
+    const { result, act, heard, read } = await heardFirst(wrong());
+    let outcome: Promise<unknown> | undefined;
+    await act(() => {
+      outcome = result.current.run(NAME);
+    });
+    await expect.poll(() => heard).toEqual([["verification-failed", false]]);
+    expect(result.current).toMatchObject({ busy: true, failure: undefined });
+    await act(async () => {
+      read.resolve(undefined);
+      await outcome;
+    });
+    expect(result.current).toMatchObject({ busy: false, failure: { kind: "refused", problem: { code: "verification-failed" } } });
+  });
+
+  it("a view that closes meanwhile hears that the change is not made, with no failure to show", async () => {
+    const { result, act, unmount, heard, read } = await heardFirst(wrong());
+    let outcome: Promise<unknown> | undefined;
+    await act(() => {
+      outcome = result.current.run(NAME);
+    });
+    await expect.poll(() => heard.length).toBe(1);
+    await unmount();
+    read.resolve(undefined);
+    expect(await outcome).toEqual({ done: false, failure: undefined, notMade: true });
+  });
+
+  it("a refusal that comes once the view has closed is heard too, as such", async () => {
+    const answer = deferred<typeof SAVED>();
+    const heard: unknown[] = [];
+    const { result, act, unmount } = await hookOf<Named, typeof SAVED>(() => answer.promise, undefined, undefined, undefined, ({ code }, gone) => {
+      heard.push([code, gone]);
+      return undefined;
+    });
+    let outcome: Promise<unknown> | undefined;
+    await act(() => {
+      outcome = result.current.run(NAME);
+    });
+    await unmount();
+    answer.reject(wrong());
+    expect(await outcome).toEqual({ done: false, failure: undefined, notMade: true });
+    expect(heard).toEqual([["verification-failed", true]]);
+  });
+
+  it.each([
+    ["a server that failed", () => refusal(500, "internal-error", "Made-up.")],
+    ["a call that got no answer", () => dropped()],
+    ["the end of the session", () => refusal(401, "authentication-required", "Made-up.")],
+  ])("%s is no refusal", async (_which, answer) => {
+    const { result, act, heard } = await heardFirst(answer());
+    await act(async () => {
+      await result.current.run(NAME);
+    });
+    expect(heard).toEqual([]);
   });
 });
 

@@ -78,11 +78,11 @@ export const meSv = {
   "me.personal.pin-added": "Nästa gång du loggar in med BankID ber vi om ditt lösenord en gång.",
 
   // The verification dialog, which asks for proof of one change: the title
-  // is established, and so is "Avbryt", which the rows have too.
-  // Provisional: the text, the password field's help text and its two
-  // errors, and what did not happen when the server failed. "Lösenord",
-  // "Visa lösenord" and "Verifiera" are the login page's and the recovery
-  // screen's.
+  // is established, and so are the text that names both proofs and
+  // "Avbryt", which the rows have too. Provisional: the text of the password
+  // alone, the password field's help text and its two errors, and what did
+  // not happen when the server failed. "Lösenord", "Visa lösenord" and
+  // "Verifiera" are the login page's and the recovery screen's.
   "me.verify.title": "Verifiera din identitet",
   "me.verify.intro": "Ange ditt lösenord för att spara ändringen.",
   "me.verify.password-only": "Den här ändringen kräver ditt lösenord.",
@@ -90,6 +90,19 @@ export const meSv = {
   "me.verify.password-wrong": "Lösenordet stämmer inte.",
   "me.verify.cancel": "Avbryt",
   "me.verify.not-saved": "Ändringen är inte sparad.",
+
+  // BankID as the proof, in a session from a BankID login: the text of the
+  // dialog, the button that chooses it, the line that stands in the
+  // password's place, with the name of the dialog's button, and the way
+  // back; the QR code's name, what is said while the order waits, and the
+  // one text of an order that failed. Provisional, but for the first.
+  "me.verify.intro-bankid": "För att en ändring av dina uppgifter på ditt NortFox ID ska genomföras krävs det att du verifierar din inloggning med antingen e-legitimation eller lösenord.",
+  "me.verify.with-bankid": "Verifiera med BankID",
+  "me.verify.bankid-chosen": "Du verifierar med BankID när du väljer {button}.",
+  "me.verify.use-password": "Använd lösenord i stället",
+  "me.verify.bankid-code": "QR-kod för BankID",
+  "me.verify.bankid-waits": "Väntar på BankID.",
+  "me.verify.bankid-failed": "BankID-verifieringen avbröts eller misslyckades. Försök igen eller använd lösenord.",
 
   // What a refused change says, by the server's code (the page never shows
   // the server's own text of one), and then by the field that a 400 names.
@@ -99,6 +112,9 @@ export const meSv = {
   "me.refusal.verification-required": "Ändringen måste verifieras. Ange ditt lösenord.",
   "me.refusal.bankid-login-required": "Du har inte loggat in med BankID. Ange ditt lösenord i stället.",
   "me.refusal.password-verification-required": "BankID räcker inte för den här ändringen. Ange ditt lösenord.",
+  "me.refusal.bankid-already-in-progress": "En BankID-verifiering pågår redan. Avsluta den i BankID-appen och försök igen.",
+  "me.refusal.bankid-unavailable": "BankID har underhåll just nu. Vänta en stund och försök igen, eller använd lösenord.",
+  "me.refusal.bankid-not-configured": "Den här installationen har inte BankID. Använd lösenord.",
   "me.refusal.idempotency-key-in-use": "Ändringen pågår redan. Vänta en stund.",
   "me.refusal.idempotency-key-reused": "Ändringen kunde inte skickas. Avbryt och börja om.",
   "me.refusal.mail-not-configured": "Den här installationen kan inte skicka e-post, så e-postadressen går inte att byta. Kontakta den som driver installationen.",
@@ -110,6 +126,7 @@ export const meSv = {
   "me.refusal.oidc-link-failed": "Kopplingen gick inte att slutföra. Den gäller i 10 minuter och bara en gång.",
   "me.refusal.oidc-account-taken": "Kontot är redan kopplat till ett annat NortFox ID.",
   "me.refusal.oidc-provider-linked": "Du har redan kopplat ett konto hos den här leverantören. Koppla bort det först.",
+  "me.refusal.identity-has-memberships": "Ditt NortFox ID är kvar, eftersom du har blivit användare i ett företag under tiden. Försök igen.",
   "me.refusal.first-name": "Ange ett förnamn på högst 100 tecken, på en rad.",
   "me.refusal.last-name": "Ange ett efternamn på högst 100 tecken, på en rad.",
   "me.refusal.email": "Ange en giltig e-postadress. Före @ får den inte ha å, ä eller ö.",
@@ -274,10 +291,43 @@ export const meSv = {
   "me.activity.account": "{provider}, {label}",
 
   // Data och integritet (issue #245): the heading and the link are
-  // established. The text is provisional: it says who wrote the notice.
+  // established. The text is provisional: it says who wrote the notice. So
+  // is the last one, in their place when the address could not be read.
   "me.privacy.notice": "Integritetsmeddelande",
   "me.privacy.intro": "Här kan du läsa hur dina personuppgifter behandlas. Integritetsmeddelandet kommer från den som driver den här installationen av NortFox.",
   "me.privacy.read": "Läs hela integritetsmeddelandet",
+  "me.privacy.failed": "Servern svarade inte som väntat. Det gick inte att se om det finns ett integritetsmeddelande.",
+
+  // The deletion: its heading, which its button and its dialog have too, and
+  // the texts on the page are established, but for what would not be true
+  // here. The first list names no name, since that stays, and its last line
+  // is NortFox's own; so are the last two of the second, which names no
+  // subscription and no invoicing. The dialog's text, what it says after a
+  // try that got no answer, and its two texts for the last system
+  // administrator of a company, with the company's name and without it, are
+  // NortFox's own. The one with the name, and the dialog's text on what each
+  // company keeps, are the owner's choice, and the rest is provisional.
+  "me.privacy.delete": "Radera NortFox ID",
+  "me.privacy.delete-intro": "Det är viktigt att förstå vad som försvinner och inte försvinner om du raderar ditt NortFox ID.",
+  "me.privacy.delete-final": "Observera: När ditt NortFox ID raderats kan du inte ångra den handlingen.",
+  "me.privacy.removed": "Följande tas bort:",
+  "me.privacy.removed-details": "Dina personuppgifter i NortFox ID - personnummer, e-post, mobilnummer",
+  "me.privacy.removed-sign-in": "Dina inloggningsuppgifter",
+  "me.privacy.removed-activity": "Din kontohistorik",
+  "me.privacy.removed-programs": "Dina API-nycklar och programs åtkomst",
+  "me.privacy.kept": "Följande påverkas inte:",
+  "me.privacy.kept-company": "Information i NortFox kring ditt företag (bokföring, register och så vidare)",
+  "me.privacy.kept-name": "Ditt namn i historiken, eftersom det är du som har gjort de registreringarna",
+  "me.privacy.kept-history": "Företagens behandlingshistorik, med dina inloggningar där, personnummer och IP-adress när de användes, och dina behörigheter",
+  "me.privacy.delete-means":
+    "Detta innebär alltså att om du raderar ditt NortFox ID så kan du inte längre logga in i NortFox och hantera dina företag. Tänk på att ditt NortFox ID kan vara knutet till flera företag, så detta innebär inte att du tar bort kopplingen till ett specifikt företag, utan hela din inloggning till NortFox. Du kommer att få möjlighet att bekräfta raderingen innan ditt NortFox ID faktiskt raderas om du går vidare.",
+  "me.privacy.delete-text":
+    "Ditt NortFox ID raderas direkt och går inte att återställa. Du lämnar alla företag och loggas ut. Företagens behandlingshistorik finns också kvar, med dina inloggningar där, personnummer och IP-adress när de användes, och dina behörigheter. Den sparas så länge bokföringslagen kräver det, och företaget ansvarar för den.",
+  "me.privacy.delete-unsure": "Det är inte säkert att ditt NortFox ID är raderat.",
+  "me.privacy.last-administrator":
+    "Du är den sista systemadministratören i {company}. Utse en till innan du raderar ditt NortFox ID. Finns ingen annan att utse kan den som driver installationen hjälpa dig.",
+  "me.privacy.last-administrator-unnamed":
+    "Du är den sista systemadministratören i ett av dina företag. Utse en till innan du raderar ditt NortFox ID. Finns ingen annan att utse kan den som driver installationen hjälpa dig.",
 
   // Avtal och villkor (issue #245). Provisional.
   "me.terms.intro": "Här hittar du villkoren för att använda NortFox. De kommer från den som driver den här installationen.",

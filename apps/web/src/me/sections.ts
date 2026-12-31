@@ -5,10 +5,10 @@
 // in the side menu and in the document's title, and its heading. A section
 // stands here only from the change that builds it, so no entry of the side
 // menu opens an empty section, and its address goes to /me before then
-// (routes.tsx). Data och integritet and Avtal och villkor each show an
-// address that whoever runs the install may have set (getOperatorLinks;
-// issue #245), and are there only when it is set. Part 5 of slice 2g builds
-// the deletion under Data och integritet, which is then always there.
+// (routes.tsx). Avtal och villkor shows an address that whoever runs the
+// install may have set (getOperatorLinks; issue #245), and is there only
+// when it is set. Data och integritet shows one too, the privacy notice's,
+// but is always there, since it holds the deletion of the NortFox ID.
 
 import type { OperatorLinks } from "@nortfox/client";
 import { message, type AnyTextKey, type Message } from "@nortfox/i18n";
@@ -20,7 +20,7 @@ export const SECTIONS = [
   { path: "/me", name: message("me.sections.personal"), heading: message("me.personal.title") },
   { path: "/me/security", name: message("me.sections.security"), heading: message("me.sections.security") },
   { path: "/me/activity", name: message("me.sections.activity"), heading: message("me.sections.activity") },
-  { path: "/me/privacy", name: message("me.sections.privacy"), heading: message("me.sections.privacy"), needs: "privacyNotice" },
+  { path: "/me/privacy", name: message("me.sections.privacy"), heading: message("me.sections.privacy") },
   { path: "/me/terms", name: message("me.sections.terms"), heading: message("me.sections.terms"), needs: "terms" },
   { path: "/me/about", name: message("me.sections.about"), heading: message("me.sections.about") },
 ] as const satisfies readonly { readonly path: string; readonly name: Message<AnyTextKey>; readonly heading: Message<AnyTextKey>; readonly needs?: LinkName }[];

@@ -11,7 +11,7 @@
 // waits for its room (pace.ts). Everything is made up.
 
 import { randomUUID } from "node:crypto";
-import type { Company, Operations } from "@nortfox/client";
+import { ApiError, type Company, type Operations } from "@nortfox/client";
 import { namesOf } from "./names.ts";
 import { roomFor } from "./pace.ts";
 import { freshCode, remember, world, type Someone } from "./people.ts";
@@ -76,6 +76,20 @@ export async function clientOfNew(someone: Someone): Promise<{ readonly client: 
   const fresh = await freshCode(someone);
   await client.verifyTotp({ challenge, code: fresh.code });
   return { client, step: fresh.step };
+}
+
+/** Whether the password step of a sign-in takes this address with the person's password. */
+export async function signsInWith(identifier: string, password: string): Promise<boolean> {
+  await roomFor(1);
+  try {
+    await new Jar().client().loginWithPassword({ identifier, password });
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError && error.problem?.code === "sign-in-failed") {
+      return false;
+    }
+    throw error;
+  }
 }
 
 /** The person, a member of one company, once they have left it through the client (clientOfNew): a NortFox ID with no company. */

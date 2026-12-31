@@ -27,20 +27,21 @@ import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells, profileClient } from "..
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { CALLBACK, PROVIDERS, callbackOf } from "../../test/security-cards.ts";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
+import { resize } from "../../test/window-size.ts";
 
 const { t } = ME_TEXTS.sv;
 
 /**
- * The issue's sections that are built, as literals: the address, the key of
- * the name in the side menu, and the key of the heading. Data och
- * integritet (/me/privacy) and Avtal och villkor (/me/terms) are there when
- * the operator has set their addresses, which no test here does:
- * operator-links.browser.test.tsx has them.
+ * The issue's sections, as literals: the address, the key of the name in the
+ * side menu, and the key of the heading. Avtal och villkor (/me/terms) is
+ * there only when the operator has set its address, which no test here does:
+ * operator-links.browser.test.tsx has it.
  */
 const SECTIONS = [
   ["/me", "me.sections.personal", "me.personal.title"],
   ["/me/security", "me.sections.security", "me.sections.security"],
   ["/me/activity", "me.sections.activity", "me.sections.activity"],
+  ["/me/privacy", "me.sections.privacy", "me.sections.privacy"],
   ["/me/about", "me.sections.about", "me.sections.about"],
 ] as const;
 
@@ -98,8 +99,8 @@ describe("the routes of /me", () => {
     expect(document.title).toBe(`${meEn["me.sections.activity"]} | Manage NortFox ID`);
   });
 
-  it.each(["/me/privacy", "/me/terms", "/me/oidc/google", "/me/oidc/google/callback/more", "/me/none", "/me/activity/more", "/me/%FF"])(
-    "another path under /me, the two whose link is not set among them, goes to /me in place of its own address: %s",
+  it.each(["/me/terms", "/me/oidc/google", "/me/oidc/google/callback/more", "/me/none", "/me/activity/more", "/me/%FF"])(
+    "another path under /me, the terms' among them when they are not set, goes to /me in place of its own address: %s",
     async (path) => {
       const length = history.length;
       const app = await renderAppInHistory(profileClient(SESSION_IN_COMPANY), path);
@@ -192,8 +193,8 @@ describe("the session that changes under /me", () => {
     await expect.element(backLink("Testbolaget My AB")).toBeVisible();
     await expect.element(heading(t("me.personal.title"))).toHaveFocus();
     expect(row("Namn")).toBe(name);
-    // The sections of the operator's links stay in the menu too, from the one read of the visit.
-    expect(page.getByRole("link", { name: meSv["me.sections.privacy"], exact: true }).elements()).toHaveLength(1);
+    // The section that is there for the operator's link stays in the menu too, from the one read of the visit.
+    expect(page.getByRole("link", { name: meSv["me.sections.terms"], exact: true }).elements()).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(getOperatorLinks).toHaveBeenCalledTimes(1);
   });
@@ -505,7 +506,7 @@ describe("a session that cannot be read after another tab's news (issue #148, pl
     ["Språk", "/me", 1280],
     ["Avsnitt", "/me", 360],
   ])("closes the open list of %s, which stands over the look else", async (label, path, width) => {
-    await page.viewport(width, 740);
+    await resize(width, 740);
     const tab = await shown(path);
     const control = page.getByRole("combobox", { name: label, exact: true });
     await userEvent.click(control);

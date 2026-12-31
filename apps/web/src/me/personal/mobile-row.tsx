@@ -31,7 +31,7 @@ export function MobileRow({ session, mobile, person }: MobileRowProps) {
       missing={MISSING}
       changeOf={(values) => ({ mobile: values.mobile === "" ? null : values.mobile })}
       removal={mobile === undefined ? undefined : t("me.personal.remove-mobile")}
-      bankId="updateMe"
+      bankId
       person={person}
       onSaved={(_, saved) => {
         say(saved.mobile === "" ? message("me.notice.mobile-removed") : message("me.notice.mobile-saved"));

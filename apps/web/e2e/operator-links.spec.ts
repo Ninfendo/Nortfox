@@ -4,8 +4,8 @@
 // #245; docs/design/screens/profile.md, sections 4 and 5; login.md,
 // sections 3 and 7). The compose test sets both addresses. The notice's
 // address ends the invitation's mail, and its link the invitation page and
-// the login page, in both steps; the profile page has a section for each of
-// the two, in Swedish and in English. Each link opens in a new tab, which
+// the login page, in both steps; the profile page shows each of the two in a
+// section, in Swedish and in English. Each link opens in a new tab, which
 // has no opener and tells the operator's site nothing of the page it came
 // from, and the page stays with what the person typed. No request goes to
 // the site before the click. Caddy tells the browser to send no Referer to
@@ -213,10 +213,10 @@ test("the profile page has both sections in their places, in Swedish and in Engl
 test("with neither address set, or the terms alone, no page shows what is not set (issue #245)", async ({ page }) => {
   const invitation = new URL(await invite(await ownerClient(), world().alfa, "Olle Berg", newAddress("olle.berg"))).pathname;
   const { t: me } = meTexts;
-  const [personal, security, activity, terms, about] = [me("me.sections.personal"), me("me.sections.security"), me("me.sections.activity"), me("me.sections.terms"), me("me.sections.about")];
+  const [personal, security, activity, privacy, terms, about] = [me("me.sections.personal"), me("me.sections.security"), me("me.sections.activity"), me("me.sections.privacy"), me("me.sections.terms"), me("me.sections.about")];
   const installs = [
-    { links: {}, menu: [personal, security, activity, about], gone: ["/me/privacy", "/me/terms"] },
-    { links: { terms: TERMS }, menu: [personal, security, activity, terms, about], gone: ["/me/privacy"] },
+    { links: {}, menu: [personal, security, activity, privacy, about], termsGoTo: "/me" },
+    { links: { terms: TERMS }, menu: [personal, security, activity, privacy, terms, about], termsGoTo: "/me/terms" },
   ];
   for (const { links } of installs) {
     await installHas(page, links);
@@ -229,14 +229,19 @@ test("with neither address set, or the terms alone, no page shows what is not se
     await expect(page.locator('a[target], a[href^="http"]')).toHaveCount(0);
   }
   await signIn(page, "owner");
-  for (const { links, menu, gone } of installs) {
+  for (const { links, menu, termsGoTo } of installs) {
     await installHas(page, links);
-    for (const path of gone) {
-      await gotoWithLinks(page, path);
-      await expect(page).toHaveURL(/\/me$/u);
-      await expect(page.getByRole("heading", { level: 2, name: me("me.personal.title"), exact: true })).toBeVisible();
-      await expect(sideMenu(page).getByRole("link")).toHaveText(menu);
-    }
+    // Data och integritet is always there, for the deletion, and says nothing of a notice.
+    await gotoWithLinks(page, "/me/privacy");
+    await expect(page.getByRole("main").getByRole("heading")).toHaveText([privacy, me("me.privacy.delete")]);
+    await expect(page).toHaveURL((url) => url.pathname === "/me/privacy");
+    await expect(page.locator('a[target], a[href^="http"]')).toHaveCount(0);
+    await expect(sideMenu(page).getByRole("link")).toHaveText(menu);
+    // The address of the terms goes to Personuppgifter when they are not set.
+    await gotoWithLinks(page, "/me/terms");
+    await expect(page.getByRole("heading", { level: 2, name: termsGoTo === "/me" ? me("me.personal.title") : terms, exact: true })).toBeVisible();
+    await expect(page).toHaveURL((url) => url.pathname === termsGoTo);
+    await expect(sideMenu(page).getByRole("link")).toHaveText(menu);
   }
 });
 

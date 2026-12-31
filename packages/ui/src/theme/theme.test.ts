@@ -64,10 +64,13 @@ describe("the eight styles", () => {
     }
   });
 
-  it.each(STYLES)("%s has no other fill by NortFox's own rules than the whole --input on a switch that is off, where the style thins it (WCAG 2.2, 1.4.11)", (style) => {
+  it.each(STYLES)("%s has no other fill by NortFox's own rules than the whole --input on a switch that is off, where the style thins it (WCAG 2.2, 1.4.11), and --destructive-solid on the destructive button (rules.md, section 7)", (style) => {
     const own = readFileSync(new URL(`styles/${style}.css`, import.meta.url), "utf8").replaceAll(/\/\*.*?\*\//gsu, "");
-    const fills = [...own.matchAll(/([^{};]+)\{([^{}]*\b(?:bg-|background)[^{}]*)\}/gu)].map(([, selector = "", rules = ""]) => `${selector.trim()} { ${rules.trim()} }`);
+    const fills = [...own.matchAll(/([^{};]+)\{([^{}]*\b(?:bg-|background)[^{}]*)\}/gu)].map(([, selector = "", rules = ""]) => `${selector.trim()} { ${rules.trim().replaceAll(/\s+/gu, " ")} }`);
     const thins = utilitiesOf(style, "cn-switch").includes("data-unchecked:bg-input/90");
-    expect(fills).toEqual(thins ? [".cn-switch { @apply data-unchecked:bg-input; }"] : []);
+    expect(fills).toEqual([
+      ...(thins ? [".cn-switch { @apply data-unchecked:bg-input; }"] : []),
+      ".cn-button-variant-destructive { --destructive-hover: color-mix(in oklab, var(--destructive-solid) 88%, black); @apply bg-destructive-solid text-[white] hover:bg-(--destructive-hover) dark:bg-destructive-solid dark:hover:bg-(--destructive-hover); }",
+    ]);
   });
 });

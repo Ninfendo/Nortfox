@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Data och integritet and Avtal och villkor (issue #245; docs/design/
-// screens/profile.md, sections 4 and 5): each section is there only when
-// the operator has set its address, in the side menu, in "Avsnitt" and at
-// its own address, and shows its text and its link. While there is no
-// answer, the section that the address names is there too, as the current
-// one, with its heading and title, and only the place under them waits. An
-// answer that the address is not set goes to Personuppgifter. After a call
-// that failed, each choice of a section makes it again, so one failure
-// does not hide the notice for the whole visit. The people, the companies
-// and the addresses are made up.
+// Data och integritet and Avtal och villkor (issues #245 and #148; docs/
+// design/screens/profile.md, sections 4 and 5): each shows the operator's
+// text and link when the operator has set its address. Avtal och villkor is
+// there only then, in the side menu, in "Avsnitt" and at its own address.
+// Data och integritet is always there, with the deletion under the block
+// (privacy/delete.browser.test.tsx). While there is no answer, the section
+// that the address names is there, as the current one, with its heading and
+// title, and only the place under them waits. An answer that the terms are
+// not set goes to Personuppgifter. After a call that failed, each choice of
+// a section makes it again, so one failure does not hide the notice for the
+// whole visit. The people, the companies and the addresses are made up.
 
 import type { OperatorLinks, Operations, Session } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +21,7 @@ import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { ME_TEXTS, profileClient } from "../../test/profile.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
+import { resize } from "../../test/window-size.ts";
 
 const { t } = ME_TEXTS.sv;
 
@@ -35,6 +37,7 @@ const WORDS = {
       "Integritetsmeddelande",
       "Här kan du läsa hur dina personuppgifter behandlas. Integritetsmeddelandet kommer från den som driver den här installationen av NortFox.",
       "Läs hela integritetsmeddelandet",
+      "Radera NortFox ID",
     ],
     terms: ["Avtal och villkor", "Här hittar du villkoren för att använda NortFox. De kommer från den som driver den här installationen.", "Läs villkoren"],
   },
@@ -48,6 +51,7 @@ const WORDS = {
       "Privacy notice",
       "Here you can read how your personal data is handled. The privacy notice comes from whoever runs this installation of NortFox.",
       "Read the full privacy notice",
+      "Delete NortFox ID",
     ],
     terms: ["Terms and conditions", "Here you find the terms for using NortFox. They come from whoever runs this installation.", "Read the terms"],
   },
@@ -55,12 +59,14 @@ const WORDS = {
 
 const PATHS = ["/me", "/me/security", "/me/activity", "/me/privacy", "/me/terms", "/me/about"] as const;
 const [PERSONAL, SECURITY, ACTIVITY, PRIVACY, TERMS, ABOUT] = WORDS.sv.names;
-const FAILED = "Servern svarade inte som väntat. Avsnittet kunde inte visas.";
+/** The sections that are there whatever the operator has set, and the whole list, with the terms. */
+const ALWAYS = [PERSONAL, SECURITY, ACTIVITY, PRIVACY, ABOUT];
+const ALL = WORDS.sv.names;
 
-/** Two addresses under /me that show a section only when it is set: the path, its name, and its link's words and address. */
-const CONDITIONAL = [
-  ["/me/privacy", PRIVACY, WORDS.sv.privacy[3], BOTH_LINKS.privacyNotice],
-  ["/me/terms", TERMS, WORDS.sv.terms[2], BOTH_LINKS.terms],
+/** The two addresses under /me that show the operator's links: the path, its name, its link's words and address, what says that the call failed, and what the menu lists there with no answer. */
+const SHOW_LINKS = [
+  ["/me/privacy", PRIVACY, WORDS.sv.privacy[3], BOTH_LINKS.privacyNotice, "Servern svarade inte som väntat. Det gick inte att se om det finns ett integritetsmeddelande.", ALWAYS],
+  ["/me/terms", TERMS, WORDS.sv.terms[2], BOTH_LINKS.terms, "Servern svarade inte som väntat. Avsnittet kunde inte visas.", ALL],
 ] as const;
 
 /** A client whose getOperatorLinks is the test's, with the calls of the other sections. */
@@ -109,7 +115,7 @@ describe("the sections of the operator's links", () => {
     const app = await renderApp(clientWith(answers(BOTH_LINKS), { ...SESSION_IN_COMPANY, user: { ...SESSION.user, language } }), "/me");
     await expect.poll(() => menu(words.menu).getByRole("link").elements().map((link) => [link.getAttribute("href"), link.textContent])).toEqual(PATHS.map((path, index) => [path, words.names[index]]));
 
-    const [privacy, notice, text, read] = words.privacy;
+    const [privacy, notice, text, read, deletion] = words.privacy;
     await menu(words.menu).getByRole("link", { name: privacy, exact: true }).click();
     await expect.element(heading(2, privacy)).toHaveFocus();
     expect(app.location()).toBe("/me/privacy");
@@ -117,8 +123,10 @@ describe("the sections of the operator's links", () => {
     await expect.element(heading(3, notice)).toBeVisible();
     await expect.element(page.getByText(text, { exact: true })).toBeVisible();
     await expect.element(operatorLink(read, words.newTab)).toHaveAttribute("href", BOTH_LINKS.privacyNotice);
-    // Nothing more: no word of the terms, nor of who has read what.
-    expect(document.querySelector("#content")?.textContent).toBe(`${privacy}${notice}${text}${read} ${words.newTab}`);
+    // Nothing more before the deletion: no word of the terms, nor of who has read what.
+    const block = `${privacy}${notice}${text}${read} ${words.newTab}${deletion}`;
+    expect(document.querySelector("#content")?.textContent.slice(0, block.length)).toBe(block);
+    expect(document.querySelector("#content")?.textContent).not.toContain(words.terms[0]);
     if (language === "en") {
       expect(swedishTexts()).toEqual([]);
     }
@@ -137,7 +145,7 @@ describe("the sections of the operator's links", () => {
   });
 
   it("under 768 px, Avsnitt lists both in their places, and a choice goes there", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(clientWith(answers(BOTH_LINKS)), "/me");
     await expect.element(select()).toBeVisible();
     await expect.poll(options).toEqual(WORDS.sv.names);
@@ -149,26 +157,40 @@ describe("the sections of the operator's links", () => {
     await expect.element(operatorLink(WORDS.sv.terms[2])).toBeVisible();
   });
 
-  it.each(CONDITIONAL)("with neither set, the side menu has neither section, and the address goes to /me in its place in the history: %s", async (path) => {
+  it("with neither set, the side menu has no terms, and their address goes to /me in its place in the history", async () => {
     const { length } = history;
     const getOperatorLinks = vi.fn(answers(NO_LINKS));
-    const app = await renderAppInHistory(clientWith(getOperatorLinks), path);
+    const app = await renderAppInHistory(clientWith(getOperatorLinks), "/me/terms");
     await expect.element(heading(2, t("me.personal.title"))).toBeVisible();
     expect(app.location()).toBe("/me");
     expect(history.length).toBe(length);
     expect(document.title).toBe(`${PERSONAL} | ${WORDS.sv.title}`);
-    expect(names()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
+    expect(names()).toEqual(ALWAYS);
     expect(current()).toEqual([["page", PERSONAL]]);
     expect(getOperatorLinks).toHaveBeenCalledTimes(1);
     await page.viewport(360, 740);
     await expect.element(select()).toHaveTextContent(PERSONAL);
-    expect(await options()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
+    expect(await options()).toEqual(ALWAYS);
+  });
+
+  it("with neither set, Data och integritet is in the side menu and at its own address all the same, and shows no link", async () => {
+    const app = await renderApp(clientWith(answers(NO_LINKS)), "/me/privacy");
+    await expect.element(heading(3, WORDS.sv.privacy[4])).toBeVisible();
+    await expect.element(heading(2, PRIVACY)).toBeVisible();
+    expect(app.location()).toBe("/me/privacy");
+    expect(document.title).toBe(`${PRIVACY} | ${WORDS.sv.title}`);
+    expect(names()).toEqual(ALWAYS);
+    expect(current()).toEqual([["page", PRIVACY]]);
+    expect(document.querySelectorAll("#content a")).toHaveLength(0);
+    await page.viewport(360, 740);
+    await expect.element(select()).toHaveTextContent(PRIVACY);
+    expect(await options()).toEqual(ALWAYS);
   });
 
   it.each([
-    ["the notice", { privacyNotice: BOTH_LINKS.privacyNotice }, [PERSONAL, SECURITY, ACTIVITY, PRIVACY, ABOUT], "/me/privacy", PRIVACY, "/me/terms"],
-    ["the terms", { terms: BOTH_LINKS.terms }, [PERSONAL, SECURITY, ACTIVITY, TERMS, ABOUT], "/me/terms", TERMS, "/me/privacy"],
-  ] as const)("with %s alone set, only its section shows, and the other's address goes to /me", async (_which, links, listed, path, name, other) => {
+    ["the notice", { privacyNotice: BOTH_LINKS.privacyNotice }, ALWAYS, "/me/privacy", PRIVACY, "/me/terms", "/me", t("me.personal.title")],
+    ["the terms", { terms: BOTH_LINKS.terms }, ALL, "/me/terms", TERMS, "/me/privacy", "/me/privacy", PRIVACY],
+  ] as const)("with %s alone set, only its link shows: the address of the terms goes to /me without them, and Data och integritet stays", async (_which, links, listed, path, name, other, goesTo, shows) => {
     const own = await renderApp(clientWith(answers(links)), path);
     await expect.poll(names).toEqual(listed);
     await expect.element(heading(2, name)).toBeVisible();
@@ -176,15 +198,16 @@ describe("the sections of the operator's links", () => {
     expect(own.location()).toBe(path);
     await own.shown.unmount();
     const app = await renderApp(clientWith(answers(links)), other);
-    await expect.element(heading(2, t("me.personal.title"))).toBeVisible();
-    expect(app.location()).toBe("/me");
-    expect(names()).toEqual(listed);
+    await expect.element(heading(2, shows)).toBeVisible();
+    await expect.poll(names).toEqual(listed);
+    expect(app.location()).toBe(goesTo);
+    expect(page.getByRole("link", { name: new RegExp(WORDS.sv.newTab, "u") }).elements()).toEqual([]);
   });
 
   it.each([320, 768])("a word of the two sections that is wider than its place, as with a browser font of 32 px, breaks there, and scrolls nothing sideways: at %i px", async (width) => {
     await setDefaultFontSize(32);
     await page.viewport(width, 800);
-    for (const [path, , words] of CONDITIONAL) {
+    for (const [path, , words] of SHOW_LINKS) {
       const app = await renderApp(clientWith(answers(BOTH_LINKS)), path);
       const link = operatorLink(words);
       await expect.element(link).toBeVisible();
@@ -197,8 +220,7 @@ describe("the sections of the operator's links", () => {
 
 describe("while there is no answer", () => {
   /** What a visit straight to the section shows, whatever the answer does: the section as the current one, with its heading and title. */
-  async function expectCurrent(path: (typeof PATHS)[number], name: string) {
-    const listed = [PERSONAL, SECURITY, ACTIVITY, name, ABOUT];
+  async function expectCurrent(path: (typeof PATHS)[number], name: string, listed: readonly string[]) {
     expect(document.title).toBe(`${name} | ${WORDS.sv.title}`);
     await page.viewport(767, 800);
     await expect.element(select()).toHaveTextContent(name);
@@ -218,7 +240,7 @@ describe("while there is no answer", () => {
     await expect.element(heading(2, name)).toBeVisible();
   }
 
-  it.each(CONDITIONAL)("a late answer: the section is the current one, its place waits, and then it comes: %s", async (path, name, words, address) => {
+  it.each(SHOW_LINKS)("a late answer: the section is the current one, its place waits, and then it comes: %s", async (path, name, words, address, _failed, listed) => {
     const answer = deferred<OperatorLinks>();
     const getOperatorLinks = vi.fn(() => answer.promise);
     const app = await renderApp(clientWith(getOperatorLinks), path);
@@ -226,7 +248,7 @@ describe("while there is no answer", () => {
     // The loading look, once the read has taken 300 ms.
     await expect.poll(() => document.querySelector("#content [data-slot=loading]")).not.toBeNull();
     expect(document.querySelectorAll("#content [aria-busy=true]")).toHaveLength(1);
-    await expectCurrent(path, name);
+    await expectCurrent(path, name, listed);
     answer.resolve(BOTH_LINKS);
     await expect.element(operatorLink(words)).toHaveAttribute("href", address);
     expect(document.querySelector("#content [data-slot=loading], #content [aria-busy=true]")).toBeNull();
@@ -236,8 +258,8 @@ describe("while there is no answer", () => {
     expect(getOperatorLinks).toHaveBeenCalledTimes(1);
   });
 
-  it("a late answer on another section: the other sections show at once, and the two come with the answer, also into an open Avsnitt", async () => {
-    await page.viewport(360, 740);
+  it("a late answer on another section: the other sections show at once, and the terms come with the answer, also into an open Avsnitt", async () => {
+    await resize(360, 740);
     const answer = deferred<OperatorLinks>();
     await renderApp(clientWith(() => answer.promise), "/me/about");
     await expect.element(select()).toHaveTextContent(ABOUT);
@@ -246,7 +268,7 @@ describe("while there is no answer", () => {
     const option = page.getByRole("option", { name: ABOUT, exact: true });
     await expect.element(option).toHaveFocus();
     const listed = () => page.getByRole("option").elements().map((one) => one.textContent);
-    expect(listed()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
+    expect(listed()).toEqual(ALWAYS);
     answer.resolve(BOTH_LINKS);
     await expect.poll(listed).toEqual(WORDS.sv.names);
     await expect.element(option).toHaveFocus();
@@ -254,12 +276,12 @@ describe("while there is no answer", () => {
     await expect.element(heading(2, TERMS)).toHaveFocus();
   });
 
-  it.each(CONDITIONAL)("a call that fails: the section is the current one, and says that it could not be shown, and Försök igen shows it: %s", async (path, name, words, address) => {
+  it.each(SHOW_LINKS)("a call that fails: the section is the current one, and says what could not be shown, and Försök igen shows it: %s", async (path, name, words, address, failed, listed) => {
     const getOperatorLinks = vi.fn<Operations["getOperatorLinks"]>(() => Promise.reject(failure()));
     const app = await renderApp(clientWith(getOperatorLinks), path);
-    const alert = page.getByRole("alert").filter({ hasText: FAILED });
+    const alert = page.getByRole("alert").filter({ hasText: failed });
     await expect.element(alert).toBeVisible();
-    await expectCurrent(path, name);
+    await expectCurrent(path, name, listed);
     getOperatorLinks.mockImplementation(answers(BOTH_LINKS));
     await retry().click();
     await expect.element(operatorLink(words)).toHaveAttribute("href", address);
@@ -277,16 +299,20 @@ describe("while there is no answer", () => {
     expect(swedishTexts()).toEqual([]);
   });
 
-  it.each(CONDITIONAL)("Försök igen that learns that it is not set goes to /me, whose heading takes the focus: %s", async (path) => {
+  it.each([
+    ["the terms' goes to /me", "/me/terms", "/me", t("me.personal.title")],
+    ["Data och integritet's stays", "/me/privacy", "/me/privacy", PRIVACY],
+  ] as const)("Försök igen that learns that it is not set: %s, and the heading takes the focus", async (_which, path, goesTo, shows) => {
     const getOperatorLinks = vi.fn<Operations["getOperatorLinks"]>(() => Promise.reject(failure()));
     const app = await renderApp(clientWith(getOperatorLinks), path);
     await expect.element(retry()).toBeVisible();
     getOperatorLinks.mockImplementation(answers(NO_LINKS));
     focus(retry());
     await userEvent.keyboard("{Enter}");
-    await expect.element(heading(2, t("me.personal.title"))).toHaveFocus();
-    expect(app.location()).toBe("/me");
-    expect(names()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
+    await expect.element(heading(2, shows)).toHaveFocus();
+    expect(app.location()).toBe(goesTo);
+    expect(names()).toEqual(ALWAYS);
+    expect(page.getByRole("alert").elements()).toEqual([]);
     expect(getOperatorLinks).toHaveBeenCalledTimes(2);
   });
 
@@ -302,7 +328,7 @@ describe("while there is no answer", () => {
     await choose(ABOUT);
     await shows(ABOUT);
     await expect.poll(() => getOperatorLinks.mock.calls.length).toBe(2);
-    expect(names()).toEqual([PERSONAL, SECURITY, ACTIVITY, ABOUT]);
+    expect(names()).toEqual(ALWAYS);
     getOperatorLinks.mockImplementation(answers(BOTH_LINKS));
     await choose(ACTIVITY);
     await shows(ACTIVITY);
@@ -316,7 +342,7 @@ describe("while there is no answer", () => {
     expect(getOperatorLinks).toHaveBeenCalledTimes(3);
   });
 
-  it.each(CONDITIONAL)("a choice of another section after a failure here makes the call again, and both sections come: %s", async (path) => {
+  it.each(SHOW_LINKS)("a choice of another section after a failure here makes the call again, and the terms come: %s", async (path) => {
     const getOperatorLinks = vi.fn<Operations["getOperatorLinks"]>(() => Promise.reject(failure()));
     await renderApp(clientWith(getOperatorLinks), path);
     await expect.element(retry()).toBeVisible();
@@ -327,7 +353,7 @@ describe("while there is no answer", () => {
     expect(getOperatorLinks).toHaveBeenCalledTimes(2);
   });
 
-  it.each(CONDITIONAL)("offline, the place says Kräver anslutning, and the section comes once the browser is back: %s", async (path, name, words) => {
+  it.each(SHOW_LINKS)("offline, the place says Kräver anslutning, and the section comes once the browser is back: %s", async (path, name, words, _address, _failed, listed) => {
     const first = deferred<OperatorLinks>();
     const getOperatorLinks = vi.fn<Operations["getOperatorLinks"]>(() => first.promise);
     await renderApp(clientWith(getOperatorLinks), path);
@@ -337,7 +363,7 @@ describe("while there is no answer", () => {
     await expect.poll(() => document.querySelector("#content [role=status]")?.textContent).toBe("Kräver anslutning");
     expect(page.getByRole("alert").elements()).toEqual([]);
     await expect.element(heading(2, name)).toBeVisible();
-    expect(names()).toEqual([PERSONAL, SECURITY, ACTIVITY, name, ABOUT]);
+    expect(names()).toEqual(listed);
     getOperatorLinks.mockImplementation(answers(BOTH_LINKS));
     goOnline();
     await expect.element(operatorLink(words)).toBeVisible();
