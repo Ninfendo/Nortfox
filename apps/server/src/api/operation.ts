@@ -166,6 +166,7 @@ import {
 import { message, type Message } from "@nortfox/i18n";
 import { z } from "zod";
 import type { CookieEffect } from "../auth/cookies.ts";
+import type { DeviceKind } from "../auth/device-kind.ts";
 import type { InstallKey } from "../auth/install-key.ts";
 import { ServerBusy, type PasswordHasher } from "../auth/password.ts";
 import { commit, rollBack, type Channel, type CompanySettings, type Database, type Ending, type PersonSettings, type Queryable, type TransactionSettings } from "../db/database.ts";
@@ -318,19 +319,25 @@ export type Later = (task: AfterAnswerTask) => void;
 
 /**
  * What the surface knows of a request besides its input: the Origin it came
- * with, the address it came from, the known device's token from its device
- * cookie, and the login binding from its login cookie. The operations that
- * run before sign-in and the signed-in person's operations get them, and an
- * operation in the credential's company gets none. Only the operations that
- * serve the browser's session read them: the sign-in's steps read the
- * cookies, and a sign-in's entries hold the address, such as the one that
- * selectCompany writes in the behandlingshistorik.
+ * with, the address it came from, the device's token from its device cookie,
+ * the device's browser and platform, whether another site started it, and the
+ * login binding from its login cookie. The operations that run before sign-in and the signed-in person's
+ * operations get them, and an operation in the credential's company gets
+ * none. Only the operations that serve the browser's session read them: the
+ * sign-in's steps read the cookies and the device's two codes, the start at
+ * an identity provider also who started it, and a sign-in's entries hold the
+ * address, such as the one that selectCompany writes in the
+ * behandlingshistorik.
  */
 export interface RequestFacts {
   readonly origin?: string;
   readonly ipAddress?: string;
   /** The value of the device cookie, when the request carries it once and in the form NortFox writes. */
   readonly device?: string;
+  /** The browser and the platform that the request's User-Agent header tells of, as two codes of the contract's lists; never the header's text. None when the request has no such header. */
+  readonly deviceKind?: DeviceKind;
+  /** True when the browser says that another site started the request (Sec-Fetch-Site: cross-site): then it holds back its SameSite=Strict cookies, the device cookie among them. */
+  readonly crossSite?: true;
   /**
    * The value of the login cookie, when the request carries it once and in
    * the form NortFox writes: the binding of a sign-in that leaves the site

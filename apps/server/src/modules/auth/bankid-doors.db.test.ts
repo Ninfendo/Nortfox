@@ -12,11 +12,12 @@
 //   takes the password alone.
 // - useRecoveryCode takes no BankID order in place of the recovery code.
 // - acceptInvitation and completeSetup take no BankID order.
-// - A BankID sign-in never sets or renews the known-device cookie, which
-//   only a TOTP step sets: not at its start, its collect, the first BankID
-//   login's password step or its cancel (cancelBankIdLogin, of a pending
-//   order and of one at the password step), and the known device's last TOTP
-//   step stays as it was.
+// - A BankID sign-in never replaces or renews the known-device cookie: not
+//   at its start, its collect, the first BankID login's password step or its
+//   cancel (cancelBankIdLogin, of a pending order and of one at the password
+//   step). It sets one only when the browser holds none, for a new device
+//   where no code has passed, and the known device's last TOTP step stays as
+//   it was.
 //
 // That no reset page, recovery screen or invitation page offers BankID is
 // part 5's browser test. The people are made up, each personnummer is one of
@@ -49,6 +50,7 @@ import {
   type TestIdentity,
 } from "../../../test/sign-in.ts";
 import { apiCompany, calls, invite, sessionIn, type ApiCompany } from "../../../test/users.ts";
+import { tokenHash } from "../../auth/tokens.ts";
 import { createSetupLink } from "../../setup.ts";
 
 /** The field problems of a 400 answer, as their code and their pointer, sorted. */
@@ -230,11 +232,12 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
       }
     });
 
-    it("a BankID sign-in never sets or renews the known-device cookie: not at its collect, and the known device's last TOTP step stays", async () => {
+    it("a BankID sign-in never replaces or renews the known-device cookie, sets one only when the browser holds none, and never moves the time of the last code", async () => {
       const person = await bankIdPerson();
       const { device } = await signIn(bankId.server, person);
       const known = async (): Promise<unknown[]> =>
-        (await superuser.query<Readonly<Record<string, unknown>>>("SELECT device_hash, last_totp_at, created_at FROM access.known_devices WHERE identity_id = $1 ORDER BY id", [person.id])).rows;
+        (await superuser.query<Readonly<Record<string, unknown>>>("SELECT device_hash, last_totp_at, created_at FROM access.known_devices WHERE identity_id = $1 ORDER BY created_at", [person.id]))
+          .rows;
       const before = await known();
       expect(before).toHaveLength(1);
       bankId.server.clock.advance(24 * 60 * MINUTE);
@@ -247,27 +250,47 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
       const set = setCookiesOf(collected);
       expect(set["__Host-nortfox-session"]).toBeDefined();
       expect(set["__Host-nortfox-device"]).toBeUndefined();
-      // In a browser with none.
+      expect(await known()).toEqual(before);
+      // In a browser with none: a new device of its own, where no code has passed. The known device stays as it was.
       bankId.server.clock.advance(MINUTE);
       const fresh = await startedLogin(bankId.server);
       bankId.stand.complete(bankId.lastOrderRef(), person.personalIdentityNumber, bankId.nextDeviceAddress());
       bankId.server.clock.advance(2 * SECOND);
-      expect(setCookiesOf(await collectLogin(bankId.server, fresh.orderId, fresh.login))["__Host-nortfox-device"]).toBeUndefined();
-      expect(await known()).toEqual(before);
+      const given = setCookiesOf(await collectLogin(bankId.server, fresh.orderId, fresh.login))["__Host-nortfox-device"]?.value;
+      expect(given).toMatch(/^nfd_[A-Za-z0-9_-]{43}$/);
+      expect(await known()).toEqual([...before, { device_hash: tokenHash(String(given)), last_totp_at: null, created_at: bankId.server.clock.now() }]);
     });
 
-    it("the first BankID login's password step sets no known-device cookie either", async () => {
+    it("the first BankID login's password step keeps the same rule: a cookie only in a browser that holds none, and no time of a code", async () => {
+      const devicesOf = async (person: TestIdentity): Promise<unknown[]> =>
+        (await superuser.query<Readonly<Record<string, unknown>>>("SELECT device_hash, last_totp_at, created_at FROM access.known_devices WHERE identity_id = $1", [person.id])).rows;
+      /** The password step of the person's first login in a browser that holds `device`: the device cookie it sets, after checking that it opened a session. */
+      const confirmedIn = async (person: TestIdentity & { readonly personalIdentityNumber: string }, device?: string): Promise<string | undefined> => {
+        const order = await startedLogin(bankId.server, {}, device === undefined ? {} : { cookies: { device } });
+        bankId.stand.complete(bankId.lastOrderRef(), person.personalIdentityNumber, bankId.nextDeviceAddress());
+        bankId.server.clock.advance(2 * SECOND);
+        const collected = await collectLogin(bankId.server, order.orderId, order.login, { device });
+        expect(await jsonOf(collected.clone())).toEqual({ status: "password-step" });
+        // The collect signs nobody in, so it makes no device.
+        expect(setCookiesOf(collected)).toEqual({});
+        const confirmed = await confirmLogin(bankId.server, order.orderId, person.password, order.login, { device });
+        expect(confirmed.status).toBe(204);
+        const set = setCookiesOf(confirmed);
+        expect(set["__Host-nortfox-session"]).toBeDefined();
+        return set["__Host-nortfox-device"]?.value;
+      };
       const person = await bankIdPerson(false);
-      const order = await startedLogin(bankId.server);
-      bankId.stand.complete(bankId.lastOrderRef(), person.personalIdentityNumber, bankId.nextDeviceAddress());
-      bankId.server.clock.advance(2 * SECOND);
-      expect(await jsonOf(await collectLogin(bankId.server, order.orderId, order.login))).toEqual({ status: "password-step" });
-      const confirmed = await confirmLogin(bankId.server, order.orderId, person.password, order.login);
-      expect(confirmed.status).toBe(204);
-      const set = setCookiesOf(confirmed);
-      expect(set["__Host-nortfox-session"]).toBeDefined();
-      expect(set["__Host-nortfox-device"]).toBeUndefined();
-      expect((await superuser.query("SELECT 1 FROM access.known_devices WHERE identity_id = $1", [person.id])).rowCount).toBe(0);
+      const given = await confirmedIn(person);
+      expect(given).toMatch(/^nfd_[A-Za-z0-9_-]{43}$/);
+      expect(await devicesOf(person)).toEqual([{ device_hash: tokenHash(String(given)), last_totp_at: null, created_at: bankId.server.clock.now() }]);
+      // In the browser that holds the device cookie of a TOTP step: nothing is set, and the device stays as it was.
+      const other = await bankIdPerson(false);
+      const { device } = await signIn(bankId.server, other);
+      const before = await devicesOf(other);
+      expect(before).toMatchObject([{ device_hash: tokenHash(device), last_totp_at: bankId.server.clock.now() }]);
+      bankId.server.clock.advance(MINUTE);
+      expect(await confirmedIn(other, device)).toBeUndefined();
+      expect(await devicesOf(other)).toEqual(before);
     });
 
     it("nor do the sign-in's start and its cancel, of a pending order and of one at the password step, in the browser that holds the device cookie", async () => {

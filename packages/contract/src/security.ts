@@ -22,7 +22,7 @@ export const SECURITY_SCHEMES = {
     type: "apiKey",
     in: "cookie",
     name: SESSION_COOKIE,
-    description: "The browser's session, which a sign-in sets: verifyTotp, or loginWithPassword on a known device. The browser sends it by itself.",
+    description: "The browser's session, which a sign-in sets: verifyTotp, loginWithPassword on a known device, collectBankIdLogin, confirmBankIdLogin or completeOidcLogin. The browser sends it by itself.",
   },
   bearer: {
     type: "http",

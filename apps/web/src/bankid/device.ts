@@ -5,6 +5,10 @@
 // two texts and the form of the link that opens the BankID app. A person whose
 // device it reads wrongly switches the way in the view, so it guards nothing.
 // The login page reads it too, so it is in the web app's first file.
+//
+// The server names a device to its person by a check of its own
+// (apps/server/src/auth/device-kind.ts), which serves another purpose and may
+// answer another way for the same browser.
 
 /** What a Chromium browser says of itself: TypeScript's DOM types do not hold it, since the other browsers have none. */
 interface SaysOfItself {

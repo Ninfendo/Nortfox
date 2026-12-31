@@ -6,7 +6,7 @@
 // browser's session, so its MCP tool refuses every call: an MCP client signs
 // in through OAuth. getLoginMethods alone is public: it tells any client
 // which sign-in methods the install has. No answer body holds a session's token: the session and
-// the known device come in cookies. A TOTP secret and a login challenge work
+// the browser's device come in cookies. A TOTP secret and a login challenge work
 // as credentials, so secret() marks them.
 
 import { z } from "zod";
@@ -117,7 +117,7 @@ export const loginWithPassword = defineOperation({
   summary: "Sign in with a password",
   description:
     "Signs in with an identifier, the e-mail address in any letter case or the personnummer, and the password. " +
-    "A right password gives the TOTP step, or a session on a known device inside its 90 days when the person's two-step choice allows it. " +
+    "A right password gives the TOTP step, or a session on a known device, where a code of the person has passed within 90 days, when the person's two-step choice allows it. " +
     "Every failure gets the same answer. After 5 failures in an hour each attempt waits longer, and after 100 the sign-in waits until the hour has passed.",
   body: z.strictObject({
     identifier: z.string().min(1).max(254).check(noNul(), wellFormed()).meta({ description: "The e-mail address, or the personnummer in 10 or 12 digits." }),
@@ -139,7 +139,7 @@ export const verifyTotp = defineOperation({
   tags: ["auth"],
   summary: "Give the TOTP code",
   description:
-    "Ends a password sign-in with the six digits of the person's authenticator app. A right code sets the session cookie, and makes the browser a known device. " +
+    "Ends a password sign-in with the six digits of the person's authenticator app. A right code sets the session cookie, and makes the browser a known device: it keeps its device cookie where a code of the person has passed before, and gets a new one otherwise. " +
     "A code works once. A challenge takes five codes, and ten wrong codes in 15 minutes stop the TOTP step for 15 minutes.",
   body: z.strictObject({
     challenge: token("c", "The login challenge that loginWithPassword gave."),
@@ -273,7 +273,7 @@ export const resetPassword = defineOperation({
   description:
     "Sets a new password of 12 to 1024 characters with the token of the link that requestPasswordReset sent. The link works once, for 20 minutes: " +
     "one that is unknown, used or past its end gets 422 reset-link-invalid. " +
-    "The new password ends every session of the person, and forgets every known device, so the next sign-in on each device asks for a TOTP code.",
+    "The new password ends every session of the person, and forgets every device, so the next password sign-in on each asks for a TOTP code.",
   body: z.strictObject({
     token: token("p", "The token of the password reset link, which the mail holds."),
     newPassword: z.string().check(newPassword()).meta({ description: "The new password: 12 to 1024 characters." }),
@@ -335,7 +335,7 @@ export const collectBankIdLogin = defineOperation({
   description:
     "Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; " +
     "failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; " +
-    "or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. " +
+    "or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. It sets a device cookie only when the browser holds none. " +
     "At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. " +
     "The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. " +
     "An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. " +
@@ -386,7 +386,7 @@ export const confirmBankIdLogin = defineOperation({
   summary: "Turn BankID on with your password",
   description:
     "Ends an identity's first BankID login with the identity's password, once, for an order that waits at the password step, in the browser that started it, within the order's 10 minutes. " +
-    "The right password turns BankID on and sets the session cookie, with no second step; later BankID logins need no password. " +
+    "The right password turns BankID on and sets the session cookie, with no second step, and a device cookie only when the browser holds none; later BankID logins need no password. " +
     "Every failure gets 422 sign-in-failed. A wrong password counts as a wrong password by the personnummer at loginWithPassword: after 5 in an hour each attempt waits longer, and after 100 the sign-in waits until the hour has passed. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
   params: ORDER_PATH,
@@ -500,7 +500,7 @@ export const completeOidcLogin = defineOperation({
   description:
     "Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. " +
     "The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, " +
-    "or back to the client's consent page while the request whose id the start took lives. " +
+    "or back to the client's consent page while the request whose id the start took lives. It sets a device cookie only when the browser holds none. " +
     "A refusal by a rule sends the browser with 303 to a page that shows it, with the refusal's code alone in error: the consent page, <origin>/oauth/authorize?request=<id>&error=<code>, while the request whose id the start took lives; " +
     "the login page, <origin>/login?error=<code>, otherwise. An account that no NortFox ID has linked gets oidc-account-not-linked. " +
     "No login cookie, a state that is unknown, used, past its 10 minutes, of another provider or of another browser, an error of the provider in place of a code, a code that the provider refuses and an ID token that fails a check get sign-in-failed. " +

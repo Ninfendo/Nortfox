@@ -18,7 +18,7 @@ import type { AnyTextKey, Translator } from "@nortfox/i18n";
 import type { ReactNode } from "react";
 import { Isolated, OwnWords, Placed, VALUE, Written } from "../shared/isolated.tsx";
 import { useMeTexts } from "../texts.ts";
-import { APPLICATION_WORDS, TWO_STEP_WORDS, eventWords, wordOf } from "./event-words.ts";
+import { APPLICATION_WORDS, TWO_STEP_WORDS, eventWords, wordOf, type ListedKind } from "./event-words.ts";
 
 interface Context {
   readonly texts: Translator<AnyTextKey>;
@@ -172,7 +172,7 @@ const client: ThingOf = ({ clientName }, { texts }) =>
     </Isolated>
   );
 
-/** Where a sign-in was made, when it was not on the web: the server knows no name of a device. */
+/** What a sign-in was for, when it was not for the web. The two codes of its device show nowhere: the web app has no name for them. */
 const application: ThingOf = (details, context) => {
   if (details.application === undefined || details.application === "web") {
     return undefined;
@@ -208,7 +208,6 @@ const THINGS = {
   "sign-in-locked": nothing,
   "verification-locked": nothing,
   "recovery-locked": nothing,
-  logout: nothing,
   "password-changed": nothing,
   "password-reset": nothing,
   "email-changed": nothing,
@@ -230,10 +229,10 @@ const THINGS = {
   "company-left": ownName,
   "oidc-linked": account,
   "oidc-unlinked": account,
-} as const satisfies Record<AccountEvent["kind"], ThingOf>;
+} as const satisfies Record<ListedKind, ThingOf>;
 
-/** What the event's kind is about; nothing for a kind that this page does not know. */
-const thingOf = (kind: AccountEvent["kind"]): ThingOf => (Object.hasOwn(THINGS, kind) ? THINGS[kind] : nothing);
+/** What the event's kind is about; nothing for a kind that this page does not know or list. */
+const thingOf = (kind: AccountEvent["kind"]): ThingOf => (Object.hasOwn(THINGS, kind) ? THINGS[kind as ListedKind] : nothing);
 
 /** The id of the provider that the event's line names. */
 export const providerOf = ({ kind, details }: AccountEvent): string | undefined => (thingOf(kind) === account ? details.provider : undefined);

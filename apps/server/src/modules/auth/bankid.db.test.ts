@@ -47,6 +47,7 @@ import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
 import { profile, resetTokenFor, signedOut } from "../../../test/profile.ts";
 import {
   MINUTE,
+  NEW_DEVICE,
   SECOND,
   addSignInIdentity,
   challengeOf,
@@ -255,7 +256,7 @@ describe("the BankID sign-in", () => {
     const session = sessionCookieOf(complete);
     expect(await jsonOf(await getAs(server, session, "/v1/session"))).toMatchObject({ user: { id: person.id }, method: "bankid" });
     expect(await sessionsOf(person.id)).toEqual([{ method: "bankid", second_step: null }]);
-    expect(await eventsOf(person.id)).toEqual([{ kind: "sign-in", details: { method: "bankid", application: "web", ipAddress: "192.0.2.7", outcome: "succeeded" } }]);
+    expect(await eventsOf(person.id)).toEqual([{ kind: "sign-in", details: { method: "bankid", application: "web", ipAddress: "192.0.2.7", outcome: "succeeded", ...NEW_DEVICE } }]);
     expect(await orderRow(answer.orderId)).toMatchObject({ status: "complete", identity_id: person.id, personal_identity_number: person.personalIdentityNumber, used: true });
     // The order is used: a second collect, and a collect from any browser, gets the one answer.
     expect(await problemIn(await collectLogin(server, answer.orderId, cookie))).toEqual(ORDER_FAILED);
@@ -396,7 +397,7 @@ describe("the BankID sign-in", () => {
       expect(await sessionsOf(person.id)).toEqual([{ method: "bankid", second_step: null }]);
       expect(await bankIdEnabledAt(person.id)).toEqual(server.clock.now());
       expect(await orderRow(order.orderId)).toMatchObject({ status: "password-step", used: true });
-      expect(await eventsOf(person.id)).toEqual([{ kind: "sign-in", details: { method: "bankid", application: "web", ipAddress: "192.0.2.8", outcome: "succeeded" } }]);
+      expect(await eventsOf(person.id)).toEqual([{ kind: "sign-in", details: { method: "bankid", application: "web", ipAddress: "192.0.2.8", outcome: "succeeded", ...NEW_DEVICE } }]);
       // A later BankID login gives the session at the collect, with no password.
       const later = await collectedFor(person.personalIdentityNumber);
       expect(await jsonOf(later.answer.clone())).toEqual({ status: "complete" });

@@ -35,6 +35,7 @@ import { openStep } from "../../../test/compatible-login.ts";
 import { approveRequest, approveThroughStep, authorizeOverHttp, denyRequest, expectNoTokensButIssuedFromSignInApps, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import {
   MINUTE,
+  NEW_DEVICE,
   TEST_ORIGIN,
   addSignInIdentity,
   challengeOf,
@@ -215,13 +216,13 @@ describe("the behandlingshistorik of a sign-in", () => {
       outcome: "succeeded",
     });
     expect((await entriesIn(company, person)).map((entry) => entry.details)).toEqual([bankId(firstAt), bankId(laterAt)]);
-    // Kontoaktivitet has each sign-in, the one after the password step too.
+    // Kontoaktivitet has each sign-in, the one after the password step too. Each was in a browser that held no device cookie, so it says that its device is new.
     const account = await superuser.query<{ details: Record<string, unknown> }>("SELECT details FROM access.account_events WHERE identity_id = $1 AND kind = 'sign-in' ORDER BY at, id", [
       person.id,
     ]);
     expect(account.rows.map((row) => row.details)).toEqual([
-      { method: "bankid", application: "web", ipAddress: SIGN_IN_ADDRESS, outcome: "succeeded" },
-      { method: "bankid", application: "web", ipAddress: SIGN_IN_ADDRESS, outcome: "succeeded" },
+      { method: "bankid", application: "web", ipAddress: SIGN_IN_ADDRESS, outcome: "succeeded", ...NEW_DEVICE },
+      { method: "bankid", application: "web", ipAddress: SIGN_IN_ADDRESS, outcome: "succeeded", ...NEW_DEVICE },
     ]);
   });
 
@@ -409,7 +410,7 @@ describe("the behandlingshistorik of a sign-in", () => {
     expect(JSON.stringify(entry)).not.toContain(number);
     // Kontoaktivitet names the provider and the label, which the person's own history may show.
     const events = await superuser.query<{ details: Record<string, unknown> }>("SELECT details FROM access.account_events WHERE identity_id = $1 AND kind = 'sign-in' ORDER BY at, id", [person.id]);
-    expect(events.rows.at(-1)?.details).toEqual({ method: "oidc", application: "web", outcome: "succeeded", provider: "test-idp", accountLabel: "elin.entry@example.org" });
+    expect(events.rows.at(-1)?.details).toEqual({ method: "oidc", application: "web", outcome: "succeeded", ...NEW_DEVICE, provider: "test-idp", accountLabel: "elin.entry@example.org" });
   });
 
   it("leaves no token in an answer but the codes the approvals gave, and no secret at rest", async () => {
