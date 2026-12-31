@@ -5,14 +5,15 @@
 // loads the first, which holds the theme, the base and the classes of the
 // pages outside the frame. The frame, the company picker's page and Hantera
 // NortFox ID bring the second, which holds the classes of the whole app. A
-// class that both name stands in both, so three things must hold: a page
-// that shows without the second file finds each of its classes in the first;
-// the second holds every class of the first, in the same order, so what
-// comes last in the first comes last with both; and no rule of the second
-// stands in the layer of the styles' files, whose <link> may come before it
-// or after it (packages/ui/src/theme/apply.ts). The CSS is minified, as it
-// ships, so classes that stand beside each other may share a rule: the tests
-// read each class of it by itself.
+// class that both name stands in both, so four things must hold: no page
+// outside those three brings the second file; a page that shows without it
+// finds each of its classes in the first; the second holds every class of
+// the first, in the same order, so what comes last in the first comes last
+// with both; and no rule of the second stands in the layer of the styles'
+// files, whose <link> may come before it or after it
+// (packages/ui/src/theme/apply.ts). The CSS is minified, as it ships, so
+// classes that stand beside each other may share a rule: the tests read each
+// class of it by itself.
 
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -30,6 +31,8 @@ interface Build {
   readonly chunks: readonly {
     readonly fileName: string;
     readonly isEntry: boolean;
+    /** The module that the script was made for, such as the one that an import() names. None when another script imports that module too. */
+    readonly facadeModuleId: string | null;
     readonly imports: readonly string[];
     readonly dynamicImports: readonly string[];
     readonly moduleIds: readonly string[];
@@ -53,11 +56,11 @@ const assets = output.filter((file) => file.type === "asset");
 process.stdout.write(JSON.stringify({
   html: String(assets.find((file) => file.fileName === "index.html").source),
   styles: Object.fromEntries(assets.filter((file) => file.fileName.endsWith(".css")).map((file) => [file.fileName, String(file.source)])),
-  chunks: output.filter((file) => file.type === "chunk").map(({ fileName, isEntry, imports, dynamicImports, moduleIds, viteMetadata }) => ({ fileName, isEntry, imports, dynamicImports, moduleIds, css: [...viteMetadata.importedCss] })),
+  chunks: output.filter((file) => file.type === "chunk").map(({ fileName, isEntry, facadeModuleId, imports, dynamicImports, moduleIds, viteMetadata }) => ({ fileName, isEntry, facadeModuleId, imports, dynamicImports, moduleIds, css: [...viteMetadata.importedCss] })),
 }));
 `;
 
-/** What brings the second file. */
+/** What brings the second file. A page in the frame shows after the frame has brought it, so none is named here. */
 const SIGNED_IN = ["apps/web/src/companies/companies-page.tsx", "apps/web/src/frame/frame.tsx", "apps/web/src/me/routes.tsx"];
 
 /** What Base UI sets on its own elements while they show, and what the sidebar sets on itself (packages/ui/src/components/sidebar.tsx). */
@@ -146,6 +149,8 @@ let first = "";
 let second = "";
 /** The source files that can show on the page while the second file is not there. */
 let without: string[] = [];
+/** The source files that the app loads by an import() while the second file is not there, and that bring it. */
+let bringers: string[] = [];
 
 beforeAll(async () => {
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "NODE_OPTIONS")), NODE_ENV: "production" };
@@ -172,10 +177,17 @@ beforeAll(async () => {
     return seen;
   };
   const bringsSecond = (names: ReadonlySet<string>) => [...names].some((name) => chunks.get(name)?.css.includes(name2) === true);
+  /** A source file by its path in the repository. */
+  const pathOf = (id: string) => id.replaceAll("\\", "/").replace(REPOSITORY, "");
   const shown = new Set<string>();
+  const bringing = new Set<string>();
   const visit = (name: string) => {
+    if (shown.has(name)) {
+      return;
+    }
     const files = withImports(name);
-    if (shown.has(name) || bringsSecond(files)) {
+    if (bringsSecond(files)) {
+      bringing.add(pathOf(chunks.get(name)?.facadeModuleId ?? name));
       return;
     }
     for (const file of files) {
@@ -194,9 +206,10 @@ beforeAll(async () => {
   }
   without = [...shown]
     .flatMap((name) => chunks.get(name)?.moduleIds ?? [])
-    .map((id) => id.replaceAll("\\", "/").replace(REPOSITORY, ""))
+    .map(pathOf)
     .filter((id) => /^(?:apps\/web|packages\/ui)\/src\/.*\.tsx?$/.test(id))
     .sort();
+  bringers = [...bringing].sort();
 }, 120_000);
 
 describe("the two style files of the web app", () => {
@@ -206,6 +219,8 @@ describe("the two style files of the web app", () => {
     // The warning before the idle sign-out stands over any page.
     expect(without).toContain("apps/web/src/app/idle-dialog.tsx");
     expect(SIGNED_IN.filter((file) => without.includes(file))).toEqual([]);
+    // A page outside that brings it looks right, but loads every class of the app for nothing.
+    expect(bringers).toEqual(SIGNED_IN);
   });
 
   it("give each page that shows without the second file every class that it names", () => {

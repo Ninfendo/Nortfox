@@ -7,8 +7,8 @@
 // it is gone after an upgrade: the page reloads once then, and shows no
 // failure before the new page has come, also when the page's script is gone
 // too (app/chunk-reload.tsx). A page outside the three asks for no such file.
-// scripts/guards/style-files.test.ts holds the two files' rules to each
-// other.
+// scripts/guards/style-files.test.ts holds each page outside to that, and
+// the two files' rules to each other.
 
 import type { Page, Route } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
@@ -55,6 +55,18 @@ async function watchForWrong(page: Page): Promise<() => Promise<string | null>> 
   return () => page.evaluate(() => sessionStorage.getItem("made-up:wrong"));
 }
 
+/**
+ * How long the style file is held back once the page's script has come, and
+ * the reload's page once it is asked for: longer than the 300 ms for which
+ * React keeps what shows while a page loads. So a page that would show
+ * without its style file, or say that it could not be loaded, has the time
+ * to do it before the test looks.
+ */
+const HELD_MS = 1_500;
+
+/** Waits for as long as that. */
+const held = () => new Promise((resolve) => setTimeout(resolve, HELD_MS));
+
 test("shows the login page with no request for it", async ({ page }) => {
   const asked: string[] = [];
   page.on("request", (request) => {
@@ -70,13 +82,13 @@ test("shows neither the frame, the picker's page nor Hantera NortFox ID before i
   await signInToCompany(page);
   const wrong = await watchForWrong(page);
   let release: () => void = () => undefined;
-  let held = Promise.resolve();
+  let released = Promise.resolve();
   await page.route(SECOND, async (route) => {
-    await held;
+    await released;
     await route.continue();
   });
   for (const { path, heading, script } of PAGES) {
-    held = new Promise((resolve) => {
+    released = new Promise((resolve) => {
       release = resolve;
     });
     const asked = page.waitForRequest(SECOND);
@@ -84,18 +96,17 @@ test("shows neither the frame, the picker's page nor Hantera NortFox ID before i
     await page.goto(path, { waitUntil: "commit" });
     await asked;
     await (await came).finished();
-    // The page's script is there, and its place still loads.
+    await held();
+    // The page's script has been there for long enough to show the page, and its place still loads.
     await expect(page.locator("[data-slot=page-loading]")).toBeVisible();
     const title = page.getByRole("heading", { level: 1, name: heading });
     await expect(title).toHaveCount(0);
+    expect(await wrong(), path).toBeNull();
     release();
     await expect(title).toBeVisible();
     expect(await wrong(), path).toBeNull();
   }
 });
-
-/** How long the reload's page is held back: longer than the 300 ms for which React keeps what shows while a page loads, so a page that wrongly shows has the time to do it. */
-const HELD_MS = 1_500;
 
 for (const { gone, script } of [
   { gone: "it is gone", script: false },
@@ -113,7 +124,7 @@ for (const { gone, script } of [
     await page.route(path, async (route) => {
       pageLoads += 1;
       if (pageLoads > 1) {
-        await new Promise((resolve) => setTimeout(resolve, HELD_MS));
+        await held();
         anew = true;
       }
       await route.continue();
