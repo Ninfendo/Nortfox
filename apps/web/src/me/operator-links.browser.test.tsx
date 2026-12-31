@@ -21,6 +21,7 @@ import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { ME_TEXTS, profileClient } from "../../test/profile.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
+import { resize } from "../../test/window-size.ts";
 
 const { t } = ME_TEXTS.sv;
 
@@ -144,7 +145,7 @@ describe("the sections of the operator's links", () => {
   });
 
   it("under 768 px, Avsnitt lists both in their places, and a choice goes there", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(clientWith(answers(BOTH_LINKS)), "/me");
     await expect.element(select()).toBeVisible();
     await expect.poll(options).toEqual(WORDS.sv.names);
@@ -258,7 +259,7 @@ describe("while there is no answer", () => {
   });
 
   it("a late answer on another section: the other sections show at once, and the terms come with the answer, also into an open Avsnitt", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const answer = deferred<OperatorLinks>();
     await renderApp(clientWith(() => answer.promise), "/me/about");
     await expect.element(select()).toHaveTextContent(ABOUT);

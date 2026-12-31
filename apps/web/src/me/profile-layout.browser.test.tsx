@@ -27,6 +27,7 @@ import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../test/profile.
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
 import { chooseInUserMenu, openUserMenu } from "../../test/user-menu.ts";
+import { resize } from "../../test/window-size.ts";
 
 const { t } = ME_TEXTS.sv;
 const english = ME_TEXTS.en;
@@ -591,7 +592,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("below the breakpoint the Select Avsnitt, whose choice navigates and moves focus to the heading (U5)", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toHaveTextContent(t("me.sections.personal"));
     await select().click();
@@ -612,7 +613,7 @@ describe("Avsnitt, under 768 px", () => {
     "with a large font in the browser, no word of Avsnitt is cut, in the control or in its list, where each option ends before the check: in %s, with a font of %i px, at %i px",
     async (language, font, width) => {
       await setDefaultFontSize(font);
-      await page.viewport(width, 740);
+      await resize(width, 740);
       const texts = ME_TEXTS[language];
       await renderApp(profileClient({ ...SESSION_IN_COMPANY, user: { ...SESSION.user, language } }, ALL_CALLS), "/me");
       const control = page.getByRole("combobox", { name: texts.t("me.page.section") });
@@ -639,7 +640,7 @@ describe("Avsnitt, under 768 px", () => {
   );
 
   it("with the keys: Enter opens it, Down and Enter choose, and Esc gives focus back to it and goes nowhere", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toBeVisible();
     (select().element() as HTMLElement).focus();
@@ -661,7 +662,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("the browser's Back with the list open closes it, gives the scroll back, and the section's heading has focus", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderAppInHistory(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toBeVisible();
     const { overflow } = getComputedStyle(document.body);
@@ -681,7 +682,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("a choice of the section that shows closes the list, and leaves the history as it was", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderAppInHistory(profileClient(SESSION_IN_COMPANY, CALLS), "/me/activity");
     await expect.element(select()).toBeVisible();
     const entry: unknown = history.state;
@@ -695,7 +696,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("letters typed on the closed Avsnitt open the list on the section that they start, and Enter goes there (plan, G21)", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toBeVisible();
     focus(select());
@@ -708,7 +709,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it.each(["{ArrowDown}", "{ArrowUp}", "{ArrowLeft}", "{ArrowRight}", "{Home}", "{End}"])("an arrow key on the closed Avsnitt navigates nowhere: %s (U5)", async (key) => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/activity");
     await expect.element(select()).toBeVisible();
     (select().element() as HTMLElement).focus();
@@ -719,7 +720,7 @@ describe("Avsnitt, under 768 px", () => {
   });
 
   it("a letter typed on the closed Avsnitt navigates nowhere: it opens the list (U5)", async () => {
-    await page.viewport(360, 740);
+    await resize(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
     await expect.element(select()).toBeVisible();
     (select().element() as HTMLElement).focus();

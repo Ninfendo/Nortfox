@@ -27,6 +27,7 @@ import { BESIDE_THE_PROFILE, ME_TEXTS, anotherTabTells, profileClient } from "..
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { CALLBACK, PROVIDERS, callbackOf } from "../../test/security-cards.ts";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
+import { resize } from "../../test/window-size.ts";
 
 const { t } = ME_TEXTS.sv;
 
@@ -505,7 +506,7 @@ describe("a session that cannot be read after another tab's news (issue #148, pl
     ["Språk", "/me", 1280],
     ["Avsnitt", "/me", 360],
   ])("closes the open list of %s, which stands over the look else", async (label, path, width) => {
-    await page.viewport(width, 740);
+    await resize(width, 740);
     const tab = await shown(path);
     const control = page.getByRole("combobox", { name: label, exact: true });
     await userEvent.click(control);
