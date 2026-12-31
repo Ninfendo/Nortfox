@@ -630,6 +630,27 @@ describe("the shapes of slice 2c on /v1", () => {
         expect(shapes.log.calls[0]?.request, remoteAddress).toEqual({ ipAddress: given });
       }
     });
+
+    it("gives its handler the browser and the platform that the User-Agent header tells of, and never the header's text", async () => {
+      const shapes = shapeApp();
+      const userAgent = "Mozilla/5.0 (Windows NT 10.0; made-up-marker) AppleWebKit/501.2 (KHTML, like Gecko) Chrome/101.0.0.0 Safari/501.2";
+      expect((await postJson(shapes, "/v1/test-sign-ins", { email: "anna@example.com" }, { "user-agent": userAgent })).status).toBe(200);
+      expect((await postJson(shapes, "/v1/test-sign-ins", { email: "anna@example.com" }, { "user-agent": "made-up-marker" })).status).toBe(200);
+      expect((await postJson(shapes, "/v1/test-sign-ins", { email: "anna@example.com" })).status).toBe(200);
+      expect(shapes.log.calls.map((call) => call.request)).toEqual([
+        { deviceKind: { browser: "chrome", platform: "windows" } },
+        { deviceKind: { browser: "unknown", platform: "unknown" } },
+        {},
+      ]);
+    });
+
+    it("tells its handler when another site started the request, as Sec-Fetch-Site says, and nothing of any other start", async () => {
+      const shapes = shapeApp();
+      for (const site of ["cross-site", "same-site", "same-origin", "none", "Cross-Site"]) {
+        expect((await postJson(shapes, "/v1/test-sign-ins", { email: "anna@example.com" }, { "sec-fetch-site": site })).status, site).toBe(200);
+      }
+      expect(shapes.log.calls.map((call) => call.request)).toEqual([{ crossSite: true }, {}, {}, {}, {}]);
+    });
   });
 
   describe("a signed-in person's operation", () => {

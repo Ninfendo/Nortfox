@@ -138,7 +138,14 @@ describe("the migration of the compatible requests on an install in use", () => 
 
     expect(await migrate(owner, all)).toEqual(all.slice(place).map((migration) => migration.name));
     expect(await tableGuardProblems(owner)).toEqual([]);
-    expect(await waiting()).toEqual(before.map((rows) => rows.map((row) => ({ ...row, compatible_request_id: null }))));
+    // A later migration keeps the device that a linked account's sign-in started on: a hash that no cookie has for the one that waits, and none for the link.
+    const deviceOf = (row: Record<string, unknown>): unknown => (row["purpose"] === "login" ? (expect.stringMatching(/^\\x[0-9a-f]{64}$/) as unknown) : null);
+    const [challenges = [], orders = [], requests = []] = before;
+    expect(await waiting()).toEqual([
+      challenges.map((row) => ({ ...row, compatible_request_id: null })),
+      orders.map((row) => ({ ...row, compatible_request_id: null })),
+      requests.map((row) => ({ ...row, compatible_request_id: null, device_hash: deviceOf(row) })),
+    ]);
     expect(await rowsOf(superuser, "audit.history")).toEqual(history);
 
     // Each sign-in goes on and names the MCP client's request it serves.

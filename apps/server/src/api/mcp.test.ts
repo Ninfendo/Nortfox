@@ -1956,6 +1956,15 @@ const ACCOUNT_EVENT = {
         clientName: FACT({ type: "string" }, "The client's name: an MCP client's as it registered itself, and a compatible client's as its company registered it."),
         ipAddress: FACT({ type: "string" }, "The address the request came from, when the server knows it."),
         outcome: FACT({ type: "string", enum: ["succeeded", "failed"] }, "Whether a sign-in succeeded or failed."),
+        device: FACT({ type: "string", enum: ["new"] }, "new on a sign-in that was on a new device: a browser that NortFox did not know for the person. Left out on every other."),
+        browser: FACT(
+          { type: "string", enum: ["edge", "opera", "samsung", "firefox", "chrome", "safari", "unknown"] },
+          "The new device's browser, as the browser told of itself. A browser can lie, so nothing is decided from it.",
+        ),
+        platform: FACT(
+          { type: "string", enum: ["iphone", "ipad", "android-phone", "android-tablet", "windows", "chromeos", "mac", "linux", "unknown"] },
+          "The new device's kind, as the browser told of itself. mac with the browser safari or unknown can also be an iPad.",
+        ),
         step: FACT({ type: "string", enum: ["password", "totp"] }, "The sign-in step that a lock stopped."),
         until: FACT(DATE_TIME, "When a lock ends."),
         twoStep: TWO_STEP,
@@ -1983,14 +1992,26 @@ const ACTIVITY_TOOLS = [
   {
     name: "listMyActivity",
     title: "Read your Kontoaktivitet",
-    description: `Gives your Kontoaktivitet, your 100 latest events. ${BROWSER_SESSION}`,
-    inputSchema: NO_INPUT,
+    description: `Gives your Kontoaktivitet, your 100 latest events, or the 100 latest of those that the page Kontoaktivitet lists. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        list: {
+          type: "string",
+          enum: ["short", "full"],
+          description:
+            "Which events to give: full, the 100 latest of every kind, which is also given without it, or short, the 100 latest of those that the page Kontoaktivitet lists. " +
+            "short leaves out each logout, and each sign-in that neither failed nor says that its device was new.",
+        },
+      },
+      additionalProperties: false,
+    },
     outputSchema: {
       type: "object",
-      properties: { events: { maxItems: 100, type: "array", items: ACCOUNT_EVENT, description: "The person's 100 latest events, the newest first." } },
+      properties: { events: { maxItems: 100, type: "array", items: ACCOUNT_EVENT, description: "The 100 latest events of the list, the newest first." } },
       required: ["events"],
       additionalProperties: false,
-      description: "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest.",
+      description: "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest of the list that the call asks for.",
     },
     annotations: { readOnlyHint: true },
   },

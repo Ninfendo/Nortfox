@@ -166,7 +166,7 @@ describe("the functions of the person's own login data", () => {
     const person = await addIdentity(owner);
     const other = await addIdentity(owner);
     for (const each of [person, person, other]) {
-      await anonymously(app, "SELECT access.remember_device($1, $2, $3)", [each, tokenHash(), T0]);
+      await anonymously(app, "SELECT access.remember_device($1, $2, 'chrome', 'windows', true, $3)", [each, tokenHash(), T0]);
     }
     const devicesOf = async (who: string): Promise<number> =>
       (await superuser.query<{ count: number }>("SELECT count(*)::int AS count FROM access.known_devices WHERE identity_id = $1", [who])).rows[0]?.count ?? 0;

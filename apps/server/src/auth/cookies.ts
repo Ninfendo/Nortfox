@@ -8,8 +8,11 @@
 //
 // - __Host-nortfox-session holds the session's token. It has no Max-Age, so
 //   it ends with the browser too.
-// - __Host-nortfox-device holds the known device's token, for 400 days, the
-//   most a browser keeps a cookie.
+// - __Host-nortfox-device holds the token of the browser's device, for 400
+//   days, the most a browser keeps a cookie. A sign-in sets it when the
+//   browser holds none, whatever way the person signs in, and a right code
+//   also over a token where no code of the person has passed
+//   (modules/auth/sign-in.ts). It signs nobody in and keeps nobody signed in.
 // - __Host-nortfox-login binds a sign-in that leaves the site and comes back,
 //   for 10 minutes. It is SameSite=Lax, since an identity provider brings the
 //   browser back with a top-level GET, which a Strict cookie does not follow.

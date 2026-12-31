@@ -255,15 +255,23 @@ export function startLogin(server: SignInApp, body: Readonly<Record<string, unkn
   return postAsBrowser(server, "/v1/auth/bankid", { kind: "other-device", ...body }, { ...browser, ipAddress: browser.ipAddress ?? someStartAddress() });
 }
 
+/** The browser of a login order's next step, whose login cookie the step names: with its device cookie, when it holds one. */
+export type OrderBrowser = Omit<Browser, "cookies"> & { readonly device?: string | undefined };
+
+/** The browser as it sends an order's step: its login cookie and its device cookie, those of them that it holds. */
+function atStep({ device, ...browser }: OrderBrowser, login: string | undefined): Browser {
+  return { ...browser, cookies: { ...(login === undefined ? {} : { login }), ...(device === undefined ? {} : { device }) } };
+}
+
 /** collectBankIdLogin, as the web app polls it, with the browser's login cookie, and the body {}, or the nonce once the test gives one. */
 export function collectLogin(
   server: SignInApp,
   orderId: string,
   login: string | undefined,
-  browser: Omit<Browser, "cookies"> = {},
+  browser: OrderBrowser = {},
   body: Readonly<Record<string, unknown>> = {},
 ): Promise<Response> {
-  return postAsBrowser(server, `/v1/auth/bankid/${orderId}/collect`, body, { ...browser, cookies: login === undefined ? {} : { login } });
+  return postAsBrowser(server, `/v1/auth/bankid/${orderId}/collect`, body, atStep(browser, login));
 }
 
 /** cancelBankIdLogin, the person's Avbryt, with the browser's login cookie: no body (slice 2f). */
@@ -280,8 +288,8 @@ export function cancelVerification(server: SignInApp, session: string, orderId: 
 }
 
 /** confirmBankIdLogin, the first BankID login's password step, with the browser's login cookie. */
-export function confirmLogin(server: SignInApp, orderId: string, password: string, login: string | undefined, browser: Omit<Browser, "cookies"> = {}): Promise<Response> {
-  return postAsBrowser(server, `/v1/auth/bankid/${orderId}/confirm`, { password }, { ...browser, cookies: login === undefined ? {} : { login } });
+export function confirmLogin(server: SignInApp, orderId: string, password: string, login: string | undefined, browser: OrderBrowser = {}): Promise<Response> {
+  return postAsBrowser(server, `/v1/auth/bankid/${orderId}/confirm`, { password }, atStep(browser, login));
 }
 
 /** Starts a login order, as a browser with `browser`'s cookies does, and gives its answer and the login cookie it set. */
@@ -313,10 +321,11 @@ export async function bankIdSignIn(server: SignInApp, fake: FakeBankId, person: 
   const order = await startedLogin(server, {}, browser);
   fake.complete(order, person.personalIdentityNumber);
   server.clock.advance(BANKID_PACE_MS);
-  const collected = await collectLogin(server, order.orderId, order.login, browser);
+  const step: OrderBrowser = { ...browser, device: browser.cookies?.device };
+  const collected = await collectLogin(server, order.orderId, order.login, step);
   const text = await collected.clone().text();
   if (collected.status === 200 && (JSON.parse(text) as { status?: unknown }).status === "password-step") {
-    const confirmed = await confirmLogin(server, order.orderId, person.password, order.login, browser);
+    const confirmed = await confirmLogin(server, order.orderId, person.password, order.login, step);
     if (confirmed.status !== 204) {
       throw new Error(`The password step answered ${String(confirmed.status)}: ${await confirmed.text()}`);
     }

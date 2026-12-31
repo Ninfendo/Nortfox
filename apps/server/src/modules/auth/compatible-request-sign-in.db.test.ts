@@ -220,7 +220,7 @@ describe("the compatible request that a sign-in serves", () => {
       { signature: `access.challenge_by_token(bytea,${TIME})`, app: true },
       { signature: `access.open_bankid_login(bytea,bytea,uuid,text,bytea,bytea,text,text,bytea,${TIME},${TIME},uuid)`, app: true },
       { signature: `access.open_challenge(bytea,uuid,text,bytea,${TIME},${TIME},uuid,uuid)`, app: true },
-      { signature: `access.open_oidc_login(bytea,text,bytea,text,bytea,uuid,bytea,${TIME},${TIME},uuid)`, app: true },
+      { signature: `access.open_oidc_login(bytea,text,bytea,text,bytea,uuid,bytea,${TIME},${TIME},uuid,bytea)`, app: true },
       { signature: `access.use_oidc_login(bytea,bytea,text,${TIME})`, app: true },
     ]);
   });

@@ -11,14 +11,17 @@
 //
 // An event of Kontoaktivitet names the application of a sign-in: the web
 // app, an MCP client, or since slice 2e, part 4a, a compatible client. One of
-// a change of Språk names the new value.
+// a change of Språk names the new value. One of a sign-in on a new device
+// says so, with the device's browser and platform from the two fixed lists
+// (issue 247). listMyActivity takes which list of the events to give.
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { bodySchema } from "../operation.ts";
+import { DEVICE_BROWSERS, DEVICE_PLATFORMS } from "../device-codes.ts";
+import { bodySchema, querySchema } from "../operation.ts";
 import { fieldIssues } from "../problem.ts";
-import { AccountEventDetails, LANGUAGES, addPersonalIdentityNumber } from "./me.ts";
+import { AccountEventDetails, LANGUAGES, addPersonalIdentityNumber, listMyActivity } from "./me.ts";
 
 /** The problems of a body, as /v1 and MCP answer them, or none. */
 function problemsOf(personalIdentityNumber: string): { code: string; pointer: string }[] {
@@ -42,6 +45,44 @@ describe("the language of an event of Kontoaktivitet", () => {
       expect(AccountEventDetails.safeParse({ language, ipAddress: "192.0.2.7" }).success, language).toBe(true);
     }
     expect(AccountEventDetails.safeParse({ language: "fi" }).success).toBe(false);
+  });
+});
+
+describe("the device of an event of Kontoaktivitet", () => {
+  it("is new, with one browser and one platform of the fixed lists, and nothing else", () => {
+    for (const browser of DEVICE_BROWSERS) {
+      for (const platform of DEVICE_PLATFORMS) {
+        expect(AccountEventDetails.safeParse({ device: "new", browser, platform }).success, `${browser} ${platform}`).toBe(true);
+      }
+    }
+    for (const details of [
+      { device: "known" },
+      { device: "Min mobil" },
+      { browser: "netscape" },
+      { browser: "Mozilla/5.0" },
+      { platform: "amiga" },
+      { platform: "" },
+      { userAgent: "Mozilla/5.0" },
+      { deviceName: "Min mobil" },
+    ]) {
+      expect(AccountEventDetails.safeParse(details).success, JSON.stringify(details)).toBe(false);
+    }
+  });
+});
+
+describe("the lists that listMyActivity gives", () => {
+  const query = querySchema(listMyActivity) ?? z.never();
+
+  it("are short and full, and the field may be left out", () => {
+    for (const asked of [{}, { list: "short" }, { list: "full" }]) {
+      expect(query.safeParse(asked), JSON.stringify(asked)).toEqual({ success: true, data: asked });
+    }
+  });
+
+  it("are no others, and the operation takes no other field", () => {
+    for (const asked of [{ list: "" }, { list: "Short" }, { list: "long" }, { list: null }, { limit: "10" }]) {
+      expect(query.safeParse(asked).success, JSON.stringify(asked)).toBe(false);
+    }
   });
 });
 

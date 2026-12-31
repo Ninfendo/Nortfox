@@ -24,6 +24,8 @@
 //   hash; the code verifier is sealed. A login request is bound to the login
 //   cookie, and may serve an authorization request, whose nfq_ id it keeps
 //   sealed. A link request names its identity and its session. It works once.
+//   Since 0028 a login request keeps the hash of the device cookie that its
+//   browser held at the start, or that another sign-in there set meanwhile.
 // - access.oidc_links: the provider accounts linked to an identity, each with
 //   the label it showed at link time, which finds no account.
 //
@@ -242,6 +244,7 @@ describe("the tables of BankID and OIDC", () => {
         column("expires_at", TIME),
         column("used_at", TIME, true),
         column("compatible_request_id", UUID, true),
+        column("device_hash", "bytea", true),
       ]);
       expect(await columnsOf("access.oidc_links")).toEqual([
         column("id", UUID),
@@ -988,6 +991,7 @@ describe("the tables of BankID and OIDC", () => {
       readonly oauth_request_id: string | null;
       readonly oauth_request_token: Buffer | null;
       readonly compatible_request_id: string | null;
+      readonly device_hash: Buffer | null;
     }
 
     function useLogin(client: Client, state: Buffer, binding: Buffer, provider = "google", at = later(T0, 1)): Promise<UsedLogin[]> {
@@ -1112,9 +1116,126 @@ describe("the tables of BankID and OIDC", () => {
       expect(await useLogin(app, state, binding, "microsoft", later(T0, 10))).toEqual([]);
       expect(await usedAt(id)).toBeNull();
       const used = await Promise.all(pair().map((client) => useLogin(client, state, binding, "microsoft")));
-      expect(used.flat()).toEqual([{ request_id: id, nonce, code_verifier: verifier, oauth_request_id: null, oauth_request_token: null, compatible_request_id: null }]);
+      expect(used.flat()).toEqual([{ request_id: id, nonce, code_verifier: verifier, oauth_request_id: null, oauth_request_token: null, compatible_request_id: null, device_hash: null }]);
       expect(await usedAt(id)).toEqual(later(T0, 1));
       expect(await useLogin(app, state, binding, "microsoft", later(T0, 2))).toEqual([]);
+    });
+
+    it("keeps the hash of the device that a login started on, and gives it to the return alone", async () => {
+      const [state, binding, device] = [tokenHash(), tokenHash(), tokenHash()];
+      await anonymously(app, "SELECT access.open_oidc_login($1, $2, $3, 'google', $4, NULL, NULL, $5, $6, device_hash => $7)", [
+        state,
+        someNonce(),
+        someVerifier(),
+        binding,
+        T0,
+        later(T0, 10),
+        device,
+      ]);
+      expect(await useLogin(app, state, tokenHash())).toEqual([]);
+      expect(await useLogin(app, state, binding)).toEqual([expect.objectContaining({ device_hash: device })]);
+      expect(await useLogin(app, state, binding)).toEqual([]);
+    });
+
+    describe("the device cookie that a sign-in sets while a login of the same browser is away at its provider", () => {
+      const KEEP = "SELECT access.keep_oidc_device($1, $2, $3)";
+      const HOLD = "SELECT device_hash FROM access.hold_oidc_device($1, $2, $3)";
+
+      /** The device's hash that a login request keeps, or null. */
+      async function deviceHashOf(id: string | null | undefined): Promise<Buffer | null | undefined> {
+        return (await owner.query<{ device_hash: Buffer | null }>("SELECT device_hash FROM access.oidc_requests WHERE id = $1", [id])).rows[0]?.device_hash;
+      }
+
+      /** What a return of the request `id` is given of its browser's device. */
+      function hold(client: Client, binding: Buffer, id: string | null | undefined, at = later(T0, 1)): Promise<{ device_hash: Buffer | null }[]> {
+        return anonymously(client, HOLD, [binding, id, at]);
+      }
+
+      it("is kept by each login request of the browser's login cookie that lives and keeps none, used or not, and by no other", async () => {
+        const [binding, state, device, first, second] = [tokenHash(), tokenHash(), tokenHash(), tokenHash(), tokenHash()];
+        const waiting = await openLogin(app, { binding });
+        const used = await openLogin(app, { binding, state });
+        await useLogin(app, state, binding);
+        const ended = await openLogin(app, { binding, end: later(T0, 2) });
+        const elsewhere = await openLogin(app, { binding: tokenHash() });
+        const started = await openLogin(app, { binding });
+        await owner.query("UPDATE access.oidc_requests SET device_hash = $2 WHERE id = $1", [started, device]);
+        await anonymously(app, KEEP, [binding, first, later(T0, 2)]);
+        // A later sign-in finds none that keeps nothing.
+        await anonymously(app, KEEP, [binding, second, later(T0, 2)]);
+        expect(await Promise.all([waiting, used, ended, elsewhere, started].map(deviceHashOf))).toEqual([first, first, null, null, device]);
+      });
+
+      it("is given to the return of the request alone, by the login cookie, also past the request's end", async () => {
+        const [binding, state, device] = [tokenHash(), tokenHash(), tokenHash()];
+        const id = await openLogin(app, { binding, state });
+        const other = await openLogin(app, { binding });
+        const [used] = await useLogin(app, state, binding);
+        expect(used).toMatchObject({ request_id: id, device_hash: null });
+        expect(await hold(app, binding, id)).toEqual([{ device_hash: null }]);
+        await anonymously(app, KEEP, [binding, device, later(T0, 1)]);
+        expect(await hold(app, binding, id)).toEqual([{ device_hash: device }]);
+        expect(await hold(app, binding, id, later(T0, 11))).toEqual([{ device_hash: device }]);
+        expect(await hold(app, binding, other)).toEqual([{ device_hash: device }]);
+        expect(await hold(app, tokenHash(), id)).toEqual([]);
+        expect(await hold(app, binding, randomUUID())).toEqual([]);
+      });
+
+      it("reaches a return that waits for that sign-in, and a sign-in that waits for the return changes nothing", async () => {
+        const [binding, first, second] = [tokenHash(), tokenHash(), tokenHash()];
+        const [one, two] = pair();
+        const twoPid = await backendPid(two);
+        const id = await openLogin(app, { binding });
+        // The sign-in is first: the return waits for its commit, and is told.
+        await begin(one, { channel: "rest" });
+        await one.query(KEEP, [binding, first, later(T0, 1)]);
+        const returning = hold(two, binding, id);
+        await untilWaitingForLock(app, twoPid);
+        await one.query("COMMIT");
+        expect(await returning).toEqual([{ device_hash: first }]);
+        // The return is first, and makes a device of its own: the sign-in waits, and finds that the request has one.
+        const next = await openLogin(app, { binding });
+        await begin(one, { channel: "rest" });
+        expect((await one.query(HOLD, [binding, next, later(T0, 1)])).rows).toEqual([{ device_hash: null }]);
+        const signingIn = anonymously(two, KEEP, [binding, second, later(T0, 1)]);
+        await untilWaitingForLock(app, twoPid);
+        await one.query(KEEP, [binding, first, later(T0, 1)]);
+        await one.query("COMMIT");
+        await signingIn;
+        expect(await deviceHashOf(next)).toEqual(first);
+      });
+
+      it("reaches a request that its return uses while the sign-in waits for it", async () => {
+        const [binding, state, device] = [tokenHash(), tokenHash(), tokenHash()];
+        const [one, two] = pair();
+        const twoPid = await backendPid(two);
+        const id = await openLogin(app, { binding, state });
+        await begin(one, { channel: "rest" });
+        expect((await one.query("SELECT request_id FROM access.use_oidc_login($1, $2, 'google', $3)", [state, binding, later(T0, 1)])).rows).toEqual([{ request_id: id }]);
+        const signingIn = anonymously(two, KEEP, [binding, device, later(T0, 1)]);
+        await untilWaitingForLock(app, twoPid);
+        await one.query("COMMIT");
+        await signingIn;
+        expect([await deviceHashOf(id), await usedAt(id)]).toEqual([device, later(T0, 1)]);
+      });
+
+      it("lets two returns with one login cookie take turns, in whatever order their requests were made", async () => {
+        const binding = tokenHash();
+        const [one, two] = pair();
+        const twoPid = await backendPid(two);
+        const requests = [await openLogin(app, { binding }), await openLogin(app, { binding })];
+        for (const [mine, theirs] of [requests, [...requests].reverse()]) {
+          await owner.query("UPDATE access.oidc_requests SET device_hash = NULL WHERE binding_hash = $1", [binding]);
+          const device = tokenHash();
+          await begin(one, { channel: "rest" });
+          expect((await one.query(HOLD, [binding, mine, later(T0, 1)])).rows).toEqual([{ device_hash: null }]);
+          const other = hold(two, binding, theirs);
+          await untilWaitingForLock(app, twoPid);
+          await one.query(KEEP, [binding, device, later(T0, 1)]);
+          await one.query("COMMIT");
+          expect(await other).toEqual([{ device_hash: device }]);
+        }
+      });
     });
 
     it("gives a login request's authorization request, with its sealed nfq_ id, only while that request lives and is bound to the same login cookie", async () => {

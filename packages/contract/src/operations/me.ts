@@ -17,6 +17,7 @@
 
 import { z } from "zod";
 import { invitedAddress } from "../address.ts";
+import { DEVICE_BROWSERS, DEVICE_PLATFORMS } from "../device-codes.ts";
 import { personal, secret } from "../fields.ts";
 import { NoBody, defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
@@ -593,6 +594,18 @@ export const AccountEventDetails = z
     clientName: z.string().optional().meta({ description: "The client's name: an MCP client's as it registered itself, and a compatible client's as its company registered it." }),
     ipAddress: z.string().optional().meta({ description: "The address the request came from, when the server knows it." }),
     outcome: z.enum(["succeeded", "failed"]).optional().meta({ description: "Whether a sign-in succeeded or failed." }),
+    device: z
+      .enum(["new"])
+      .optional()
+      .meta({ description: "new on a sign-in that was on a new device: a browser that NortFox did not know for the person. Left out on every other." }),
+    browser: z
+      .enum(DEVICE_BROWSERS)
+      .optional()
+      .meta({ description: "The new device's browser, as the browser told of itself. A browser can lie, so nothing is decided from it." }),
+    platform: z
+      .enum(DEVICE_PLATFORMS)
+      .optional()
+      .meta({ description: "The new device's kind, as the browser told of itself. mac with the browser safari or unknown can also be an iPad." }),
     step: z.enum(["password", "totp"]).optional().meta({ description: "The sign-in step that a lock stopped." }),
     until: z.iso.datetime().optional().meta({ description: "When a lock ends." }),
     twoStep: TwoStep.optional(),
@@ -622,18 +635,28 @@ export const AccountEvent = z
 
 export type AccountEvent = z.infer<typeof AccountEvent>;
 
-/** How many events Kontoaktivitet shows: the latest. */
+/** How many events each list of Kontoaktivitet gives: its latest. */
 export const ACCOUNT_ACTIVITY_LENGTH = 100;
+
+/**
+ * The two lists of Kontoaktivitet (issue 247, points 24 to 29). short has the
+ * events that the page lists, as few as the established system's page has,
+ * so a sign-in on a new device is easy to find. full has every kind, since
+ * a person can read all that NortFox keeps about them.
+ */
+export const ACTIVITY_LISTS = ["short", "full"] as const;
+
+export type ActivityList = (typeof ACTIVITY_LISTS)[number];
 
 export const AccountActivity = z
   .strictObject({
-    events: z.array(AccountEvent).max(ACCOUNT_ACTIVITY_LENGTH).meta({ description: "The person's 100 latest events, the newest first." }),
+    events: z.array(AccountEvent).max(ACCOUNT_ACTIVITY_LENGTH).meta({ description: "The 100 latest events of the list, the newest first." }),
   })
-  .meta({ id: "AccountActivity", description: "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest." });
+  .meta({ id: "AccountActivity", description: "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest of the list that the call asks for." });
 
 export type AccountActivity = z.infer<typeof AccountActivity>;
 
-/** Kontoaktivitet: the person's 100 latest events (issue 12, The login identity 11). */
+/** Kontoaktivitet: the person's 100 latest events of every kind, or of those that the page lists (issue 12, The login identity 11; issue 247). */
 export const listMyActivity = defineOperation({
   id: "listMyActivity",
   method: "get",
@@ -643,11 +666,22 @@ export const listMyActivity = defineOperation({
   description:
     "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, " +
     "each change of their login data and of their language, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. " +
+    "With list short it gives the 100 latest of the events that the page Kontoaktivitet lists: every one but a logout, and a sign-in that neither failed nor says that its device was new. " +
     "It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
+  query: z.strictObject({
+    list: z
+      .enum(ACTIVITY_LISTS)
+      .optional()
+      .meta({
+        description:
+          "Which events to give: full, the 100 latest of every kind, which is also given without it, or short, the 100 latest of those that the page Kontoaktivitet lists. " +
+          "short leaves out each logout, and each sign-in that neither failed nor says that its device was new.",
+      }),
+  }),
   output: AccountActivity,
   permission: "signed-in",
   session: "only",
-  tool: `Gives your Kontoaktivitet, your 100 latest events. ${BROWSER_SESSION}`,
+  tool: `Gives your Kontoaktivitet, your 100 latest events, or the 100 latest of those that the page Kontoaktivitet lists. ${BROWSER_SESSION}`,
   writes: false,
 });
 

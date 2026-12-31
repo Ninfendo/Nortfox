@@ -352,7 +352,7 @@ describe("deleting an identity", () => {
         await addTotpSecret(owner, person, "active");
         await addTotpSecret(owner, person, "pending");
         await addTotpSecret(owner, person, "replaced");
-        await anonymously(app, "SELECT access.remember_device($1, $2, $3)", [person, tokenHash(), T0]);
+        await anonymously(app, "SELECT access.remember_device($1, $2, 'chrome', 'windows', true, $3)", [person, tokenHash(), T0]);
         await anonymously(app, "SELECT access.open_session($1, $2, 'password-email', 'totp', NULL, $3)", [tokenHash(), person, T0]);
         await anonymously(app, "SELECT access.open_challenge($1, $2, 'password-email', NULL, $3, $4)", [tokenHash(), person, T0, later(T0, 20)]);
         const address = (await owner.query<{ email: string }>("SELECT email FROM access.identities WHERE id = $1", [person])).rows[0]?.email;
@@ -541,7 +541,7 @@ describe("deleting an identity", () => {
     for (const held of ["a session, and its known device", "an e-mail change, and its recovery code"] as const) {
       it(`never waits for ${held}, which another transaction holds: leaves both to the purge`, async () => {
         const person = await addIdentity(owner, { name: "Ylva Dahl" });
-        const [device] = await anonymously<{ id: string }>(app, "SELECT access.remember_device($1, $2, $3) AS id", [person, tokenHash(), T0]);
+        const [device] = await anonymously<{ id: string }>(app, "SELECT device_id AS id FROM access.remember_device($1, $2, 'chrome', 'windows', true, $3)", [person, tokenHash(), T0]);
         const [session] = await anonymously<{ id: string }>(app, "SELECT access.open_session($1, $2, 'password-email', 'totp', $3, $4) AS id", [
           tokenHash(),
           person,
@@ -742,7 +742,7 @@ describe("deleting an identity", () => {
         await asPerson(installApp, unfinished, () =>
           installApp.query("INSERT INTO access.account_events (identity_id, kind, details) VALUES ($1, 'sign-in', '{\"outcome\": \"failed\", \"ipAddress\": \"192.0.2.10\"}')", [unfinished]),
         );
-        await anonymously(installApp, "SELECT access.remember_device($1, $2, $3)", [unfinished, tokenHash(), T0]);
+        await anonymously(installApp, "SELECT access.remember_device($1, $2, 'chrome', 'windows', true, $3)", [unfinished, tokenHash(), T0]);
         const secondLink = tokenHash();
         await anonymously(installApp, "SELECT access.create_setup_token($1, $2, $3)", [secondLink, later(T0, 1), end]);
         const replacing = randomUUID();

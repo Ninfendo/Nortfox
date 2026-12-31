@@ -7,8 +7,9 @@
 // that ended more than 30 days ago or began more than 30 days and 12 hours
 // ago, attempt counters whose hour has passed and whose lock has ended, a
 // person's idempotency keys 24 hours after they were stored, and the account
-// events past the 100 latest of each identity, but for the failed sign-ins
-// of the last hour, which the behandlingshistorik counts. Of the MCP login
+// events past the 100 latest of each identity, but for the 100 latest that
+// the page Kontoaktivitet lists, and the failed sign-ins of the last hour,
+// which the behandlingshistorik counts. Of the MCP login
 // (migration 0011), it deletes the authorization requests, the codes, the
 // access tokens and the refresh tokens at their end, used and revoked ones
 // too (a used refresh token stays until its own end, so its reuse is found
@@ -26,6 +27,7 @@
 // what a deleted identity still holds, as the deletion erases it. It deletes no identity and no consent. The tests
 // move the server's clock forwards only.
 
+import { ACCOUNT_EVENT_KINDS } from "@nortfox/contract";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -227,6 +229,83 @@ describe("the purge of expired login rows", () => {
     expect(kept.rows.map((row) => row.count)).toEqual(Array.from({ length: 101 }, (_unused, index) => index));
   });
 
+  // The page Kontoaktivitet lists fewer kinds than the table holds, so its 100 lines are not the 100 latest events (issue 247, points 24
+  // to 27). Both hundreds stay: the latest of every kind, and the latest that the page lists.
+  describe("the events that the page Kontoaktivitet lists", () => {
+    /** Adds `count` events of one kind to a person, one after the other. */
+    async function add(person: string, count: number, kind: string, details: Readonly<Record<string, string>> = {}): Promise<void> {
+      await asPerson(app, person, async () => {
+        for (let each = 0; each < count; each += 1) {
+          await app.query("INSERT INTO access.account_events (identity_id, kind, details) VALUES ($1, $2, $3)", [person, kind, details]);
+        }
+      });
+    }
+
+    /** How many events of each sort a person has: the kind, and what its details say of the outcome and the device. */
+    async function kept(person: string): Promise<Record<string, number>> {
+      const found = await owner.query<{ sort: string; count: number }>(
+        `SELECT pg_catalog.concat_ws(' ', kind, details ->> 'outcome', details ->> 'device', details ->> 'mark') AS sort, count(*)::int AS count
+         FROM access.account_events WHERE identity_id = $1 GROUP BY 1`,
+        [person],
+      );
+      return Object.fromEntries(found.rows.map((row) => [row.sort, row.count]));
+    }
+
+    const SUCCEEDED = { outcome: "succeeded" };
+
+    it("are kept past the 100 latest of any kind, and the rest go", async () => {
+      const person = await addIdentity(owner);
+      await add(person, 1, "sign-in", { ...SUCCEEDED, mark: "old" });
+      await add(person, 1, "sign-in", { ...SUCCEEDED, device: "new" });
+      await add(person, 1, "password-changed");
+      await add(person, 1, "logout", { mark: "old" });
+      await add(person, 60, "logout");
+      await add(person, 60, "sign-in", SUCCEEDED);
+      await purge(T0);
+      // The 100 latest are 60 sign-ins and 40 logouts, and the two older ones that the page lists stay beside them.
+      expect(await kept(person)).toEqual({ "sign-in succeeded": 60, logout: 40, "sign-in succeeded new": 1, "password-changed": 1 });
+    });
+
+    it("are kept to the 100 latest of them too, each person's by its own", async () => {
+      const [person, other] = [await addIdentity(owner), await addIdentity(owner)];
+      // Older than a hundred of the person's own, and older than the hundred listed ones that another person has: its place is counted among its own.
+      await add(other, 1, "password-changed");
+      await add(other, 100, "logout");
+      await add(person, 3, "password-changed", { mark: "old" });
+      await add(person, 100, "password-changed");
+      await add(person, 100, "logout");
+      await purge(T0);
+      expect(await kept(person)).toEqual({ "password-changed": 100, logout: 100 });
+      expect(await kept(other)).toEqual({ "password-changed": 1, logout: 100 });
+    });
+
+    // A sign-in from before the devices says nothing of its device, and an old event may say nothing at all: then nobody knows, and it is
+    // not listed. The rule must still answer false and not NULL for it, or the purge would keep it for good.
+    it("are no sign-ins that say nothing of their device, so those go as they did", async () => {
+      const person = await addIdentity(owner);
+      await add(person, 75, "sign-in", SUCCEEDED);
+      await add(person, 75, "sign-in");
+      await purge(T0);
+      expect(await kept(person)).toEqual({ "sign-in succeeded": 25, "sign-in": 75 });
+    });
+
+    it("are told by access.is_listed_event, which the app may ask too: true or false for every kind of the contract, and for one it does not know", async () => {
+      const listed = async (kind: string, details: Readonly<Record<string, unknown>> = {}): Promise<boolean | null | undefined> =>
+        (await anonymously<{ listed: boolean | null }>(app, "SELECT access.is_listed_event($1, $2) AS listed", [kind, details]))[0]?.listed;
+      for (const kind of ACCOUNT_EVENT_KINDS) {
+        expect(await listed(kind), kind).toBe(!["sign-in", "logout"].includes(kind));
+      }
+      expect(await Promise.all(["device-removed", "other-devices-removed"].map((kind) => listed(kind, { browser: "chrome", platform: "windows" })))).toEqual([false, false]);
+      expect(await listed("a-kind-of-later")).toBe(true);
+      expect(await listed("sign-in", { outcome: "failed" })).toBe(true);
+      expect(await listed("sign-in", { outcome: "succeeded", device: "new" })).toBe(true);
+      expect(await listed("sign-in", { device: "new" })).toBe(true);
+      expect(await listed("sign-in", { outcome: "succeeded" })).toBe(false);
+      expect(await listed("sign-in", { outcome: "succeeded", device: "known" })).toBe(false);
+      expect(await listed("sign-in", { outcome: null, device: null })).toBe(false);
+    });
+  });
+
   it("is the app's to run, and a reader's not", async () => {
     const reader = await db.connect("readerA");
     await expectError(reader.query("SELECT access.purge_expired($1)", [T0]), INSUFFICIENT_PRIVILEGE);
@@ -311,7 +390,7 @@ describe("the purge of expired login rows", () => {
           person,
           T0,
         ]);
-        await owner.query("INSERT INTO access.known_devices (identity_id, device_hash, last_totp_at, created_at) VALUES ($1, $2, $3, $3)", [person, tokenHash(), T0]);
+        await owner.query("INSERT INTO access.known_devices (identity_id, device_hash, last_totp_at, last_used_at, created_at) VALUES ($1, $2, $3, $3, $3)", [person, tokenHash(), T0]);
         await owner.query("INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at) VALUES ($1, 'totp', $2, 1, $2)", [person, T0]);
       }
       await owner.query("INSERT INTO access.account_events (identity_id, kind) VALUES ($1, 'sign-in')", [active]);
