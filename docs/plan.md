@@ -209,11 +209,12 @@ The slices of step 2 are built in this order: 2a, 2b, 2c, 2d, 2g, 2e, 2f.
 
 **2g. The profile screens**
 
-- **What:** the screens of the person's own NortFox ID (Hantera NortFox ID): personal data, the password, two-step login and the authenticator app, the recovery code, the linked outside accounts (OIDC) with the page that completes a link, Kontoaktivitet, and deleting the identity. Each action calls 2c's operations through the generated client. Behaviour copies the established system, and the screens use its words. The look follows the [design rules](design/README.md).
+- **What:** the screens of the person's own NortFox ID (Hantera NortFox ID): personal data, the password, two-step login and the authenticator app, the recovery code, the devices where the person is signed in (Enheter), the linked outside accounts (OIDC) with the page that completes a link, Kontoaktivitet, and deleting the identity. Each action calls 2c's operations through the generated client, and Enheter brings the few that 2c has not. Every sign-in is on a device, so Kontoaktivitet can say when it was a new one. Behaviour copies the established system, and the screens use its words. The look follows the [design rules](design/README.md).
 - **Done when:**
   - Each action works in the browser through the generated client only.
   - Each change asks for the verification that 2c settles for it.
   - A secret that 2c shows once, such as the recovery code, is shown once.
+  - The person sees where they are signed in, ends a sign-in there, and removes a device. Kontoaktivitet names a sign-in on a new device and leaves out the ordinary ones.
   - The screens work at phone width and with the keyboard alone.
   - All text comes from `packages/i18n` in Swedish and English.
 

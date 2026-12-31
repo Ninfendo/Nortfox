@@ -875,38 +875,132 @@ describe("the lookup functions", () => {
       await expectError(countFor(`hmac:1:${randomBytes(32).toString("hex")}`, randomUUID(), T0), FOREIGN_KEY_VIOLATION, /attempt_counters_identity_id_fkey/);
     });
 
-    function remember(person: string, hash: Buffer, at: Date): Promise<string | null | undefined> {
-      return first(anonymously<{ id: string | null }>(app, "SELECT access.remember_device($1, $2, $3) AS id", [person, hash, at])).then((row) => row?.id);
+    /** A sign-in on a device, as access.remember_device keeps it: by default with a right TOTP code, in Chrome on Windows. */
+    interface OnDevice {
+      readonly browser?: string;
+      readonly platform?: string;
+      readonly totp?: boolean;
+    }
+
+    const REMEMBER = "SELECT device_id, made FROM access.remember_device($1, $2, $3, $4, $5, $6)";
+
+    /** The device's id and whether the call made it, or undefined when the identity is not active. */
+    function remember(person: string, hash: Buffer, at: Date, on: OnDevice = {}, client = app): Promise<{ readonly device_id: string; readonly made: boolean } | undefined> {
+      return first(anonymously(client, REMEMBER, [person, hash, on.browser ?? "chrome", on.platform ?? "windows", on.totp ?? true, at]));
     }
 
     function known(person: string, hash: Buffer) {
       return anonymously(app, "SELECT * FROM access.known_device($1, $2)", [person, hash]);
     }
 
+    /** The device's row, as only the owner reads it. */
+    async function deviceRow(id: string | undefined) {
+      return (await owner.query("SELECT browser, platform, last_totp_at, last_used_at, created_at FROM access.known_devices WHERE id = $1", [id])).rows[0] as unknown;
+    }
+
     it("knows a device by the person and its hash, with the identity's status, and remembers each TOTP step on it", async () => {
       const person = await addIdentity(owner);
       const hash = tokenHash();
-      const id = await remember(person, hash, T0);
+      const made = await remember(person, hash, T0);
+      const id = made?.device_id;
+      expect(made).toEqual({ device_id: expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown, made: true });
       expect(await known(person, hash)).toEqual([{ device_id: id, status: "active", last_totp_at: T0 }]);
-      expect(await remember(person, hash, later(T0, 5))).toBe(id);
-      expect(await remember(person, hash, later(T0, 4))).toBe(id);
+      expect(await remember(person, hash, later(T0, 5))).toEqual({ device_id: id, made: false });
+      expect(await remember(person, hash, later(T0, 4))).toEqual({ device_id: id, made: false });
       expect(await known(person, hash)).toEqual([{ device_id: id, status: "active", last_totp_at: later(T0, 5) }]);
       expect(await known(person, tokenHash())).toEqual([]);
       // One browser, two people: each knows the device on its own.
       const other = await addIdentity(owner);
       expect(await known(other, hash)).toEqual([]);
       const theirs = await remember(other, hash, T0);
-      expect(theirs).not.toBe(id);
-      expect(await known(other, hash)).toEqual([{ device_id: theirs, status: "active", last_totp_at: T0 }]);
+      expect(theirs?.made).toBe(true);
+      expect(theirs?.device_id).not.toBe(id);
+      expect(await known(other, hash)).toEqual([{ device_id: theirs?.device_id, status: "active", last_totp_at: T0 }]);
       // The deletion of an identity erases its devices (identity-deletion.db.test.ts), and none is remembered after it.
       await deleteIdentity(app, other);
       expect(await known(other, hash)).toEqual([]);
-      expect(await remember(other, tokenHash(), T0)).toBeNull();
+      expect(await remember(other, tokenHash(), T0)).toBeUndefined();
+      expect(await remember(randomUUID(), tokenHash(), T0)).toBeUndefined();
       // A device that outlived its identity's deletion, which the erasure never leaves, gives the status, and the server refuses it.
       const kept = await addIdentity(owner);
       const keptDevice = await remember(kept, hash, T0);
       await forceDeleted(db, kept);
-      expect(await known(kept, hash)).toEqual([{ device_id: keptDevice, status: "deleted", last_totp_at: T0 }]);
+      expect(await known(kept, hash)).toEqual([{ device_id: keptDevice?.device_id, status: "deleted", last_totp_at: T0 }]);
+      expect(await remember(kept, hash, later(T0, 1))).toBeUndefined();
+    });
+
+    it("keeps the browser, the platform and the latest use of each sign-in on a device, and moves the time of the last code only with a code", async () => {
+      const person = await addIdentity(owner);
+      const hash = tokenHash();
+      // A sign-in with no code, as with BankID or a linked account, makes a device that no code has passed on.
+      const id = (await remember(person, hash, T0, { browser: "unknown", platform: "mac", totp: false }))?.device_id;
+      expect(await known(person, hash)).toEqual([{ device_id: id, status: "active", last_totp_at: null }]);
+      expect(await deviceRow(id)).toEqual({ browser: "unknown", platform: "mac", last_totp_at: null, last_used_at: T0, created_at: T0 });
+      expect(await remember(person, hash, later(T0, 10), { browser: "safari", platform: "ipad", totp: true })).toEqual({ device_id: id, made: false });
+      expect(await deviceRow(id)).toEqual({ browser: "safari", platform: "ipad", last_totp_at: later(T0, 10), last_used_at: later(T0, 10), created_at: T0 });
+      await remember(person, hash, later(T0, 20), { browser: "edge", platform: "linux", totp: false });
+      expect(await deviceRow(id)).toEqual({ browser: "edge", platform: "linux", last_totp_at: later(T0, 10), last_used_at: later(T0, 20), created_at: T0 });
+      // A server whose clock is behind moves neither time back.
+      await remember(person, hash, later(T0, 5), { totp: true });
+      expect(await deviceRow(id)).toMatchObject({ last_totp_at: later(T0, 10), last_used_at: later(T0, 20) });
+    });
+
+    it("makes one device of two sign-ins at once on a token that the person has none for, and says so to one of them", async () => {
+      const person = await addIdentity(owner);
+      const hash = tokenHash();
+      const both = await atOnce(2, (client) => remember(person, hash, T0, {}, client));
+      expect(new Set(both.map((each) => each?.device_id)).size).toBe(1);
+      expect(both.map((each) => each?.made).sort()).toEqual([false, true]);
+    });
+
+    it("waits for a removal of the device, and then knows none; and a removal waits for the sign-in that reads it", async () => {
+      const person = await addIdentity(owner);
+      const hash = tokenHash();
+      const id = (await remember(person, hash, T0))?.device_id;
+      const [reader] = parallel;
+      if (reader === undefined) {
+        throw new Error("The parallel connections are not open.");
+      }
+      const READ = "SELECT device_id FROM access.known_device($1, $2)";
+      // The sign-in reads the device first: the removal waits until the sign-in has committed its session, and then takes the device off it.
+      const remover = await db.connect("owner");
+      try {
+        const [readerPid, removerPid] = [await backendPid(reader), await backendPid(remover)];
+        await begin(reader, { channel: "rest" });
+        expect((await reader.query(READ, [person, hash])).rows).toEqual([{ device_id: id }]);
+        await remover.query("BEGIN");
+        const removal = remover.query("DELETE FROM access.known_devices WHERE id = $1", [id]);
+        await untilWaitingForLock(owner, removerPid);
+        const session = await reader.query<{ id: string }>("SELECT access.open_session($1, $2, 'password-email', 'totp', $3, $4) AS id", [tokenHash(), person, id, T0]);
+        expect(session.rows[0]?.id).toMatch(/^[0-9a-f-]{36}$/);
+        await reader.query("COMMIT");
+        expect((await removal).rowCount).toBe(1);
+        // The removal came first now, and has not committed: the next sign-in waits for it, and finds no device.
+        await begin(reader, { channel: "rest" });
+        const reading = reader.query(READ, [person, hash]);
+        await untilWaitingForLock(app, readerPid);
+        await remover.query("COMMIT");
+        expect((await reading).rows).toEqual([]);
+        await reader.query("COMMIT");
+      } finally {
+        await remover.end();
+      }
+    });
+
+    // The device cookie's hash and the session cookie's never leave their tables. A login challenge, and a login request of a linked
+    // account, give the device's hash that they kept themselves, to the browser that holds their own secret.
+    it("gives the app no hash of a device or a session: no function of the app's that reads the two tables answers bytes", async () => {
+      const found = await owner.query<{ name: string; result: string; body: string }>(
+        `SELECT p.proname AS name, pg_catalog.pg_get_function_result(p.oid) AS result, pg_catalog.pg_get_functiondef(p.oid) AS body
+         FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'access' AND pg_catalog.has_function_privilege('nortfox_app', p.oid, 'EXECUTE')`,
+      );
+      const named = (rows: readonly { readonly name: string }[]): string[] => rows.map((row) => row.name).sort();
+      const readers = found.rows.filter((row) => /access\.(known_devices|sessions)\b/.test(row.body));
+      expect(named(readers)).toEqual(expect.arrayContaining(["known_device", "remember_device", "session_by_token"]));
+      // A whole row of a table, or a record with no columns named, could hold a hash too.
+      expect(named(readers.filter((row) => /\b(bytea|record)\b|access\./.test(row.result)))).toEqual([]);
+      expect(named(found.rows.filter((row) => /\bdevice_hash bytea\b/.test(row.result)))).toEqual(["challenge_by_token", "hold_oidc_device", "use_oidc_login"]);
     });
 
     function openSession(hash: Buffer, person: string, device: string | null, at = T0, method = "password-email"): Promise<string | null | undefined> {
@@ -971,7 +1065,7 @@ describe("the lookup functions", () => {
 
     it("opens a session for an active identity, finds it by its hash with the identity's status, touches it and ends it once", async () => {
       const person = await addIdentity(owner);
-      const device = (await remember(person, tokenHash(), T0)) ?? null;
+      const device = (await remember(person, tokenHash(), T0))?.device_id ?? null;
       const hash = tokenHash();
       const id = (await openSession(hash, person, device)) ?? "";
       const live = {
@@ -1122,7 +1216,7 @@ describe("the lookup functions", () => {
         CHECK_VIOLATION,
         /login_challenges_device_hash_form/,
       );
-      await expectError(anonymously(app, "SELECT access.remember_device($1, $2, $3)", [person, short, T0]), CHECK_VIOLATION, /known_devices_device_hash_form/);
+      await expectError(anonymously(app, "SELECT access.remember_device($1, $2, 'chrome', 'windows', true, $3)", [person, short, T0]), CHECK_VIOLATION, /known_devices_device_hash_form/);
       await expectError(
         owner.query("INSERT INTO access.setup_tokens (token_hash, created_at, expires_at) VALUES ($1, $2, $3)", [short, T0, at]),
         CHECK_VIOLATION,

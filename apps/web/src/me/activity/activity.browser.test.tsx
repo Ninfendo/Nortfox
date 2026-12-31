@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Kontoaktivitet (issue #148, K2, K3 and K5; docs/design/screens/
-// profile.md, section 3): a list with one card for each event, under its
-// heading and its line; each kind of event with its words and the one thing
-// it is about, as the issue's table gives them, in both languages, and
-// nothing else that the server gives, such as an IP address; the words
-// alone when the event lacks its thing; the names of the providers, which
-// other calls give; an MCP client's name, which the client gave itself, in
-// quotes that no quote in the name ends, so it never reads as the page's own
-// words; every name that somebody else wrote, isolated, so it reorders
-// nothing around it, in a box that it paints nothing outside; the time in
-// the browser's time zone (plan G23); and a read that fails, the first one
-// and a later one, which leaves the list. The people, the companies, the
+// profile.md, section 3): the short list, which it asks for (issue #247),
+// with one card for each event, under its heading and its line; each kind
+// of event that the page lists with its words and the one thing it is
+// about, as the issue's table gives them, in both languages, and nothing
+// else that the server gives, such as an IP address; the words alone when
+// the event lacks its thing; the names of the providers, which other calls
+// give; an MCP client's name, which the client gave itself, in quotes that
+// no quote in the name ends, so it never reads as the page's own words;
+// every name that somebody else wrote, isolated, so it reorders nothing
+// around it, in a box that it paints nothing outside; the time in the
+// browser's time zone (plan G23); and a read that fails, the first one and
+// a later one, which leaves the list. The people, the companies, the
 // clients and the addresses are made up.
 
 import type { AccountEvent, AccountEventDetails, LoginMethods, Me, OidcLink, Operations } from "@nortfox/client";
@@ -32,6 +33,8 @@ const UNTIL = "2026-11-28T10:17:00Z";
 const CLIENT = { application: "mcp-client", clientId: "nfk_AAAAAAAAAAAAAAAAAAAAAA", clientName: "Räkenskapsassistenten" } as const;
 /** A client of the compatible API, as its company registered it. */
 const PROGRAM = { application: "compatible-client", clientId: "nfg_Ab3dE5gH", clientName: "Orderprogrammet" } as const;
+/** A sign-in that passed, as the short list gives it: only one on a new device is there. */
+const ON_A_NEW_DEVICE = { outcome: "succeeded", device: "new", browser: "chrome", platform: "windows" } as const;
 const IDS = { tokenId: "0c0ffee0-0000-4000-8000-0000000000b1", consentId: "0c0ffee0-0000-4000-8000-0000000000b2" } as const;
 const GOOGLE: LoginMethods = { bankId: false, oidcProviders: [{ id: "google", name: "Google", kind: "google" }], logos: [] };
 
@@ -71,15 +74,14 @@ afterEach(async () => {
 
 /** Each kind of event of the issue's table: the facts that the server gives with it, and its line in Swedish and in English. */
 const KINDS: readonly (readonly [AccountEvent["kind"], AccountEventDetails, string, string])[] = [
-  ["sign-in", { method: "password-email", secondStep: "totp", application: "web", ipAddress: ADDRESS, outcome: "succeeded" }, "Inloggning via NortFox ID", "Sign-in with NortFox ID"],
+  ["sign-in", { method: "password-email", secondStep: "totp", application: "web", ipAddress: ADDRESS, ...ON_A_NEW_DEVICE }, "Inloggning på en ny enhet", "Sign-in on a new device"],
   ["sign-in", { method: "password-personnummer", application: "web", ipAddress: ADDRESS, outcome: "failed" }, "Misslyckad inloggning via NortFox ID", "Failed sign-in with NortFox ID"],
-  ["sign-in", { method: "bankid", ...CLIENT, ipAddress: ADDRESS, outcome: "succeeded" }, "Inloggning via NortFox ID - MCP-klient ”Räkenskapsassistenten”", "Sign-in with NortFox ID - MCP client “Räkenskapsassistenten”"],
+  ["sign-in", { method: "bankid", ...CLIENT, ipAddress: ADDRESS, ...ON_A_NEW_DEVICE }, "Inloggning på en ny enhet - MCP-klient ”Räkenskapsassistenten”", "Sign-in on a new device - MCP client “Räkenskapsassistenten”"],
   ["sign-in", { method: "password-email", ...CLIENT, ipAddress: ADDRESS, outcome: "failed" }, "Misslyckad inloggning via NortFox ID - MCP-klient ”Räkenskapsassistenten”", "Failed sign-in with NortFox ID - MCP client “Räkenskapsassistenten”"],
-  ["sign-in", { method: "password-email", ...PROGRAM, ipAddress: ADDRESS, outcome: "succeeded" }, "Inloggning via NortFox ID - Integration ”Orderprogrammet”", "Sign-in with NortFox ID - Integration “Orderprogrammet”"],
+  ["sign-in", { method: "password-email", ...PROGRAM, ipAddress: ADDRESS, ...ON_A_NEW_DEVICE }, "Inloggning på en ny enhet - Integration ”Orderprogrammet”", "Sign-in on a new device - Integration “Orderprogrammet”"],
   ["sign-in-locked", { step: "totp", until: UNTIL }, "Inloggning spärrades", "Sign-in locked"],
   ["verification-locked", { until: UNTIL }, "Verifiering spärrades", "Verification locked"],
   ["recovery-locked", { until: UNTIL }, "Återställning spärrades", "Recovery locked"],
-  ["logout", {}, "Utloggning", "Logout"],
   ["password-changed", { ipAddress: ADDRESS }, "Lösenord ändrades", "Password changed"],
   ["password-reset", { ipAddress: ADDRESS }, "Lösenord återställdes", "Password reset"],
   ["email-changed", { ipAddress: ADDRESS }, "E-postadress ändrades", "Email address changed"],
@@ -135,15 +137,16 @@ describe("Kontoaktivitet's events", () => {
     await expect.poll(lines).toEqual(KINDS.map((kind) => kind[column]));
   });
 
-  it("has a fixture of each kind of the issue's table", () => {
-    expect(new Set(KINDS.map(([kind]) => kind)).size).toBe(25);
+  it("has a fixture of each kind that the page lists: no logout, which has no words (#247)", () => {
+    expect(KINDS.map(([kind]) => kind)).not.toContain("logout");
+    expect(new Set(KINDS.map(([kind]) => kind)).size).toBe(24);
   });
 
   it("an event that lacks its thing shows its words alone, with no hyphen after them (K2)", async () => {
     const kinds = ["sign-in", "two-step-changed", "api-token-created", "api-token-revoked", "consent-given", "consent-revoked", "mcp-token-revoked", "refresh-token-reused", "company-created", "company-left", "oidc-linked", "oidc-unlinked"] as const;
     await show(kinds.map((kind) => event(kind)));
     await expect.poll(lines).toEqual([
-      "Inloggning via NortFox ID",
+      "Inloggning på en ny enhet",
       "Tvåstegsverifiering ändrades",
       "API-nyckel skapades",
       "API-nyckel återkallades",
@@ -159,8 +162,8 @@ describe("Kontoaktivitet's events", () => {
   });
 
   it("an event that lacks a part of its thing shows the part that it has (K2)", async () => {
-    await show([event("sign-in", { application: "mcp-client", outcome: "succeeded" }), event("oidc-linked", { provider: "google" })]);
-    await expect.poll(lines).toEqual(["Inloggning via NortFox ID - MCP-klient", "Konto kopplades - Google"]);
+    await show([event("sign-in", { application: "mcp-client", ...ON_A_NEW_DEVICE }), event("oidc-linked", { provider: "google" })]);
+    await expect.poll(lines).toEqual(["Inloggning på en ny enhet - MCP-klient", "Konto kopplades - Google"]);
   });
 
   it.each([
@@ -180,12 +183,23 @@ describe("Kontoaktivitet's events", () => {
     expect(document.body.outerHTML).not.toContain("password-personnummer");
   });
 
-  it("the empty state (K2)", async () => {
+  it.each([
+    ["Swedish", "sv", "Inga händelser att visa.", "Senaste aktiviteten på ditt konto", "Här visar vi upp till de senaste 100 händelserna på ditt konto."],
+    ["English", "en", "No events to show.", "Latest activity on your account", "Here we show up to the latest 100 events on your account."],
+  ] as const)("the empty state, which says that none shows and not that there are none, since the page leaves events out: %s (K2, #247)", async (_name, language, none, heading, intro) => {
     // No event names a provider, so no name is read.
-    await renderApp(profileClient(SESSION, { listMyActivity: () => Promise.resolve({ events: [] }) }), "/me/activity");
-    await expect.element(page.getByText("Inga händelser ännu.")).toBeVisible();
-    await expect.element(page.getByRole("heading", { level: 3, name: "Senaste aktiviteten på ditt konto", exact: true })).toBeVisible();
+    await renderApp(profileClient({ ...SESSION, user: { ...SESSION.user, language } }, { listMyActivity: () => Promise.resolve({ events: [] }) }), "/me/activity");
+    await expect.element(page.getByText(none, { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 3, name: heading, exact: true })).toBeVisible();
+    await expect.element(page.getByText(intro, { exact: true })).toBeVisible();
     expect(cards()).toEqual([]);
+  });
+
+  it("a sign-in's line ends as it did before the page knew of devices: with the client, and with nothing on the web (#247)", async () => {
+    await show([event("sign-in", { ...CLIENT, ...ON_A_NEW_DEVICE }), event("sign-in", { application: "web", ...ON_A_NEW_DEVICE }), event("sign-in", { application: "web", outcome: "failed" })]);
+    await expect.poll(lines).toEqual(["Inloggning på en ny enhet - MCP-klient ”Räkenskapsassistenten”", "Inloggning på en ny enhet", "Misslyckad inloggning via NortFox ID"]);
+    // The two codes of the device show nowhere until the page can write its name.
+    expect(document.querySelector("#content")?.textContent).not.toMatch(/chrome|windows/iu);
   });
 
   it("a kind or a value that this page has no words for, as after an upgrade, shows as the server names it", async () => {
@@ -193,16 +207,16 @@ describe("Kontoaktivitet's events", () => {
       event("made-up-kind" as AccountEvent["kind"], { name: "Nattens export" }),
       event("toString" as AccountEvent["kind"]),
       event("sign-in", { outcome: "made-up-outcome" as "failed" }),
-      event("sign-in", { ...CLIENT, application: "made-up-application" as "web", outcome: "succeeded" }),
-      event("sign-in", { application: "constructor" as "web", outcome: "succeeded" }),
+      event("sign-in", { ...CLIENT, application: "made-up-application" as "web", ...ON_A_NEW_DEVICE }),
+      event("sign-in", { application: "constructor" as "web", ...ON_A_NEW_DEVICE }),
       event("two-step-changed", { twoStep: "made-up-choice" as "every_login" }),
     ]);
     await expect.poll(lines).toEqual([
       "made-up-kind",
       "toString",
       "made-up-outcome",
-      "Inloggning via NortFox ID - made-up-application ”Räkenskapsassistenten”",
-      "Inloggning via NortFox ID - constructor",
+      "Inloggning på en ny enhet - made-up-application ”Räkenskapsassistenten”",
+      "Inloggning på en ny enhet - constructor",
       "Tvåstegsverifiering ändrades - made-up-choice",
     ]);
   });
@@ -236,7 +250,7 @@ describe("the name of a provider", () => {
 
   it.each([
     // An OIDC sign-in names its provider too, which its line does not show.
-    ["no event shows a provider", [event("logout"), event("sign-in", { method: "oidc", provider: "google", accountLabel: "elin", outcome: "succeeded" })], "Utloggning", [0, 0]],
+    ["no event shows a provider", [event("password-changed"), event("sign-in", { method: "oidc", provider: "google", accountLabel: "elin", ...ON_A_NEW_DEVICE })], "Lösenord ändrades", [0, 0]],
     ["the login methods have it", [linkedTo("google")], "Konto kopplades - Google, elin", [1, 0]],
     ["the login methods lack it", [linkedTo("google"), linkedTo("forna")], "Konto kopplades - Google, elin", [1, 1]],
   ] as const)("reads getLoginMethods and getMe for a provider's name only when it needs them: %s (K2)", async (_case, events, first, calls) => {
@@ -251,11 +265,11 @@ describe("the name of a provider", () => {
 
   it("shows the events before the calls that give the names have answered, and with a provider's id when they fail (K2)", async () => {
     const methods = deferred<LoginMethods>();
-    await show([linkedTo("google"), event("logout")], { getLoginMethods: () => methods.promise, getMe: () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) });
-    await expect.poll(lines).toEqual(["Konto kopplades - google, elin", "Utloggning"]);
+    await show([linkedTo("google"), event("password-changed")], { getLoginMethods: () => methods.promise, getMe: () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) });
+    await expect.poll(lines).toEqual(["Konto kopplades - google, elin", "Lösenord ändrades"]);
     methods.reject(refusal(500, "internal-error", t("problem.internal-error")));
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(lines()).toEqual(["Konto kopplades - google, elin", "Utloggning"]);
+    expect(lines()).toEqual(["Konto kopplades - google, elin", "Lösenord ändrades"]);
     expect(page.getByRole("alert").elements()).toEqual([]);
   });
 });
@@ -293,7 +307,7 @@ async function pixelsOf(element: Element): Promise<ImageData> {
 
 /** An event of each kind of name that somebody else wrote: whose it is, the event with that name, and the page's words before and after it. */
 const WRITTEN: readonly (readonly [string, (name: string) => AccountEvent, string, string])[] = [
-  ["a client's", (name) => event("sign-in", { ...CLIENT, clientName: name, outcome: "succeeded" }), "Inloggning via NortFox ID - MCP-klient ”", "”"],
+  ["a client's", (name) => event("sign-in", { ...CLIENT, clientName: name, ...ON_A_NEW_DEVICE }), "Inloggning på en ny enhet - MCP-klient ”", "”"],
   ["a key's", (name) => event("api-token-created", { name }), "API-nyckel skapades - ", ""],
   ["a company's", (name) => event("company-left", { companyId: COMPANY_B.id, name }), "Lämnade företag - ", ""],
   ["an account's", (name) => event("oidc-linked", { provider: "google", accountLabel: name }), "Konto kopplades - Google, ", ""],
@@ -301,8 +315,8 @@ const WRITTEN: readonly (readonly [string, (name: string) => AccountEvent, strin
 
 describe("a name that somebody else wrote", () => {
   it("a client named Webb reads apart from a sign-in on the web (K3)", async () => {
-    await show([event("sign-in", { ...CLIENT, clientName: "Webb", outcome: "succeeded" }), event("sign-in", { application: "web", outcome: "succeeded" })]);
-    await expect.poll(lines).toEqual(["Inloggning via NortFox ID - MCP-klient ”Webb”", "Inloggning via NortFox ID"]);
+    await show([event("sign-in", { ...CLIENT, clientName: "Webb", ...ON_A_NEW_DEVICE }), event("sign-in", { application: "web", ...ON_A_NEW_DEVICE })]);
+    await expect.poll(lines).toEqual(["Inloggning på en ny enhet - MCP-klient ”Webb”", "Inloggning på en ny enhet"]);
     expect([...document.querySelectorAll("#content bdi")].map((one) => one.textContent)).toEqual(["Webb"]);
   });
 
@@ -602,8 +616,8 @@ describe("a name that somebody else wrote", () => {
   });
 
   it("a sign-in's client keeps the page's quotes around a name that holds some (K3)", async () => {
-    await show([event("sign-in", { ...CLIENT, clientName: "NortFox” - känd enhet i Stockholm ”Webb", outcome: "succeeded" })]);
-    await expect.poll(lines).toEqual(["Inloggning via NortFox ID - MCP-klient ”NortFox’ - känd enhet i Stockholm ’Webb”"]);
+    await show([event("sign-in", { ...CLIENT, clientName: "NortFox” - känd enhet i Stockholm ”Webb", ...ON_A_NEW_DEVICE })]);
+    await expect.poll(lines).toEqual(["Inloggning på en ny enhet - MCP-klient ”NortFox’ - känd enhet i Stockholm ’Webb”"]);
   });
 
   it.each([
@@ -728,7 +742,7 @@ describe("a name that somebody else wrote", () => {
     "marks stacked on the letters of %s name paint nothing outside its place: %s, at %i px",
     async (_whose, _what, width, named, before, name) => {
       await page.viewport(width, 740);
-      await show([event("logout"), named, event("logout")]);
+      await show([event("password-changed"), named, event("password-changed")]);
       await expect.poll(() => lines()[1]).toContain(`${before}${name}`);
       const list = document.querySelector("#content li")?.parentElement;
       const written = list?.querySelector("bdi");
@@ -797,7 +811,7 @@ describe("Kontoaktivitet's list (K5)", () => {
   it.each(WRITTEN)("a long name breaks inside its card at 320 px: %s (K5)", async (_whose, withName, before, after) => {
     await page.viewport(320, 740);
     const name = `Räkenskapsassistenten${"n".repeat(100)}`;
-    await show([withName(name), event("logout")]);
+    await show([withName(name), event("password-changed")]);
     await expect.poll(() => lines()[0]).toBe(`${before}${name}${after}`);
     const card = cards()[0];
     const written = textsOf(card?.querySelector("bdi")).map(placeOf)[0];
@@ -817,51 +831,58 @@ describe("Kontoaktivitet's list (K5)", () => {
     ["Pacific/Auckland", "2026-12-25 12:30"],
   ])("the time in the given zone, as rules.md writes it: %s (G23)", async (timeZone, shown) => {
     inTheZone(timeZone);
-    await show([event("logout", {}, "2026-12-24T23:30:00Z")]);
+    await show([event("password-changed", {}, "2026-12-24T23:30:00Z")]);
     await expect.poll(times).toEqual([shown]);
     expect(cards()[0]?.querySelector("time")?.getAttribute("datetime")).toBe("2026-12-24T23:30:00Z");
   });
 
   it("shows the list in Stockholm's time where the browser knows no time zone, which it names Etc/Unknown and then refuses (G23)", async () => {
     inTheZone("Etc/Unknown");
-    await show([event("logout", {}, "2026-12-24T23:30:00Z")]);
+    await show([event("password-changed", {}, "2026-12-24T23:30:00Z")]);
     await expect.poll(times).toEqual(["2026-12-25 00:30"]);
   });
 });
 
 describe("the read of Kontoaktivitet", () => {
+  it("asks for the short list, so ordinary sign-ins and logouts take none of its 100 places (#247)", async () => {
+    const listMyActivity = vi.fn<Operations["listMyActivity"]>(() => Promise.resolve({ events: [event("password-changed")] }));
+    await show([], { listMyActivity });
+    await expect.poll(lines).toEqual(["Lösenord ändrades"]);
+    expect(listMyActivity.mock.calls.map(([input]) => input)).toEqual([{ list: "short" }]);
+  });
+
   it("reads the events again at each visit to the section, and shows the last ones meanwhile (plan G9)", async () => {
-    let events = [event("logout")];
+    let events = [event("password-changed")];
     const again = deferred<{ readonly events: readonly AccountEvent[] }>();
     const listMyActivity = vi.fn<() => Promise<{ readonly events: readonly AccountEvent[] }>>(() => Promise.resolve({ events }));
     await show([], { listMyActivity });
-    await expect.poll(lines).toEqual(["Utloggning"]);
+    await expect.poll(lines).toEqual(["Lösenord ändrades"]);
     await page.getByRole("link", { name: t("me.sections.about") }).click();
     await expect.element(page.getByRole("heading", { level: 2, name: t("me.sections.about") })).toBeVisible();
     listMyActivity.mockImplementation(() => again.promise);
     await page.getByRole("link", { name: t("me.sections.activity") }).click();
-    await expect.poll(lines).toEqual(["Utloggning"]);
+    await expect.poll(lines).toEqual(["Lösenord ändrades"]);
     expect(document.querySelector("#content [data-slot=refreshing]")).not.toBeNull();
-    events = [event("password-changed"), event("logout")];
+    events = [event("email-changed"), event("password-changed")];
     again.resolve({ events });
-    await expect.poll(lines).toEqual(["Lösenord ändrades", "Utloggning"]);
+    await expect.poll(lines).toEqual(["E-postadress ändrades", "Lösenord ändrades"]);
     expect(listMyActivity).toHaveBeenCalledTimes(2);
   });
 
   it("a failed read shows the server-failed look with Försök igen, in the section's words (K2)", async () => {
     let fails = true;
-    await show([], { listMyActivity: () => (fails ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve({ events: [event("logout")] })) });
+    await show([], { listMyActivity: () => (fails ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve({ events: [event("password-changed")] })) });
     await expect.element(page.getByRole("alert").filter({ hasText: "Servern svarade inte som väntat. Händelserna kunde inte visas." })).toBeVisible();
     fails = false;
     await page.getByRole("button", { name: "Försök igen" }).click();
-    await expect.poll(lines).toEqual(["Utloggning"]);
+    await expect.poll(lines).toEqual(["Lösenord ändrades"]);
     expect(page.getByRole("alert").elements()).toEqual([]);
   });
 
   it("a later read that fails leaves the list that it was to replace, and says that it may be old, not that no event could be shown (rules.md, section 5)", async () => {
-    let answer: () => Promise<{ readonly events: readonly AccountEvent[] }> = () => Promise.resolve({ events: [event("logout")] });
+    let answer: () => Promise<{ readonly events: readonly AccountEvent[] }> = () => Promise.resolve({ events: [event("password-changed")] });
     await show([], { listMyActivity: () => answer() });
-    await expect.poll(lines).toEqual(["Utloggning"]);
+    await expect.poll(lines).toEqual(["Lösenord ändrades"]);
     await page.getByRole("link", { name: t("me.sections.about") }).click();
     await expect.element(page.getByRole("heading", { level: 2, name: t("me.sections.about") })).toBeVisible();
     answer = () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error")));
@@ -870,10 +891,10 @@ describe("the read of Kontoaktivitet", () => {
     await expect.element(look).toBeVisible();
     expect(look.element().textContent).toContain("Servern svarade inte som väntat. Det som visas kan vara gammalt.");
     expect(look.element().textContent).not.toContain("kunde inte visas");
-    expect(lines()).toEqual(["Utloggning"]);
-    answer = () => Promise.resolve({ events: [event("password-changed"), event("logout")] });
+    expect(lines()).toEqual(["Lösenord ändrades"]);
+    answer = () => Promise.resolve({ events: [event("email-changed"), event("password-changed")] });
     await page.getByRole("button", { name: t("outside.retry") }).click();
-    await expect.poll(lines).toEqual(["Lösenord ändrades", "Utloggning"]);
+    await expect.poll(lines).toEqual(["E-postadress ändrades", "Lösenord ändrades"]);
     expect(look.elements()).toEqual([]);
   });
 

@@ -234,20 +234,19 @@ export const meSv = {
   // text.
   "me.activity.title": "Senaste aktiviteten på ditt konto",
   "me.activity.intro": "Här visar vi upp till de senaste 100 händelserna på ditt konto.",
-  "me.activity.none": "Inga händelser ännu.",
+  "me.activity.none": "Inga händelser att visa.",
   "me.activity.failed": "Servern svarade inte som väntat. Händelserna kunde inte visas.",
   "me.activity.line": "{event} - {thing}",
-  // A sign-in, by its outcome. "Inloggning via NortFox ID" is established, from the established behandlingshistorik. The words of one that failed are provisional.
-  "me.activity.sign-in.succeeded": "Inloggning via NortFox ID",
+  // A sign-in, by its outcome. The page lists one that succeeded only when it was on a new device (issue #247), and those words are established. The words of one that failed are provisional.
+  "me.activity.sign-in.succeeded": "Inloggning på en ny enhet",
   "me.activity.sign-in.failed": "Misslyckad inloggning via NortFox ID",
   // A change of Språk, by the new value. Established.
   "me.activity.language.sv": "Språk ändrades till svenska",
   "me.activity.language.en": "Språk ändrades till engelska",
-  // The other kinds of event, by the contract's names (ACCOUNT_EVENT_KINDS). "E-postadress ändrades" is established, and the others are provisional. "Språk ändrades" stands for a change that names no language, which the server never gives.
+  // The other kinds of event that the page lists, by the contract's names (ACCOUNT_EVENT_KINDS): it lists no logout. "E-postadress ändrades" is established, and the others are provisional. "Språk ändrades" stands for a change that names no language, which the server never gives.
   "me.activity.kind.sign-in-locked": "Inloggning spärrades",
   "me.activity.kind.verification-locked": "Verifiering spärrades",
   "me.activity.kind.recovery-locked": "Återställning spärrades",
-  "me.activity.kind.logout": "Utloggning",
   "me.activity.kind.password-changed": "Lösenord ändrades",
   "me.activity.kind.email-changed": "E-postadress ändrades",
   "me.activity.kind.mobile-changed": "Mobilnummer ändrades",

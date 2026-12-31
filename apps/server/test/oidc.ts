@@ -28,27 +28,62 @@ export interface StartedOidc {
   readonly set: boolean;
 }
 
+/** What a browser sends with a top-level navigation of an OIDC sign-in, besides its login cookie. */
+export interface NavigatingBrowser {
+  /** The device cookie, when the browser sends it: it is SameSite=Strict, so it does not come with a navigation that another site started. */
+  readonly device?: string | undefined;
+  /** The User-Agent header, made up. */
+  readonly userAgent?: string | undefined;
+  /** The Sec-Fetch-Site header: where the navigation started. None from a browser that sends no such header. */
+  readonly site?: "same-origin" | "same-site" | "cross-site" | "none" | undefined;
+}
+
+/** The headers of a top-level navigation: the login cookie, and what the test names of the browser. */
+function navigation(login: string | undefined, { device, userAgent, site }: NavigatingBrowser): Record<string, string> {
+  return {
+    ...cookieHeader({ ...(login === undefined ? {} : { login }), ...(device === undefined ? {} : { device }) }),
+    ...(userAgent === undefined ? {} : { "user-agent": userAgent }),
+    ...(site === undefined ? {} : { "sec-fetch-site": site }),
+  };
+}
+
+/** What a sign-in's start takes besides its provider: the login cookie the browser holds, an authorization request's id, the address, and what the browser sends. */
+export interface OidcStart extends NavigatingBrowser {
+  readonly login?: string | undefined;
+  readonly authorizationRequestId?: string;
+  readonly ipAddress?: string;
+}
+
 /** startOidcLogin, as the web app sends the browser there: a top-level GET, with the login cookie it holds and an authorization request's id, when given. */
-export async function startOidc(
-  server: SignInApp,
-  provider: string,
-  options: { readonly login?: string; readonly authorizationRequestId?: string; readonly ipAddress?: string } = {},
-): Promise<StartedOidc> {
+export async function startOidc(server: SignInApp, provider: string, options: OidcStart = {}): Promise<StartedOidc> {
   const query = options.authorizationRequestId === undefined ? "" : `?authorizationRequestId=${options.authorizationRequestId}`;
   const response = await server.send(
     `/v1/auth/oidc/${provider}/start${query}`,
-    { method: "GET", headers: cookieHeader(options.login === undefined ? {} : { login: options.login }) },
+    { method: "GET", headers: navigation(options.login, options) },
     options.ipAddress === undefined ? undefined : { incoming: { socket: { remoteAddress: options.ipAddress } } },
   );
   const set = setCookiesOf(response)[LOGIN_COOKIE]?.value;
   return { response, location: response.headers.get("location") ?? "", login: set ?? options.login, set: set !== undefined };
 }
 
-/** completeOidcLogin, as the provider sends the browser back: a top-level GET of the address it came back to, with the login cookie. */
-export function callbackOidc(server: SignInApp, provider: string, search: string, login: string | undefined, ipAddress?: string): Promise<Response> {
+/**
+ * completeOidcLogin, as the provider sends the browser back: a top-level GET
+ * of the address it came back to, with the login cookie. The provider's site
+ * started it, so the device cookie, which is SameSite=Strict, comes only when
+ * the test names it, as it does after a provider that asked the person
+ * nothing.
+ */
+export function callbackOidc(
+  server: SignInApp,
+  provider: string,
+  search: string,
+  login: string | undefined,
+  ipAddress?: string,
+  browser: NavigatingBrowser = {},
+): Promise<Response> {
   return server.send(
     `/v1/auth/oidc/${provider}/callback${search}`,
-    { method: "GET", headers: cookieHeader(login === undefined ? {} : { login }) },
+    { method: "GET", headers: navigation(login, browser) },
     ipAddress === undefined ? undefined : { incoming: { socket: { remoteAddress: ipAddress } } },
   );
 }
@@ -78,20 +113,25 @@ export async function backAt(server: SignInApp, arrival: Arrival): Promise<URL> 
   throw new Error(`The provider answered with an error page, ${String(arrival.status)}.`);
 }
 
-/** A whole OIDC sign-in of `account` at `provider`: the start, the provider, and the callback. The callback's answer, and the login cookie of the start. */
+/**
+ * A whole OIDC sign-in of `account` at `provider`: the start, the provider,
+ * and the callback, which the same browser sends with its login cookie and
+ * without its device cookie. The callback's answer, and the login cookie of
+ * the start.
+ */
 export async function oidcSignIn(
   server: SignInApp,
   idp: TestIdentityProvider,
   provider: IdpProvider,
   account: string,
-  options: { readonly login?: string; readonly authorizationRequestId?: string; readonly ipAddress?: string } = {},
+  options: OidcStart = {},
 ): Promise<{ readonly answer: Response; readonly login: string | undefined }> {
   const started = await startOidc(server, provider, options);
   if (started.response.status !== 303) {
     throw new Error(`startOidcLogin answered ${String(started.response.status)}: ${await started.response.text()}`);
   }
   const back = await backAt(server, await idp.browse(started.location, account));
-  return { answer: await callbackOidc(server, provider, back.search, started.login, options.ipAddress), login: started.login };
+  return { answer: await callbackOidc(server, provider, back.search, started.login, options.ipAddress, { userAgent: options.userAgent }), login: started.login };
 }
 
 /**
