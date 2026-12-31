@@ -72,7 +72,7 @@ import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
 
 /** Where "Avsnitt" stands in the side menu's place. Beside the section the side menu takes 13rem, the room between them 2rem and the gutters 2rem. */
-const NO_SIDE_MENU = `${NARROW_SCREEN}, (width < 30rem)`;
+export const NO_SIDE_MENU = `${NARROW_SCREEN}, (width < 30rem)`;
 
 export interface ProfileLayoutProps {
   readonly session: Session;

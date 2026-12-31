@@ -7,6 +7,7 @@
 
 import axe from "axe-core";
 import { expect } from "vitest";
+import { NO_SIDE_MENU } from "../src/me/profile-layout.tsx";
 import { setColourScheme } from "./colour-scheme.ts";
 
 /** Waits until the page's motion has ended, but for the kind that never ends, as a skeleton's and a spinner's: axe would read its colours half way. */
@@ -16,10 +17,11 @@ export async function still(): Promise<void> {
 
 /** The page and `box` scroll nothing sideways in a window of `width`, `box` is inside it, and each text, field and button of `box` is whole and inside `box`. */
 export async function expectNothingCut(box: Element, width: number): Promise<void> {
-  await still();
   const at = `at ${String(width)} px`;
-  // The page takes its narrow layout a moment after the window has become narrow.
-  await expect.poll(() => document.documentElement.scrollWidth, { message: at }).toBeLessThanOrEqual(width);
+  // The page takes its other layout a moment after the window has become narrow, or wide: "Avsnitt" then stands in the side menu's place, or the side menu in its.
+  await expect.poll(() => ({ width: window.innerWidth, laidOut: (document.querySelector("nav [role=combobox]") !== null) === matchMedia(NO_SIDE_MENU).matches }), { message: at }).toEqual({ width, laidOut: true });
+  await still();
+  expect(document.documentElement.scrollWidth, at).toBeLessThanOrEqual(width);
   expect(box.scrollWidth, at).toBeLessThanOrEqual(box.clientWidth);
   const place = box.getBoundingClientRect();
   expect([place.left >= 0, place.right <= width], at).toEqual([true, true]);
