@@ -20,14 +20,18 @@
 // lists. Nothing brings back the failure of a choice of a company that the
 // person has left, or one whose place a later leave from the same row has
 // taken; nor a refusal that says that the person is not in the company any
-// more, once it has shown and is over: the lists say so too, or it stood
-// above them and the person has left another company. The first tests of the
-// carry are in switch.browser.test.tsx. The companies are made up, and so is
+// more, once it has shown and is over: the person has left another company
+// since, by a leave that started after it had shown, and the refusal stood above
+// the lists, or the lists say so too. That refusal goes back to no row that a
+// search which ends shows from before it, also while the browser is offline. The confirmation of a leave from
+// before a choice goes as the choice starts, so no search brings a refusal of
+// it under that, and stays when a choice that ran already ends. The first tests
+// of the carry are in switch.browser.test.tsx. The companies are made up, and so is
 // the server, which moves Senaste with each choice that it takes.
 
 import type { Company, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
-import { lazy, Suspense } from "react";
+import { Fragment, lazy, startTransition, Suspense, useState } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import {
@@ -45,6 +49,7 @@ import {
   meIn,
   refusal,
 } from "../../test/fake-client.ts";
+import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSearchWait } from "../../test/search-wait.ts";
 import { renderSession } from "../../test/session-probe.tsx";
@@ -52,7 +57,7 @@ import { pageFiles } from "../app/router.tsx";
 import { keyOf, useSession } from "../app/session.tsx";
 // The file of the pages of /me is there before the first test, so no test's wait holds its load.
 import "../me/routes.tsx";
-import { useChoose, type Chooser } from "./choose.tsx";
+import { ChoicesProvider, useChoose, type Chooser } from "./choose.tsx";
 
 const { t } = translator("sv", sv);
 
@@ -86,6 +91,7 @@ function madeUpServer(companies: readonly Company[], recent: readonly Company[] 
   let chosen = recent;
   let member = companies;
   let mayLeave = true;
+  let leaving: Promise<unknown> | undefined;
   const lists: Lists = {};
   const choices: HeldChoice[] = [];
   const client = fakeClient({
@@ -125,12 +131,12 @@ function madeUpServer(companies: readonly Company[], recent: readonly Company[] 
       });
       return answer.promise;
     },
-    leaveCompany: ({ companyId }) => {
+    leaveCompany: async ({ companyId }) => {
+      await leaving;
       if (!mayLeave) {
-        return Promise.reject(LAST_ADMINISTRATOR());
+        throw LAST_ADMINISTRATOR();
       }
       member = member.filter((one) => one.id !== companyId);
-      return Promise.resolve();
     },
   });
   return {
@@ -149,9 +155,13 @@ function madeUpServer(companies: readonly Company[], recent: readonly Company[] 
     chooseElsewhere: (...companies: readonly Company[]) => {
       chosen = [...companies.toReversed(), ...chosen.filter((one) => !companies.includes(one))];
     },
-    /** Refuses each leave from now on, as that of a company's last system administrator. */
-    refuseLeaves: () => {
-      mayLeave = false;
+    /** Refuses each leave from now on, as that of a company's last system administrator, or takes them again. */
+    refuseLeaves: (refuse = true) => {
+      mayLeave = !refuse;
+    },
+    /** Holds each leave that starts from now on until the promise ends, or none. */
+    holdLeaves: (until?: Promise<unknown>) => {
+      leaving = until;
     },
   };
 }
@@ -257,6 +267,7 @@ const { companies: companiesFile } = pageFiles;
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
   pageFiles.companies = companiesFile;
   await page.viewport(1280, 800);
 });
@@ -390,6 +401,99 @@ describe("the list that takes a carried choice over (#213)", () => {
     // Its key too, so the same choice again is the same request.
     list?.choose(COMPANY_C.id);
     expect(server.choices[2]?.key).toBe(server.choices[1]?.key);
+  });
+
+  it.each([
+    ["the earlier choice's answer", "answer"],
+    ["the later choice's own failure", "failure"],
+  ] as const)("takes the choice over, alone, also when %s comes while the page draws the move, which a third choice has begun in a transition", async (_what, end) => {
+    const server = madeUpServer(FOUR);
+    const choosers: Partial<Record<"earlier" | "later" | "third" | "next", Chooser>> = {};
+    let whileItDraws: (() => void) | undefined;
+    /** Takes long to draw in B, so React lets other work run before it draws the rest. */
+    function Part() {
+      const { state } = useSession();
+      if (state.status === "signed-in" && state.session.company?.id === COMPANY_B.id) {
+        whileItDraws?.();
+        whileItDraws = undefined;
+        const until = performance.now() + 20;
+        while (performance.now() < until);
+      }
+      return null;
+    }
+    function List({ as }: { readonly as: keyof typeof choosers }) {
+      const { chose } = useSession();
+      const list = useChoose(as === "later" || as === "next" ? "picker" : "switcher", (session) => {
+        startTransition(() => {
+          chose(session);
+        });
+      });
+      choosers[as] = list;
+      return <output data-testid={as}>{list.choice?.failure !== undefined && list.choice.companyId}</output>;
+    }
+    const lists: { openNext?: () => void } = {};
+    /** Three lists in A, and in B the one whose choice failed, with another one of its kind that opens later. */
+    function Page() {
+      const { state } = useSession();
+      const [next, setNext] = useState(false);
+      lists.openNext = () => {
+        setNext(true);
+      };
+      if (state.status !== "signed-in") {
+        return null;
+      }
+      return (
+        <Fragment key={keyOf(state.session)}>
+          <List as="later" />
+          {state.session.company?.id === COMPANY.id && (
+            <>
+              <List as="earlier" />
+              <List as="third" />
+            </>
+          )}
+          {next && <List as="next" />}
+        </Fragment>
+      );
+    }
+    await renderSession(
+      server.client,
+      <>
+        <Part />
+        <ChoicesProvider>
+          <Page />
+        </ChoicesProvider>
+      </>,
+    );
+    await expect.element(page.getByTestId("third")).toBeEmptyDOMElement();
+    choosers.earlier?.choose(COMPANY_B.id);
+    choosers.later?.choose(COMPANY_C.id);
+    choosers.third?.choose(COMPANY_B.id);
+    expect(server.choices.map(({ company }) => company)).toEqual([COMPANY_B.name, COMPANY_C.name, COMPANY_B.name]);
+    const ends = { answer: server.choices[0]?.take, failure: server.choices[1]?.fail };
+    if (end === "answer") {
+      ends.failure?.();
+      await expect.element(page.getByTestId("later")).toHaveTextContent(COMPANY_C.id);
+    }
+    whileItDraws = () => {
+      ends[end]?.();
+    };
+    server.choices[2]?.take();
+    await expect.poll(() => page.getByTestId("third").elements()).toEqual([]);
+    await settle();
+    if (end === "failure") {
+      ends.answer?.();
+    }
+    await expect.element(page.getByTestId("later")).toHaveTextContent(COMPANY_C.id);
+    await settle();
+    await expect.element(page.getByTestId("later")).toHaveTextContent(COMPANY_C.id);
+    lists.openNext?.();
+    await expect.element(page.getByTestId("next")).toBeInTheDocument();
+    await settle();
+    await expect.element(page.getByTestId("next")).toBeEmptyDOMElement();
+    await expect.element(page.getByTestId("later")).toHaveTextContent(COMPANY_C.id);
+    // Its key too, so the same choice again is the same request.
+    choosers.later?.choose(COMPANY_C.id);
+    expect(server.choices[3]?.key).toBe(server.choices[1]?.key);
   });
 
   it("is none once the tab has moved to another company than the one that the server took: a later move to that one leaves the failure behind", async () => {
@@ -1171,6 +1275,212 @@ describe("the place of a choice's failure on the picker's page when its row has 
     }
     expect(alerts()).toEqual([]);
     expect(heard).toEqual([]);
+  });
+
+  /** The status that names the company left last, and stays when its text goes. */
+  const confirmation = (company: Company) => page.getByRole("status").filter({ hasText: t("companies.left", { company: company.name }) });
+
+  it.each(["a row", "Försök igen"] as const)("that says that the person is not in the company any more stands under no confirmation of a leave from before the choice, which goes when the choice starts from %s, and comes again with the next leave (#299)", async (from) => {
+    const server = madeUpServer(FOUR, [COMPANY, COMPANY_D, COMPANY_C]);
+    await open(server, "/companies");
+    if (from === "Försök igen") {
+      await buttonIn(recent(), COMPANY_C).click();
+      server.choices[0]?.fail();
+      await expect.element(rowIn(recent(), COMPANY_C).getByRole("alert")).toBeVisible();
+    }
+    await leaveFrom(all(), COMPANY_D);
+    await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    const status = confirmation(COMPANY_D).element();
+    server.lose(COMPANY_C);
+    await (from === "a row" ? buttonIn(recent(), COMPANY_C) : retryButton()).click();
+    await expect.poll(() => server.choices.length).toBe(from === "a row" ? 1 : 2);
+    await expect.poll(() => status.textContent).toBe("");
+    server.choices.at(-1)?.refuse();
+    await expect.element(rowIn(recent(), COMPANY_C).getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    await search().fill("Nummer");
+    await expect.poll(() => standsAboveTheLists(alerts()[0])).toBe(true);
+    // Its words are right after the status, which says nothing.
+    expect(status.isConnected).toBe(true);
+    expect(page.getByText(t("companies.left", { company: COMPANY_D.name })).elements()).toEqual([]);
+    await search().fill("My");
+    await leaveFrom(all(), COMPANY_B);
+    await expect.poll(() => status.textContent).toBe(t("companies.left", { company: COMPANY_B.name }));
+    expect(alerts()).toEqual([]);
+  });
+
+  it.each(["is refused", "fails"] as const)("keeps a leave's confirmation when a click on a row starts no choice, since one runs, and when that one %s", async (end) => {
+    const server = madeUpServer(FOUR);
+    await open(server, "/companies");
+    await buttonIn(all(), COMPANY_C).click();
+    await leaveFrom(all(), COMPANY_D);
+    await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    const status = confirmation(COMPANY_D).element();
+    await buttonIn(all(), COMPANY_B).click();
+    await settle();
+    expect(server.choices).toHaveLength(1);
+    await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    // Each text that the status has from now on: a screen reader may not have said the first one yet.
+    const texts: (string | null)[] = [];
+    const watch = new MutationObserver(() => {
+      texts.push(status.textContent);
+    });
+    watch.observe(status, { childList: true, characterData: true, subtree: true });
+    onTestFinished(() => {
+      watch.disconnect();
+    });
+    if (end === "is refused") {
+      server.choices[0]?.refuse();
+    } else {
+      server.choices[0]?.fail();
+    }
+    await expect.element(rowIn(all(), COMPANY_C).getByRole("alert").getByText(end === "is refused" ? t("companies.not-available") : t("companies.choose-failed"))).toBeVisible();
+    await settle();
+    await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    expect(confirmation(COMPANY_D).element()).toBe(status);
+    expect(texts).toEqual([]);
+  });
+
+  it.each(
+    ORDERS.flatMap(([name, order]) => (["at once", "once the browser, which was offline as the search ended, is online again"] as const).map((when) => [name, when, order] as const)),
+  )("that says that the person is not in the company any more stays above the lists, and is heard there once, when a search that took its row away ends, and Senaste, not read again yet, still has the row (#299): %s, which are read %s", async (_order, when, order) => {
+    const server = madeUpServer(FOUR, [COMPANY, COMPANY_D, COMPANY_C]);
+    await open(server, "/companies");
+    await buttonIn(recent(), COMPANY_C).click();
+    server.lose(COMPANY_C);
+    server.choices[0]?.refuse();
+    await expect.element(rowIn(recent(), COMPANY_C).getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    const heard = said();
+    await search().fill("My");
+    await expect.poll(() => standsAboveTheLists(alerts()[0])).toBe(true);
+    const [refused] = alerts();
+    const holds = { recent: deferred<undefined>(), all: deferred<undefined>() };
+    server.lists.recent = holds.recent.promise;
+    server.lists.all = holds.all.promise;
+    if (when !== "at once") {
+      goOffline();
+    }
+    await search().fill("");
+    await expect.element(buttonIn(recent(), COMPANY_C)).toBeVisible();
+    if (when !== "at once") {
+      await settle();
+      expect(alerts()).toEqual([refused]);
+      expect(standsAboveTheLists(refused)).toBe(true);
+      goOnline();
+    }
+    for (const list of order) {
+      await settle();
+      expect(alerts()).toEqual([refused]);
+      holds[list].resolve(undefined);
+    }
+    await expect.poll(() => page.getByRole("button", { name: starting(COMPANY_C.name) }).elements().length).toBe(0);
+    await settle();
+    expect(alerts()).toEqual([refused]);
+    expect(standsAboveTheLists(refused)).toBe(true);
+    expect(heard).toEqual([refused]);
+    // With no leave the refusal stays, and the next one ends it.
+    delete server.lists.recent;
+    delete server.lists.all;
+    await leaveFrom(all(), COMPANY_D);
+    await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    expect(alerts()).toEqual([]);
+  });
+
+  it("that says that the person is not in the company any more goes from above the lists to the company's row when a new search finds it, since the person has got the company back", async () => {
+    // The lists hold C all the while: as the server refuses the choice, the person is not in it.
+    const server = madeUpServer(FOUR, [COMPANY, COMPANY_D, COMPANY_C]);
+    await open(server, "/companies");
+    await buttonIn(recent(), COMPANY_C).click();
+    server.choices[0]?.refuse();
+    await expect.element(rowIn(recent(), COMPANY_C).getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    await search().fill("My");
+    await expect.poll(() => standsAboveTheLists(alerts()[0])).toBe(true);
+    await search().fill("Nummer");
+    await expect.element(rowIn(all(), COMPANY_C).getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    expect(alerts()).toHaveLength(1);
+  });
+
+  it.each(["is taken", "is refused"] as const)("that says that the person is not in the company any more stays above the lists when a leave that ran before it showed %s, and ends with the next leave (#299)", async (end) => {
+    const server = madeUpServer(FOUR, [COMPANY, COMPANY_D, COMPANY_C]);
+    await open(server, "/companies");
+    await buttonIn(recent(), COMPANY_C).click();
+    await search().fill("Nummer");
+    await expect.poll(() => recent().elements().length).toBe(0);
+    await expect.element(buttonIn(all(), COMPANY_D)).toBeVisible();
+    const hold = deferred<undefined>();
+    server.holdLeaves(hold.promise);
+    server.lose(COMPANY_C);
+    await leaveFrom(all(), COMPANY_D);
+    const heard = said();
+    server.choices[0]?.refuse();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    await search().fill(COMPANY_D.name);
+    await expect.poll(() => buttonIn(all(), COMPANY_C).elements().length).toBe(0);
+    await expect.poll(() => standsAboveTheLists(alerts()[0])).toBe(true);
+    const [refused] = alerts();
+    server.refuseLeaves(end === "is refused");
+    hold.resolve(undefined);
+    if (end === "is taken") {
+      await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    } else {
+      await expect.element(rowIn(all(), COMPANY_D).getByRole("alert")).toHaveTextContent(t("problem.last-system-administrator"));
+    }
+    await settle();
+    expect(alerts()[0]).toBe(refused);
+    expect(refused?.isConnected).toBe(true);
+    expect(heard.at(-1)).toBe(alerts().at(-1));
+    // A leave that starts now ends it as its confirmation comes, and not before: not while it runs, nor when it is refused.
+    const next = deferred<undefined>();
+    server.holdLeaves(next.promise);
+    server.refuseLeaves();
+    await search().fill("My");
+    await expect.poll(() => buttonIn(all(), COMPANY_D).elements().length).toBe(0);
+    expect(standsAboveTheLists(alerts()[0])).toBe(true);
+    await leaveFrom(all(), COMPANY_B);
+    await settle();
+    expect(alerts()).toEqual([refused]);
+    next.resolve(undefined);
+    await expect.element(rowIn(all(), COMPANY_B).getByRole("alert")).toHaveTextContent(t("problem.last-system-administrator"));
+    await settle();
+    expect(alerts()[0]).toBe(refused);
+    expect(standsAboveTheLists(refused)).toBe(true);
+    server.refuseLeaves(false);
+    server.holdLeaves();
+    await leaveFrom(all(), COMPANY_B);
+    await expect.element(confirmation(COMPANY_B)).toBeVisible();
+    expect(alerts()).toEqual([]);
+  });
+
+  it.each(ORDERS)("that says that the person is not in the company any more goes above the lists, and stays there, when a leave that ran before it showed under its row succeeds, and the lists, read again, have no row of the company (#299): %s", async (_order, order) => {
+    const server = madeUpServer(FOUR, [COMPANY, COMPANY_D, COMPANY_C]);
+    await open(server, "/companies");
+    await buttonIn(recent(), COMPANY_C).click();
+    server.lose(COMPANY_C);
+    const hold = deferred<undefined>();
+    server.holdLeaves(hold.promise);
+    await leaveFrom(all(), COMPANY_D);
+    server.choices[0]?.refuse();
+    await expect.element(rowIn(recent(), COMPANY_C).getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    const heard = said();
+    const holds = { recent: deferred<undefined>(), all: deferred<undefined>() };
+    server.lists.recent = holds.recent.promise;
+    server.lists.all = holds.all.promise;
+    hold.resolve(undefined);
+    await expect.element(confirmation(COMPANY_D)).toBeVisible();
+    for (const list of order) {
+      await settle();
+      holds[list].resolve(undefined);
+    }
+    await expect.poll(() => page.getByRole("button", { name: starting(COMPANY_C.name) }).elements().length).toBe(0);
+    await expect.element(page.getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    await settle();
+    expect(standsAboveTheLists(alerts()[0])).toBe(true);
+    expect(heard).toEqual(alerts());
+    expect(heard).toHaveLength(1);
+    // The next leave ends it.
+    server.holdLeaves();
+    await leaveFrom(all(), COMPANY_B);
+    await expect.element(confirmation(COMPANY_B)).toBeVisible();
+    expect(alerts()).toEqual([]);
   });
 
   it("that says that the person is not in the company any more comes under no leave's confirmation when a search hides its row before the lists have been read since", async () => {

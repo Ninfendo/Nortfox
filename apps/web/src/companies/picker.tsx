@@ -46,9 +46,19 @@
 // or searches: a screen reader reads each new place anew, so a list that comes
 // later moves it nowhere. A refusal that says that the person is not in the
 // company any more shows also when its row went before it came. Once it has
-// shown, it ends with the company's rows, since the lists, read again, have
-// none and say the same; and above the lists, where it names no company, with
-// the next leave, whose confirmation stands right there.
+// shown, it ends with the next leave that starts, once that one succeeds: above
+// the lists at once, where it names no company and the leave's confirmation
+// stands right there; and under a row when the lists, read again, have no row
+// of the company and say the same. Any other leave ends nothing, so nobody
+// misses the refusal, which goes above the lists when its row goes. It stays
+// there when a search ends, though the rows from before the search may hold one
+// of the company until the lists have been read again: also while the browser
+// is offline, and those reads wait, for as long as they do. The confirmation of
+// a leave goes when the person's next choice starts, so no
+// search brings a refusal of that choice under it. A leave that ends after the
+// choice started, before its refusal has come or while it shows, confirms all
+// the same: then the refusal can stand right under the words about another
+// company, also with no search.
 
 import type { CompanyChoice, CompanySummary } from "@nortfox/client";
 import { FieldError, Input, Spinner } from "@nortfox/ui";
@@ -88,12 +98,16 @@ export interface UsedRow {
   readonly failure: ReactNode;
   /** Given when what went wrong is that the person is not in the company any more, which lists with no row of it say too: runs once that refusal has shown and is over. None while the pick runs again. */
   readonly onGone: (() => void) | undefined;
+  /** How many leaves the person has started on the page. */
+  readonly leaves: number;
 }
 
 /** A company that the person left on the page, and the row that they left it from. */
 export interface LeftCompany {
   readonly company: CompanySummary;
   readonly from: PickerRow | undefined;
+  /** Its place among the leaves that the person has started on the page: 1 for the first. */
+  readonly leave: number;
 }
 
 export interface CompanyPickerProps {
@@ -111,8 +125,10 @@ export interface CompanyPickerProps {
   readonly partsOf?: ((row: PickerRow, isUsed: boolean) => RowParts) | undefined;
   /** The row that the person picked last, for what went wrong there: the picker finds its place, also when the row has gone. */
   readonly used?: UsedRow | undefined;
-  /** The companies that the person has left on the page, the last one last: their rows are gone, and a status names the last. None where a person cannot leave one. */
+  /** The companies that the person has left on the page, the last one last: their rows are gone. None where a person cannot leave one. */
   readonly left?: readonly LeftCompany[] | undefined;
+  /** Whether a status names the last of them: until the person's next choice. */
+  readonly confirms?: boolean | undefined;
 }
 
 /** The place of a company with no row on the page: no row has this key. */
@@ -129,7 +145,7 @@ interface Place {
   readonly query: string | undefined;
   readonly key: string;
   readonly picks: number;
-  /** How many companies the person had left on the page when a refusal with an `onGone` first showed; none while none has. */
+  /** How many leaves the person had started on the page when a refusal with an `onGone` first showed; none while none has. */
   readonly shownAfter: number | undefined;
 }
 
@@ -141,10 +157,12 @@ interface ShownLists {
   readonly loading: boolean;
   /** Whether a list that has answered is read again. */
   readonly readAgain: boolean;
+  /** Whether such a read waits for the connection. */
+  readonly paused: boolean;
   /** Whether the lists' failure stands in their place, so they show no row. */
   readonly failed: boolean;
-  /** How many companies the person has left on the page. */
-  readonly leaves: number;
+  /** The place of the last leave that succeeded among those that the person has started on the page; 0 while none has. */
+  readonly lastLeave: number;
 }
 
 /**
@@ -153,13 +171,14 @@ interface ShownLists {
  * itself; else, once the lists have come, the company's row in the other
  * list, or above them. While a search loads, what stands above the lists
  * stays, and what stood at a row has gone with it. While the lists are read
- * again, what stood at a row that has gone waits for the other list. A
- * refusal that says that the person is not in the company any more ends once
- * it has shown: when the lists, read again, have no row of the company, for
- * which it waits for lists that failed too, and above the lists when the
- * person leaves another company, whose confirmation stands right there.
+ * again, what stood at a row that has gone waits for the other list, and a
+ * refusal that says that the person is not in the company any more, once it
+ * has shown, for lists that failed too. Above the lists that refusal stays
+ * while they are read again after a search, or wait for the connection to be,
+ * whatever rows they show meanwhile, and it has no place there any more once a
+ * leave that started after it had shown has succeeded.
  */
-function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, readAgain, failed, leaves }: ShownLists, was: Place | undefined): Place {
+function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, readAgain, paused, failed, lastLeave }: ShownLists, was: Place | undefined): Place {
   const has = (at: string | undefined) => rows.some((row) => row.key === at);
   const kept = was?.key === key && was.picks === picks ? was : undefined;
   const shown = kept?.shownAfter;
@@ -175,17 +194,21 @@ function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, rea
     if (here && (kept.at === ABOVE_LISTS || has(kept.at) || loading || readAgain || (shown !== undefined && failed))) {
       return kept.at;
     }
+    // The search has changed, and its rows may be from before the refusal.
+    if (kept?.at === ABOVE_LISTS && shown !== undefined && (readAgain || paused)) {
+      return ABOVE_LISTS;
+    }
     const row = has(key) ? key : rows.find(({ choice }) => choice.company.id === companyId)?.key;
-    return row ?? (here && shown !== undefined ? ENDED : ABOVE_LISTS);
+    return row ?? ABOVE_LISTS;
   };
   const found = next();
-  const at = found === ABOVE_LISTS && shown !== undefined && leaves > shown ? ENDED : found;
+  const at = found === ABOVE_LISTS && shown !== undefined && lastLeave > shown ? ENDED : found;
   const of = loads ? undefined : query;
   // The same object while nothing changes, since the picker keeps it as it renders.
   return kept !== undefined && kept.at === at && kept.query === of ? kept : { at, query: of, key, picks, shownAfter: shown };
 }
 
-export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, partsOf, used, left }: CompanyPickerProps) {
+export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, partsOf, used, left, confirms }: CompanyPickerProps) {
   const texts = useTexts();
   const { t } = texts;
   const { online } = useOnline();
@@ -281,7 +304,6 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
   const [lastPlace, setPlace] = useState<Place | undefined>(undefined);
   const failed = listFailure !== undefined;
   const onPage = failed ? [] : rows;
-  const leaves = left?.length ?? 0;
   const place =
     used &&
     placeOf(
@@ -291,8 +313,9 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
         query,
         loading: pages.isPending || (!searching && recent.isPending),
         readAgain: pages.isRefetching || (!searching && recent.isRefetching),
+        paused: pages.isPaused || (!searching && recent.isPaused),
         failed,
-        leaves,
+        lastLeave: lastLeft?.leave ?? 0,
       },
       lastPlace,
     );
@@ -303,7 +326,7 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
   const showsFirst = used?.onGone !== undefined && place?.shownAfter === undefined && (place?.at === ABOVE_LISTS || onPage.some((row) => row.key === place?.at));
   useEffect(() => {
     if (showsFirst) {
-      setPlace((was) => was && { ...was, shownAfter: leaves });
+      setPlace((was) => was && { ...was, shownAfter: used.leaves });
     }
   }, [showsFirst]);
   const ended = place?.at === ENDED;
@@ -464,7 +487,7 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
       )}
       {left !== undefined && (
         <p role="status" className="text-sm text-muted-foreground wrap-anywhere">
-          {lastLeft !== undefined && t("companies.left", { company: lastLeft.company.name })}
+          {confirms === true && lastLeft !== undefined && t("companies.left", { company: lastLeft.company.name })}
         </p>
       )}
       {reason !== undefined && (

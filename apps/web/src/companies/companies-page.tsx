@@ -22,7 +22,8 @@
 // under the company's row in the other list, or above the lists when the
 // page shows no row of the company (picker.tsx), and its "Försök igen" sends
 // the same choice from there. It goes with a company that the person leaves
-// (choose.tsx). A second choice while
+// (choose.tsx). The confirmation of a leave goes when the next choice starts.
+// A second choice while
 // one runs starts nothing and hides no failure, and so does a second leave;
 // a choice and a leave may run at once, each failure under its own row.
 // While one runs, its row, or the row's menu button, is busy with a
@@ -132,15 +133,30 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     },
     [go, chose],
   );
-  const { choice, choose, replace, forget } = useChoose("picker", onChosen);
+  const { choice, choose, change, owner } = useChoose("picker", onChosen);
+  /** The person is not in the company any more: the tab keeps no choice of it, of any kind of list. */
+  const forget = useCallback(
+    (companyId: string) => {
+      change(
+        (one) => one.choice.companyId === companyId,
+        () => undefined,
+      );
+    },
+    [change],
+  );
   const [left, setLeft] = useState<readonly LeftCompany[]>([]);
-  // The row whose leave the person chose last, where focus goes once that leave has taken it away.
-  const leftFrom = useRef<PickerRow | undefined>(undefined);
+  // Whether the page confirms the last leave: no choice has started since.
+  const [confirms, setConfirms] = useState(false);
+  // How many leaves have started on the page; and the row whose leave the person chose last, where focus goes once that
+  // leave has taken it away, with its place among them.
+  const [leaves, setLeaves] = useState(0);
+  const leftFrom = useRef<Pick<LeftCompany, "from" | "leave">>({ from: undefined, leave: 0 });
   // The session is read after each leave (leave.tsx): when the leave ended it, the login page follows.
   const onLeft = useCallback(
     (company: CompanySummary) => {
       const from = leftFrom.current;
-      setLeft((was) => [...was, { company, from }]);
+      setLeft((was) => [...was, { company, ...from }]);
+      setConfirms(true);
       forget(company.id);
       void cache.invalidateQueries({ queryKey: ["companies"] });
     },
@@ -152,6 +168,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   const startChoice = (companyId: string, at: string | undefined): boolean => {
     const started = choose(companyId, undefined, at);
     if (started) {
+      setConfirms(false);
       setActed((was) => ({ ...was, last: "choose" }));
     }
     return started;
@@ -189,13 +206,19 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
                   forget(choice.companyId);
                 }
               : undefined,
+          leaves,
         };
   const startLeave = (row: PickerRow, choseHere: boolean) => {
     if (leave(row.choice.company, row.key)) {
-      leftFrom.current = row;
+      leftFrom.current = { from: row, leave: leaves + 1 };
+      setLeaves(leaves + 1);
       setActed((was) => ({ ...was, leave: row.key, last: "leave" }));
       if (choseHere) {
-        replace();
+        // The leave takes the place of the choice's failure, also of one that is still to come.
+        change(
+          (one) => one.owner === owner,
+          (one) => ({ ...one, replaced: true, choice: { ...one.choice, failure: undefined } }),
+        );
       }
     }
   };
@@ -231,5 +254,5 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
             ),
     };
   };
-  return <CompanyPicker heading={heading} onPick={pick} partsOf={partsOf} used={used} left={left} none={<p>{t("companies.none")}</p>} />;
+  return <CompanyPicker heading={heading} onPick={pick} partsOf={partsOf} used={used} left={left} confirms={confirms} none={<p>{t("companies.none")}</p>} />;
 }
