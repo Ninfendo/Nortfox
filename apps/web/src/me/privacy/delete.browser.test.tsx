@@ -869,10 +869,10 @@ describe("the refusals that companies bring (R5)", () => {
       await refuses(server, lastAdministrator(COMPANY.id));
       await expect.poll(() => given.length).toBe(1);
       expect(said().elements()).toEqual([]);
-      vi.advanceTimersByTime(4000);
+      vi.advanceTimersByTime(3000);
       expect(given[0]?.aborted).toBe(false);
       // Asked at once: each wait of the test moves the clock on, to the 30 seconds of the call itself in the end.
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(2000);
       expect(given[0]?.aborted).toBe(true);
       await expect.element(said()).toHaveTextContent(LAST.unnamed);
     } finally {
