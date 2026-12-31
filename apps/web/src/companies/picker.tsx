@@ -52,8 +52,9 @@
 // of the company and say the same. Any other leave ends nothing, so nobody
 // misses the refusal, which goes above the lists when its row goes. It stays
 // there when a search ends, though the rows from before the search may hold one
-// of the company until the lists have been read again. The confirmation of a
-// leave goes when the person's next choice starts, so no
+// of the company until the lists have been read again: also while the browser
+// is offline, and those reads wait, for as long as they do. The confirmation of
+// a leave goes when the person's next choice starts, so no
 // search brings a refusal of that choice under it. A leave that ends after the
 // choice started, before its refusal has come or while it shows, confirms all
 // the same: then the refusal can stand right under the words about another
@@ -156,6 +157,8 @@ interface ShownLists {
   readonly loading: boolean;
   /** Whether a list that has answered is read again. */
   readonly readAgain: boolean;
+  /** Whether such a read waits for the connection. */
+  readonly paused: boolean;
   /** Whether the lists' failure stands in their place, so they show no row. */
   readonly failed: boolean;
   /** The place of the last leave that succeeded among those that the person has started on the page; 0 while none has. */
@@ -171,11 +174,11 @@ interface ShownLists {
  * again, what stood at a row that has gone waits for the other list, and a
  * refusal that says that the person is not in the company any more, once it
  * has shown, for lists that failed too. Above the lists that refusal stays
- * while they are read again after a search, whatever rows they show meanwhile,
- * and it has no place there any more once a leave that started after it had
- * shown has succeeded.
+ * while they are read again after a search, or wait for the connection to be,
+ * whatever rows they show meanwhile, and it has no place there any more once a
+ * leave that started after it had shown has succeeded.
  */
-function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, readAgain, failed, lastLeave }: ShownLists, was: Place | undefined): Place {
+function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, readAgain, paused, failed, lastLeave }: ShownLists, was: Place | undefined): Place {
   const has = (at: string | undefined) => rows.some((row) => row.key === at);
   const kept = was?.key === key && was.picks === picks ? was : undefined;
   const shown = kept?.shownAfter;
@@ -192,7 +195,7 @@ function placeOf({ key, companyId, picks }: UsedRow, { rows, query, loading, rea
       return kept.at;
     }
     // The search has changed, and its rows may be from before the refusal.
-    if (kept?.at === ABOVE_LISTS && shown !== undefined && readAgain) {
+    if (kept?.at === ABOVE_LISTS && shown !== undefined && (readAgain || paused)) {
       return ABOVE_LISTS;
     }
     const row = has(key) ? key : rows.find(({ choice }) => choice.company.id === companyId)?.key;
@@ -310,6 +313,7 @@ export function CompanyPicker({ heading, onPick, none, above, autoFocus = true, 
         query,
         loading: pages.isPending || (!searching && recent.isPending),
         readAgain: pages.isRefetching || (!searching && recent.isRefetching),
+        paused: pages.isPaused || (!searching && recent.isPaused),
         failed,
         lastLeave: lastLeft?.leave ?? 0,
       },

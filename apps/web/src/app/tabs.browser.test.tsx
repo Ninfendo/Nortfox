@@ -894,6 +894,35 @@ describe("the other tabs", () => {
     other.close();
   });
 
+  it("makes a read again that began before the answer to an earlier choice, which the tab drops, so the other tabs do not take the idle time of the old company after that of the new one (issue #208)", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const [first, second] = [deferred<Session>(), deferred<Session>()];
+    const answers = [first, second];
+    const { getSession } = await renderTab(answer, () => (answers.shift() ?? first).promise);
+    const other = anotherTab();
+    const list = () => ({ chosen: () => undefined });
+    choose?.(COMPANY_B.id, list());
+    choose?.(COMPANY_C.id, list());
+    // "Fortsätt" of the idle warning reads at once, also while a choice runs.
+    const kept = api?.keep();
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    first.resolve({ ...SESSION_IN_B, idleTimeout: 480 });
+    await expect.poll(() => other.idleTimes).toEqual([480]);
+    held[0]?.resolve(SESSION_IN_COMPANY);
+    expect(await kept).toBeUndefined();
+    await pause();
+    expect(other.idleTimes).toEqual([480]);
+    second.reject(refusal(422, "company-not-available", "Made-up detail."));
+    await expect.poll(() => getSession.mock.calls.length).toBe(3);
+    held[1]?.resolve({ ...SESSION_IN_B, idleTimeout: 480 });
+    await expect.poll(() => other.idleTimes).toEqual([480, 480]);
+    // One choice, whose answer they heard of at once.
+    expect(other.heard).toEqual([{ news: "company" }]);
+    await pause();
+    expect(getSession).toHaveBeenCalledTimes(3);
+    other.close();
+  });
+
   it("tells the other tabs of a sign-in, a choice and a logout, and never hears its own news", async () => {
     let signedIn = false;
     const { getSession } = await renderTab(() => (signedIn ? Promise.resolve(SESSION) : Promise.reject(SIGNED_OUT())), () => Promise.resolve(SESSION_IN_B));

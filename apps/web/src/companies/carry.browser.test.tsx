@@ -23,7 +23,7 @@
 // more, once it has shown and is over: the person has left another company
 // since, by a leave that started after it had shown, and the refusal stood above
 // the lists, or the lists say so too. That refusal goes back to no row that a
-// search which ends shows from before it. The confirmation of a leave from
+// search which ends shows from before it, also while the browser is offline. The confirmation of a leave from
 // before a choice goes as the choice starts, so no search brings a refusal of
 // it under that, and stays when a choice that ran already ends. The first tests
 // of the carry are in switch.browser.test.tsx. The companies are made up, and so is
@@ -49,6 +49,7 @@ import {
   meIn,
   refusal,
 } from "../../test/fake-client.ts";
+import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSearchWait } from "../../test/search-wait.ts";
 import { renderSession } from "../../test/session-probe.tsx";
@@ -266,6 +267,7 @@ const { companies: companiesFile } = pageFiles;
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
   pageFiles.companies = companiesFile;
   await page.viewport(1280, 800);
 });
@@ -1338,7 +1340,9 @@ describe("the place of a choice's failure on the picker's page when its row has 
     expect(texts).toEqual([]);
   });
 
-  it.each(ORDERS)("that says that the person is not in the company any more stays above the lists, and is heard there once, when a search that took its row away ends, and Senaste, not read again yet, still has the row (#299): %s", async (_order, order) => {
+  it.each(
+    ORDERS.flatMap(([name, order]) => (["at once", "once the browser, which was offline as the search ended, is online again"] as const).map((when) => [name, when, order] as const)),
+  )("that says that the person is not in the company any more stays above the lists, and is heard there once, when a search that took its row away ends, and Senaste, not read again yet, still has the row (#299): %s, which are read %s", async (_order, when, order) => {
     const server = madeUpServer(FOUR, [COMPANY, COMPANY_D, COMPANY_C]);
     await open(server, "/companies");
     await buttonIn(recent(), COMPANY_C).click();
@@ -1352,8 +1356,17 @@ describe("the place of a choice's failure on the picker's page when its row has 
     const holds = { recent: deferred<undefined>(), all: deferred<undefined>() };
     server.lists.recent = holds.recent.promise;
     server.lists.all = holds.all.promise;
+    if (when !== "at once") {
+      goOffline();
+    }
     await search().fill("");
     await expect.element(buttonIn(recent(), COMPANY_C)).toBeVisible();
+    if (when !== "at once") {
+      await settle();
+      expect(alerts()).toEqual([refused]);
+      expect(standsAboveTheLists(refused)).toBe(true);
+      goOnline();
+    }
     for (const list of order) {
       await settle();
       expect(alerts()).toEqual([refused]);

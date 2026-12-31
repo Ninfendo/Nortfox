@@ -41,15 +41,11 @@
 // first after the move, also when its file comes later, shows the later
 // choice's failure when a list of its kind made the choice, and "Försök
 // igen" sends its key. On the picker's page the row that the person used may
-// have gone by then (companies-page.tsx). An earlier choice that still runs
-// counts as taken too, when a third one, of its company, moves the tab: so
-// the order of their answers changes nothing, nor does a read of the session
-// that answers before the page has drawn the move (session.tsx). An earlier
-// one that got no answer, which the server may take late, brings a move only
-// by a read that a choice waits for: its own, or that of a later choice with
-// no answer. Once those have answered, or the server has taken a later choice,
-// another tab may choose its company, and no failure comes along
-// (Started.over). The other kind's choice is left behind, and so are both when
+// have gone by then (companies-page.tsx). One rule says which earlier choices
+// count for that, and until when (Started). So the order of the answers changes
+// nothing, nor does a read of the session that answers before the page has
+// drawn the move (session.tsx), and no failure turns up much later, when another
+// tab chooses the company. The other kind's choice is left behind, and so are both when
 // the tab moves on a page with no list, such as Hantera NortFox ID: no list that
 // opens later shows them. When a third choice brings the move while the later
 // choice still runs, the new mount takes its key over only once it has failed:
@@ -124,16 +120,28 @@ export type ChooserName = "switcher" | "picker";
 
 const NAMES: readonly ChooserName[] = ["switcher", "picker"];
 
-/** A choice as the tab's later ones see it. */
+/**
+ * A choice as the tab's later ones see it. When the tab moves to the company
+ * of an earlier choice that counts, a later one's failure comes along. The rule:
+ * an earlier choice counts while its call runs, and then until the tab next
+ * learns where the session works: from a read once the choices have ended, or
+ * from the answer of a later choice, which it takes. When that is its company,
+ * the move is its own, this once. It ends sooner when the server refuses it,
+ * and, if it got no answer, when the server answers another choice of its
+ * company: the move is that one's then. After that it is over, so no failure
+ * turns up much later.
+ * One thing more: the server may take a choice with no answer late, after that
+ * read. So it counts once more for a later choice that got no answer either, at
+ * the read which that one waits for, until the tab has taken another choice.
+ * For a later choice that was refused it does not: no read waits for that one,
+ * and the move could as well be another tab's. So that refusal stays behind.
+ */
 interface Started {
   /** The company that the server may take by it. */
   readonly to: string;
-  /**
-   * Whether no move of the tab is this choice's any more. None while its call
-   * runs. True once the server refused it. False once it got no answer; then
-   * true when the server took a later one, and at each read of the session
-   * that answers, unless the read finds its company: that move is its own.
-   */
+  /** Whether the server may still take it late: its call got no answer, and the server has taken no later choice since. Not once the server has taken or refused it. None while the call runs. */
+  late?: boolean;
+  /** Whether it counts no more. */
   over?: boolean;
 }
 
@@ -147,7 +155,7 @@ interface Kept {
   readonly started: Started;
   /** The mount of the list that shows it. */
   readonly owner: object;
-  /** The earlier choices that the server may take after this one started: a move of the tab to the company of one may be theirs. */
+  /** The earlier choices that were live when this one started: a move of the tab to the company of one that counts is that one's. */
   readonly earlier: readonly Started[];
   /** Whether the tab moved to one of them, and the list that the move brings has not mounted yet: it takes the choice over, if it is of the same kind. */
   readonly carried: boolean;
@@ -167,7 +175,7 @@ type ChangeKept = (which: (one: Kept, name: ChooserName) => boolean, update: (on
 
 interface TabChoices {
   readonly kept: KeptChoices;
-  /** The choices that the server may take: those whose calls run, and those that got no answer. A new one for each person and after each logout. */
+  /** The choices that the next one has before it, but for those that have had their move. A new one for each person and after each logout. */
   readonly live: Set<Started>;
   /** Keeps the choice that started last of a kind of list, made from the one before it. */
   readonly keep: (name: ChooserName, make: (was: Kept | undefined) => Kept) => void;
@@ -216,7 +224,7 @@ export function ChoicesProvider({ children }: { readonly children: ReactNode }) 
           was,
           () => true,
           // A choice of the company that the tab moves to would show a failure where the tab works in it.
-          (one) => ({ ...one, earlier: [], carried: lists > 0 && one.choice.companyId !== company && one.earlier.some(({ to, over }) => to === company && over !== true) }),
+          (one) => ({ ...one, earlier: [], carried: lists > 0 && one.choice.companyId !== company && one.earlier.some(({ to, over }) => to === company && !over) }),
         )),
       live,
       company,
@@ -306,59 +314,59 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
       };
       /** Only the state of the choice that started last shows. */
       const isMine = (one: Kept) => one.started === mine;
-      /** Each choice with no answer is over: all of them once a later one is taken, and else those whose company is not the one that a read has found. */
-      const settle = (found?: string) => {
+      /**
+       * The session works, or has worked, in the company `found`. A read that says so, and an answer that the tab takes,
+       * end `all` choices whose calls have ended, but for a move there now. An answer that the tab drops ends only those of
+       * its company that got none. When this choice is the `last` one that the server took, a move there is this one's, and
+       * not that of one with no answer; and it takes none of those late.
+       */
+      const settle = (found: string | undefined, last: boolean, all: boolean) => {
         for (const one of live) {
-          if (one.over !== undefined) {
-            one.over = one.to !== found;
-            if (!one.over || found === undefined) {
+          if (one.late !== undefined && (all || (one.late && one.to === found))) {
+            one.over ||= one.to !== found || (last && one.late);
+            one.late &&= !last;
+            // It has had its move. One that is over may stay: it counts for no choice.
+            if (one.to === found) {
               live.delete(one);
             }
           }
         }
       };
-      /** The server took the choice, as its answer says, or a read of the session after a call with no answer. */
-      const taken = (session: Session) => {
-        live.delete(mine);
+      /** The server took the choice, as its answer says, or as a `read` of the session since its call ended says. */
+      const taken = (session: Session, read: boolean) => {
+        const current = started.current();
         writes.delete(companyId);
         change(isMine, () => undefined);
-        if (started.current()) {
-          // The move is this choice's, and not that of an earlier one that got no answer.
-          settle();
+        settle(companyId, current || !read, current || read);
+        if (current) {
           list?.chosen();
           onChosen(session);
-        } else {
-          // An earlier try of the company that got no answer is over with this one: no choice that starts from now on counts it.
-          for (const one of earlier) {
-            if (one.to === companyId && one.over !== undefined) {
-              live.delete(one);
-            }
-          }
         }
       };
-      /** A read of the session has answered since the choice failed. */
+      /** A read of the session has answered since the choice ended, with no answer or with one that the tab dropped. */
       const told = (session: Session) => {
-        const found = session.company?.id ?? "";
+        const found = session.company?.id;
         if (found === companyId) {
-          taken(session);
+          taken(session, true);
         } else {
-          settle(found);
+          // The server may have taken an earlier one late, which counts once more, for this one alone.
+          change(isMine, (was) => ({ ...was, earlier: was.earlier.map((one) => (one.late && one.to === found ? { to: found } : one)) }));
+          settle(found, false, true);
         }
       };
       write.run().then(
         (session) => {
           end();
-          taken(session);
+          mine.late = false;
+          taken(session, false);
           started.done(session, told, false);
         },
         (error: unknown) => {
           end();
           const failure = failureOf(error);
           const unanswered = isUnanswered(failure);
+          mine.late = unanswered;
           mine.over = !unanswered;
-          if (mine.over) {
-            live.delete(mine);
-          }
           change(isMine, (was) => ({
             ...was,
             choice: { ...was.choice, running: false, failure: was.replaced ? undefined : failureAfter(was.choice.failure, failure) },

@@ -39,10 +39,14 @@
 // that read fails, the page stays as it is, and the next read tells the
 // choice: the tab makes none by itself until the browser, which was offline,
 // is online again. Of two choices of the same company that wait so, the later
-// one hears it, whichever failed first. When the server answered one of the
-// two, the other tabs have heard of the company already, and that read tells
-// them nothing more. A read may answer before the page has
-// drawn the picker's move (startTransition) to the company that it finds. What
+// one hears it, whichever failed first. The other tabs hear of the company
+// each time that such a read finds it, with the idle time first, also when the
+// answer to another choice of it has told them already: the session may have
+// worked in another company in between, which this tab cannot know. Hearing it
+// twice costs each of them one read, and silence would leave them in the wrong
+// company. An earlier choice whose answer the tab dropped waits for the read
+// behind both too, which says which of them moved the tab (choose.tsx). A read
+// may answer before the page has drawn the picker's move (startTransition) to the company that it finds. What
 // it says comes on the page with the move: before it, the picker's page would
 // show in the new company. A choice of the company that the page
 // shows keeps its key and its cache, but the server took the permissions
@@ -204,12 +208,13 @@ export interface Choosing {
    * `unanswered` says that the call got no answer, so that the server may
    * have taken the choice: the session is read once, and `told` gets it
    * before the page does. When it works in the choice's company, the other
-   * tabs hear of it, unless they have heard of that company already since
-   * the choice started, by the answer to another choice of it; and when the
-   * choice is `current`, `told` gives it to chose(), and the read changes
-   * nothing more. A refusal says nothing of an earlier try of the same
-   * company that got no answer: when that try still waits for a read, `told`
-   * hears it instead.
+   * tabs hear of it; and when the choice is `current`, `told` gives it to
+   * chose(), and the read changes nothing more. A refusal says nothing of an
+   * earlier try of the same company that got no answer: when that try still
+   * waits for a read, `told` hears it instead. After an answer that a later
+   * choice made the tab drop, `told` hears the read behind both. When a read
+   * finds the company of a choice with no answer, it tells that one alone,
+   * which speaks for them all.
    */
   readonly done: (took: Session | undefined, told: (session: Session) => void, unanswered: boolean) => void;
 }
@@ -349,11 +354,9 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const ends = useRef(0);
   const [logouts, setLogouts] = useState(0);
   // The choices whose calls got no answer, by their companies: the start of the last one of each, and what hears where the
-  // session works. Until a read that began after them has answered.
-  const waits = useRef(new Map<string, readonly [number, (session: Session) => void]>());
-  // The company that this tab told the others of last, with no news from them since, and how many choices had started by
-  // then. A read that finds that company for one of those choices has nothing to tell them.
-  const heard = useRef<Readonly<Record<string, number>>>({});
+  // session works. Until a read that began after them has answered. The last choice whose answer the tab dropped waits
+  // here too, under no company, since the other tabs have heard of it.
+  const waits = useRef(new Map<string | undefined, readonly [number, (session: Session) => void]>());
   // Each change of the person's own data that the tab took from updateMe's
   // answer, and each change or choice of company that got no answer. A
   // read's answer that comes after one may be from before it: the read is
@@ -423,8 +426,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   }, [userChanged]);
   const reads = useMemo(() => {
     /** Tells the other tabs of a choice of the company that the server took: the idle time there, which a frozen tab needs before it can read the session, and the news. */
-    const tellChoice = (companyId: string, { idleTimeout }: Session) => {
-      heard.current = { [companyId]: starts.current };
+    const tellChoice = ({ idleTimeout }: Session) => {
       tabs.current?.tellIdleTimeout(idleTimeout);
       tabs.current?.tell("company");
     };
@@ -463,13 +465,16 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         return failure;
       }
       if (sets.current === at.sets && next?.status === "signed-in") {
-        // The read tells each choice with no answer, once. The last choice takes the session itself (chose), and so sets it.
+        // The read tells the choice of the company that it finds, or else each choice that waits, once. The last choice takes
+        // the session itself (chose), and so sets it.
         const { session } = next;
-        for (const [companyId, [started, tell]] of waits.current) {
-          waits.current.delete(companyId);
-          if (session.company?.id === companyId && (heard.current[companyId] ?? 0) < started) {
-            tellChoice(companyId, session);
-          }
+        const waiting = waits.current;
+        const here = waiting.get(session.company?.id);
+        waits.current = new Map();
+        if (here) {
+          tellChoice(session);
+        }
+        for (const [, tell] of here ? [here] : waiting.values()) {
           tell(session);
         }
       }
@@ -563,7 +568,6 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   useEffect(() => {
     const opened = openTabs(
       (news) => {
-        heard.current = {};
         if (news === "signed-out") {
           endChoices();
           setLogouts((count) => count + 1);
@@ -636,28 +640,24 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         done: (took, told, unanswered) => {
           choices.current -= 1;
           if (current() || later()) {
-            if (unanswered) {
-              // A read that runs may have begun before the server took it.
-              users.current += 1;
-              reads.queue("kept");
-            }
-            const waiting = waits.current.get(companyId)?.[0] ?? 0;
-            // A later choice of the same company, from another list, waits on.
-            if (waiting < started) {
-              if (took) {
+            const waiting = waits.current.get(companyId);
+            if (took) {
+              reads.tellChoice(took);
+              if (later()) {
+                waits.current.set("", [0, told]);
+              } else {
                 // The answer tells also of an earlier try of the company that got none.
                 waits.current.delete(companyId);
-              } else if (unanswered || waiting > 0) {
-                waits.current.set(companyId, [started, told]);
               }
+            } else if (waiting ? waiting[0] < started : unanswered) {
+              // A later choice of the same company, from another list, would wait on.
+              waits.current.set(companyId, [started, told]);
             }
-            if (took) {
-              reads.tellChoice(companyId, took);
-            }
-            // A later choice started while this one ran: the session is read
-            // once both have ended, since the server may have taken either last.
-            if (later()) {
-              reads.queue("news");
+            if (unanswered || later()) {
+              // A read that runs may have begun before the server took it. When a later choice started while this one ran,
+              // the session is read once both have ended, since the server may have taken either last.
+              users.current += 1;
+              reads.queue(later() ? "news" : "kept");
             } else if (again && took) {
               // The answer may be the first try's, whose idle time has changed since: a read tells.
               reads.queue("back");
