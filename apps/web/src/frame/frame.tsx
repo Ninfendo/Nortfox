@@ -100,6 +100,7 @@ import { MENU, allows, entriesOf, isGroup, keysOf, permissionOf, shownItems, typ
 import { Shortcuts } from "./shortcuts.tsx";
 import { TopBar } from "./top-bar.tsx";
 import { UserMenu } from "./user-menu.tsx";
+import "../signed-in.css";
 
 /** The pages of the frame, by their menu entry's id. */
 const PAGES: Readonly<Record<string, ReactNode>> = { start: <StartPage />, appearance: <AppearancePage /> };

@@ -816,7 +816,7 @@ describe("the CI workflow", () => {
       .map((line) => line.trim())
       .filter((line) => !line.startsWith("#"));
     expect(build.indexOf("- name: The web app's build")).toBe(build.indexOf("run: pnpm build") + 1);
-    expect(build).toContain("git diff --exit-code -- packages/client/openapi.json packages/client/src/generated.ts packages/client/src/operation-map.ts");
+    expect(build).toContain("git diff --exit-code -- packages/client/openapi.json packages/client/src/generated.ts packages/client/src/operation-map.ts packages/client/src/redirects.ts");
   });
 
   it("runs the compose test in a job of its own, with Node, the install and Chromium's headless shell alone and no more permissions", () => {

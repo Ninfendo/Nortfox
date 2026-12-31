@@ -14,7 +14,9 @@
 // - no first file holds a text of Hantera NortFox ID, whose catalogues load
 //   with the pages of /me (slice 2g), nor one of the BankID view, whose
 //   catalogues load with that view (slice 2f), so their many words cost the
-//   first load nothing.
+//   first load nothing;
+// - no first file holds the client's operation map, about 7 kB, which loads
+//   with the frame (slice 3a).
 //
 // Part 3b runs it in CI after the build.
 
@@ -102,8 +104,18 @@ const LATER_TEXTS: readonly { readonly key: RegExp; readonly why: string }[] = [
   },
 ];
 
+/**
+ * The end of an entry of the client's operation map, which loads with the
+ * frame, whose menu reads it: the status, then the permission, as the
+ * generator writes them (generateOperationMap in
+ * packages/client/scripts/generator.ts), with the source's quotes and
+ * spaces or the minifier's.
+ */
+const OPERATION_MAP_ENTRY = /\bstatus["'`]?:\s*\d{3},\s*["'`]?permission["'`]?:\s*["'`]/;
+
 /** The files that index.html loads itself: its scripts, stylesheets and preloads. */
-function initialFiles(html: string): string[] {
+export function initialFiles(dist: Dist): string[] {
+  const html = new TextDecoder().decode(dist.get("index.html"));
   const found = [...html.matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="([^"]+)"/g)].map(([, path]) => (path ?? "").replace(/^\//, ""));
   return [...new Set(found)];
 }
@@ -128,13 +140,15 @@ export function webDistProblems(dist: Dist, pins: FontPins, budgets: Budgets): s
       }
     }
   }
-  const html = dist.get("index.html");
-  for (const path of initialFiles(html === undefined ? "" : new TextDecoder().decode(html))) {
+  for (const path of initialFiles(dist)) {
     const file = dist.get(path);
     const size = file?.length ?? 0;
     if (path.endsWith(".js")) {
       const text = new TextDecoder().decode(file);
       problems.push(...LATER_TEXTS.filter(({ key }) => key.test(text)).map(({ why }) => `${path} ${why}`));
+      if (OPERATION_MAP_ENTRY.test(text)) {
+        problems.push(`${path} holds the client's operation map (packages/client/src/operation-map.ts): it loads with the frame, whose menu reads it, not with a file that index.html loads, which has no room for it.`);
+      }
     }
     const budget = path.endsWith(".js") ? budgets.initialJs : path.endsWith(".css") ? budgets.initialCss : Number.POSITIVE_INFINITY;
     if (size > budget) {

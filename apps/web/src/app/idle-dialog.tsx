@@ -21,8 +21,8 @@
 // smallest, so the words stay inside the button also beside a scrollbar.
 // The dialog is as high as the window there, as in a low window, and
 // scrolls, so while the reason shows it leaves the reason its room under the
-// button (the variant cramped, styles.css). Neither that room nor
-// the dialog's height moves by a transition, which each style gives every
+// button (the variant cramped, variants.css). Neither that room nor the
+// dialog's height moves by a transition, which each style gives every
 // value: the part that shows is right at once, and what has focus stays in it.
 //
 // "Fortsätt" can lie over a control of the page, such as a company of the

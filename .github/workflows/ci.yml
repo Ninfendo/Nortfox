@@ -78,7 +78,7 @@ jobs:
       - name: openapi.json and the client are up to date
         run: |
           pnpm openapi
-          git diff --exit-code -- packages/client/openapi.json packages/client/src/generated.ts packages/client/src/operation-map.ts
+          git diff --exit-code -- packages/client/openapi.json packages/client/src/generated.ts packages/client/src/operation-map.ts packages/client/src/redirects.ts
 
   # The browser tests: the Vitest projects that run in Chromium's headless
   # shell, with the coverage floors of the parts they measure

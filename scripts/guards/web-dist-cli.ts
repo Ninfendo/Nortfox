@@ -5,24 +5,31 @@
 // slice 2d's part 3b measured, and a budget of its own for each of the eight
 // style files. index.html does not load a style's file, since
 // packages/ui's applyLook adds its <link> at run time, so the budgets of
-// index.html's files never measure them.
+// index.html's files never measure them. Nor do they measure the app's
+// second style file, which the frame, the company picker's page and Hantera
+// NortFox ID bring (apps/web/src/signed-in.css), so it has a budget too.
 //
 // Measured on the build of part 3b: the first JavaScript file 441.7 kB
 // (133.9 kB with gzip), the first CSS file 29.2 kB, and the style files
-// 258.2 kB to 276.5 kB each. Each budget leaves room for the next parts, and
-// a part that needs more raises it in its own PR, with its reason.
+// 258.2 kB to 276.5 kB each. Each budget leaves room for the next parts. It
+// is never raised: a part that needs more moves something out of the first
+// files, as slice 3a's part 4 did, whose build measures 504.0 kB, 32.8 kB
+// and, for the second style file, 39.5 kB.
 //
 //   node scripts/guards/web-dist-cli.ts
 
 import { fileURLToPath } from "node:url";
 import { readFontPins, type FontPins } from "../names/font-files.ts";
-import { readDist, webDistProblems, type Budgets, type Dist } from "./web-dist.ts";
+import { initialFiles, readDist, webDistProblems, type Budgets, type Dist } from "./web-dist.ts";
 
 /** The budgets of the files that index.html loads, in bytes. */
 export const BUDGETS: Budgets = { initialJs: 512_000, initialCss: 48_000 };
 
 /** The budget of each style's file, in bytes. */
 export const STYLE_FILE_BUDGET = 320_000;
+
+/** The budget of the app's second style file, in bytes. */
+export const SECOND_CSS_BUDGET = 64_000;
 
 /** The eight styles, whose files the build holds under their names (packages/ui/src/theme/apply.ts). */
 export const STYLES = ["vega", "nova", "maia", "lyra", "mira", "luma", "sera", "rhea"] as const;
@@ -50,9 +57,22 @@ export function styleProblems(dist: Dist, budget: number): string[] {
   return problems;
 }
 
-/** What is wrong with a build: web-dist.ts's rules with the measured budgets, and the style files'. */
+/** What a style file of the app's classes holds, and no style's file and no font's does. */
+const CLASSES = /@layer utilities\s*\{/;
+
+/** What is wrong with the app's second style file, which index.html does not load: it is over its budget, or it is not there. Vite names it by the files that bring it, so it is known by what it holds. */
+export function secondCssProblems(dist: Dist, budget: number): string[] {
+  const first = new Set(initialFiles(dist));
+  const second = [...dist].filter(([path, bytes]) => path.endsWith(".css") && !first.has(path) && CLASSES.test(new TextDecoder().decode(bytes)));
+  if (second.length === 0) {
+    return ["The build holds no style file of the app's classes but the ones that index.html loads: the signed-in pages bring a second one (apps/web/src/signed-in.css)."];
+  }
+  return second.filter(([, bytes]) => bytes.length > budget).map(([path, bytes]) => `${path} is ${String(bytes.length)} bytes, over the budget of ${String(budget)} for the style file that the signed-in pages bring.`);
+}
+
+/** What is wrong with a build: web-dist.ts's rules with the measured budgets, the second style file's and the styles' files'. */
 export function webDistCheck(dist: Dist, pins: FontPins): string[] {
-  return [...webDistProblems(dist, pins, BUDGETS), ...styleProblems(dist, STYLE_FILE_BUDGET)];
+  return [...webDistProblems(dist, pins, BUDGETS), ...secondCssProblems(dist, SECOND_CSS_BUDGET), ...styleProblems(dist, STYLE_FILE_BUDGET)];
 }
 
 /** Checks the build, prints each problem, and gives the exit code. */

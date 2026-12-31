@@ -918,7 +918,8 @@ const WAY: Refusal = [WAY_RULE, "The web app and packages/ui reach the server on
 const NAVIGATE: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts sends the browser away from the app"];
 const RELOAD: Refusal = [WAY_RULE, "Only apps/web/src/app/chunk-reload.tsx reloads the page"];
 const CLIENT: Refusal = [WAY_RULE, "Only apps/web/src/api/client.ts makes the client"];
-const OPERATION_MAP: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map"];
+const OPERATION_MAP: Refusal = [WAY_RULE, "Only apps/web/src/frame/menu.ts reads the client's operation map"];
+const REDIRECTS: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts reads the client's redirects"];
 const OPENAPI: Refusal = [WAY_RULE, "No browser code imports openapi.json"];
 const LEAVE_FOR: Refusal = [WAY_RULE, "Only the consent page, apps/web/src/oauth/, sends the browser back to the program that asked"];
 const LEAVE_FOR_PROVIDER: Refusal = [WAY_RULE, "Only apps/web/src/me/security/start-link.ts sends the browser to a provider that the person links an account of"];
@@ -2388,7 +2389,7 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
       "apps/web/src/api/navigate.ts",
       "export const leaving = { to: location.assign.bind(location) };\nexport const go = (address: string) => { location.assign(address); };\nexport function leaveFor(address: string) { leaving.to(address); }\nexport function leaveForProvider(address: string) { leaving.to(address); }",
     ],
-    ["apps/web/src/api/navigate.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
+    ["apps/web/src/api/navigate.ts", 'import { REDIRECTS } from "@nortfox/client/redirects";\nexport const x = REDIRECTS;'],
     ["apps/web/src/frame/menu.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
     ["apps/web/src/oauth/consent.tsx", 'import { leaveFor } from "../api/navigate.ts";\nexport const go = (url: string) => { leaveFor(url); };'],
     [
@@ -2451,6 +2452,15 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["the operation map by require", 'export const x: unknown = require("@nortfox/client/operation-map");', OPERATION_MAP],
     ["the operation map by import = require", 'import map = require("@nortfox/client/operation-map");\nexport const x = map;', OPERATION_MAP],
     ["the operation map's type", 'export type Map = typeof import("@nortfox/client/operation-map");', OPERATION_MAP],
+    ["the client's redirects", 'import { REDIRECTS } from "@nortfox/client/redirects";\nexport const x = REDIRECTS;', REDIRECTS],
+    ["the client's redirects, loaded later", 'export const x = import("@nortfox/client/redirects");', REDIRECTS],
+    ["the client's redirects as text", 'import text from "@nortfox/client/redirects?raw";\nexport const x = text;', REDIRECTS],
+    ["the client's redirects with a query, loaded later", 'export const x = import("@nortfox/client/redirects?x");', REDIRECTS],
+    ["the client's redirects with a hash", 'export const x = import("@nortfox/client/redirects#x");', REDIRECTS],
+    ["the client's redirects passed on", 'export * from "@nortfox/client/redirects";', REDIRECTS],
+    ["the client's redirects by require", 'export const x: unknown = require("@nortfox/client/redirects");', REDIRECTS],
+    ["the client's redirects by import = require", 'import map = require("@nortfox/client/redirects");\nexport const x = map;', REDIRECTS],
+    ["the type of the client's redirects", 'export type Map = typeof import("@nortfox/client/redirects");', REDIRECTS],
     ["the way back to an MCP client", 'import { leaveFor } from "../api/navigate.ts";\nexport const x = leaveFor;', LEAVE_FOR],
     ["the way back through a namespace", 'import * as navigate from "../api/navigate.ts";\nexport const x = navigate.leaveFor;', LEAVE_FOR],
     ["the way back by a destructuring", 'import * as navigate from "../api/navigate.ts";\nconst { leaveFor: go } = navigate;\nexport const x = go;', LEAVE_FOR],
@@ -2647,7 +2657,8 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
   });
 
   // No browser code imports openapi.json (D27), named modules neither: the
-  // menu and navigate.ts read the operation map, a few KB.
+  // menu reads the operation map, a few KB, and navigate.ts the client's
+  // redirects.
   it.each(["apps/web/src/probe.tsx", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/api/client.ts", "packages/ui/src/probe.tsx"])("refuses openapi.json in %s", async (path) => {
     for (const code of [
       'import spec from "@nortfox/client/openapi.json";\nexport const x = spec;',
@@ -2676,6 +2687,9 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
       expect(await refused(path, "const here = location;\nexport const go = (url: string) => { here.href = url; };"), path).toBe(true);
       expect(await refused(path, 'export const x = "/v1/me";'), path).toBe(true);
     }
+    // The first file holds navigate.ts, so the operation map would come with it. The menu, which the frame's file holds, sends the browser nowhere.
+    expect(await refusedBy("apps/web/src/api/navigate.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;', OPERATION_MAP)).toBe(true);
+    expect(await refusedBy("apps/web/src/frame/menu.ts", 'import { REDIRECTS } from "@nortfox/client/redirects";\nexport const x = REDIRECTS;', REDIRECTS)).toBe(true);
     expect(await refusedBy("apps/web/src/api/navigate.ts", "location.reload();", RELOAD)).toBe(true);
     expect(await refusedBy("apps/web/src/api/navigate.ts", 'import { useNavigate } from "react-router";\nexport const useGo = () => useNavigate();', GO)).toBe(true);
     expect(await refusedBy("apps/web/src/app/go.tsx", "location.reload();", RELOAD)).toBe(true);

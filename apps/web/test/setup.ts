@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Each browser test of the web app runs with the app's own CSS, as the page
-// does: packages/ui's theme and the classes of the web app's sources. The
-// root of the app puts the default look on the page when a test renders it.
+// does: packages/ui's theme and the classes of the web app's sources, in the
+// app's two style files, in the order in which the page loads them. A test
+// may render a part of the frame, or of Hantera NortFox ID, without the file
+// that brings the second. The root of the app puts the default look on the
+// page when a test renders it.
 // A test fails when the page called a method that its made-up client lacks
 // (fake-client.ts, #209): the page would show a failure that the test did
 // not ask for.
@@ -19,6 +22,7 @@
 import { afterEach, beforeEach, expect } from "vitest";
 import { forgetSecondClick } from "../src/shared/second-click.ts";
 import "../src/styles.css";
+import "../src/signed-in.css";
 import { neverOpenBankId } from "./bankid-app.ts";
 import { takeMissingCalls } from "./fake-client.ts";
 

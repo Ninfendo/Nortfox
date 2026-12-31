@@ -3,8 +3,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { OPERATION_MAP } from "../src/operation-map.ts";
-import { GENERATED_TS, OPENAPI_JSON, OPERATION_MAP_TS } from "./files.ts";
-import { GeneratorError, generateClient, generateOperationMap } from "./generator.ts";
+import { REDIRECTS } from "../src/redirects.ts";
+import { GENERATED_TS, OPENAPI_JSON, OPERATION_MAP_TS, REDIRECTS_TS } from "./files.ts";
+import { GeneratorError, generateClient, generateOperationMap, generateRedirects } from "./generator.ts";
 
 function documentWith(schemas: Record<string, unknown>, paths: Record<string, unknown> = {}): unknown {
   return { openapi: "3.1.0", components: { schemas }, paths };
@@ -141,6 +142,69 @@ describe("generateOperationMap", () => {
 
   it("refuses what the client refuses", () => {
     expect(() => generateOperationMap({ openapi: "3.0.3", paths: {} })).toThrow(GeneratorError);
+  });
+});
+
+describe("src/redirects.ts", () => {
+  it("is what the generator writes from openapi.json", () => {
+    const document: unknown = JSON.parse(readFileSync(OPENAPI_JSON, "utf8"));
+    const committed = readFileSync(REDIRECTS_TS, "utf8").replaceAll("\r\n", "\n");
+    expect(
+      committed === generateRedirects(document),
+      "packages/client/src/redirects.ts is out of date. Run `pnpm openapi` and commit the result.",
+    ).toBe(true);
+  });
+
+  it("holds each operation of openapi.json that answers 303 by its id, with its path, and no other: today the two of the OIDC sign-in", () => {
+    const document = JSON.parse(readFileSync(OPENAPI_JSON, "utf8")) as {
+      paths: Record<string, Record<string, { operationId: string; responses: Record<string, unknown> }>>;
+    };
+    const expected = Object.entries(document.paths).flatMap(([path, item]) =>
+      Object.values(item)
+        .filter((entry) => "303" in entry.responses)
+        .map((entry) => [entry.operationId, path]),
+    );
+    expect(REDIRECTS).toEqual(Object.fromEntries(expected));
+    expect(REDIRECTS).toEqual({
+      completeOidcLogin: "/v1/auth/oidc/{provider}/callback",
+      startOidcLogin: "/v1/auth/oidc/{provider}/start",
+    });
+  });
+});
+
+describe("generateRedirects", () => {
+  const json = { content: { "application/json": { schema: { type: "string" } } } };
+  const idParameter = [{ name: "id", in: "path", required: true, schema: { type: "string" } }];
+
+  it("writes the id and the path of each operation that answers 303, in the client's order, and of no other", () => {
+    const source = generateRedirects(
+      documentWith(
+        {},
+        {
+          "/v1/b/{id}/start": { get: { operationId: "startB", parameters: idParameter, responses: { "303": json } } },
+          "/v1/b/{id}": {
+            delete: { operationId: "deleteB", parameters: idParameter, responses: { "204": {} } },
+            get: { operationId: "getB", parameters: idParameter, responses: { "200": json } },
+          },
+          "/v1/a": { get: { operationId: "startA", responses: { "303": json } } },
+        },
+      ),
+    );
+    expect(source).toContain("// SPDX-License-Identifier: MIT");
+    expect(source).toContain(
+      ["export const REDIRECTS = {", '  startA: "/v1/a",', '  startB: "/v1/b/{id}/start",', "} as const satisfies Readonly<Record<string, string>>;"].join("\n"),
+    );
+    expect(source).toContain("export type RedirectId = keyof typeof REDIRECTS;");
+    expect(source).not.toContain("getB");
+    expect(source).not.toContain("deleteB");
+  });
+
+  it("writes an empty list for a description with no operation that answers 303", () => {
+    expect(generateRedirects(documentWith({}, { "/v1/x": getOperation({ type: "string" }) }))).toContain("export const REDIRECTS = {\n} as const");
+  });
+
+  it("refuses what the client refuses", () => {
+    expect(() => generateRedirects({ openapi: "3.0.3", paths: {} })).toThrow(GeneratorError);
   });
 });
 

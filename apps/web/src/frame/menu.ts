@@ -14,9 +14,8 @@
 // which the frame lets work (D29): the frame's keys, ? and Esc, unless the
 // entry names its own; a page whose spec lists no ? leaves it out. In 2d
 // the menu holds Startsida, and "Inställningar" with "Mitt utseende"; each
-// later slice adds its own entries. This module and
-// api/navigate.ts are the only ones that read the operation map
-// (eslint.config.js).
+// later slice adds its own entries. This module is the only one that reads
+// the operation map (eslint.config.js), so the map loads with the frame.
 
 import { OPERATION_MAP, type OperationId } from "@nortfox/client/operation-map";
 import type { TextKey } from "@nortfox/i18n";
